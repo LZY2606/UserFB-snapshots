@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>单向密钥链乱序接收实验（教学演示）</title>
+<style>
+  body { font-family: -apple-system, "PingFang SC", sans-serif; margin: 24px; max-width: 1080px; color: #222; }
+  h1 { font-size: 20px; }
+  h2 { font-size: 15px; margin-bottom: 6px; }
+  .note { color: #666; font-size: 12px; }
+  section { border: 1px solid #ddd; border-radius: 8px; padding: 12px 16px; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  table.kv td { padding: 2px 10px 2px 0; font-size: 13px; }
+  table.kv td:first-child { color: #555; white-space: nowrap; }
+  input[type=text] { padding: 4px 6px; border: 1px solid #bbb; border-radius: 4px; }
+  button { padding: 4px 10px; border: 1px solid #888; border-radius: 4px; background: #f6f6f6; cursor: pointer; font-size: 13px; }
+  button:hover { background: #e9e9e9; }
+  button.danger { border-color: #b04040; color: #b04040; }
+  #buffer li, #recvlog li { font-size: 13px; margin: 3px 0; }
+  .ok { color: #1a7f37; }
+  .bad { color: #b04040; }
+  .mono { font-family: ui-monospace, Menlo, monospace; }
+  .tag { display: inline-block; padding: 0 6px; border-radius: 8px; font-size: 11px; margin-left: 6px; }
+  .tag.on { background: #ffd9d9; color: #a00; }
+  .tag.off { background: #d9f0dd; color: #1a7f37; }
+  ul { padding-left: 18px; margin: 6px 0; }
+</style>
+</head>
+<body>
+<h1>单向密钥链乱序接收实验 <span class="note">教学演示 · 非聊天产品 · 未实现 Signal 协议</span></h1>
+<p class="note">
+帧格式：channelID(8) ‖ index(8 大端) ‖ ciphertext ‖ GCM tag(16)；nonce 为 12 个零字节，AAD 为帧头 16 字节。
+msgKey = HMAC-SHA256(chainKey, "message")，nextKey = HMAC-SHA256(chainKey, "chain")。
+跳过密钥缓存上限 8 个；认证与持久化成功前不推进链、不删旧密钥、不发布明文。
+</p>
+
+<div class="grid">
+  <section>
+    <h2>① 发送端</h2>
+    <p>
+      逻辑消息ID <input type="text" id="msgId" value="msg-1" size="8">
+      载荷 <input type="text" id="payload" value="教学字节串-1" size="18">
+      <button onclick="sendMsg()">发送</button>
+    </p>
+    <p class="note">同一逻辑ID+同一载荷再次发送 = 重试，返回原密文；同一逻辑ID换载荷会被拒绝（不能复用序号）。</p>
+    <div id="sendResult" class="mono"></div>
+  </section>
+
+  <section>
+    <h2>② 实验控制</h2>
+    <p>
+      <button onclick="togglePersist()">模拟持久化失败</button>
+      <span id="persistTag" class="tag off">持久化正常</span>
+      <button class="danger" onclick="resetAll()">重置实验</button>
+    </p>
+    <p class="note">开启“持久化失败”后，接收即使认证成功也不会提交状态或发布明文；关闭后重试原密文可恢复。</p>
+  </section>
+</div>
+
+<section>
+  <h2>③ 网络缓冲区（待交付的帧，可乱序、可篡改）</h2>
+  <p>
+    <button onclick="deliverShuffled()">乱序交付全部</button>
+    <button onclick="deliverAll()">按序交付全部</button>
+    <button onclick="clearBuffer()">清空缓冲区</button>
+    <span class="note">缓冲区只显示帧摘要，不把未认证内容当预览。</span>
+  </p>
+  <ul id="buffer"></ul>
+</section>
+
+<div class="grid">
+  <section>
+    <h2>④ 通道状态（仅计数与摘要）</h2>
+    <table class="kv mono">
+      <tr><td>下一发送序号</td><td id="stSendN">-</td></tr>
+      <tr><td>下一接收序号</td><td id="stRecvN">-</td></tr>
+      <tr><td>跳过密钥计数</td><td id="stSkipped">-</td></tr>
+      <tr><td>剩余跳过容量</td><td id="stRemain">-</td></tr>
+      <tr><td>发送链密钥摘要</td><td id="stSendDig">-</td></tr>
+      <tr><td>接收链密钥摘要</td><td id="stRecvDig">-</td></tr>
+      <tr><td>已发送逻辑消息数</td><td id="stSent">-</td></tr>
+    </table>
+  </section>
+
+  <section>
+    <h2>⑤ 接收日志（明文仅在认证+持久化成功后出现）</h2>
+    <ul id="recvlog"></ul>
+  </section>
+</div>
+
+<section>
+  <h2>⑥ 服务端事件日志</h2>
+  <ul id="srvlog" class="mono"></ul>
+</section>
+
+<script>
+const buffer = []; // {index, frameHex, tampered, delivered}
+const $ = id => document.getElementById(id);
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
+  const r = await fetch(path, opt);
+  return await r.json();
+}
+
+function short(hex) { return hex.slice(0, 16) + '…(' + (hex.length / 2) + 'B)'; }
+
+async function refresh() {
+  const s = await api('/api/state');
+  $('stSendN').textContent = s.sendN;
+  $('stRecvN').textContent = s.recvN;
+  $('stSkipped').textContent = s.skippedCount + (s.skipped.length ? ' 序号: ' + s.skipped.join(',') : '');
+  $('stRemain').textContent = s.remainingSkip;
+  $('stSendDig').textContent = s.sendKeyDigest;
+  $('stRecvDig').textContent = s.recvKeyDigest;
+  $('stSent').textContent = s.sentCount;
+  const tag = $('persistTag');
+  tag.textContent = s.persistFail ? '持久化失败模拟中' : '持久化正常';
+  tag.className = 'tag ' + (s.persistFail ? 'on' : 'off');
+  $('srvlog').innerHTML = s.log.slice().reverse().map(x => '<li>' + escapeHtml(x) + '</li>').join('');
+  renderBuffer();
+}
+
+function escapeHtml(t) { const d = document.createElement('div'); d.textContent = t; return d.innerHTML; }
+
+function renderBuffer() {
+  $('buffer').innerHTML = buffer.map((f, i) => {
+    const flags = (f.tampered ? ' <span class="bad">[标签已篡改]</span>' : '') + (f.delivered ? ' <span class="ok">[已交付]</span>' : '');
+    return '<li class="mono">#' + f.index + ' 摘要 ' + short(f.frameHex) + flags +
+      ' <button onclick="deliver(' + i + ')">交付</button>' +
+      ' <button onclick="tamper(' + i + ')">篡改标签</button></li>';
+  }).join('');
+}
+
+async function sendMsg() {
+  const r = await api('/api/send', {id: $('msgId').value, payload: $('payload').value});
+  if (!r.ok) { $('sendResult').innerHTML = '<span class="bad">拒绝：' + escapeHtml(r.error) + '</span>'; await refresh(); return; }
+  $('sendResult').textContent = '#' + r.index + (r.reused ? ' 重试：返回原已保存密文' : ' 已组帧') + ' 摘要 ' + short(r.frameHex);
+  if (!r.reused) buffer.push({index: r.index, frameHex: r.frameHex, tampered: false, delivered: false});
+  await refresh();
+}
+
+function tamper(i) {
+  const f = buffer[i];
+  // 翻转 GCM 标签最后一个字节的最低位
+  const last = parseInt(f.frameHex.slice(-2), 16) ^ 1;
+  f.frameHex = f.frameHex.slice(0, -2) + last.toString(16).padStart(2, '0');
+  f.tampered = true;
+  renderBuffer();
+}
+
+function logRecv(r) {
+  const li = r.ok
+    ? '<li class="ok">#' + r.index + ' ✔ 已认证，发布明文：“' + escapeHtml(r.plaintext) + '”</li>'
+    : '<li class="bad">#' + (r.index ?? '?') + ' ✘ ' + escapeHtml(r.error) + '</li>';
+  $('recvlog').insertAdjacentHTML('afterbegin', li);
+}
+
+async function deliver(i) {
+  const f = buffer[i];
+  const r = await api('/api/receive', {frameHex: f.frameHex});
+  if (r.ok) f.delivered = true;
+  logRecv(r);
+  await refresh();
+}
+
+async function deliverList(idxs) {
+  for (const i of idxs) {
+    if (!buffer[i].delivered) await deliver(i);
+  }
+}
+
+async function deliverAll() { await deliverList(buffer.map((_, i) => i)); }
+
+async function deliverShuffled() {
+  const idxs = buffer.map((_, i) => i);
+  for (let i = idxs.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [idxs[i], idxs[j]] = [idxs[j], idxs[i]];
+  }
+  await deliverList(idxs);
+}
+
+function clearBuffer() { buffer.length = 0; renderBuffer(); }
+
+async function togglePersist() {
+  const s = await api('/api/state');
+  await api('/api/persist', {fail: !s.persistFail});
+  await refresh();
+}
+
+async function resetAll() {
+  const r = await api('/api/reset', {});
+  if (!r.ok) { $('recvlog').insertAdjacentHTML('afterbegin', '<li class="bad">重置失败：' + escapeHtml(r.error) + '</li>'); }
+  buffer.length = 0;
+  await refresh();
+}
+
+refresh();
+</script>
+</body>
+</html>
