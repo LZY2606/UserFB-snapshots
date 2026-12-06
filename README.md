@@ -64,6 +64,36 @@ And finally we call `session.Save()` to save the session in the response.
 
 More examples are available at [package documentation](https://pkg.go.dev/github.com/gorilla/sessions).
 
+## Atomic saves
+
+When one response updates several named sessions, the regular `Save` writes
+each `Set-Cookie` header as it goes, so an encoding failure halfway through
+can leave some sessions saved and others not. Use `sessions.AtomicSave(r, w)`
+(or `registry.AtomicSave(w)`) for an all-or-nothing batch: every session is
+encoded and validated first, and only then are the cookies appended to the
+response. If any session has an unencodable value, an invalid cookie name or
+invalid options, no header is written at all and the response keeps its
+existing headers.
+
+Atomic saves require every participating store to implement
+`PreparableStore`, whose `PrepareSession` encodes without touching the
+response writer or any external state. `CookieStore` supports it; stores that
+cannot guarantee side-effect-free preparation (for example a store that
+writes files) are rejected with an `AtomicSaveError` before any store method
+is called. The classic `session.Save`, `registry.Save` and `sessions.Save`
+entry points keep their original behavior and work with every `Store`.
+
+## Confirmable flash views
+
+`session.FlashView()` returns a confirmable view over the session's flashes.
+The first call dequeues the current batch; repeated calls return the same
+view instead of dequeuing again, so after a failed `AtomicSave` a retry in
+the same request still reads the original flashes. A successful atomic save
+confirms the views automatically: the dequeued flashes disappear, while
+flashes added with `AddFlash` after the view was taken are kept for the next
+request. Flash groups under custom keys are independent: pass the key as in
+`session.FlashView("alerts")`.
+
 ## Store Implementations
 
 Other implementations of the `sessions.Store` interface:

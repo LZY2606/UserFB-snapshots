@@ -38,6 +38,11 @@ type Session struct {
 	IsNew   bool
 	store   Store
 	name    string
+
+	// flashViews holds the confirmable flash views taken during this
+	// request, keyed by flash key. It is nil until the first FlashView
+	// call and is cleared by a successful atomic save.
+	flashViews map[string]*FlashView
 }
 
 // Flashes returns a slice of flash messages from the session.
