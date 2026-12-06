@@ -117,6 +117,8 @@ export class Muxer<T extends Target> {
 	#nextFragmentNumber = 1;
 	#videoSampleQueue: Sample[] = [];
 	#audioSampleQueue: Sample[] = [];
+	#videoTrackEnded = false;
+	#audioTrackEnded = false;
 
 	#finalized = false;
 
@@ -460,6 +462,9 @@ export class Muxer<T extends Target> {
 
 		this.#ensureNotFinalized();
 		if (!this.#options.video) throw new Error('No video track declared.');
+		if (this.#videoTrackEnded) {
+			throw new Error('Cannot add video chunks: the video track has been ended.');
+		}
 
 		if (
 			typeof this.#options.fastStart === 'object' &&
@@ -475,7 +480,7 @@ export class Muxer<T extends Target> {
 		);
 
 		// Check if we need to interleave the samples in the case of a fragmented file
-		if (this.#options.fastStart === 'fragmented' && this.#audioTrack) {
+		if (this.#options.fastStart === 'fragmented' && this.#audioTrack && !this.#audioTrackEnded) {
 			// Add all audio samples with a timestamp smaller than the incoming video sample
 			while (
 				this.#audioSampleQueue.length > 0 &&
@@ -540,6 +545,9 @@ export class Muxer<T extends Target> {
 
 		this.#ensureNotFinalized();
 		if (!this.#options.audio) throw new Error('No audio track declared.');
+		if (this.#audioTrackEnded) {
+			throw new Error('Cannot add audio chunks: the audio track has been ended.');
+		}
 
 		if (
 			typeof this.#options.fastStart === 'object' &&
@@ -553,7 +561,7 @@ export class Muxer<T extends Target> {
 		let audioSample = this.#createSampleForTrack(this.#audioTrack, data, type, timestamp, duration, meta);
 
 		// Check if we need to interleave the samples in the case of a fragmented file
-		if (this.#options.fastStart === 'fragmented' && this.#videoTrack) {
+		if (this.#options.fastStart === 'fragmented' && this.#videoTrack && !this.#videoTrackEnded) {
 			// Add all video samples with a timestamp smaller than the incoming audio sample
 			while (
 				this.#videoSampleQueue.length > 0 &&
@@ -685,7 +693,11 @@ export class Muxer<T extends Target> {
 			let currentChunkDuration = sample.presentationTimestamp - track.currentChunk.startTimestamp;
 
 			if (this.#options.fastStart === 'fragmented') {
-				let mostImportantTrack = this.#videoTrack ?? this.#audioTrack;
+				// The most important track drives fragment boundaries; when it has been ended, the
+				// remaining track takes over so its fragments can still be published in real time
+				let mostImportantTrack = this.#videoTrackEnded
+					? this.#audioTrack
+					: this.#videoTrack ?? this.#audioTrack;
 				const chunkDuration = this.#options.minFragmentDuration ?? 1;
 				if (track === mostImportantTrack && sample.type === 'key' && currentChunkDuration >= chunkDuration) {
 					beginNewChunk = true;
@@ -878,6 +890,48 @@ export class Muxer<T extends Target> {
 		if (this.#finalized) {
 			throw new Error('Cannot add new video or audio chunks after the file has been finalized.');
 		}
+	}
+
+	/**
+	 * Declares that no more samples will be added to the given track. Only available for fragmented MP4
+	 * files. The track is concluded at the end of its last sample's declared duration; no padding samples
+	 * are generated. From then on, fragments are only written for tracks that still have samples, and the
+	 * remaining track can publish fragments on its own once the minimum fragment duration is reached.
+	 * Calling this method again for an already-ended track is a no-op.
+	 */
+	endTrack(kind: 'audio' | 'video') {
+		if (this.#options.fastStart !== 'fragmented') {
+			throw new Error("Can only end a track when 'fastStart' is set to 'fragmented'.");
+		}
+
+		if (kind !== 'audio' && kind !== 'video') {
+			throw new TypeError(`Unknown track kind: ${kind}. Must be 'audio' or 'video'.`);
+		}
+
+		if (kind === 'video') {
+			if (!this.#videoTrack) throw new Error('No video track declared.');
+			if (this.#videoTrackEnded) return; // Already ended, nothing to do
+		} else {
+			if (!this.#audioTrack) throw new Error('No audio track declared.');
+			if (this.#audioTrackEnded) return; // Already ended, nothing to do
+		}
+
+		this.#ensureNotFinalized();
+
+		if (kind === 'video') {
+			this.#videoTrackEnded = true;
+		} else {
+			this.#audioTrackEnded = true;
+		}
+
+		// Flush any queued samples of both tracks: with one track ended, there is nothing left to
+		// interleave them with, so they can be written out immediately
+		for (let videoSample of this.#videoSampleQueue) this.#addSampleToTrack(this.#videoTrack, videoSample);
+		this.#videoSampleQueue.length = 0;
+		for (let audioSample of this.#audioSampleQueue) this.#addSampleToTrack(this.#audioTrack, audioSample);
+		this.#audioSampleQueue.length = 0;
+
+		this.#maybeFlushStreamingTargetWriter();
 	}
 
 	/** Finalizes the file, making it ready for use. Must be called after all video and audio chunks have been added. */

@@ -330,7 +330,7 @@ export const videoSampleDescription = (
 	i16(0xffff) // Pre-defined
 ], [
 	VIDEO_CODEC_TO_CONFIGURATION_BOX[track.info.codec](track),
-	track.info.decoderConfig.colorSpace ? colr(track) : null
+	track.info.decoderConfig?.colorSpace ? colr(track) : null
 ]);
 
 // These maps are taken from https://www.matroska.org/technical/elements.html,
