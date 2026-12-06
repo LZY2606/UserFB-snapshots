@@ -1,5 +1,5 @@
 src = $(wildcard src/*.c)
-hdr = src/track.h src/anim.h src/config.h
+hdr = src/track.h src/anim.h src/timeline.h src/config.h
 obj = $(src:.c=.o)
 dep = $(obj:.o=.d)
 lib_a = lib$(name).a
@@ -75,6 +75,7 @@ uninstall:
 		rm -f $(DESTDIR)$(PREFIX)/$(sodir)/$(ldname) || true
 	rm -f $(DESTDIR)$(PREFIX)/include/$(name)/track.h
 	rm -f $(DESTDIR)$(PREFIX)/include/$(name)/anim.h
+	rm -f $(DESTDIR)$(PREFIX)/include/$(name)/timeline.h
 	rm -f $(DESTDIR)$(PREFIX)/include/$(name)/config.h
 	rmdir $(DESTDIR)$(PREFIX)/include/$(name)
 

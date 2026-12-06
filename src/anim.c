@@ -20,6 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <limits.h>
 #include <assert.h>
 #include "anim.h"
+#include "timeline.h"
 #include "dynarr.h"
 
 #include "cgmath/cgmath.h"
@@ -77,6 +78,11 @@ int anm_init_node(struct anm_node *node)
 	memset(node, 0, sizeof *node);
 
 	node->cur_anim[1] = -1;
+	/* -1 means no armed high-level transition; zero (from memset) would be
+	 * indistinguishable from a zero-duration anm_transition and would make
+	 * the legacy transition weight divide by zero on first query.
+	 */
+	node->blend_dur = -1;
 
 	if(!(node->animations = anm_dynarr_alloc(1, sizeof *node->animations))) {
 		return -1;
@@ -572,6 +578,17 @@ void anm_set_position3f(struct anm_node *node, float x, float y, float z, anm_ti
 
 void anm_get_node_position(struct anm_node *node, float *pos, anm_time_t tm)
 {
+	struct anm_timeline_pose tlp;
+	/* while a timeline owns this subtree, the timeline sequence is the
+	 * single source of the local PRS consumed by all matrix output
+	 */
+	if(anm_timeline_eval_pose(node, tm, 1, &tlp) == 0) {
+		pos[0] = tlp.position[0];
+		pos[1] = tlp.position[1];
+		pos[2] = tlp.position[2];
+		return;
+	}
+
 	anm_time_t tm0 = animation_time(node, tm, 0);
 	struct anm_animation *anim0 = anm_get_active_animation(node, 0);
 	struct anm_animation *anim1 = anm_get_active_animation(node, 1);
@@ -696,6 +713,15 @@ static void get_node_rotation(cgm_quat *qres, struct anm_node *node, anm_time_t 
 //get_node_rotation(cgm_quat *qres, struct anm_node *node, anm_time_t tm, struct anm_animation *anim)
 void anm_get_node_rotation(struct anm_node *node, float *qrot, anm_time_t tm)
 {
+	struct anm_timeline_pose tlp;
+	if(anm_timeline_eval_pose(node, tm, 1, &tlp) == 0) {
+		qrot[0] = tlp.rotation[0];
+		qrot[1] = tlp.rotation[1];
+		qrot[2] = tlp.rotation[2];
+		qrot[3] = tlp.rotation[3];
+		return;
+	}
+
 	anm_time_t tm0 = animation_time(node, tm, 0);
 	struct anm_animation *anim0 = anm_get_active_animation(node, 0);
 	struct anm_animation *anim1 = anm_get_active_animation(node, 1);
@@ -738,6 +764,14 @@ void anm_set_scaling3f(struct anm_node *node, float x, float y, float z, anm_tim
 
 void anm_get_node_scaling(struct anm_node *node, float *scale, anm_time_t tm)
 {
+	struct anm_timeline_pose tlp;
+	if(anm_timeline_eval_pose(node, tm, 1, &tlp) == 0) {
+		scale[0] = tlp.scale[0];
+		scale[1] = tlp.scale[1];
+		scale[2] = tlp.scale[2];
+		return;
+	}
+
 	anm_time_t tm0 = animation_time(node, tm, 0);
 	struct anm_animation *anim0 = anm_get_active_animation(node, 0);
 	struct anm_animation *anim1 = anm_get_active_animation(node, 1);
@@ -1013,5 +1047,12 @@ static void invalidate_cache(struct anm_node *node)
 	while(c) {
 		invalidate_cache(c);
 		c = c->next;
+	}
+}
+
+void anm_invalidate_node_cache(struct anm_node *node)
+{
+	if(node) {
+		invalidate_cache(node);
 	}
 }

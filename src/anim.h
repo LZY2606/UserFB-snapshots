@@ -52,6 +52,12 @@ struct anm_animation {
 	struct anm_track tracks[ANM_NUM_TRACKS];
 };
 
+/* Opaque timeline sequence (see timeline.h). A non-NULL pointer marks
+ * the node as borrowed by that timeline; the legacy PRS getters redirect
+ * to the timeline evaluation while it is set.
+ */
+struct anm_timeline;
+
 struct anm_node {
 	char *name;
 
@@ -64,6 +70,9 @@ struct anm_node {
 
 	struct anm_animation *animations;
 	float pivot[3];
+
+	/* timeline owning this node's subtree evaluation, or NULL */
+	struct anm_timeline *anm_timeline;
 
 	/* matrix cache */
 	struct mat_cache {
@@ -126,6 +135,11 @@ int anm_unlink_node(struct anm_node *parent, struct anm_node *child);
 
 void anm_set_pivot(struct anm_node *node, float x, float y, float z);
 void anm_get_pivot(struct anm_node *node, float *x, float *y, float *z);
+
+/* invalidate the lazy matrix/inv-matrix cache of node and all descendants
+ * (used by the timeline sequence when attaching/replacing/detaching)
+ */
+void anm_invalidate_node_cache(struct anm_node *node);
 
 /* ---- multiple animations and animation blending ---- */
 
