@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>通知中心</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>通知中心</h1>
+    <span class="sub">审批、导出等长时操作的通知；不聊天、不建工单</span>
+  </header>
+
+  <main>
+    <section id="toasts" class="toasts" aria-label="短暂提示"></section>
+
+    <section class="panel notifications">
+      <div class="panel-head">
+        <h2>通知</h2>
+        <button id="refresh" type="button">刷新</button>
+      </div>
+      <div id="groups" class="groups"></div>
+      <div id="undo-banner" class="undo-banner" hidden></div>
+    </section>
+
+    <aside class="panel controls">
+      <h2>控制面板 · 时间与事件</h2>
+
+      <div class="clock">
+        <div>虚拟时钟：<strong id="clock-label">—</strong></div>
+        <label>推进毫秒 <input id="advance-ms" type="number" min="1" step="1000" value="60000"></label>
+        <button id="advance" type="button">推进时钟</button>
+      </div>
+
+      <div class="emit">
+        <label>发射批序号 <input id="emit-index" type="number" min="0" max="7" value="0"></label>
+        <button id="emit-one" type="button">发射该事件</button>
+        <button id="emit-all" type="button">发射全部事件</button>
+        <label class="inline"><input id="emit-late" type="checkbox"> 标记为迟到事件</label>
+      </div>
+
+      <div class="emit">
+        <label>清除确认延迟(ms) <input id="clear-delay" type="number" min="0" max="3000" step="100" value="0"></label>
+      </div>
+
+      <div class="emit">
+        <label class="inline"><input id="action-lost" type="checkbox"> 模拟动作确认回复丢失（自动重试）</label>
+      </div>
+
+      <div class="late">
+        <div>迟到队列：<strong id="late-count">0</strong></div>
+        <button id="release-late" type="button">释放迟到事件</button>
+      </div>
+
+      <div class="counts">
+        <h3>动作计数</h3>
+        <table id="action-counts"><tbody></tbody></table>
+      </div>
+
+      <div class="reset">
+        <button id="reset" type="button" class="danger">重置演示状态</button>
+      </div>
+      <p class="hint">快捷操作：关闭短暂提示不会把同身份持久通知标为已读；清除后可在横幅里撤销，只恢复当时清掉且尚未过期的成员。</p>
+    </aside>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
