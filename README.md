@@ -110,6 +110,90 @@ Use this function in callbacks (e.g. interrupt handler) to tell the emulator
 to stop. The emulator returns from `x86emu_run()` when the current instruction
 has been finished.
 
+### Reversible debugging history
+
+A reversible single-step debugger built on top of the normal instruction
+executor.  It allows to step one instruction forward and to step back again,
+without restarting the emulation from the beginning.
+
+    int x86emu_history_enable(x86emu_t *emu);
+    int x86emu_history_disable(x86emu_t *emu);
+    int x86emu_history_step(x86emu_t *emu);
+    int x86emu_history_back(x86emu_t *emu);
+    int x86emu_history_peek(x86emu_t *emu, unsigned addr, unsigned size,
+                            unsigned char *data, unsigned char *attr);
+    void x86emu_history_stats(x86emu_t *emu, x86emu_history_stats_t *stats);
+
+`x86emu_history_enable()` turns the mode on at a clean instruction boundary
+with an empty history.  It returns `X86EMU_HISTORY_ENABLE_OK`, or
+`X86EMU_HISTORY_ENABLE_ACTIVE` (already on), `X86EMU_HISTORY_ENABLE_HANDLER`
+(a custom memio or code handler is installed), `X86EMU_HISTORY_ENABLE_NOMEM`
+or `X86EMU_HISTORY_ENABLE_EMU`.
+
+`x86emu_history_step()` executes exactly one instruction (all prefixes;
+a `REP` string instruction counts as one step) and returns
+`X86EMU_HISTORY_OK`, `X86EMU_HISTORY_HLT`, `X86EMU_HISTORY_PERM` or
+`X86EMU_HISTORY_BARRIER`.
+
+`x86emu_history_back()` undoes the most recently recorded step and returns
+`X86EMU_HISTORY_OK`, or `X86EMU_HISTORY_EMPTY` if there is nothing to undo
+(including right after a failed or barrier step).
+
+After a successful step or an `HLT` step you can always go back; stepping
+forward again reaches the same registers, memory and stop state.  Changing a
+normal register after going back and then stepping creates a new branch: the
+old future is dropped and cannot be restored.
+
+`x86emu_history_peek()` copies `size` bytes of data and attributes to the
+caller's buffers without changing access bits, materializing pages or
+producing access records.  Unmaterialized bytes read as `0xff` data and the
+page's default attribute.  `data` or `attr` may be `NULL`.
+
+`x86emu_history_stats()` fills a `x86emu_history_stats_t` with the number of
+retained history entries, change records, retained data/attribute
+before-image bytes, page materializations and cumulative step counters.
+Memory that is mapped but never accessed does not increase the per-step
+before-image footprint.
+
+What is undoable:
+
+* the fixed-size cpu state (general, segment, control/debug, msr arrays,
+  flags, mode, instruction buffer/decoder state) is stored as a whole and
+  restored;
+* the emulator memory is *not* cloned.  Only the data and attribute bytes
+  that actually changed are stored, as before-images at their exact offsets.
+  Reads and fetches also change attribute bits and are restored too;
+* pages materialized for the first time by the step are returned to their
+  sparse state;
+* a page mapped with `x86emu_set_page()` is restored in place (undo writes
+  through the page's current storage, so an externally supplied mapping is
+  not replaced by an internal copy);
+* aliased pages (two guest pages sharing one host buffer) and a `REP`
+  that rewrites the same storage several times are undone in reverse order
+  to the true pre-instruction content.
+
+Limits and invalidation:
+
+* Memory permission failures are a debug transaction: the step reports
+  `X86EMU_HISTORY_PERM`, every staged change of that step is rolled back
+  (including a partially executed `REP`), nothing is published to the
+  history, and earlier successful steps remain undoable.
+* Instructions that could observe or change the host -- port I/O, external
+  interrupts (handled by a host handler), CPUID, RDMSR/WRMSR, RDTSC/RDPMC,
+  INT/IRET -- return `X86EMU_HISTORY_BARRIER` *before* the handler runs; cpu
+  and memory stay in the pre-step state.  A pending external interrupt also
+  yields a barrier.
+* While enabled, `x86emu_set_page`, `x86emu_set_perm`, `x86emu_set_io_perm`,
+  the handler setters, `x86emu_reset`, a normal `x86emu_run`, the public
+  memory read/write functions and `x86emu_reset_access_stats` invalidate the
+  history and free its records.  Observe the state with `x86emu_history_peek`
+  instead.  Callers must not modify emulator memory or internal pointers
+  directly while the mode is on; only plain registers should be modified, and
+  only at instruction boundaries.
+* Logging (`x86emu_log`) and wall-clock time are not part of the replayable
+  state.
+* Floating point and SIMD instructions are not required to be reversible.
+
 ### x86emu_set_log
 
 Set log buffer

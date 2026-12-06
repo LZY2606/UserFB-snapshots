@@ -490,6 +490,44 @@ typedef struct {
 #define X86EMU_PDIR_BITS	(32 - X86EMU_PTABLE_BITS - X86EMU_PAGE_BITS)
 #define X86EMU_PAGE_SIZE	(1 << X86EMU_PAGE_BITS)
 
+/*---------------------- Reversible debugging history ---------------------*/
+
+/*
+ * Return values of x86emu_history_enable().
+ */
+#define X86EMU_HISTORY_ENABLE_OK	0
+#define X86EMU_HISTORY_ENABLE_ACTIVE	1	/* already enabled */
+#define X86EMU_HISTORY_ENABLE_HANDLER	2	/* custom memio or code handler */
+#define X86EMU_HISTORY_ENABLE_NOMEM	3	/* out of memory */
+#define X86EMU_HISTORY_ENABLE_EMU	4	/* no emulator object */
+
+/*
+ * Return values of x86emu_history_step() and x86emu_history_back().
+ */
+#define X86EMU_HISTORY_OK	0	/* instruction completed normally */
+#define X86EMU_HISTORY_HLT	1	/* stopped by HLT (or already halted) */
+#define X86EMU_HISTORY_PERM	2	/* memory permission failure, step rolled back */
+#define X86EMU_HISTORY_BARRIER	3	/* external side effect barrier, nothing executed */
+#define X86EMU_HISTORY_EMPTY	4	/* back: no recorded step to undo */
+#define X86EMU_HISTORY_INACTIVE	5	/* history mode is not enabled */
+
+/*
+ * Statistics about the retained history.  Only the values for entries that
+ * are still undoable are counted; x86emu_history_back() and history
+ * invalidation reduce them.
+ */
+typedef struct {
+  unsigned long entries;	/* retained history entries */
+  unsigned long records;	/* retained change records */
+  unsigned long data_bytes;	/* retained data before-image bytes */
+  unsigned long attr_bytes;	/* retained attribute before-image bytes */
+  unsigned long page_creates;	/* retained sparse-page materializations */
+  unsigned long steps_ok;	/* cumulative successful non-HLT steps */
+  unsigned long steps_hlt;	/* cumulative HLT steps */
+  unsigned long steps_perm;	/* cumulative rolled-back permission failures */
+  unsigned long steps_barrier;	/* cumulative barrier refusals */
+} x86emu_history_stats_t;
+
 #define X86EMU_IO_PORTS		(1 << 16)
 
 typedef struct {
@@ -505,6 +543,7 @@ typedef struct {
   mem2_pdir_t *pdir;
   unsigned invalid:1;
   unsigned char def_attr;
+  void *hist;			/* internal: active reversible history, or NULL */
 } x86emu_mem_t;
 
 
@@ -549,6 +588,14 @@ typedef struct x86emu_s {
 } x86emu_t;
 
 /*-------------------------- Function Prototypes --------------------------*/
+
+int x86emu_history_enable(x86emu_t *emu);
+int x86emu_history_disable(x86emu_t *emu);
+int x86emu_history_step(x86emu_t *emu);
+int x86emu_history_back(x86emu_t *emu);
+int x86emu_history_peek(x86emu_t *emu, unsigned addr, unsigned size,
+                        unsigned char *data, unsigned char *attr);
+void x86emu_history_stats(x86emu_t *emu, x86emu_history_stats_t *stats);
 
 x86emu_t *x86emu_new(unsigned def_mem_perm, unsigned def_io_perm);
 x86emu_t *x86emu_done(x86emu_t *emu);

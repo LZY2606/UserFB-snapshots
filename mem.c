@@ -134,6 +134,9 @@ x86emu_mem_t *emu_mem_clone(x86emu_mem_t *mem)
 
   new_mem = mem_dup(mem, sizeof *new_mem);
 
+  /* a clone must not share the source's reversible history */
+  new_mem->hist = NULL;
+
   if((pdir = mem->pdir)) {
     new_pdir = new_mem->pdir = mem_dup(mem->pdir, sizeof *mem->pdir);
     for(pdir_idx = 0; pdir_idx < (1 << X86EMU_PDIR_BITS); pdir_idx++) {
@@ -165,6 +168,8 @@ API_SYM void x86emu_reset_access_stats(x86emu_t *emu)
 
   if(!emu || !emu->mem || !(pdir = emu->mem->pdir)) return;
 
+  x86emu_history_invalidate(emu);
+
   for(pdir_idx = 0; pdir_idx < (1 << X86EMU_PDIR_BITS); pdir_idx++) {
     ptable = (*pdir)[pdir_idx];
     if(!ptable) continue;
@@ -183,6 +188,8 @@ API_SYM void x86emu_reset_access_stats(x86emu_t *emu)
 API_SYM void x86emu_set_io_perm(x86emu_t *emu, unsigned start, unsigned end, unsigned perm)
 {
   if(!emu) return;
+
+  x86emu_history_invalidate(emu);
 
   if(end > X86EMU_IO_PORTS - 1) end = X86EMU_IO_PORTS - 1;
 
@@ -237,6 +244,7 @@ mem2_page_t *vm_get_page(x86emu_mem_t *mem, unsigned addr, int create)
       memset(page.attr, page.def_attr, X86EMU_PAGE_SIZE);
       (*ptable)[ptable_idx] = page;
       // fprintf(stderr, "page.attr[%d] = %p\n", ptable_idx, page.attr);
+      if(mem->hist) x86emu_history_page_created(mem, (*ptable) + ptable_idx);
     }
   }
 
@@ -251,6 +259,8 @@ API_SYM void x86emu_set_perm(x86emu_t *emu, unsigned start, unsigned end, unsign
   unsigned idx;
 
   if(!emu || !(mem = emu->mem)) return;
+
+  x86emu_history_invalidate(emu);
 
   if(start > end) return;
 
@@ -300,6 +310,8 @@ API_SYM void x86emu_set_page(x86emu_t *emu, unsigned page, void *address)
 
   if(!emu || !(mem = emu->mem)) return;
 
+  x86emu_history_invalidate(emu);
+
   p = vm_get_page(mem, page, 1);
 
   if(address) {
@@ -324,6 +336,11 @@ unsigned vm_r_byte(x86emu_mem_t *mem, unsigned addr)
 
   page = vm_get_page(mem, addr, 1);
   perm = page->attr + page_idx;
+
+  if(mem->hist) {
+    x86emu_history_note_attr(mem, page, page_idx);
+    if(!(*perm & X86EMU_PERM_R)) x86emu_history_perm_fail(mem);
+  }
 
   if(*perm & X86EMU_PERM_R) {
     *perm |= X86EMU_ACC_R;
@@ -353,6 +370,33 @@ unsigned vm_r_byte_noperm(x86emu_mem_t *mem, unsigned addr)
 }
 
 
+/*
+ * Read one byte without changing data, attributes or materializing a page.
+ * Used only by the history barrier check; never call it outside a step
+ * (it must not observe a side effect the barrier is about to refuse).
+ */
+unsigned vm_peek_byte(x86emu_mem_t *mem, unsigned addr)
+{
+  mem2_pdir_t *pdir;
+  mem2_ptable_t *ptable;
+  mem2_page_t page;
+  unsigned pdir_idx, ptable_idx, page_idx;
+
+  if(!mem || !(pdir = mem->pdir)) return 0xff;
+
+  pdir_idx = addr >> (32 - X86EMU_PDIR_BITS);
+  ptable_idx = (addr >> X86EMU_PAGE_BITS) & ((1 << X86EMU_PTABLE_BITS) - 1);
+  page_idx = addr & (X86EMU_PAGE_SIZE - 1);
+
+  if(!(ptable = (*pdir)[pdir_idx])) return 0xff;
+
+  page = (*ptable)[ptable_idx];
+  if(!page.attr || !page.data) return 0xff;
+
+  return page.data[page_idx];
+}
+
+
 unsigned vm_r_word(x86emu_mem_t *mem, unsigned addr)
 {
   mem2_page_t *page;
@@ -361,6 +405,11 @@ unsigned vm_r_word(x86emu_mem_t *mem, unsigned addr)
 
   page = vm_get_page(mem, addr, 1);
   perm16 = (u16 *) (page->attr + page_idx);
+
+  if(mem->hist) {
+    x86emu_history_note_attr(mem, page, page_idx);
+    x86emu_history_note_attr(mem, page, page_idx + 1);
+  }
 
   if(
 #if STRICT_ALIGN
@@ -396,6 +445,13 @@ unsigned vm_r_dword(x86emu_mem_t *mem, unsigned addr)
 
   page = vm_get_page(mem, addr, 1);
   perm32 = (u32 *) (page->attr + page_idx);
+
+  if(mem->hist) {
+    x86emu_history_note_attr(mem, page, page_idx);
+    x86emu_history_note_attr(mem, page, page_idx + 1);
+    x86emu_history_note_attr(mem, page, page_idx + 2);
+    x86emu_history_note_attr(mem, page, page_idx + 3);
+  }
 
   if(
 #if STRICT_ALIGN
@@ -437,6 +493,11 @@ unsigned vm_x_byte(x86emu_mem_t *mem, unsigned addr)
   page = vm_get_page(mem, addr, 1);
   attr = page->attr + page_idx;
 
+  if(mem->hist) {
+    x86emu_history_note_attr(mem, page, page_idx);
+    if(!(*attr & X86EMU_PERM_X)) x86emu_history_perm_fail(mem);
+  }
+
   if(*attr & X86EMU_PERM_X) {
     *attr |= X86EMU_ACC_X;
     if(!(*attr & X86EMU_PERM_VALID)) {
@@ -473,6 +534,11 @@ void vm_w_byte(x86emu_mem_t *mem, unsigned addr, unsigned val)
   page = vm_get_page(mem, addr, 1);
   attr = page->attr + page_idx;
 
+  if(mem->hist) {
+    x86emu_history_note_data(mem, page, page_idx);
+    if(!(*attr & X86EMU_PERM_W)) x86emu_history_perm_fail(mem);
+  }
+
   if(*attr & X86EMU_PERM_W) {
     *attr |= X86EMU_PERM_VALID | X86EMU_ACC_W;
     page->data[page_idx] = val;
@@ -508,6 +574,12 @@ void vm_w_word(x86emu_mem_t *mem, unsigned addr, unsigned val)
   page = vm_get_page(mem, addr, 1);
   perm16 = (u16 *) (page->attr + page_idx);
 
+  if(mem->hist) {
+    x86emu_history_note_data(mem, page, page_idx);
+    x86emu_history_note_data(mem, page, page_idx + 1);
+    if((*perm16 & PERM16(X86EMU_PERM_W)) != PERM16(X86EMU_PERM_W)) x86emu_history_perm_fail(mem);
+  }
+
   if(
 #if STRICT_ALIGN
     (page_idx & 1) ||
@@ -541,6 +613,14 @@ void vm_w_dword(x86emu_mem_t *mem, unsigned addr, unsigned val)
 
   page = vm_get_page(mem, addr, 1);
   perm32 = (u32 *) (page->attr + page_idx);
+
+  if(mem->hist) {
+    x86emu_history_note_data(mem, page, page_idx);
+    x86emu_history_note_data(mem, page, page_idx + 1);
+    x86emu_history_note_data(mem, page, page_idx + 2);
+    x86emu_history_note_data(mem, page, page_idx + 3);
+    if((*perm32 & PERM32(X86EMU_PERM_W)) != PERM32(X86EMU_PERM_W)) x86emu_history_perm_fail(mem);
+  }
 
   if(
 #if STRICT_ALIGN

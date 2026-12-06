@@ -68,6 +68,8 @@ API_SYM unsigned x86emu_run(x86emu_t *emu, unsigned flags)
   u64 tsc_ofs;
 #endif
 
+  x86emu_history_invalidate(emu);
+
   p = &emu->log.ptr;
 
   t0 = time(NULL);
@@ -290,6 +292,130 @@ Halts the system by setting the halted system flag.
 API_SYM void x86emu_stop(x86emu_t *emu)
 {
   emu->x86.mode |= _MODE_HALTED;
+}
+
+/*
+ * Execute exactly one instruction (all prefixes; a REP string op counts as
+ * one instruction) using the normal decode/execute path.  This is the
+ * executor behind x86emu_history_step().  It does not loop and does not
+ * process the RUN flags; the caller has already validated the boundary.
+ *
+ * Returns:
+ *   0  normal execution (the instruction ran to completion)
+ *   1  the instruction (or a fetch of it) halted the emulator
+ *   2  the fetch or execution requested an external side effect barrier
+ */
+int x86emu_exec_one(x86emu_t *emu)
+{
+  u8 op1;
+  int has_prefix;
+
+  *(emu->x86.disasm_ptr = emu->x86.disasm_buf) = 0;
+  emu->x86.instr_len = 0;
+  emu->x86.mode = 0;
+
+  if(ACC_D(emu->x86.R_CS_ACC)) {
+    emu->x86.mode |= _MODE_DATA32 | _MODE_ADDR32 | _MODE_CODE32;
+  }
+  if(ACC_D(emu->x86.R_SS_ACC)) {
+    emu->x86.mode |= _MODE_STACK32;
+  }
+
+  emu->x86.default_seg = NULL;
+
+  emu->x86.saved_cs = emu->x86.R_CS;
+  emu->x86.saved_eip = emu->x86.R_EIP;
+
+  memcpy(emu->x86.decode_seg, "[", 1);
+
+  has_prefix = 1;
+  while(has_prefix) {
+    switch(op1 = fetch_byte(emu)) {
+      case 0x26:
+        memcpy(emu->x86.decode_seg, "es:[", 4);
+        emu->x86.default_seg = emu->x86.seg + R_ES_INDEX;
+        break;
+      case 0x2e:
+        memcpy(emu->x86.decode_seg, "cs:[", 4);
+        emu->x86.default_seg = emu->x86.seg + R_CS_INDEX;
+        break;
+      case 0x36:
+        memcpy(emu->x86.decode_seg, "ss:[", 4);
+        emu->x86.default_seg = emu->x86.seg + R_SS_INDEX;
+        break;
+      case 0x3e:
+        memcpy(emu->x86.decode_seg, "ds:[", 4);
+        emu->x86.default_seg = emu->x86.seg + R_DS_INDEX;
+        break;
+      case 0x64:
+        memcpy(emu->x86.decode_seg, "fs:[", 4);
+        emu->x86.default_seg = emu->x86.seg + R_FS_INDEX;
+        break;
+      case 0x65:
+        memcpy(emu->x86.decode_seg, "gs:[", 4);
+        emu->x86.default_seg = emu->x86.seg + R_GS_INDEX;
+        break;
+      case 0x66:
+        emu->x86.mode ^= _MODE_DATA32;
+        break;
+      case 0x67:
+        emu->x86.mode ^= _MODE_ADDR32;
+        break;
+      case 0xf0:
+        OP_DECODE("lock: ");
+        break;
+      case 0xf2:
+        OP_DECODE("repne ");
+        emu->x86.mode |= _MODE_REPNE;
+        break;
+      case 0xf3:
+        OP_DECODE("repe ");
+        emu->x86.mode |= _MODE_REPE;
+        break;
+      default:
+        has_prefix = 0;
+        break;
+    }
+  }
+
+  /* a prefix fetch may have halted (permission/invalid fetch) */
+  if(MODE_HALTED) {
+    emu->x86.R_EIP = emu->x86.saved_eip;
+    return 1;
+  }
+
+  /*
+   * Barrier decision: the main opcode has been fetched (fetch has always
+   * happened and has no host side effect), but nothing has been executed
+   * yet.  Refuse before any host-visible operation takes place.
+   */
+  if(emu->mem->hist && x86emu_history_barrier(emu, op1)) {
+    emu->x86.R_EIP = emu->x86.saved_eip;
+    return 2;
+  }
+
+  (*x86emu_optab[op1])(emu, op1);
+
+  *emu->x86.disasm_ptr = 0;
+
+  handle_interrupt(emu);
+
+  log_code(emu);
+
+  if(emu->x86.debug_len) {
+    emu_process_debug(emu, emu->x86.debug_start, emu->x86.debug_len);
+    emu->x86.debug_len = emu->x86.debug_start = 0;
+  }
+
+  emu->x86.R_TSC++;
+
+  if(MODE_HALTED) {
+    /* same convention as x86emu_run(): HLT is not retired */
+    emu->x86.R_EIP = emu->x86.saved_eip;
+    return 1;
+  }
+
+  return 0;
 }
 
 /****************************************************************************

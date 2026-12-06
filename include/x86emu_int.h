@@ -49,6 +49,22 @@
 #include "prim_ops.h"
 #include "mem.h"
 
+/*
+ * Reversible debugging history internals.  Implemented in history.c; the
+ * memory primitives call these only when mem->hist is set.
+ */
+void x86emu_history_note_data(x86emu_mem_t *mem, mem2_page_t *page, unsigned idx);
+void x86emu_history_note_attr(x86emu_mem_t *mem, mem2_page_t *page, unsigned idx);
+void x86emu_history_page_created(x86emu_mem_t *mem, mem2_page_t *page);
+void x86emu_history_perm_fail(x86emu_mem_t *mem);
+int x86emu_history_mem_armed(x86emu_mem_t *mem);
+int x86emu_history_armed(x86emu_t *emu);
+void x86emu_history_hit_barrier(x86emu_t *emu);
+int x86emu_history_barrier(x86emu_t *emu, u8 op1);
+void x86emu_history_invalidate(x86emu_t *emu);
+void x86emu_history_free(x86emu_t *emu);
+int x86emu_exec_one(x86emu_t *emu);
+
 #define INTR_RAISE_DIV0(a)	x86emu_intr_raise(a, 0, INTR_TYPE_SOFT | INTR_MODE_RESTART, 0)
 #define INTR_RAISE_SOFT(a, n)	x86emu_intr_raise(a, n, INTR_TYPE_SOFT, 0)
 #define INTR_RAISE_GP(a, err)	x86emu_intr_raise(a, 0x0d, INTR_TYPE_FAULT | INTR_MODE_RESTART | INTR_MODE_ERRCODE, err)
