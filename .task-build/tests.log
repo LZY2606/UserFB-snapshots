@@ -1,0 +1,25 @@
+CASE topology monotone cube returns the exact two-node one-arc tree checks=239
+CASE topology two minimum blobs merge at a saddle node checks=3067
+CASE topology reversed field turns the join into a split and preserves the tree checks=3065
+CASE topology three-way fork is a degree-four contour node checks=3140
+CASE topology boundary critical event yields an open surface patch checks=3150
+CASE topology internal cavity gives two nested isosurfaces checks=60788
+CASE topology axis permutation keeps the tree isomorphic and roots correct checks=20537
+CASE topology deterministic random fields satisfy the arc-component correspondence checks=18278
+CASE topology constructor validates dims, values, bounds and copies inputs checks=11
+GROUP topology cases=9 checks=112275 COMPLETE
+CASE geometry monotone cube positions are exact linear roots with shared edge identity checks=60
+CASE geometry non-default bounds use lo+(hi-lo)*index/dims mapping checks=76
+CASE geometry contour cells match legacy marchingTetrahedra geometry and winding checks=132
+CASE geometry shared edges give cross-cell consistency and face provenance checks=130
+CASE geometry quadrilateral cuts are planar and oriented checks=17
+GROUP geometry cases=5 checks=415 COMPLETE
+CASE selection one arc can be queried at multiple thresholds across its span checks=13
+CASE selection selecting one small branch returns exactly its working set checks=6
+CASE selection empty arc selection returns empty mesh and zeroed stats checks=5
+CASE selection two indexes interleaved keep independent results and stats checks=9
+CASE selection returned tree, mesh and stats are owned snapshots checks=4
+CASE selection invalid slice arguments throw RangeError and keep last stats checks=17
+CASE selection duplicate arc ids are deduplicated and work set is exact checks=5
+GROUP selection cases=7 checks=59 COMPLETE
+TARGET_COMPLETE cases=21
