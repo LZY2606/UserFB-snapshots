@@ -44,6 +44,15 @@ var __assign = function () {
   };
   return __assign.apply(this, arguments);
 };
+function __spreadArray(to, from, pack) {
+  if (pack || arguments.length === 2) for (var i = 0, l = from.length, ar; i < l; i++) {
+    if (ar || !(i in from)) {
+      if (!ar) ar = Array.prototype.slice.call(from, 0, i);
+      ar[i] = from[i];
+    }
+  }
+  return to.concat(ar || Array.prototype.slice.call(from));
+}
 typeof SuppressedError === "function" ? SuppressedError : function (error, suppressed, message) {
   var e = new Error(message);
   return e.name = "SuppressedError", e.error = error, e.suppressed = suppressed, e;
@@ -82,8 +91,13 @@ var KeyCodeMap = {
     ENTER_KEY: 13,
     A_KEY: 65,
     ESC_KEY: 27,
+    SPACE_KEY: 32,
+    LEFT_KEY: 37,
     UP_KEY: 38,
+    RIGHT_KEY: 39,
     DOWN_KEY: 40,
+    HOME_KEY: 36,
+    END_KEY: 35,
     PAGE_UP_KEY: 33,
     PAGE_DOWN_KEY: 34,
 };
@@ -980,6 +994,16 @@ var DEFAULT_CLASSNAMES = {
     addChoice: ['choices__item--selectable', 'add-choice'],
     noResults: ['has-no-results'],
     noChoices: ['has-no-choices'],
+    tree: ['choices__tree'],
+    treeNode: ['choices__tree-node'],
+    treeNodeBranch: ['choices__tree-node--branch'],
+    treeNodeLeaf: ['choices__tree-node--leaf'],
+    treeCaret: ['choices__tree-caret'],
+    treeCheckbox: ['choices__tree-checkbox'],
+    treeCheckboxBox: ['choices__tree-checkbox-box'],
+    treeLabel: ['choices__tree-label'],
+    treePath: ['choices__tree-path'],
+    treeSearchingState: ['is-searching'],
 };
 var DEFAULT_CONFIG = {
     items: [],
@@ -1041,6 +1065,7 @@ var DEFAULT_CONFIG = {
     callbackOnCreateTemplates: null,
     classNames: DEFAULT_CLASSNAMES,
     appendGroupInSearch: false,
+    tree: null,
 };
 
 var removeItem = function (item) {
@@ -1386,6 +1411,737 @@ var NoticeTypes = {
     addChoice: 'add-choice',
     generic: '',
 };
+
+var CHECK_STATE_ARIA = {
+    checked: 'true',
+    mixed: 'mixed',
+    unchecked: 'false',
+};
+/**
+ * Renders the {@link TreeModel} inside the existing Choices dropdown list and
+ * translates tree gestures (pointer, keyboard, search) into the existing store
+ * item actions. The tree never stores its own selection: every toggle calls
+ * `Choices._addItem` / `Choices._removeItem` on the linked leaf ChoiceFull, so
+ * the store, emitted events and the backing `<select>` stay in sync through the
+ * standard pipeline.
+ */
+var TreeController = /** @class */ (function () {
+    function TreeController(choices, model) {
+        this.highlightedNodeId = null;
+        this.choices = choices;
+        this.model = model;
+        this.listEl = choices.choiceList.element;
+        var classNames = choices.config.classNames;
+        addClassesToElement(this.listEl, classNames.tree);
+        this.listEl.setAttribute('role', 'tree');
+        this.listEl.setAttribute('aria-multiselectable', 'true');
+        this.choices.containerOuter.element.setAttribute('aria-haspopup', 'tree');
+        this.render();
+    }
+    Object.defineProperty(TreeController.prototype, "treeModel", {
+        get: function () {
+            return this.model;
+        },
+        enumerable: false,
+        configurable: true
+    });
+    /** Full reconciliation of rows for the current expansion/search state. */
+    TreeController.prototype.render = function () {
+        var _this = this;
+        this.syncBackingOptions();
+        var config = this.choices.config;
+        var rows = this.model.getVisibleRows();
+        var fragment = document.createDocumentFragment();
+        rows.forEach(function (node) {
+            fragment.appendChild(_this.ensureRow(node));
+        });
+        if (rows.length === 0) {
+            fragment.appendChild(this.createNotice());
+        }
+        var searchingClass = getClassNames(config.classNames.treeSearchingState);
+        this.listEl.classList.toggle(searchingClass[0], this.model.isSearching);
+        // Replacing children can reset scroll position; preserve it across re-renders.
+        var scrollTop = this.listEl.scrollTop;
+        this.listEl.replaceChildren(fragment);
+        this.listEl.scrollTop = scrollTop;
+        var current = this.highlightedNodeId ? this.model.getNodeById(this.highlightedNodeId) : null;
+        if (current && rows.indexOf(current) !== -1) {
+            this.applyHighlight(current, false);
+        }
+        else if (rows.length > 0) {
+            this.setHighlight(rows[0], false);
+        }
+        else {
+            this.clearHighlight();
+        }
+    };
+    /** Re-applies the keyboard cursor after the dropdown is (re)opened. */
+    TreeController.prototype.onDropdownShown = function () {
+        var node = this.highlightedNodeId ? this.model.getNodeById(this.highlightedNodeId) : null;
+        if (node && node.rowEl) {
+            this.applyHighlight(node, false);
+        }
+        // Mirror the flat dropdown's scroll-to-selected behaviour using checked rows.
+        var firstChecked = this.listEl.querySelector('[data-tree-node][aria-checked="true"]');
+        if (firstChecked && !isScrolledIntoView(firstChecked, this.listEl)) {
+            this.listEl.scrollTop = firstChecked.offsetTop;
+        }
+    };
+    TreeController.prototype.expandAll = function () {
+        this.model.expandAllBranches();
+        this.render();
+    };
+    TreeController.prototype.collapseAll = function () {
+        this.model.collapseAllBranches();
+        this.render();
+    };
+    /** Handles the shared search input; tree filtering is presentation-only. */
+    TreeController.prototype.handleSearchInput = function (value) {
+        var config = this.choices.config;
+        var rawValue = value || '';
+        var effective = rawValue.trim().length >= config.searchFloor ? rawValue : '';
+        var result = this.model.setQuery(effective);
+        this.render();
+        if (result.rows.length > 0) {
+            this.setHighlight(result.rows[0], false);
+        }
+        else {
+            this.clearHighlight();
+        }
+        this.choices.passedElement.triggerEvent(EventType.search, {
+            value: rawValue,
+            resultCount: result.matchCount,
+        });
+    };
+    /** Restores the initial leaf selection after a native form reset. */
+    TreeController.prototype.handleFormReset = function () {
+        var _this = this;
+        this.model.clearQuery();
+        this.choices._store.withTxn(function () {
+            _this.choices._store.items.slice().forEach(function (item) {
+                _this.choices._removeItem(item);
+            });
+            _this.model.leaves.forEach(function (node) {
+                if (node.initialSelected && node.choice && !node.choice.selected) {
+                    _this.choices._addItem(node.choice, true, false);
+                }
+            });
+        });
+        this.render();
+    };
+    /** Pointer activation routed from Choices' capture mousedown listener. */
+    TreeController.prototype.handlePointerDown = function (rowEl, event) {
+        var _a;
+        var node = this.model.getNodeById((_a = rowEl.dataset.treeNode) !== null && _a !== void 0 ? _a : null);
+        if (!node) {
+            return;
+        }
+        this.setHighlight(node, false);
+        var target = event.target;
+        var isExpandToggle = !!target && target.closest('[data-tree-expand]') !== null;
+        if (isExpandToggle && node.isBranch) {
+            this.model.toggleExpanded(node);
+            this.render();
+            this.setHighlight(node, false);
+            return;
+        }
+        this.activateNode(node);
+    };
+    /** Mouse hover routing from Choices' mouseover listener. */
+    TreeController.prototype.highlightRow = function (rowEl) {
+        var _a;
+        var node = this.model.getNodeById((_a = rowEl.dataset.treeNode) !== null && _a !== void 0 ? _a : null);
+        if (node) {
+            this.setHighlight(node, false);
+        }
+    };
+    /** Keyboard routing from Choices' keydown listener. */
+    TreeController.prototype.handleKeyDown = function (event) {
+        var rows = this.model.getVisibleRows();
+        if (rows.length === 0) {
+            return;
+        }
+        var current = this.highlightedNodeId ? this.model.getNodeById(this.highlightedNodeId) : null;
+        switch (event.keyCode) {
+            case KeyCodeMap.DOWN_KEY:
+            case KeyCodeMap.PAGE_DOWN_KEY:
+                event.preventDefault();
+                this.moveHighlight(1, rows, current);
+                break;
+            case KeyCodeMap.UP_KEY:
+            case KeyCodeMap.PAGE_UP_KEY:
+                event.preventDefault();
+                this.moveHighlight(-1, rows, current);
+                break;
+            case KeyCodeMap.RIGHT_KEY:
+                event.preventDefault();
+                this.handleRight(current !== null && current !== void 0 ? current : rows[0], rows);
+                break;
+            case KeyCodeMap.LEFT_KEY:
+                event.preventDefault();
+                this.handleLeft(current !== null && current !== void 0 ? current : rows[0]);
+                break;
+            case KeyCodeMap.HOME_KEY:
+                event.preventDefault();
+                this.setHighlight(rows[0], true);
+                break;
+            case KeyCodeMap.END_KEY:
+                event.preventDefault();
+                this.setHighlight(rows[rows.length - 1], true);
+                break;
+            case KeyCodeMap.SPACE_KEY:
+            case KeyCodeMap.ENTER_KEY:
+                event.preventDefault();
+                this.setHighlight(current !== null && current !== void 0 ? current : rows[0], false);
+                this.activateNode(current !== null && current !== void 0 ? current : rows[0]);
+                break;
+        }
+    };
+    TreeController.prototype.activateNode = function (node) {
+        if (this.choices.containerOuter.isDisabled || this.choices.passedElement.isDisabled) {
+            return;
+        }
+        // Disabled nodes (including descendants of a disabled branch) cannot toggle.
+        if (node.effectiveDisabled) {
+            return;
+        }
+        if (node.isLeaf) {
+            this.toggleLeaf(node);
+            return;
+        }
+        this.toggleBranch(node);
+    };
+    TreeController.prototype.toggleLeaf = function (node) {
+        var _this = this;
+        var choice = node.choice;
+        if (!choice) {
+            return;
+        }
+        if (choice.selected) {
+            this.choices._removeItem(choice);
+            this.choices._triggerChange(choice.value);
+        }
+        else {
+            this.choices._store.withTxn(function () {
+                _this.choices._addItem(choice, true, true);
+            });
+            this.choices._triggerChange(choice.value);
+        }
+        this.render();
+        this.setHighlight(node, false);
+    };
+    TreeController.prototype.toggleBranch = function (node) {
+        var _this = this;
+        var targets = this.model.getToggleTargets(node);
+        if (targets.length === 0) {
+            return;
+        }
+        var shouldSelect = !targets.every(function (leaf) { var _a; return ((_a = leaf.choice) === null || _a === void 0 ? void 0 : _a.selected) === true; });
+        var changed = [];
+        this.choices._store.withTxn(function () {
+            if (shouldSelect) {
+                var room = _this.availableSlots();
+                targets
+                    .filter(function (leaf) { return leaf.choice && !leaf.choice.selected; })
+                    .slice(0, room)
+                    .forEach(function (leaf) {
+                    if (leaf.choice) {
+                        _this.choices._addItem(leaf.choice, true, true);
+                        changed.push(leaf.choice);
+                    }
+                });
+            }
+            else {
+                targets.forEach(function (leaf) {
+                    if (leaf.choice && leaf.choice.selected) {
+                        _this.choices._removeItem(leaf.choice);
+                        changed.push(leaf.choice);
+                    }
+                });
+            }
+        });
+        changed.forEach(function (choice) { return _this.choices._triggerChange(choice.value); });
+        this.render();
+        this.setHighlight(node, false);
+    };
+    TreeController.prototype.availableSlots = function () {
+        var maxItemCount = this.choices.config.maxItemCount;
+        if (maxItemCount > 0) {
+            return Math.max(0, maxItemCount - this.choices._store.items.length);
+        }
+        return Number.POSITIVE_INFINITY;
+    };
+    TreeController.prototype.moveHighlight = function (direction, rows, current) {
+        var index = current ? rows.indexOf(current) : -1;
+        if (index === -1) {
+            this.setHighlight(direction > 0 ? rows[0] : rows[rows.length - 1], true);
+            return;
+        }
+        index = Math.min(rows.length - 1, Math.max(0, index + direction));
+        this.setHighlight(rows[index], true);
+    };
+    TreeController.prototype.handleRight = function (node, rows) {
+        if (node.isBranch && !this.model.isExpanded(node)) {
+            this.model.expand(node);
+            this.render();
+            this.setHighlight(node, false);
+            return;
+        }
+        if (node.isBranch) {
+            var index = rows.indexOf(node);
+            var next = rows[index + 1];
+            if (next && next.depth > node.depth) {
+                this.setHighlight(next, true);
+            }
+        }
+    };
+    TreeController.prototype.handleLeft = function (node) {
+        if (node.isBranch && this.model.isExpanded(node)) {
+            this.model.collapse(node);
+            this.render();
+            this.setHighlight(node, false);
+            return;
+        }
+        if (node.parent) {
+            this.setHighlight(node.parent, true);
+        }
+    };
+    TreeController.prototype.setHighlight = function (node, scroll) {
+        this.applyHighlight(node, scroll);
+    };
+    TreeController.prototype.applyHighlight = function (node, scroll) {
+        var _this = this;
+        this.highlightedNodeId = node.nodeId;
+        var selector = getClassNamesSelector(this.choices.config.classNames.highlightedState);
+        this.listEl.querySelectorAll(selector).forEach(function (el) {
+            removeClassesFromElement(el, _this.choices.config.classNames.highlightedState);
+        });
+        var rowEl = node.rowEl;
+        if (!rowEl) {
+            return;
+        }
+        addClassesToElement(rowEl, this.choices.config.classNames.highlightedState);
+        if (this.choices.dropdown.isActive) {
+            this.choices.input.setActiveDescendant(rowEl.id);
+            this.choices.containerOuter.setActiveDescendant(rowEl.id);
+        }
+        this.choices.passedElement.triggerEvent(EventType.highlightChoice, { el: rowEl });
+        if (scroll && !isScrolledIntoView(rowEl, this.listEl, 1)) {
+            this.choices.choiceList.scrollToChildElement(rowEl, 1);
+        }
+        else if (scroll && !isScrolledIntoView(rowEl, this.listEl, -1)) {
+            this.choices.choiceList.scrollToChildElement(rowEl, -1);
+        }
+    };
+    TreeController.prototype.clearHighlight = function () {
+        var _this = this;
+        this.highlightedNodeId = null;
+        var selector = getClassNamesSelector(this.choices.config.classNames.highlightedState);
+        this.listEl.querySelectorAll(selector).forEach(function (el) {
+            removeClassesFromElement(el, _this.choices.config.classNames.highlightedState);
+        });
+    };
+    TreeController.prototype.syncBackingOptions = function () {
+        var backingOptions = this.choices._store.choices.filter(function (choice) { return !choice.element; });
+        if (backingOptions.length) {
+            this.choices.passedElement.addOptions(backingOptions);
+        }
+    };
+    TreeController.prototype.createNotice = function () {
+        var config = this.choices.config;
+        var text = this.model.isSearching
+            ? resolveStringFunction(config.noResultsText)
+            : resolveStringFunction(config.noChoicesText);
+        var type = this.model.isSearching ? NoticeTypes.noResults : NoticeTypes.noChoices;
+        return this.choices._templates.notice(config, text, type);
+    };
+    TreeController.prototype.ensureRow = function (node) {
+        if (node.rowEl) {
+            this.updateRow(node);
+            return node.rowEl;
+        }
+        var config = this.choices.config;
+        var classNames = config.classNames;
+        var row = document.createElement('div');
+        row.id = "".concat(this.choices._baseId, "-tree-node-").concat(node.uid);
+        addClassesToElement(row, config.classNames.item);
+        addClassesToElement(row, classNames.itemChoice);
+        addClassesToElement(row, classNames.treeNode);
+        addClassesToElement(row, node.isBranch ? classNames.treeNodeBranch : classNames.treeNodeLeaf);
+        row.dataset.treeNode = node.nodeId;
+        row.dataset.treeDepth = String(node.depth + 1);
+        row.setAttribute('role', 'treeitem');
+        row.setAttribute('aria-level', String(node.depth + 1));
+        row.style.setProperty('--choices-tree-depth', String(node.depth));
+        var caret = document.createElement('span');
+        addClassesToElement(caret, classNames.treeCaret);
+        caret.setAttribute('aria-hidden', 'true');
+        if (node.isBranch) {
+            caret.dataset.treeExpand = '';
+        }
+        else {
+            caret.classList.add("".concat(getClassNames(classNames.treeCaret)[0], "--leaf"));
+        }
+        row.appendChild(caret);
+        var checkbox = document.createElement('span');
+        addClassesToElement(checkbox, classNames.treeCheckbox);
+        checkbox.setAttribute('aria-hidden', 'true');
+        var checkboxBox = document.createElement('span');
+        addClassesToElement(checkboxBox, classNames.treeCheckboxBox);
+        checkbox.appendChild(checkboxBox);
+        row.appendChild(checkbox);
+        var label = document.createElement('span');
+        addClassesToElement(label, classNames.treeLabel);
+        setElementHtml(label, config.allowHTML, node.label);
+        row.appendChild(label);
+        var path = document.createElement('span');
+        addClassesToElement(path, classNames.treePath);
+        path.textContent = node.ancestorLabels.join(' / ');
+        row.appendChild(path);
+        node.rowEl = row;
+        this.updateRow(node);
+        return row;
+    };
+    TreeController.prototype.updateRow = function (node) {
+        var row = node.rowEl;
+        if (!row) {
+            return;
+        }
+        var classNames = this.choices.config.classNames;
+        var state = this.model.getCheckState(node);
+        row.setAttribute('aria-checked', CHECK_STATE_ARIA[state]);
+        if (node.isBranch) {
+            row.setAttribute('aria-expanded', this.model.isExpanded(node) ? 'true' : 'false');
+        }
+        else {
+            row.removeAttribute('aria-expanded');
+        }
+        if (node.effectiveDisabled) {
+            addClassesToElement(row, classNames.itemDisabled);
+            removeClassesFromElement(row, classNames.itemSelectable);
+            row.setAttribute('aria-disabled', 'true');
+        }
+        else {
+            removeClassesFromElement(row, classNames.itemDisabled);
+            addClassesToElement(row, classNames.itemSelectable);
+            row.removeAttribute('aria-disabled');
+        }
+        row.setAttribute('title', node.path.map(function (pathNode) { return pathNode.label; }).join(' / '));
+        var labelEl = row.querySelector(".".concat(getClassNames(classNames.treeLabel).join('.')));
+        if (labelEl) {
+            setElementHtml(labelEl, this.choices.config.allowHTML, node.label);
+        }
+        var pathEl = row.querySelector(".".concat(getClassNames(classNames.treePath).join('.')));
+        if (pathEl) {
+            pathEl.textContent = node.ancestorLabels.join(' / ');
+        }
+    };
+    return TreeController;
+}());
+
+var normalizeQuery = function (value) { return value.trim().toLowerCase(); };
+var isDescendantOrSelf = function (ancestor, candidate) {
+    return candidate.path.indexOf(ancestor) !== -1;
+};
+var nodeMatchesQuery = function (node, q) {
+    if (node.label.toLowerCase().includes(q)) {
+        return true;
+    }
+    if (node.value !== undefined && String(node.value).toLowerCase().includes(q)) {
+        return true;
+    }
+    return node.ancestorLabels.some(function (label) { return label.toLowerCase().includes(q); });
+};
+var collectLeafDescendants = function (node) {
+    var leaves = [];
+    var walk = function (current) {
+        current.children.forEach(function (child) {
+            if (child.isLeaf) {
+                leaves.push(child);
+            }
+            else {
+                walk(child);
+            }
+        });
+    };
+    walk(node);
+    return leaves;
+};
+/**
+ * Builds and queries the hierarchical tree. No DOM or store access here so the
+ * selection semantics (bulk toggle targets, tri-state, filtered behaviour) can
+ * be unit tested in isolation.
+ */
+var TreeModel = /** @class */ (function () {
+    function TreeModel(config) {
+        var _this = this;
+        this.roots = [];
+        this.nodesById = new Map();
+        this.leaves = [];
+        this.branches = [];
+        /** Leaf ChoiceFull objects to feed into the Choices store. */
+        this.leafChoices = [];
+        /** Expanded branch node ids in the unfiltered tree. */
+        this.expandedIds = new Set();
+        this.query = '';
+        this.uidCounter = 0;
+        this.expandAll = config.expandAll === true;
+        this.defaultExpandDepth =
+            typeof config.defaultExpandDepth === 'number' && config.defaultExpandDepth >= 0 ? config.defaultExpandDepth : 1;
+        (config.nodes || []).forEach(function (node) {
+            _this.roots.push(_this.buildNode(node, null, 0));
+        });
+        if (this.expandAll) {
+            this.branches.forEach(function (branch) { return _this.expandedIds.add(branch.nodeId); });
+        }
+        else {
+            this.branches.forEach(function (branch) {
+                if (branch.depth < _this.defaultExpandDepth) {
+                    _this.expandedIds.add(branch.nodeId);
+                }
+            });
+        }
+    }
+    TreeModel.fromConfig = function (input) {
+        if (!input) {
+            return null;
+        }
+        var config = Array.isArray(input) ? { nodes: input } : input;
+        if (!config || !Array.isArray(config.nodes)) {
+            return null;
+        }
+        return new TreeModel(config);
+    };
+    Object.defineProperty(TreeModel.prototype, "isSearching", {
+        get: function () {
+            return normalizeQuery(this.query).length > 0;
+        },
+        enumerable: false,
+        configurable: true
+    });
+    Object.defineProperty(TreeModel.prototype, "queryValue", {
+        get: function () {
+            return this.query;
+        },
+        enumerable: false,
+        configurable: true
+    });
+    TreeModel.prototype.getNodeById = function (nodeId) {
+        var _a;
+        if (nodeId === null || nodeId === undefined) {
+            return null;
+        }
+        return (_a = this.nodesById.get(String(nodeId))) !== null && _a !== void 0 ? _a : null;
+    };
+    TreeModel.prototype.isExpanded = function (node) {
+        // While searching every revealed branch is rendered open so paths are visible.
+        if (this.isSearching) {
+            return true;
+        }
+        return this.expandedIds.has(node.nodeId);
+    };
+    TreeModel.prototype.expand = function (node) {
+        if (node.isBranch) {
+            this.expandedIds.add(node.nodeId);
+        }
+    };
+    TreeModel.prototype.collapse = function (node) {
+        this.expandedIds.delete(node.nodeId);
+    };
+    TreeModel.prototype.toggleExpanded = function (node) {
+        if (!node.isBranch) {
+            return;
+        }
+        if (this.expandedIds.has(node.nodeId)) {
+            this.collapse(node);
+        }
+        else {
+            this.expand(node);
+        }
+    };
+    TreeModel.prototype.expandAllBranches = function () {
+        var _this = this;
+        this.branches.forEach(function (branch) { return _this.expandedIds.add(branch.nodeId); });
+    };
+    TreeModel.prototype.collapseAllBranches = function () {
+        this.expandedIds.clear();
+    };
+    TreeModel.prototype.setQuery = function (value) {
+        this.query = value || '';
+        var rows = this.getVisibleRows();
+        return {
+            rows: rows,
+            matchCount: this.countMatchedLeaves(),
+        };
+    };
+    TreeModel.prototype.clearQuery = function () {
+        this.query = '';
+        return {
+            rows: this.getVisibleRows(),
+            matchCount: 0,
+        };
+    };
+    /**
+     * The flat list of rows currently rendered in DOM order:
+     * - unfiltered: depth-first walk honouring expansion state;
+     * - filtered: matched nodes plus their ancestor chain (and descendants of a
+     *   matched branch), all revealed branches shown expanded with their path.
+     */
+    TreeModel.prototype.getVisibleRows = function () {
+        if (!this.isSearching) {
+            return this.collectExpandedRows(this.roots);
+        }
+        return this.collectSearchRows();
+    };
+    /**
+     * Leaves that a branch action acts on in the current presentation context:
+     * every selectable descendant leaf in the full tree, or only the currently
+     * matching/visible leaves while a search filter is active. Disabled leaves
+     * (including those under a disabled branch) are never bulk targets.
+     */
+    TreeModel.prototype.getToggleTargets = function (node) {
+        if (node.isLeaf) {
+            return node.effectiveDisabled ? [] : [node];
+        }
+        var pool = this.isSearching
+            ? this.getVisibleRows().filter(function (row) { return row.isLeaf && isDescendantOrSelf(node, row); })
+            : node.descendantLeaves;
+        return pool.filter(function (leaf) { return !leaf.effectiveDisabled; });
+    };
+    /** Tri-state of a branch/leaf over its current bulk-toggle targets. */
+    TreeModel.prototype.getCheckState = function (node) {
+        var _a;
+        if (node.isLeaf) {
+            if (node.effectiveDisabled) {
+                return 'unchecked';
+            }
+            return ((_a = node.choice) === null || _a === void 0 ? void 0 : _a.selected) ? 'checked' : 'unchecked';
+        }
+        var targets = this.getToggleTargets(node);
+        if (!targets.length) {
+            return 'unchecked';
+        }
+        var selectedCount = targets.filter(function (leaf) { var _a; return (_a = leaf.choice) === null || _a === void 0 ? void 0 : _a.selected; }).length;
+        if (selectedCount === 0) {
+            return 'unchecked';
+        }
+        return selectedCount === targets.length ? 'checked' : 'mixed';
+    };
+    TreeModel.prototype.countMatchedLeaves = function () {
+        var q = normalizeQuery(this.query);
+        if (!q) {
+            return 0;
+        }
+        return this.leaves.filter(function (leaf) { return nodeMatchesQuery(leaf, q); }).length;
+    };
+    TreeModel.prototype.collectExpandedRows = function (nodes) {
+        var _this = this;
+        var rows = [];
+        nodes.forEach(function (node) {
+            rows.push(node);
+            if (node.isBranch && _this.expandedIds.has(node.nodeId)) {
+                rows.push.apply(rows, _this.collectExpandedRows(node.children));
+            }
+        });
+        return rows;
+    };
+    TreeModel.prototype.collectSearchRows = function () {
+        var q = normalizeQuery(this.query);
+        var revealIds = new Set();
+        var markReveal = function (node) {
+            node.path.forEach(function (pathNode) { return revealIds.add(pathNode.nodeId); });
+        };
+        var collectDescendants = function (node) {
+            node.children.forEach(function (child) {
+                revealIds.add(child.nodeId);
+                if (child.isBranch) {
+                    collectDescendants(child);
+                }
+            });
+        };
+        var walk = function (node) {
+            if (nodeMatchesQuery(node, q)) {
+                markReveal(node);
+                if (node.isBranch) {
+                    // A matched branch reveals its whole subtree as matching results.
+                    collectDescendants(node);
+                }
+            }
+            node.children.forEach(walk);
+        };
+        this.roots.forEach(walk);
+        var rows = [];
+        var walkVisible = function (nodes) {
+            nodes.forEach(function (node) {
+                if (!revealIds.has(node.nodeId)) {
+                    return;
+                }
+                rows.push(node);
+                walkVisible(node.children);
+            });
+        };
+        walkVisible(this.roots);
+        return rows;
+    };
+    TreeModel.prototype.buildNode = function (raw, parent, depth) {
+        var _this = this;
+        var _a, _b, _c;
+        this.uidCounter += 1;
+        var uid = this.uidCounter;
+        var rawNodeId = (_a = raw.nodeId) !== null && _a !== void 0 ? _a : uid;
+        var nodeId = String(rawNodeId);
+        if (this.nodesById.has(nodeId)) {
+            // The contract guarantees nodeId uniqueness; warn rather than silently
+            // colliding so integrators can fix their data.
+            // eslint-disable-next-line no-console
+            console.warn("Choices tree: duplicate nodeId \"".concat(nodeId, "\" detected; nodeIds must be unique."));
+        }
+        var isBranch = Array.isArray(raw.children);
+        var ownDisabled = raw.disabled === true;
+        var effectiveDisabled = ownDisabled || ((_b = parent === null || parent === void 0 ? void 0 : parent.effectiveDisabled) !== null && _b !== void 0 ? _b : false);
+        var label = typeof raw.label === 'string' ? raw.label : String((_c = raw.label) !== null && _c !== void 0 ? _c : '');
+        var node = {
+            uid: uid,
+            nodeId: nodeId,
+            rawNodeId: rawNodeId,
+            label: label,
+            depth: depth,
+            parent: parent,
+            children: [],
+            isBranch: isBranch,
+            isLeaf: !isBranch,
+            value: raw.value,
+            disabled: ownDisabled,
+            effectiveDisabled: effectiveDisabled,
+            initialSelected: raw.selected === true,
+            path: [],
+            ancestorLabels: [],
+            descendantLeaves: [],
+            choice: null,
+        };
+        node.path = parent ? __spreadArray(__spreadArray([], parent.path, true), [node], false) : [node];
+        node.ancestorLabels = parent ? __spreadArray(__spreadArray([], parent.ancestorLabels, true), [parent.label], false) : [];
+        this.nodesById.set(nodeId, node);
+        if (isBranch) {
+            this.branches.push(node);
+            node.children = (raw.children || []).map(function (child) { return _this.buildNode(child, node, depth + 1); });
+            node.descendantLeaves = collectLeafDescendants(node);
+        }
+        else {
+            this.leaves.push(node);
+            var choice = mapInputToChoice({
+                value: raw.value,
+                label: label,
+                disabled: effectiveDisabled,
+                selected: node.initialSelected,
+            }, false);
+            node.choice = choice;
+            this.leafChoices.push(choice);
+        }
+        return node;
+    };
+    return TreeModel;
+}());
 
 var SearchByPrefixFilter = /** @class */ (function () {
     function SearchByPrefixFilter(config) {
@@ -1754,6 +2510,8 @@ var Choices = /** @class */ (function () {
         this._hasNonChoicePlaceholder = false;
         this._lastAddedChoiceId = 0;
         this._lastAddedGroupId = 0;
+        this._treeModel = null;
+        this._tree = null;
         var defaults = Choices.defaults;
         this.config = __assign(__assign(__assign({}, defaults.allOptions), defaults.options), userConfig);
         ObjectsInConfig.forEach(function (key) {
@@ -1791,6 +2549,13 @@ var Choices = /** @class */ (function () {
         this._isSelectMultipleElement = isSelectMultiple;
         this._isSelectElement = isSelectOne || isSelectMultiple;
         this._canAddUserChoices = (isText && config.addItems) || (isSelect && config.addChoices);
+        // Tree multi-select is only supported on a multiple select element.
+        if (config.tree && !isSelectMultiple) {
+            if (!config.silent) {
+                console.warn('The "tree" option is only supported on a <select multiple> element; ignoring it.');
+            }
+            config.tree = null;
+        }
         if (typeof config.renderSelectedChoices !== 'boolean') {
             config.renderSelectedChoices = config.renderSelectedChoices === 'always' || isSelectOne;
         }
@@ -1913,6 +2678,7 @@ var Choices = /** @class */ (function () {
         this._createTemplates();
         this._createElements();
         this._createStructure();
+        this._createTree();
         if ((this._isTextElement && !this.config.addItems) ||
             this.passedElement.element.hasAttribute('disabled') ||
             !!this.passedElement.element.closest('fieldset:disabled')) {
@@ -2071,12 +2837,14 @@ var Choices = /** @class */ (function () {
             this.input.focus();
         }
         requestAnimationFrame(function () {
+            var _a;
             _this.passedElement.triggerEvent(EventType.showDropdown);
             var activeElement = _this.choiceList.element.querySelector(getClassNamesSelector(_this.config.classNames.selectedState));
             if (activeElement !== null && !isScrolledIntoView(activeElement, _this.choiceList.element)) {
                 // scrollIntoView can cause entire page scrolling, scrollToChildElement causes undesired animation
                 _this.choiceList.element.scrollTop = activeElement.offsetTop;
             }
+            (_a = _this._tree) === null || _a === void 0 ? void 0 : _a.onDropdownShown();
         });
         return this;
     };
@@ -2409,6 +3177,18 @@ var Choices = /** @class */ (function () {
         this._stopSearch();
         return this;
     };
+    /** Expand every tree branch (tree mode only). */
+    Choices.prototype.expandTreeAll = function () {
+        var _a;
+        (_a = this._tree) === null || _a === void 0 ? void 0 : _a.expandAll();
+        return this;
+    };
+    /** Collapse every tree branch (tree mode only). */
+    Choices.prototype.collapseTreeAll = function () {
+        var _a;
+        (_a = this._tree) === null || _a === void 0 ? void 0 : _a.collapseAll();
+        return this;
+    };
     Choices.prototype._validateConfig = function () {
         var config = this.config;
         var invalidConfigOptions = diff(config, DEFAULT_CONFIG);
@@ -2440,6 +3220,10 @@ var Choices = /** @class */ (function () {
     };
     Choices.prototype._renderChoices = function () {
         var _this = this;
+        if (this._tree) {
+            this._tree.render();
+            return;
+        }
         if (!this._canAddItems()) {
             return; // block rendering choices if the input limit is reached.
         }
@@ -2764,7 +3548,6 @@ var Choices = /** @class */ (function () {
         }
     };
     Choices.prototype._loadChoices = function () {
-        var _a;
         var _this = this;
         var config = this.config;
         if (this._isTextElement) {
@@ -2782,14 +3565,63 @@ var Choices = /** @class */ (function () {
             });
         }
         else if (this._isSelectElement) {
-            // Assign preset choices from passed object
-            this._presetChoices = config.choices.map(function (e) { return mapInputToChoice(e, true); });
-            // Create array of choices from option elements
-            var choicesFromOptions = this.passedElement.optionsAsChoices();
-            if (choicesFromOptions) {
-                (_a = this._presetChoices).push.apply(_a, choicesFromOptions);
+            if (config.tree && this._isSelectMultipleElement) {
+                var treeModel = TreeModel.fromConfig(config.tree);
+                if (treeModel) {
+                    this._treeModel = treeModel;
+                    // Only leaf nodes become store choices / submitted values.
+                    this._presetChoices = treeModel.leafChoices;
+                    this._reconcileTreeBackingOptions(treeModel);
+                }
+                else {
+                    this._loadFlatSelectChoices(config);
+                }
+            }
+            else {
+                this._loadFlatSelectChoices(config);
             }
         }
+    };
+    Choices.prototype._loadFlatSelectChoices = function (config) {
+        var _a;
+        // Assign preset choices from passed object
+        this._presetChoices = config.choices.map(function (e) { return mapInputToChoice(e, true); });
+        // Create array of choices from option elements
+        var choicesFromOptions = this.passedElement.optionsAsChoices();
+        if (choicesFromOptions) {
+            (_a = this._presetChoices).push.apply(_a, choicesFromOptions);
+        }
+    };
+    /**
+     * When the backing <select> already contains matching <option> elements (e.g.
+     * server-rendered markup), reuse them as the leaf choice elements so form
+     * submission and the standard option sync keep working. Matching uses the
+     * configured valueComparer.
+     */
+    Choices.prototype._reconcileTreeBackingOptions = function (treeModel) {
+        var _this = this;
+        var selectElement = this.passedElement.element;
+        selectElement.querySelectorAll(':scope > option').forEach(function (option) {
+            var leaf = treeModel.leaves.find(function (node) { return node.value !== undefined && _this.config.valueComparer(node.value, option.value); });
+            if (!leaf || !leaf.choice) {
+                return;
+            }
+            leaf.choice.element = option;
+            if (leaf.effectiveDisabled) {
+                option.disabled = true;
+            }
+            if (option.hasAttribute('selected') || option.selected) {
+                leaf.initialSelected = true;
+                leaf.choice.selected = true;
+                option.setAttribute('selected', '');
+            }
+        });
+    };
+    Choices.prototype._createTree = function () {
+        if (!this._treeModel) {
+            return;
+        }
+        this._tree = new TreeController(this, this._treeModel);
     };
     Choices.prototype._handleLoadingState = function (setLoading) {
         if (setLoading === void 0) { setLoading = true; }
@@ -3056,6 +3888,10 @@ var Choices = /** @class */ (function () {
                 }
             }
         }
+        if (this._tree) {
+            this._tree.handleKeyDown(event);
+            return;
+        }
         switch (keyCode) {
             case KeyCodeMap.A_KEY:
                 return this._onSelectKey(event, this.itemList.element.hasChildNodes());
@@ -3078,6 +3914,10 @@ var Choices = /** @class */ (function () {
     };
     Choices.prototype._onInput = function ( /* event: InputEvent */) {
         var value = this.input.value;
+        if (this._tree) {
+            this._tree.handleSearchInput(value);
+            return;
+        }
         if (!value) {
             if (this._isTextElement) {
                 this.hideDropdown(true);
@@ -3260,6 +4100,14 @@ var Choices = /** @class */ (function () {
         if (target === this.input.element) {
             return;
         }
+        if (this._tree) {
+            var treeRow = target.closest('[data-tree-node]');
+            if (treeRow) {
+                this._tree.handlePointerDown(treeRow, event);
+                event.preventDefault();
+                return;
+            }
+        }
         var item = target.closest('[data-button],[data-item],[data-choice]');
         if (item instanceof HTMLElement) {
             if ('button' in item.dataset) {
@@ -3280,8 +4128,17 @@ var Choices = /** @class */ (function () {
      */
     Choices.prototype._onMouseOver = function (_a) {
         var target = _a.target;
-        if (target instanceof HTMLElement && 'choice' in target.dataset) {
-            this._highlightChoice(target);
+        if (target instanceof HTMLElement) {
+            if (this._tree) {
+                var treeRow = target.closest('[data-tree-node]');
+                if (treeRow) {
+                    this._tree.highlightRow(treeRow);
+                    return;
+                }
+            }
+            if ('choice' in target.dataset) {
+                this._highlightChoice(target);
+            }
         }
     };
     Choices.prototype._onClick = function (_a) {
@@ -3371,6 +4228,15 @@ var Choices = /** @class */ (function () {
     };
     Choices.prototype._onFormReset = function () {
         var _this = this;
+        if (this._tree) {
+            this._store.withTxn(function () {
+                var _a;
+                _this.clearInput();
+                _this.hideDropdown();
+                (_a = _this._tree) === null || _a === void 0 ? void 0 : _a.handleFormReset();
+            });
+            return;
+        }
         this._store.withTxn(function () {
             _this.clearInput();
             _this.hideDropdown();
@@ -3398,7 +4264,10 @@ var Choices = /** @class */ (function () {
         // Remove any highlighted choices
         highlightedChoices.forEach(function (choice) {
             removeClassesFromElement(choice, highlightedState);
-            choice.setAttribute('aria-selected', 'false');
+            // Tree rows expose selection through aria-checked (tri-state), not aria-selected.
+            if (choice.hasAttribute('data-choice')) {
+                choice.setAttribute('aria-selected', 'false');
+            }
         });
     };
     Choices.prototype._highlightChoice = function (el) {

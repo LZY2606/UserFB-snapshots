@@ -333,4 +333,128 @@
   opacity: var(--choices-placeholder-opacity, 0.5);
 }
 
+/* ===============================
+=         Tree mode          =
+=============================== */
+.choices__tree-node {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  /* Override the flat choice padding; indentation is driven by the
+     per-node depth custom property on the caret (see below). */
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.choices__tree-node:focus {
+  outline: none;
+}
+
+.choices__tree-caret {
+  flex: 0 0 auto;
+  width: 0;
+  height: 0;
+  margin-inline-start: calc(var(--choices-tree-depth, 0) * 16px);
+  margin-inline-end: 2px;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-inline-start: 6px solid var(--choices-text-color, #333);
+  opacity: 0.65;
+  transition: transform 0.15s ease;
+}
+
+.choices__tree-node[aria-expanded=true] .choices__tree-caret {
+  transform: rotate(90deg);
+}
+
+.choices__tree-caret--leaf {
+  visibility: hidden;
+}
+
+[dir=rtl] .choices__tree-node[aria-expanded=true] .choices__tree-caret {
+  transform: rotate(-90deg);
+}
+
+.choices__tree-checkbox {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+}
+
+.choices__tree-checkbox-box {
+  box-sizing: border-box;
+  position: relative;
+  width: 14px;
+  height: 14px;
+  border: 1px solid #b3b3b3;
+  border-radius: 2px;
+  background-color: var(--choices-bg-color-dropdown, #fff);
+}
+
+.choices__tree-node[aria-checked=true] .choices__tree-checkbox-box,
+.choices__tree-node[aria-checked=mixed] .choices__tree-checkbox-box {
+  border-color: var(--choices-primary-color, #005F75);
+  background-color: var(--choices-primary-color, #005F75);
+}
+
+.choices__tree-node[aria-checked=true] .choices__tree-checkbox-box::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 3px;
+  height: 7px;
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.choices__tree-node[aria-checked=mixed] .choices__tree-checkbox-box::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  top: 50%;
+  height: 2px;
+  background-color: #fff;
+  transform: translateY(-50%);
+}
+
+.choices__tree-node[aria-disabled=true] {
+  cursor: not-allowed;
+}
+.choices__tree-node[aria-disabled=true] .choices__tree-checkbox-box {
+  border-color: var(--choices-keyline-color, #ddd);
+  background-color: var(--choices-bg-color-disabled, #eaeaea);
+}
+
+.choices__tree-label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.choices__tree-path {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-inline-start: 8px;
+  color: #8a8a8a;
+  font-size: 12px;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: none;
+}
+
+.choices__tree.is-searching .choices__tree-path {
+  display: inline;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .choices__tree-caret {
+    transition: none;
+  }
+}
 /* =====  End of Choices  ====== */

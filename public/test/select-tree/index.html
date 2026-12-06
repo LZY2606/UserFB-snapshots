@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>Choices — Tree multi-select</title>
+    <meta
+      name="description"
+      content="Choices.js optional hierarchical tree multi-select with branches, mixed state, search paths, keyboard navigation and disabled subtrees."
+    />
+    <link rel="stylesheet" href="../../assets/styles/base.min.css" />
+    <link rel="stylesheet" href="../../assets/styles/choices.min.css" />
+    <script src="../../assets/scripts/choices.js"></script>
+    <style>
+      .tree-demo-controls {
+        margin: 8px 0 12px;
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .tree-output {
+        margin-top: 16px;
+        padding: 12px 16px;
+        background: #f6f8fa;
+        border: 1px solid #ddd;
+        border-radius: 4px;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .tree-output pre {
+        margin: 8px 0 0;
+        white-space: pre-wrap;
+        word-break: break-all;
+      }
+      .tree-help {
+        margin: 0 0 12px;
+        color: #555;
+        font-size: 13px;
+      }
+      .tree-help kbd {
+        padding: 1px 6px;
+        border: 1px solid #ccc;
+        border-bottom-width: 2px;
+        border-radius: 3px;
+        background: #fff;
+        font-size: 12px;
+      }
+    </style>
+  </head>
+
+  <body>
+    <div class="container">
+      <div class="section">
+        <h2>Tree multi-select</h2>
+        <p class="tree-help">
+          A three-level tree with stable <code>nodeId</code> values, repeated
+          labels (<strong>Springfield</strong>, <strong>Central</strong>), a
+          disabled leaf (<strong>Munich</strong>) and a fully disabled subtree
+          (<strong>Archive</strong>). Use <kbd>↑</kbd>/<kbd>↓</kbd> to move
+          between visible nodes, <kbd>←</kbd>/<kbd>→</kbd> to collapse/expand,
+          and <kbd>Space</kbd> to toggle. Search reveals full ancestor paths;
+          checking a branch while searching only affects matching leaves.
+        </p>
+
+        <div data-test-hook="tree-main">
+          <form id="tree-form">
+            <label for="choices-tree">Regions (tree)</label>
+            <select
+              class="form-control"
+              name="tree-regions"
+              id="choices-tree"
+              multiple
+            ></select>
+
+            <div class="tree-demo-controls">
+              <button type="button" class="tree-expand-all push-bottom">
+                Expand all
+              </button>
+              <button type="button" class="tree-collapse-all push-bottom">
+                Collapse all
+              </button>
+              <button type="reset" class="tree-reset push-bottom">
+                Reset form
+              </button>
+              <button type="submit" class="tree-submit push-bottom">
+                Submit
+              </button>
+            </div>
+          </form>
+
+          <div class="tree-output" data-test-hook="tree-output">
+            <strong>Submitted values</strong>
+            <pre data-test-hook="tree-values">[]</pre>
+            <strong>Selected paths</strong>
+            <pre data-test-hook="tree-paths">[]</pre>
+            <strong>Native select selected options</strong>
+            <pre data-test-hook="tree-native">[]</pre>
+            <p data-test-hook="tree-submit-result" hidden></p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const treeData = [
+        {
+          nodeId: 'north-america',
+          label: 'North America',
+          children: [
+            {
+              nodeId: 'united-states',
+              label: 'United States',
+              children: [
+                {
+                  nodeId: 'springfield-il',
+                  label: 'Springfield',
+                  value: 'springfield-il',
+                },
+                {
+                  nodeId: 'springfield-or',
+                  label: 'Springfield',
+                  value: 'springfield-or',
+                },
+                { nodeId: 'portland-or', label: 'Portland', value: 'portland-or' },
+                {
+                  nodeId: 'chicago-il',
+                  label: 'Chicago',
+                  value: 'chicago-il',
+                  selected: true,
+                },
+              ],
+            },
+            {
+              nodeId: 'canada',
+              label: 'Canada',
+              children: [
+                { nodeId: 'toronto', label: 'Toronto', value: 'toronto' },
+                { nodeId: 'vancouver', label: 'Vancouver', value: 'vancouver' },
+              ],
+            },
+          ],
+        },
+        {
+          nodeId: 'europe',
+          label: 'Europe',
+          children: [
+            {
+              nodeId: 'germany',
+              label: 'Germany',
+              children: [
+                { nodeId: 'berlin', label: 'Berlin', value: 'berlin', selected: true },
+                { nodeId: 'hamburg', label: 'Hamburg', value: 'hamburg' },
+                {
+                  nodeId: 'munich',
+                  label: 'Munich (disabled)',
+                  value: 'munich',
+                  disabled: true,
+                },
+              ],
+            },
+            {
+              nodeId: 'france',
+              label: 'France',
+              children: [
+                { nodeId: 'paris', label: 'Paris', value: 'paris' },
+                { nodeId: 'lyon', label: 'Lyon', value: 'lyon' },
+              ],
+            },
+          ],
+        },
+        {
+          nodeId: 'archive',
+          label: 'Archive (disabled subtree)',
+          disabled: true,
+          children: [
+            {
+              nodeId: 'archive-legacy',
+              label: 'Legacy region',
+              children: [
+                { nodeId: 'old-town-a', label: 'Old Town A', value: 'old-town-a' },
+                {
+                  nodeId: 'old-town-b',
+                  label: 'Old Town B (disabled)',
+                  value: 'old-town-b',
+                  disabled: true,
+                },
+              ],
+            },
+          ],
+        },
+        {
+          nodeId: 'duplicate-labels',
+          label: 'Duplicate labels',
+          children: [
+            {
+              nodeId: 'central-one',
+              label: 'Central',
+              children: [
+                { nodeId: 'central-hub-one', label: 'Central Hub', value: 'central-hub-1' },
+              ],
+            },
+            {
+              nodeId: 'central-two',
+              label: 'Central',
+              children: [
+                { nodeId: 'central-hub-two', label: 'Central Hub', value: 'central-hub-2' },
+              ],
+            },
+          ],
+        },
+      ];
+
+      // Map leaf value -> full path labels for the read-only output panel.
+      const pathByValue = new Map();
+      (function indexPaths(nodes, ancestors) {
+        nodes.forEach((node) => {
+          const path = ancestors.concat(node.label);
+          if (Array.isArray(node.children)) {
+            indexPaths(node.children, path);
+          } else if (node.value !== undefined) {
+            pathByValue.set(String(node.value), path.join(' / '));
+          }
+        });
+      })(treeData, []);
+
+      document.addEventListener('DOMContentLoaded', function () {
+        const selectEl = document.getElementById('choices-tree');
+        const choices = new Choices(selectEl, {
+          allowHTML: false,
+          shouldSort: false,
+          searchPlaceholderValue: 'Search regions or cities…',
+          tree: {
+            nodes: treeData,
+            expandAll: true,
+          },
+        });
+
+        window.treeChoices = choices;
+        window.treeData = treeData;
+
+        const valuesEl = document.querySelector('[data-test-hook="tree-values"]');
+        const pathsEl = document.querySelector('[data-test-hook="tree-paths"]');
+        const nativeEl = document.querySelector('[data-test-hook="tree-native"]');
+        const submitResult = document.querySelector('[data-test-hook="tree-submit-result"]');
+        const form = document.getElementById('tree-form');
+
+        function renderOutput() {
+          const values = choices.getValue(true);
+          const native = Array.from(selectEl.selectedOptions).map((option) => option.value);
+          valuesEl.textContent = JSON.stringify(values, null, 2);
+          pathsEl.textContent = JSON.stringify(
+            values.map((value) => pathByValue.get(String(value)) || String(value)),
+            null,
+            2,
+          );
+          nativeEl.textContent = JSON.stringify(native, null, 2);
+        }
+
+        ['addItem', 'removeItem', 'change', 'search'].forEach((eventName) => {
+          selectEl.addEventListener(eventName, renderOutput);
+        });
+        renderOutput();
+
+        document.querySelector('.tree-expand-all').addEventListener('click', () => {
+          choices.expandTreeAll();
+        });
+        document.querySelector('.tree-collapse-all').addEventListener('click', () => {
+          choices.collapseTreeAll();
+        });
+
+        form.addEventListener('submit', (event) => {
+          event.preventDefault();
+          const data = new FormData(form);
+          const submitted = data.getAll('tree-regions');
+          submitResult.hidden = false;
+          submitResult.textContent = `Submitted ${submitted.length} value(s): ${submitted.join(', ')}`;
+        });
+
+        form.addEventListener('reset', () => {
+          // Choices restores the initial selection itself; refresh the panel after.
+          setTimeout(renderOutput, 0);
+        });
+      });
+    </script>
+  </body>
+</html>

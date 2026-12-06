@@ -11,4 +11,5 @@ export * from './passed-element';
 export * from './passed-element-type';
 export * from './position-options-type';
 export * from './state';
+export * from './tree';
 export * from './types';

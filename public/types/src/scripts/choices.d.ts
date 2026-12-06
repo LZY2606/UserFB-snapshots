@@ -6,6 +6,8 @@ import { StateChangeSet } from './interfaces/state';
 import Store from './store/store';
 import { ChoiceFull } from './interfaces/choice-full';
 import { GroupFull } from './interfaces/group-full';
+import { TreeController } from './tree/tree-controller';
+import { TreeModel } from './tree/tree-model';
 import { EventChoiceValueType, PassedElementType } from './interfaces';
 import { EventChoice } from './interfaces/event-choice';
 import { NoticeType, Templates } from './interfaces/templates';
@@ -57,6 +59,8 @@ declare class Choices {
     _presetChoices: (ChoiceFull | GroupFull)[];
     _initialItems: string[];
     _searcher: Searcher<ChoiceFull>;
+    _treeModel: TreeModel | null;
+    _tree: TreeController | null;
     _notice?: {
         type: NoticeType;
         text: string;
@@ -148,6 +152,10 @@ declare class Choices {
     clearChoices(clearOptions?: boolean, clearItems?: boolean): this;
     clearStore(clearOptions?: boolean): this;
     clearInput(): this;
+    /** Expand every tree branch (tree mode only). */
+    expandTreeAll(): this;
+    /** Collapse every tree branch (tree mode only). */
+    collapseTreeAll(): this;
     _validateConfig(): void;
     _render(changes?: StateChangeSet): void;
     _renderChoices(): void;
@@ -165,6 +173,15 @@ declare class Choices {
     _handleChoiceAction(element: HTMLElement): boolean;
     _handleBackspace(items: ChoiceFull[]): void;
     _loadChoices(): void;
+    private _loadFlatSelectChoices;
+    /**
+     * When the backing <select> already contains matching <option> elements (e.g.
+     * server-rendered markup), reuse them as the leaf choice elements so form
+     * submission and the standard option sync keep working. Matching uses the
+     * configured valueComparer.
+     */
+    private _reconcileTreeBackingOptions;
+    private _createTree;
     _handleLoadingState(setLoading?: boolean): void;
     _handleSearch(value?: string): void;
     _canAddItems(): boolean;

@@ -6,8 +6,13 @@ export declare const KeyCodeMap: {
     readonly ENTER_KEY: 13;
     readonly A_KEY: 65;
     readonly ESC_KEY: 27;
+    readonly SPACE_KEY: 32;
+    readonly LEFT_KEY: 37;
     readonly UP_KEY: 38;
+    readonly RIGHT_KEY: 39;
     readonly DOWN_KEY: 40;
+    readonly HOME_KEY: 36;
+    readonly END_KEY: 35;
     readonly PAGE_UP_KEY: 33;
     readonly PAGE_DOWN_KEY: 34;
 };

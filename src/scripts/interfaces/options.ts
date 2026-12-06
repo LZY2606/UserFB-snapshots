@@ -3,6 +3,7 @@ import { InputChoice } from './input-choice';
 import { ClassNames } from './class-names';
 import { PositionOptionsType } from './position-options-type';
 import { Types } from './types';
+import { TreeConfig, TreeInputNode } from './tree';
 // eslint-disable-next-line import/no-cycle
 import { CallbackOnCreateTemplatesFn } from './templates';
 
@@ -634,4 +635,53 @@ export interface Options {
   callbackOnCreateTemplates: CallbackOnCreateTemplatesFn | null;
 
   appendGroupInSearch: boolean;
+
+  /**
+   * Enable the optional **tree multi-select** mode backed by a hierarchical
+   * `{ nodeId, label, children, disabled, value }` structure.
+   *
+   * Tree mode is only supported on a `<select multiple>` element. Branch nodes
+   * have no submission `value`; only leaf nodes expose a `value` which is synced
+   * to the backing select and compared with {@link Options.valueComparer}.
+   * `nodeId` must be stable and unique across the whole tree (labels may repeat).
+   *
+   * Checking a branch selects every selectable leaf beneath it; branches with a
+   * subset of selected leaves render in a mixed state. Disabled leaves are never
+   * changed by a parent action and a disabled branch prevents bulk selection of its
+   * descendants. Collapsing nodes and searching only change the presentation: the
+   * selected leaf set and the native select values are preserved.
+   *
+   * Pass a `TreeConfig` object (`{ nodes, defaultExpandDepth, expandAll, ... }`)
+   * or a bare `TreeInputNode[]` array.
+   *
+   * **Input types affected:** select-multiple
+   *
+   * @example
+   * ```
+   * new Choices('#tree', {
+   *   tree: {
+   *     expandAll: true,
+   *     nodes: [
+   *       {
+   *         nodeId: 'region-1',
+   *         label: 'Europe',
+   *         children: [
+   *           {
+   *             nodeId: 'country-1',
+   *             label: 'Germany',
+   *             children: [
+   *               { nodeId: 'city-1', label: 'Berlin', value: 'berlin' },
+   *               { nodeId: 'city-2', label: 'Munich', value: 'munich', disabled: true },
+   *             ],
+   *           },
+   *         ],
+   *       },
+   *     ],
+   *   },
+   * });
+   * ```
+   *
+   * @default null
+   */
+  tree: TreeConfig | TreeInputNode[] | null;
 }

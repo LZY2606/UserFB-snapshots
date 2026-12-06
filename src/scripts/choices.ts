@@ -28,6 +28,8 @@ import Store from './store/store';
 import { coerceBool, mapInputToChoice } from './lib/choice-input';
 import { ChoiceFull } from './interfaces/choice-full';
 import { GroupFull } from './interfaces/group-full';
+import { TreeController } from './tree/tree-controller';
+import { TreeModel } from './tree/tree-model';
 import { EventChoiceValueType, EventType, KeyCodeMap, PassedElementType, PassedElementTypes } from './interfaces';
 import { EventChoice } from './interfaces/event-choice';
 import { NoticeType, NoticeTypes, Templates } from './interfaces/templates';
@@ -151,6 +153,10 @@ class Choices {
 
   _searcher: Searcher<ChoiceFull>;
 
+  _treeModel: TreeModel | null = null;
+
+  _tree: TreeController | null = null;
+
   _notice?: {
     type: NoticeType;
     text: string;
@@ -214,6 +220,14 @@ class Choices {
     this._isSelectMultipleElement = isSelectMultiple;
     this._isSelectElement = isSelectOne || isSelectMultiple;
     this._canAddUserChoices = (isText && config.addItems) || (isSelect && config.addChoices);
+
+    // Tree multi-select is only supported on a multiple select element.
+    if (config.tree && !isSelectMultiple) {
+      if (!config.silent) {
+        console.warn('The "tree" option is only supported on a <select multiple> element; ignoring it.');
+      }
+      config.tree = null;
+    }
 
     if (typeof config.renderSelectedChoices !== 'boolean') {
       config.renderSelectedChoices = config.renderSelectedChoices === 'always' || isSelectOne;
@@ -335,6 +349,7 @@ class Choices {
     this._createTemplates();
     this._createElements();
     this._createStructure();
+    this._createTree();
 
     if (
       (this._isTextElement && !this.config.addItems) ||
@@ -531,6 +546,8 @@ class Choices {
         // scrollIntoView can cause entire page scrolling, scrollToChildElement causes undesired animation
         this.choiceList.element.scrollTop = activeElement.offsetTop;
       }
+
+      this._tree?.onDropdownShown();
     });
 
     return this;
@@ -921,6 +938,20 @@ class Choices {
     return this;
   }
 
+  /** Expand every tree branch (tree mode only). */
+  expandTreeAll(): this {
+    this._tree?.expandAll();
+
+    return this;
+  }
+
+  /** Collapse every tree branch (tree mode only). */
+  collapseTreeAll(): this {
+    this._tree?.collapseAll();
+
+    return this;
+  }
+
   _validateConfig(): void {
     const { config } = this;
     const invalidConfigOptions = diff(config, DEFAULT_CONFIG);
@@ -959,6 +990,12 @@ class Choices {
   }
 
   _renderChoices(): void {
+    if (this._tree) {
+      this._tree.render();
+
+      return;
+    }
+
     if (!this._canAddItems()) {
       return; // block rendering choices if the input limit is reached.
     }
@@ -1362,14 +1399,68 @@ class Choices {
         choice.selected = true;
       });
     } else if (this._isSelectElement) {
-      // Assign preset choices from passed object
-      this._presetChoices = config.choices.map((e: InputChoice) => mapInputToChoice(e, true));
-      // Create array of choices from option elements
-      const choicesFromOptions = (this.passedElement as WrappedSelect).optionsAsChoices();
-      if (choicesFromOptions) {
-        this._presetChoices.push(...choicesFromOptions);
+      if (config.tree && this._isSelectMultipleElement) {
+        const treeModel = TreeModel.fromConfig(config.tree);
+        if (treeModel) {
+          this._treeModel = treeModel;
+          // Only leaf nodes become store choices / submitted values.
+          this._presetChoices = treeModel.leafChoices;
+          this._reconcileTreeBackingOptions(treeModel);
+        } else {
+          this._loadFlatSelectChoices(config);
+        }
+      } else {
+        this._loadFlatSelectChoices(config);
       }
     }
+  }
+
+  private _loadFlatSelectChoices(config: Options): void {
+    // Assign preset choices from passed object
+    this._presetChoices = config.choices.map((e: InputChoice) => mapInputToChoice(e, true));
+    // Create array of choices from option elements
+    const choicesFromOptions = (this.passedElement as WrappedSelect).optionsAsChoices();
+    if (choicesFromOptions) {
+      this._presetChoices.push(...choicesFromOptions);
+    }
+  }
+
+  /**
+   * When the backing <select> already contains matching <option> elements (e.g.
+   * server-rendered markup), reuse them as the leaf choice elements so form
+   * submission and the standard option sync keep working. Matching uses the
+   * configured valueComparer.
+   */
+  private _reconcileTreeBackingOptions(treeModel: TreeModel): void {
+    const selectElement = this.passedElement.element as HTMLSelectElement;
+    selectElement.querySelectorAll<HTMLOptionElement>(':scope > option').forEach((option) => {
+      const leaf = treeModel.leaves.find(
+        (node) => node.value !== undefined && this.config.valueComparer(node.value as string, option.value),
+      );
+
+      if (!leaf || !leaf.choice) {
+        return;
+      }
+
+      leaf.choice.element = option;
+      if (leaf.effectiveDisabled) {
+        option.disabled = true;
+      }
+
+      if (option.hasAttribute('selected') || option.selected) {
+        leaf.initialSelected = true;
+        leaf.choice.selected = true;
+        option.setAttribute('selected', '');
+      }
+    });
+  }
+
+  private _createTree(): void {
+    if (!this._treeModel) {
+      return;
+    }
+
+    this._tree = new TreeController(this, this._treeModel);
   }
 
   _handleLoadingState(setLoading = true): void {
@@ -1684,6 +1775,12 @@ class Choices {
       }
     }
 
+    if (this._tree) {
+      this._tree.handleKeyDown(event);
+
+      return;
+    }
+
     switch (keyCode) {
       case KeyCodeMap.A_KEY:
         return this._onSelectKey(event, this.itemList.element.hasChildNodes());
@@ -1709,6 +1806,13 @@ class Choices {
 
   _onInput(/* event: InputEvent */): void {
     const { value } = this.input;
+
+    if (this._tree) {
+      this._tree.handleSearchInput(value);
+
+      return;
+    }
+
     if (!value) {
       if (this._isTextElement) {
         this.hideDropdown(true);
@@ -1933,6 +2037,16 @@ class Choices {
       return;
     }
 
+    if (this._tree) {
+      const treeRow = target.closest<HTMLElement>('[data-tree-node]');
+      if (treeRow) {
+        this._tree.handlePointerDown(treeRow, event);
+        event.preventDefault();
+
+        return;
+      }
+    }
+
     const item = target.closest('[data-button],[data-item],[data-choice]');
     if (item instanceof HTMLElement) {
       if ('button' in item.dataset) {
@@ -1952,8 +2066,19 @@ class Choices {
    * @param {MouseEvent} event
    */
   _onMouseOver({ target }: Pick<MouseEvent, 'target'>): void {
-    if (target instanceof HTMLElement && 'choice' in target.dataset) {
-      this._highlightChoice(target);
+    if (target instanceof HTMLElement) {
+      if (this._tree) {
+        const treeRow = target.closest<HTMLElement>('[data-tree-node]');
+        if (treeRow) {
+          this._tree.highlightRow(treeRow);
+
+          return;
+        }
+      }
+
+      if ('choice' in target.dataset) {
+        this._highlightChoice(target);
+      }
     }
   }
 
@@ -2042,6 +2167,16 @@ class Choices {
   }
 
   _onFormReset(): void {
+    if (this._tree) {
+      this._store.withTxn(() => {
+        this.clearInput();
+        this.hideDropdown();
+        this._tree?.handleFormReset();
+      });
+
+      return;
+    }
+
     this._store.withTxn(() => {
       this.clearInput();
       this.hideDropdown();
@@ -2076,7 +2211,10 @@ class Choices {
     // Remove any highlighted choices
     highlightedChoices.forEach((choice) => {
       removeClassesFromElement(choice, highlightedState);
-      choice.setAttribute('aria-selected', 'false');
+      // Tree rows expose selection through aria-checked (tri-state), not aria-selected.
+      if (choice.hasAttribute('data-choice')) {
+        choice.setAttribute('aria-selected', 'false');
+      }
     });
   }
 
