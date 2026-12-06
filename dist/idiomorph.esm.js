@@ -2,7 +2,6 @@
  * @typedef {object} ConfigHead
  *
  * @property {'merge' | 'append' | 'morph' | 'none'} [style]
- * @property {boolean} [block]
  * @property {function(Element): boolean} [shouldPreserve]
  * @property {function(Element): boolean} [shouldReAppend]
  * @property {function(Element): boolean} [shouldRemove]
@@ -27,6 +26,7 @@
  * @property {'outerHTML' | 'innerHTML'} [morphStyle]
  * @property {boolean} [ignoreActive]
  * @property {boolean} [ignoreActiveValue]
+ * @property {boolean} [preserveDirtyControls]
  * @property {boolean} [restoreFocus]
  * @property {ConfigCallbacks} [callbacks]
  * @property {ConfigHead} [head]
@@ -42,7 +42,6 @@
  * @typedef {object} ConfigHeadInternal
  *
  * @property {'merge' | 'append' | 'morph' | 'none'} style
- * @property {boolean} [block]
  * @property {(function(Element): boolean) | NoOp} shouldPreserve
  * @property {(function(Element): boolean) | NoOp} shouldReAppend
  * @property {(function(Element): boolean) | NoOp} shouldRemove
@@ -67,6 +66,7 @@
  * @property {'outerHTML' | 'innerHTML'} morphStyle
  * @property {boolean} [ignoreActive]
  * @property {boolean} [ignoreActiveValue]
+ * @property {boolean} [preserveDirtyControls]
  * @property {boolean} [restoreFocus]
  * @property {ConfigCallbacksInternal} callbacks
  * @property {ConfigHeadInternal} head
@@ -90,7 +90,7 @@
  * @param {Node} oldNode
  * @param {Node | HTMLCollection | Node[] | string | null} newContent
  * @param {Config} [config]
- * @returns {Promise<Node[]> | Node[]}
+ * @returns {Node[]}
  */
 
 // base IIFE to define idiomorph
@@ -111,6 +111,7 @@ var Idiomorph = (function () {
    * @property {ConfigInternal['morphStyle']} morphStyle
    * @property {ConfigInternal['ignoreActive']} ignoreActive
    * @property {ConfigInternal['ignoreActiveValue']} ignoreActiveValue
+   * @property {ConfigInternal['preserveDirtyControls']} preserveDirtyControls
    * @property {ConfigInternal['restoreFocus']} restoreFocus
    * @property {Map<Node, Set<string>>} idMap
    * @property {Set<string>} persistentIds
@@ -118,6 +119,7 @@ var Idiomorph = (function () {
    * @property {ConfigInternal['head']} head
    * @property {HTMLDivElement} pantry
    * @property {Element[]} activeElementAndParents
+   * @property {DirtyControlRegistry | null} dirtyRegistry
    */
 
   //=============================================================================
@@ -150,36 +152,357 @@ var Idiomorph = (function () {
     restoreFocus: true,
   };
 
+  //=============================================================================
+  // Dirty Control Registry
+  //=============================================================================
+  //
+  // When `preserveDirtyControls` is enabled, a form control that the local
+  // user has edited ("dirtied") keeps its live value across morphs even if the
+  // server content still carries the stale value. The server can always win a
+  // round explicitly by adding `im-reset="true"` to the incoming control.
+  //
+  // Ownership rules, shared by inputs, checkboxes/radios, textareas and selects:
+  //   - dirty state is held by the control's own element node, so a control
+  //     matched by a stable id keeps its state when idiomorph moves it, while
+  //     a control that is really removed takes its record with it and a later
+  //     element reusing the same id/name starts clean;
+  //   - radio buttons are owned by their group: clicking one button dirties
+  //     the whole group, and server sync is skipped for every member;
+  //   - an explicit reset clears the local state for that round; the next user
+  //     edit marks the control dirty again.
+
+  /** Attribute the server puts on incoming markup to force a control back to its server value. */
+  const RESET_ATTRIBUTE = "im-reset";
+
+  /** Element-local flag marking a control as edited by the local user. */
+  const DIRTY_FLAG = Symbol("idiomorph:dirty-control");
+
+  /** Documents that already have the bubbling input/change listeners installed. */
+  const observedDocuments = new WeakSet();
+
+  /**
+   * Per-morph entry point for the dirty-control feature. The cross-morph
+   * state itself lives on the element nodes (see {@link DIRTY_FLAG}); this
+   * class only decides, while a control is being morphed, whether the server
+   * value or the local edit wins.
+   */
+  class DirtyControlRegistry {
+    /** @param {Document} doc */
+    constructor(doc) {
+      observeDirtyDocument(doc);
+      /** @type {WeakSet<Element>} old elements whose incoming node asked for a reset */
+      this.resetElements = new WeakSet();
+      /** @type {WeakMap<Element, "reset" | "preserve">} decisions for this morph */
+      this.modes = new WeakMap();
+      /** @type {WeakMap<Element, HTMLInputElement | null>} dirty radio group winner per member */
+      this.radioWinners = new WeakMap();
+    }
+
+    /**
+     * Reads a reset directive off the incoming node, records it against the
+     * element being morphed, and strips the one-shot attribute so it never
+     * lands in the live DOM.
+     *
+     * @param {Element} oldElement the control currently in the document
+     * @param {Element} newElement the matching incoming node
+     * @returns {boolean} whether a reset was requested
+     */
+    consumeReset(oldElement, newElement) {
+      if (!isResetControl(newElement)) return false;
+      // checkedness is shared across a radio group, so a reset of one member
+      // must take over the whole group rather than leaving a sibling dirty
+      for (const element of radioGroup(oldElement)) {
+        this.resetElements.add(element);
+      }
+      newElement.removeAttribute(RESET_ATTRIBUTE);
+      return true;
+    }
+
+    /**
+     * Computes the sync decision for a control before any attributes change,
+     * so later attribute writes cannot flip the native dirty comparison. A
+     * dirty radio group also captures its currently checked member here.
+     *
+     * @param {Element} oldElement
+     */
+    prepare(oldElement) {
+      if (!isTrackableControl(oldElement)) return;
+      /** @type {"reset" | "preserve"} */
+      let mode;
+      if (this.resetElements.has(oldElement)) {
+        clearDirty(oldElement);
+        mode = "reset";
+      } else if (isDirty(oldElement) || hasNativeDirtyState(oldElement)) {
+        mode = "preserve";
+      } else {
+        return;
+      }
+      this.modes.set(oldElement, mode);
+
+      if (
+        mode === "preserve" &&
+        is.inputElement(oldElement) &&
+        /** @type {HTMLInputElement} */ (oldElement).type === "radio"
+      ) {
+        const group = /** @type {HTMLInputElement[]} */ (
+          radioGroup(oldElement)
+        );
+        const winner = group.find((radio) => radio.checked) || null;
+        for (const radio of group) this.radioWinners.set(radio, winner);
+      }
+    }
+
+    /**
+     * Re-applies a dirty radio group's captured selection. Called after each
+     * member is morphed; re-asserting the same winner makes the group converge
+     * once the final member is processed.
+     * @param {Element} oldElement
+     */
+    restoreRadioGroup(oldElement) {
+      if (!this.radioWinners.has(oldElement)) return;
+      const winner = this.radioWinners.get(oldElement);
+      const group = /** @type {HTMLInputElement[]} */ (radioGroup(oldElement));
+      for (const radio of group) {
+        radio.checked = radio === winner;
+      }
+    }
+
+    /**
+     * Strips a reset directive from a freshly inserted control that has no
+     * previous element to reset.
+     * @param {Element} element
+     */
+    stripReset(element) {
+      if (isResetControl(element)) element.removeAttribute(RESET_ATTRIBUTE);
+    }
+
+    /**
+     * Strips reset directives from a freshly inserted subtree that has no
+     * previous elements to reset, so the one-shot attributes never persist.
+     * @param {Element} root
+     */
+    stripResetTree(root) {
+      this.stripReset(root);
+      root
+        .querySelectorAll?.("[" + RESET_ATTRIBUTE + "]")
+        .forEach((element) => this.stripReset(element));
+    }
+
+    /**
+     * The sync decision computed by {@link prepare}, or null for normal sync.
+     *
+     * @param {Element} oldElement the control currently in the document
+     * @returns {"reset" | "preserve" | null}
+     */
+    modeFor(oldElement) {
+      return this.modes.get(oldElement) || null;
+    }
+  }
+
+  /**
+   * Browser-native equivalent of "the user changed this control": its live
+   * state no longer matches the default state declared by markup attributes.
+   * This is the same comparison the form engine uses internally and lets us
+   * detect edits even without an input/change event.
+   * @param {Element} element
+   * @returns {boolean}
+   */
+  function hasNativeDirtyState(element) {
+    if (is.inputElement(element)) {
+      const input = /** @type {HTMLInputElement} */ (element);
+      if (input.type === "checkbox" || input.type === "radio") {
+        return input.checked !== input.defaultChecked;
+      }
+      return input.value !== input.defaultValue;
+    }
+    if (is.textAreaElement(element)) {
+      return (
+        /** @type {HTMLTextAreaElement} */ (element).value !==
+        /** @type {HTMLTextAreaElement} */ (element).defaultValue
+      );
+    }
+    if (is.selectElement(element)) {
+      for (const option of /** @type {HTMLSelectElement} */ (element).options) {
+        if (option.selected !== option.defaultSelected) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Captures the live selection of a dirty select before its option children
+   * are morphed, since syncing each option's `selected` attribute would
+   * otherwise flip the select's live selectedness.
+   *
+   * @param {Node} node
+   * @param {MorphContext} ctx
+   * @returns {{multiple: boolean, values: string[]} | null}
+   */
+  function captureSelectSelection(node, ctx) {
+    if (!is.selectElement(node)) return null;
+    const select = /** @type {HTMLSelectElement} */ (node);
+    if (ctx.dirtyRegistry?.modeFor(select) !== "preserve") return null;
+    return {
+      multiple: select.multiple,
+      values: Array.from(select.selectedOptions).map((option) => option.value),
+    };
+  }
+
+  /**
+   * Re-applies a captured select selection after its options were morphed.
+   * Options that no longer exist simply stop contributing; new options keep
+   * their server defaults unless they match a still-selected value.
+   *
+   * @param {Node} node
+   * @param {{multiple: boolean, values: string[]} | null} snapshot
+   */
+  function restoreSelectSelection(node, snapshot) {
+    if (!snapshot || !is.selectElement(node)) return;
+    const select = /** @type {HTMLSelectElement} */ (node);
+    if (snapshot.multiple) {
+      for (const option of select.options) {
+        option.selected = snapshot.values.includes(option.value);
+      }
+    } else {
+      const match = Array.from(select.options).find((option) =>
+        snapshot.values.includes(option.value),
+      );
+      if (match) match.selected = true;
+    }
+  }
+
+  /**
+   * Inputs whose value is not user-editable text/selection state. Buttons and
+   * hidden inputs carry server data and always follow the incoming markup.
+   * @param {string} type
+   * @returns {boolean}
+   */
+  function isTrackableInputType(type) {
+    return !["button", "submit", "reset", "image", "hidden", "file"].includes(
+      String(type).toLowerCase(),
+    );
+  }
+
+  /**
+   * @param {Node | null | undefined} node
+   * @returns {boolean}
+   */
+  function isTrackableControl(node) {
+    if (is.textAreaElement(node) || is.selectElement(node)) return true;
+    if (is.inputElement(node)) {
+      return isTrackableInputType(/** @type {HTMLInputElement} */ (node).type);
+    }
+    return false;
+  }
+
+  /**
+   * @param {Element} element
+   * @returns {boolean}
+   */
+  function isDirty(element) {
+    return /** @type {any} */ (element)[DIRTY_FLAG] === true;
+  }
+
+  /**
+   * Marks a locally edited control. Radio buttons dirty their whole group.
+   * @param {Element} element
+   */
+  function markDirty(element) {
+    for (const radio of radioGroup(element)) {
+      /** @type {any} */ (radio)[DIRTY_FLAG] = true;
+    }
+  }
+
+  /**
+   * Clears the local edit state. A reset on one radio button covers the whole
+   * radio group, since checkedness is shared state.
+   * @param {Element} element
+   */
+  function clearDirty(element) {
+    for (const radio of radioGroup(element)) {
+      delete (/** @type {any} */ (radio)[DIRTY_FLAG]);
+    }
+  }
+
+  /**
+   * The elements whose dirty state must move together with this one: the
+   * whole radio group for a radio button, otherwise just the element.
+   * @param {Element} element
+   * @returns {Element[]}
+   */
+  function radioGroup(element) {
+    const input = /** @type {HTMLInputElement} */ (element);
+    if (!(is.inputElement(element) && input.type === "radio")) {
+      return [element];
+    }
+    // radios without a name never form a group
+    if (!input.name) return [element];
+    const root = input.form || element.ownerDocument;
+    return Array.from(root.querySelectorAll('input[type="radio"]')).filter(
+      (node) => {
+        const radio = /** @type {HTMLInputElement} */ (node);
+        return (
+          radio.name === input.name &&
+          (radio.form || null) === (input.form || null)
+        );
+      },
+    );
+  }
+
+  /**
+   * @param {Element} element
+   * @returns {boolean}
+   */
+  function isResetControl(element) {
+    return element.getAttribute?.(RESET_ATTRIBUTE) === "true";
+  }
+
+  /**
+   * Installs the input/change listeners that mark local edits. Listeners are
+   * added once per document and rely on bubbling, so controls inserted by
+   * later morphs are covered automatically.
+   * @param {Document} doc
+   */
+  function observeDirtyDocument(doc) {
+    if (observedDocuments.has(doc)) return;
+    observedDocuments.add(doc);
+    const mark = (/** @type {Event} */ event) => {
+      const element = /** @type {Node | null} */ (event.target);
+      if (is.element(element) && isTrackableControl(element)) {
+        markDirty(element);
+      }
+    };
+    doc.addEventListener("input", mark, true);
+    doc.addEventListener("change", mark, true);
+  }
+
+  //=============================================================================
+  // AND NOW IT BEGINS...
+  //=============================================================================
+
   /**
    * Core idiomorph function for morphing one DOM tree to another
    *
    * @param {Node} oldNode
    * @param {Node | HTMLCollection | Node[] | string | null} newContent
    * @param {Config} [config]
-   * @returns {Promise<Node[]> | Node[]}
+   * @returns {Node[]}
    */
   function morph(oldNode, newContent, config = {}) {
     const oldElt = normalizeElement(oldNode);
     const newNode = normalizeParent(newContent);
     const ctx = createMorphContext(oldElt, newNode, config);
 
-    return withHeadBlocking(
-      ctx,
-      oldElt,
-      newNode,
-      /** @param {MorphContext} ctx */ (ctx) => {
-        const morphedNodes = saveAndRestoreFocus(ctx, () => {
-          if (ctx.morphStyle === "innerHTML") {
-            morphChildren(ctx, oldElt, newNode);
-            return Array.from(oldElt.childNodes);
-          } else {
-            return morphOuterHTML(ctx, oldElt, newNode);
-          }
-        });
-        ctx.pantry.remove();
-        return morphedNodes;
-      },
-    );
+    const morphedNodes = saveAndRestoreFocus(ctx, () => {
+      if (ctx.morphStyle === "innerHTML") {
+        morphChildren(ctx, oldElt, newNode);
+        return Array.from(oldElt.childNodes);
+      } else {
+        return morphOuterHTML(ctx, oldElt, newNode);
+      }
+    });
+    ctx.pantry.remove();
+    return morphedNodes;
   }
 
   /**
@@ -380,6 +703,10 @@ var Idiomorph = (function () {
       } else {
         // optimisation: no id state to preserve so we can just insert a clone of the newChild and its descendants
         const newClonedChild = ctx.doc.importNode(newChild, true); // importNode to not mutate newParent
+        if (ctx.dirtyRegistry && is.element(newClonedChild)) {
+          // fresh inserts have no local state, so just consume the directive
+          ctx.dirtyRegistry.stripResetTree(newClonedChild);
+        }
         oldParent.insertBefore(newClonedChild, insertionPoint);
         ctx.callbacks.afterNodeAdded(newClonedChild);
         return newClonedChild;
@@ -644,6 +971,16 @@ var Idiomorph = (function () {
         return oldNode;
       }
 
+      if (ctx.dirtyRegistry && is.element(newContent)) {
+        ctx.dirtyRegistry.consumeReset(
+          /** @type {Element} */ (oldNode),
+          /** @type {Element} */ (newContent),
+        );
+        // decide preserve vs reset before any attribute writes can change
+        // the native dirty comparison, and capture radio-group selection
+        ctx.dirtyRegistry.prepare(/** @type {Element} */ (oldNode));
+      }
+
       if (is.headElement(oldNode) && ctx.head.style === "none") {
         // ignore the head element
       } else if (is.headElement(oldNode) && ctx.head.style !== "morph") {
@@ -656,10 +993,17 @@ var Idiomorph = (function () {
       } else {
         morphAttributes(oldNode, newContent, ctx);
         if (!ignoreValueOfActiveElement(oldNode, ctx)) {
+          // a dirty select's live selection is captured before its option
+          // children sync their `selected` attributes, and restored after
+          const selectSnapshot = captureSelectSelection(oldNode, ctx);
           // @ts-ignore newContent can be a node here because .firstChild will be null
           morphChildren(ctx, oldNode, newContent);
+          restoreSelectSelection(oldNode, selectSnapshot);
         }
       }
+      // re-assert a dirty radio group's winner now that this member's
+      // checked attribute has been synced from the (stale) server markup
+      ctx.dirtyRegistry?.restoreRadioGroup(/** @type {Element} */ (oldNode));
       ctx.callbacks.afterNodeMorphed(oldNode, newContent);
       return oldNode;
     }
@@ -743,24 +1087,42 @@ var Idiomorph = (function () {
         let newValue = newElement.value;
         let oldValue = oldElement.value;
 
+        // a local edit keeps the live `checked` property; the attribute (and
+        // thus defaultChecked) is still synced by the regular attribute pass
+        const preserveChecked =
+          ctx.dirtyRegistry?.modeFor(oldElement) === "preserve";
+
         // sync boolean attributes
-        syncBooleanAttribute(oldElement, newElement, "checked", ctx);
+        syncBooleanAttribute(
+          oldElement,
+          newElement,
+          "checked",
+          ctx,
+          preserveChecked,
+        );
         syncBooleanAttribute(oldElement, newElement, "disabled", ctx);
 
         if (!newElement.hasAttribute("value")) {
           if (!ignoreAttribute("value", oldElement, "remove", ctx)) {
-            oldElement.value = "";
+            // removing the value attribute updates the default; a dirty
+            // control keeps its live value
+            if (!preserveChecked) oldElement.value = "";
             oldElement.removeAttribute("value");
           }
         } else if (oldValue !== newValue) {
           if (!ignoreAttribute("value", oldElement, "update", ctx)) {
+            // the attribute tracks the server default even for a dirty
+            // control, but the live value property is left alone
             oldElement.setAttribute("value", newValue);
-            oldElement.value = newValue;
+            if (!preserveChecked) oldElement.value = newValue;
           }
         }
         // TODO: QUESTION(1cg): this used to only check `newElement` unlike the other branches -- why?
         // did I break something?
       } else if (is.optionElement(oldElement) && is.optionElement(newElement)) {
+        // live selectedness is protected at the select level by capturing and
+        // restoring its selection around the option morph; here the selected
+        // attribute (defaultSelected) syncs normally
         syncBooleanAttribute(oldElement, newElement, "selected", ctx);
       } else if (
         is.textAreaElement(oldElement) &&
@@ -771,7 +1133,11 @@ var Idiomorph = (function () {
         if (ignoreAttribute("value", oldElement, "update", ctx)) {
           return;
         }
-        if (newValue !== oldValue) {
+        const preserveValue =
+          ctx.dirtyRegistry?.modeFor(oldElement) === "preserve";
+        // a dirty textarea keeps its live value; its text child node (the
+        // default value used by form.reset()) is still morphed below
+        if (!preserveValue && newValue !== oldValue) {
           oldElement.value = newValue;
         }
         if (
@@ -788,8 +1154,16 @@ var Idiomorph = (function () {
      * @param {Element} newElement element to read the value from
      * @param {string} attributeName the attribute name
      * @param {MorphContext} ctx the merge context
+     * @param {boolean} [preserveProperty] when true, sync the attribute but
+     * leave the live DOM property (checked/selected) untouched
      */
-    function syncBooleanAttribute(oldElement, newElement, attributeName, ctx) {
+    function syncBooleanAttribute(
+      oldElement,
+      newElement,
+      attributeName,
+      ctx,
+      preserveProperty = false,
+    ) {
       // @ts-ignore this function is only used on boolean attrs that are reflected as dom properties
       const newLiveValue = newElement[attributeName],
         // @ts-ignore ditto
@@ -801,7 +1175,7 @@ var Idiomorph = (function () {
           "update",
           ctx,
         );
-        if (!ignoreUpdate) {
+        if (!ignoreUpdate && !preserveProperty) {
           // update attribute's associated DOM property
           // @ts-ignore this function is only used on boolean attrs that are reflected as dom properties
           oldElement[attributeName] = newElement[attributeName];
@@ -861,41 +1235,11 @@ var Idiomorph = (function () {
   // Head Management Functions
   //=============================================================================
   /**
-   * @param {MorphContext} ctx
-   * @param {Element} oldNode
-   * @param {Element} newNode
-   * @param {function} callback
-   * @returns {Node[] | Promise<Node[]>}
-   */
-  function withHeadBlocking(ctx, oldNode, newNode, callback) {
-    if (ctx.head.block && ctx.head.style !== "none") {
-      const oldHead = oldNode.querySelector("head");
-      const newHead = newNode.querySelector("head");
-      if (oldHead && newHead) {
-        const promises = handleHeadElement(oldHead, newHead, ctx);
-        // when head promises resolve, proceed ignoring the head tag
-        return Promise.all(promises).then(() => {
-          const newCtx = Object.assign(ctx, {
-            head: {
-              block: false,
-              style: "none",
-            },
-          });
-          return callback(newCtx);
-        });
-      }
-    }
-    // just proceed if we not head blocking
-    return callback(ctx);
-  }
-
-  /**
    *  The HEAD tag can be handled specially, either w/ a 'merge' or 'append' style
    *
    * @param {Element} oldHead
    * @param {Element} newHead
    * @param {MorphContext} ctx
-   * @returns {Promise<void>[]}
    */
   function handleHeadElement(oldHead, newHead, ctx) {
     let added = [];
@@ -946,7 +1290,6 @@ var Idiomorph = (function () {
     // nodes to append to the head tag
     nodesToAppend.push(...srcToNewHeadNodes.values());
 
-    let promises = [];
     for (const newNode of nodesToAppend) {
       // TODO: This could theoretically be null, based on type
       let newElt = /** @type {ChildNode} */ (
@@ -954,19 +1297,6 @@ var Idiomorph = (function () {
           .firstChild
       );
       if (ctx.callbacks.beforeNodeAdded(newElt) !== false) {
-        if (
-          ("href" in newElt && newElt.href) ||
-          ("src" in newElt && newElt.src)
-        ) {
-          /** @type {(result?: any) => void} */ let resolve;
-          let promise = new Promise(function (_resolve) {
-            resolve = _resolve;
-          });
-          newElt.addEventListener("load", function () {
-            resolve();
-          });
-          promises.push(promise);
-        }
         oldHead.appendChild(newElt);
         ctx.callbacks.afterNodeAdded(newElt);
         added.push(newElt);
@@ -987,7 +1317,6 @@ var Idiomorph = (function () {
       kept: preserved,
       removed: removed,
     });
-    return promises;
   }
 
   //=============================================================================
@@ -1029,6 +1358,7 @@ var Idiomorph = (function () {
         morphStyle: morphStyle,
         ignoreActive: mergedConfig.ignoreActive,
         ignoreActiveValue: mergedConfig.ignoreActiveValue,
+        preserveDirtyControls: mergedConfig.preserveDirtyControls,
         restoreFocus: mergedConfig.restoreFocus,
         idMap: idMap,
         persistentIds: persistentIds,
@@ -1036,6 +1366,9 @@ var Idiomorph = (function () {
         activeElementAndParents: createActiveElementAndParents(oldNode, doc),
         callbacks: mergedConfig.callbacks,
         head: mergedConfig.head,
+        dirtyRegistry: mergedConfig.preserveDirtyControls
+          ? new DirtyControlRegistry(doc)
+          : null,
       };
     }
 
@@ -1445,6 +1778,8 @@ var Idiomorph = (function () {
       headElement: (value) => htmlElement(value, "head"),
       /** @param {Node | null | undefined} value @returns {value is HTMLInputElement} */
       inputElement: (value) => htmlElement(value, "input"),
+      /** @param {Node | null | undefined} value @returns {value is HTMLSelectElement} */
+      selectElement: (value) => htmlElement(value, "select"),
       /** @param {Node | null | undefined} value @returns {value is HTMLOptionElement} */
       optionElement: (value) => htmlElement(value, "option"),
       /** @param {Node | null | undefined} value @returns {value is HTMLTextAreaElement} */

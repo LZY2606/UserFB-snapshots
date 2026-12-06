@@ -90,6 +90,7 @@ Idiomorph supports the following options:
 | `morphStyle: 'outerHTML'`     | The style of morphing to use, either `outerHTML` or `innerHTML`                                            | `Idiomorph.morph(..., {morphStyle:'innerHTML'})`                         |
 | `ignoreActive: false`         | If `true`, idiomorph will skip the active element                                                          | `Idiomorph.morph(..., {ignoreActive:true})`                              |
 | `ignoreActiveValue: false`    | If `true`, idiomorph will not update the active element's value                                            | `Idiomorph.morph(..., {ignoreActiveValue:true})`                         |
+| `preserveDirtyControls: false`| If `true`, locally edited form controls keep their live value across morphs; see [dirty controls](#preserving-dirty-form-controls) | `Idiomorph.morph(..., {preserveDirtyControls:true})`            |
 | `restoreFocus: true`          | If `true`, idiomorph will attempt to restore any lost focus and selection state after the morph.           | `Idiomorph.morph(..., {restoreFocus:true})`                              |
 | `head: {style: 'merge', ...}` | Allows you to control how the `head` tag is merged. See the [head](#the-head-tag) section for more details | `Idiomorph.morph(..., {head:{style:'merge'}})`                           |
 | `callbacks: {...}`            | Allows you to insert callbacks when events occur in the morph lifecycle. See the callback table below      | `Idiomorph.morph(..., {callbacks:{beforeNodeAdded:function(node){...}})` |
@@ -108,6 +109,50 @@ of the algorithm.
 | beforeNodeRemoved(node)                                   | Called before a node is removed from the DOM                                                                   | return false to not remove the node                |
 | afterNodeRemoved(node)                                    | Called after a node is removed from the DOM                                                                    | none                                               |
 | beforeAttributeUpdated(attributeName, node, mutationType) | Called before an attribute on an element is updated or removed (`mutationType` is either "update" or "remove") | return false to not update or remove the attribute |
+
+### Preserving dirty form controls
+
+Pages that re-render a form from the server while the user is filling it in (for example over
+a websocket or polling connection) have a conflict: the user has edited a field and moved on,
+but the server content still contains the stale value and would clobber their edit. Enabling
+`preserveDirtyControls` resolves it without the application having to reimplement the morph:
+
+```js
+Idiomorph.morph(formElement, serverHtml, { preserveDirtyControls: true });
+```
+
+The same ownership rules apply to ordinary `input`s, checkboxes, radio groups, `textarea`s
+and `select` (including `select multiple`):
+
+* once the local user edits a control, its **live** value/checkedness/selection is kept across
+  morphs even when the incoming markup carries the old value;
+* everything else still updates normally — labels, error messages, options, and the control's
+  **default** value (the `value`/`checked`/`selected` attributes). So `form.reset()` returns the
+  *latest* server default rather than the user's in-progress input;
+* a control matched by a stable `id` keeps its local state when idiomorph moves it elsewhere in
+  the tree, while a control that is genuinely removed takes its state with it — a later element
+  reusing the same id or name starts clean;
+* radio buttons are treated as one group: choosing one button protects the whole group's
+  checkedness, including the button the browser automatically unchecked.
+
+#### Explicitly resetting a control
+
+Local edits win by default, so there is an explicit escape hatch for the server to take a control
+back over. Add `im-reset="true"` to that control in the incoming markup:
+
+```html
+<input id="name" value="server-corrected-value" im-reset="true">
+```
+
+On that morph the control adopts the server value and its local dirty state is cleared. The next
+user edit marks it dirty again and is protected as usual. `im-reset` is a one-shot directive: it is
+consumed during the morph and never left in the live DOM. It can also appear on a freshly inserted
+control, where it is simply stripped.
+
+Hidden inputs, buttons and file inputs are not considered user-editable, so they always follow the
+server markup. A self-checking browser page covering blurred edits, radio mutual exclusion, option
+add/remove and two consecutive resets lives at
+[`test/demo/dirty-controls.html`](test/demo/dirty-controls.html).
 
 ### The `head` tag
 

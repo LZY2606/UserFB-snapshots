@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Idiomorph 脏控件保护回归页</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 24px;
+        color: #1f2933;
+      }
+      fieldset {
+        margin: 12px 0;
+        padding: 12px 16px;
+      }
+      label {
+        display: block;
+        margin: 6px 0;
+      }
+      button {
+        margin: 4px 6px 4px 0;
+        padding: 6px 12px;
+        cursor: pointer;
+      }
+      #results {
+        list-style: none;
+        padding: 0;
+      }
+      #results li {
+        padding: 6px 10px;
+        margin: 4px 0;
+        border-radius: 4px;
+        font-family: ui-monospace, monospace;
+      }
+      .pass {
+        background: #e6f6ec;
+        color: #14532d;
+      }
+      .fail {
+        background: #fde8e8;
+        color: #7f1d1d;
+      }
+      #summary {
+        font-weight: bold;
+        margin: 12px 0;
+      }
+      code {
+        background: #f1f3f5;
+        padding: 1px 4px;
+        border-radius: 3px;
+      }
+    </style>
+    <script src="../../src/idiomorph.js"></script>
+  </head>
+  <body>
+    <h1>Idiomorph 脏控件保护（<code>preserveDirtyControls</code>）回归页</h1>
+    <p>
+      约定：开启 <code>preserveDirtyControls: true</code> 后，本地编辑过的控件在
+      morph 中保留实时值；服务端需要强制接管时，在该控件的入参 HTML 上加
+      <code>im-reset="true"</code>（一次性指令，morph 后自动移除）。标签、错误提示、
+      默认值等其余内容照常进入 DOM。
+    </p>
+
+    <div>
+      <button id="run-all">运行全部检查</button>
+      <button id="run-blur">失焦编辑</button>
+      <button id="run-radio">radio 互斥</button>
+      <button id="run-select">选项增删</button>
+      <button id="run-reset">连续两轮重置</button>
+    </div>
+    <div id="summary">尚未运行</div>
+    <ul id="results"></ul>
+
+    <h2>被测表单</h2>
+    <div id="app"></div>
+
+    <script>
+      const app = document.getElementById("app");
+      const results = document.getElementById("results");
+      const summary = document.getElementById("summary");
+      const morphConfig = {
+        preserveDirtyControls: true,
+        morphStyle: "innerHTML",
+      };
+
+      function morph(serverHtml) {
+        Idiomorph.morph(app, serverHtml, morphConfig);
+      }
+
+      function renderBaseline() {
+        app.innerHTML = `
+          <form id="reg-form">
+            <label id="name-label" for="name">Name</label>
+            <input type="text" id="name" name="name" value="server-1">
+            <input type="text" id="other" name="other" value="other-1">
+            <p id="error"></p>
+
+            <fieldset>
+              <legend>颜色（radio 组）</legend>
+              <label><input type="radio" id="color-a" name="color" value="a" checked> A</label>
+              <label><input type="radio" id="color-b" name="color" value="b"> B</label>
+            </fieldset>
+
+            <label for="tags">标签（select multiple）</label>
+            <select id="tags" name="tags" multiple size="4">
+              <option value="x" selected>X</option>
+              <option value="y">Y</option>
+              <option value="z">Z</option>
+            </select>
+          </form>
+        `;
+      }
+
+      function check(title, fn) {
+        try {
+          fn();
+          record(true, title);
+        } catch (err) {
+          record(false, title + " —— " + err.message);
+        }
+      }
+
+      function record(pass, message) {
+        const li = document.createElement("li");
+        li.className = pass ? "pass" : "fail";
+        li.textContent = (pass ? "PASS " : "FAIL ") + message;
+        results.appendChild(li);
+      }
+
+      function assertEqual(actual, expected, message) {
+        if (actual !== expected) {
+          throw new Error(
+            message + "（期望 " + JSON.stringify(expected) + "，实际 " +
+              JSON.stringify(actual) + "）",
+          );
+        }
+      }
+
+      function edit(control, value) {
+        if (control.tagName === "SELECT" && control.multiple) {
+          for (const option of control.options) {
+            option.selected = value.includes(option.value);
+          }
+          control.dispatchEvent(new Event("change", { bubbles: true }));
+        } else if (control.type === "checkbox" || control.type === "radio") {
+          control.checked = value;
+          control.dispatchEvent(new Event("change", { bubbles: true }));
+        } else {
+          control.value = value;
+          control.dispatchEvent(new Event("input", { bubbles: true }));
+          control.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+      }
+
+      // 1. 失焦编辑：第一个框已改完且焦点移走，旧值不应覆盖，其余内容照常更新
+      function runBlurEdit() {
+        renderBaseline();
+        const name = document.getElementById("name");
+        const other = document.getElementById("other");
+        edit(name, "local edit");
+        other.focus();
+        assertEqual(
+          document.activeElement,
+          other,
+          "前置条件：焦点应已移到第二个输入框",
+        );
+
+        morph(`
+          <form id="reg-form">
+            <label id="name-label" for="name">Full name</label>
+            <input type="text" id="name" name="name" value="server-stale">
+            <input type="text" id="other" name="other" value="other-2">
+            <p id="error">Name is required</p>
+            <fieldset>
+              <legend>颜色（radio 组）</legend>
+              <label><input type="radio" id="color-a" name="color" value="a" checked> A</label>
+              <label><input type="radio" id="color-b" name="color" value="b"> B</label>
+            </fieldset>
+            <label for="tags">标签（select multiple）</label>
+            <select id="tags" name="tags" multiple size="4">
+              <option value="x" selected>X</option>
+              <option value="y">Y</option>
+              <option value="z">Z</option>
+            </select>
+          </form>
+        `);
+
+        check("失焦编辑：脏输入框保留本地值", () =>
+          assertEqual(name.value, "local edit", "name.value"));
+        check("失焦编辑：未编辑的输入框跟随服务端", () =>
+          assertEqual(other.value, "other-2", "other.value"));
+        check("失焦编辑：标签文本照常更新", () =>
+          assertEqual(
+            document.getElementById("name-label").textContent,
+            "Full name",
+            "label",
+          ));
+        check("失焦编辑：错误提示照常进入 DOM", () =>
+          assertEqual(
+            document.getElementById("error").textContent,
+            "Name is required",
+            "error",
+          ));
+        check("失焦编辑：服务端默认值仍写入 value 属性", () =>
+          assertEqual(
+            name.getAttribute("value"),
+            "server-stale",
+            "value attribute",
+          ));
+      }
+
+      // 2. radio 互斥：选中 B 后，服务端仍回传 A 选中也不应翻动本地选择
+      function runRadio() {
+        renderBaseline();
+        const a = document.getElementById("color-a");
+        const b = document.getElementById("color-b");
+        edit(b, true);
+
+        morph(`
+          <form id="reg-form">
+            <label id="name-label" for="name">Name</label>
+            <input type="text" id="name" name="name" value="server-1">
+            <input type="text" id="other" name="other" value="other-1">
+            <p id="error"></p>
+            <fieldset>
+              <legend>颜色（radio 组）</legend>
+              <label><input type="radio" id="color-a" name="color" value="a" checked> A</label>
+              <label><input type="radio" id="color-b" name="color" value="b"> B</label>
+            </fieldset>
+            <label for="tags">标签（select multiple）</label>
+            <select id="tags" name="tags" multiple size="4">
+              <option value="x" selected>X</option>
+              <option value="y">Y</option>
+              <option value="z">Z</option>
+            </select>
+          </form>
+        `);
+
+        check("radio 互斥：本地选中的 B 保持选中", () =>
+          assertEqual(b.checked, true, "color-b.checked"));
+        check("radio 互斥：互斥的 A 保持未选中", () =>
+          assertEqual(a.checked, false, "color-a.checked"));
+        check("radio 互斥：服务端默认仍记录 A（defaultChecked）", () =>
+          assertEqual(a.defaultChecked, true, "color-a.defaultChecked"));
+      }
+
+      // 3. 选项增删：脏的 select-multiple 在选项被删除/新增时保留仍存在选项的选择
+      function runSelect() {
+        renderBaseline();
+        const tags = document.getElementById("tags");
+        edit(tags, ["y", "z"]);
+
+        morph(`
+          <form id="reg-form">
+            <label id="name-label" for="name">Name</label>
+            <input type="text" id="name" name="name" value="server-1">
+            <input type="text" id="other" name="other" value="other-1">
+            <p id="error"></p>
+            <fieldset>
+              <legend>颜色（radio 组）</legend>
+              <label><input type="radio" id="color-a" name="color" value="a" checked> A</label>
+              <label><input type="radio" id="color-b" name="color" value="b"> B</label>
+            </fieldset>
+            <label for="tags">标签（select multiple）</label>
+            <select id="tags" name="tags" multiple size="4">
+              <option value="x">X</option>
+              <option value="y">Y</option>
+              <option value="w">W</option>
+            </select>
+          </form>
+        `);
+
+        const values = Array.from(tags.options).map((o) => o.value);
+        check("选项增删：z 被删除、w 被新增", () =>
+          assertEqual(values.join(","), "x,y,w", "option values"));
+        const byValue = (v) =>
+          Array.from(tags.options).find((o) => o.value === v);
+        check("选项增删：保留下来的 y 仍是选中态", () =>
+          assertEqual(byValue("y").selected, true, "y.selected"));
+        check("选项增删：未选的 x 保持未选中", () =>
+          assertEqual(byValue("x").selected, false, "x.selected"));
+      }
+
+      // 4. 连续两轮重置：显式重置清掉本地脏状态，再次编辑后又能被保护
+      function runTwoResets() {
+        app.innerHTML = `
+          <form id="reset-form">
+            <input type="text" id="reset-field" name="reset-field" value="server-1">
+          </form>
+        `;
+        const field = document.getElementById("reset-field");
+
+        edit(field, "local-1");
+        morph(`
+          <form id="reset-form">
+            <input type="text" id="reset-field" name="reset-field" value="server-2" im-reset="true">
+          </form>
+        `);
+        check("连续重置：第一轮 im-reset 接管为服务端值", () =>
+          assertEqual(field.value, "server-2", "after reset 1"));
+        check("连续重置：im-reset 指令被消费，不残留", () =>
+          assertEqual(field.hasAttribute("im-reset"), false, "im-reset attr"));
+
+        edit(field, "local-2");
+        morph(`
+          <form id="reset-form">
+            <input type="text" id="reset-field" name="reset-field" value="server-3" im-reset="true">
+          </form>
+        `);
+        check("连续重置：第二轮 im-reset 再次接管", () =>
+          assertEqual(field.value, "server-3", "after reset 2"));
+
+        edit(field, "local-3");
+        morph(`
+          <form id="reset-form">
+            <input type="text" id="reset-field" name="reset-field" value="server-stale">
+          </form>
+        `);
+        check("连续重置：重置后再次编辑可重新获得保护", () =>
+          assertEqual(field.value, "local-3", "re-protected"));
+
+        check("连续重置：form.reset() 回到最新服务端默认值", () => {
+          document.getElementById("reset-form").reset();
+          assertEqual(field.value, "server-stale", "after form.reset()");
+        });
+      }
+
+      function runAll() {
+        results.innerHTML = "";
+        runBlurEdit();
+        runRadio();
+        runSelect();
+        runTwoResets();
+        const total = results.children.length;
+        const failed = results.querySelectorAll(".fail").length;
+        summary.textContent =
+          failed === 0
+            ? "全部通过：" + total + " 项检查"
+            : failed + " / " + total + " 项失败";
+        summary.style.color = failed === 0 ? "#14532d" : "#7f1d1d";
+      }
+
+      document.getElementById("run-all").addEventListener("click", runAll);
+      document
+        .getElementById("run-blur")
+        .addEventListener("click", () => {
+          results.innerHTML = "";
+          runBlurEdit();
+        });
+      document
+        .getElementById("run-radio")
+        .addEventListener("click", () => {
+          results.innerHTML = "";
+          runRadio();
+        });
+      document
+        .getElementById("run-select")
+        .addEventListener("click", () => {
+          results.innerHTML = "";
+          runSelect();
+        });
+      document
+        .getElementById("run-reset")
+        .addEventListener("click", () => {
+          results.innerHTML = "";
+          runTwoResets();
+        });
+
+      // 打开页面即自动跑一遍，便于自动化回归与人工快速确认
+      runAll();
+    </script>
+  </body>
+</html>

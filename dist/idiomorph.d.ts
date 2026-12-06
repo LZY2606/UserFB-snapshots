@@ -1,6 +1,5 @@
 export type ConfigHead = {
     style?: "merge" | "append" | "morph" | "none";
-    block?: boolean;
     shouldPreserve?: (arg0: Element) => boolean;
     shouldReAppend?: (arg0: Element) => boolean;
     shouldRemove?: (arg0: Element) => boolean;
@@ -23,6 +22,7 @@ export type Config = {
     morphStyle?: "outerHTML" | "innerHTML";
     ignoreActive?: boolean;
     ignoreActiveValue?: boolean;
+    preserveDirtyControls?: boolean;
     restoreFocus?: boolean;
     callbacks?: ConfigCallbacks;
     head?: ConfigHead;
@@ -30,7 +30,6 @@ export type Config = {
 export type NoOp = () => void;
 export type ConfigHeadInternal = {
     style: "merge" | "append" | "morph" | "none";
-    block?: boolean;
     shouldPreserve: ((arg0: Element) => boolean) | NoOp;
     shouldReAppend: ((arg0: Element) => boolean) | NoOp;
     shouldRemove: ((arg0: Element) => boolean) | NoOp;
@@ -53,6 +52,7 @@ export type ConfigInternal = {
     morphStyle: "outerHTML" | "innerHTML";
     ignoreActive?: boolean;
     ignoreActiveValue?: boolean;
+    preserveDirtyControls?: boolean;
     restoreFocus?: boolean;
     callbacks: ConfigCallbacksInternal;
     head: ConfigHeadInternal;
@@ -65,12 +65,11 @@ export type IdSets = {
     persistentIds: Set<string>;
     idMap: Map<Node, Set<string>>;
 };
-export type Morph = (oldNode: Node, newContent: Node | HTMLCollection | Node[] | string | null, config?: Config) => Promise<Node[]> | Node[];
+export type Morph = (oldNode: Node, newContent: Node | HTMLCollection | Node[] | string | null, config?: Config) => Node[];
 /**
  * @typedef {object} ConfigHead
  *
  * @property {'merge' | 'append' | 'morph' | 'none'} [style]
- * @property {boolean} [block]
  * @property {function(Element): boolean} [shouldPreserve]
  * @property {function(Element): boolean} [shouldReAppend]
  * @property {function(Element): boolean} [shouldRemove]
@@ -93,6 +92,7 @@ export type Morph = (oldNode: Node, newContent: Node | HTMLCollection | Node[] |
  * @property {'outerHTML' | 'innerHTML'} [morphStyle]
  * @property {boolean} [ignoreActive]
  * @property {boolean} [ignoreActiveValue]
+ * @property {boolean} [preserveDirtyControls]
  * @property {boolean} [restoreFocus]
  * @property {ConfigCallbacks} [callbacks]
  * @property {ConfigHead} [head]
@@ -106,7 +106,6 @@ export type Morph = (oldNode: Node, newContent: Node | HTMLCollection | Node[] |
  * @typedef {object} ConfigHeadInternal
  *
  * @property {'merge' | 'append' | 'morph' | 'none'} style
- * @property {boolean} [block]
  * @property {(function(Element): boolean) | NoOp} shouldPreserve
  * @property {(function(Element): boolean) | NoOp} shouldReAppend
  * @property {(function(Element): boolean) | NoOp} shouldRemove
@@ -129,6 +128,7 @@ export type Morph = (oldNode: Node, newContent: Node | HTMLCollection | Node[] |
  * @property {'outerHTML' | 'innerHTML'} morphStyle
  * @property {boolean} [ignoreActive]
  * @property {boolean} [ignoreActiveValue]
+ * @property {boolean} [preserveDirtyControls]
  * @property {boolean} [restoreFocus]
  * @property {ConfigCallbacksInternal} callbacks
  * @property {ConfigHeadInternal} head
@@ -149,7 +149,7 @@ export type Morph = (oldNode: Node, newContent: Node | HTMLCollection | Node[] |
  * @param {Node} oldNode
  * @param {Node | HTMLCollection | Node[] | string | null} newContent
  * @param {Config} [config]
- * @returns {Promise<Node[]> | Node[]}
+ * @returns {Node[]}
  */
 /**
  *
