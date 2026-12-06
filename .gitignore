@@ -18,6 +18,10 @@ test/src/encoderTest
 .libs
 bcg729.spec
 
+# task contract local builds and mutation-isolation work trees
+.task-build/
+.cng-variant-work.*/
+
 compile
 config.guess
 config.h.in
