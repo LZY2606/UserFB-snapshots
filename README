@@ -8,3 +8,94 @@ Old versions of the code, and versions of the code from other sites
 (including 'GitHub' repositories) are NOT SUPPORTED, and should not be used.
 For more information, see:
     http://live555.com/liveMedia/faq.html#latest-version
+
+
+RTPInterface interleaved send queue (low-latency, multiplexed RTP/RTCP over TCP)
+================================================================================
+
+By default RTPInterface::sendPacket() keeps the historical behaviour: it writes
+each RTP/RTCP packet immediately (over UDP and/or over each TCP stream socket).
+An application that multiplexes several media channels onto ONE plaintext TCP
+connection can opt into a per-connection SEND QUEUE instead.  When the lower
+layer applies back-pressure the complete RFC 2326 sec. 10.12 frames
+("$" + channel + uint16 length + payload) are buffered in submission order, and
+a packet whose play-out deadline has already passed is dropped whole.
+
+  * Enabling is explicit and per connection; the queue is SHARED by every
+    RTPInterface registered on the same socket.  It must be enabled from an
+    RTPInterface with the channel already added via addStreamSocket():
+
+        #include "RTPInterface.hh"
+
+        // hooks are optional; omit them to use the defaults (real monotonic
+        // clock + non-blocking send()).
+        RTPInterleavedQueueHooks hooks;   // nowMicros / write, for memory replay
+        if (!iface.enableSendQueue(sockNum, channelId,
+                                   /*maxQueuedBytes*/ 1u << 20, hooks)) { ... }
+
+    - maxQueuedBytes MUST be non-zero.  It bounds the bytes buffered but not yet
+      handed to the lower layer, ACROSS THE WHOLE CONNECTION.  A new packet that
+      would exceed it is REJECTED (sendPacket() returns False); already-queued
+      fresh packets are never evicted to make room.
+    - A successful sendPacket() in this mode means the data was COPIED and
+      ownership taken: the caller may immediately reuse or rewrite its buffer.
+    - A payload larger than 65535 bytes is rejected outright (a uint16 length
+      header cannot encode it without truncating); no corrupt header is written.
+    - A packet whose deadline is already at/after "now" is rejected, never queued.
+
+  * Scope: this mode is for APPLICATION-MANAGED, PLAINTEXT connections that
+    carry ONLY RTP/RTCP.  It is NOT extended to TLS, SRTP, or RTSP control/
+    response traffic.  Enabling is refused (False, prior state unchanged) on a
+    connection that already has an alternative-byte (RTSP control) handler; and
+    once the queue is enabled, registering an alternative-byte handler is refused
+    (and logged) rather than silently interleaving the two paths.
+
+  * Play-out deadlines (per media interface, before its first packet):
+
+        iface.setMediaClock(sockNum, clockRate /*>0*/,
+                            rtpBaseTimestamp, localBaseMicros, bufferMicros);
+
+      A packet's deadline is
+
+        localBaseMicros + bufferMicros
+          + floor( signed32(timestamp - rtpBaseTimestamp) * 1000000 / clockRate )
+
+      Units: clockRate is RTP timestamp ticks per second; rtpBaseTimestamp is the
+      RTP timestamp anchor; localBaseMicros and bufferMicros are MICROSECONDS
+      from the monotonic clock.  Because consecutive media input differs by less
+      than half a 32-bit turn, the signed-32 difference handles a timestamp wrap
+      correctly; fragments that share a timestamp share one deadline.  An
+      interface without a clock (e.g. one that only sends RTCP) has no deadline,
+      but still shares the same connection FIFO.
+
+    A whole packet is discarded if "now" reaches its deadline before ANY byte of
+    it has been written.  Expired packets that have NOT started are released
+    even when the FIFO head is stuck on EAGAIN, which frees capacity promptly.
+    Once even ONE byte of a frame has been handed to the lower layer, that frame
+    is completed regardless of its deadline, channel removal, or newly arriving
+    packets - so the next frame is never spliced onto a truncated body.
+
+  * Time and I/O.  The local clock is monotonic MICROSECONDS.  For in-memory
+    replay, RTPInterleavedQueueHooks lets you replace the clock (nowMicros) and
+    the lower-level write entry (write); the default writer is a non-blocking
+    socket send().  queue->step() is a single-step advance entry that processes
+    deadlines and attempts the writes a writable event would.  In production the
+    writable interest and the nearest deadline are registered with the existing
+    TaskScheduler - no polling sleep loop, and the new path never calls a
+    blocking send.
+
+    Writes accepted in pieces are continued from the current offset (short
+    writes).  EAGAIN waits for a writable event; EINTR consumes no data and is
+    retried; a hard error terminates only THIS connection's queue and detaches
+    its callbacks, leaving other sockets untouched.  Removing a channel withdraws
+    only its not-yet-started packets; started frames finish.  When the last
+    interface leaves a socket the descriptor cancels its queue tasks, releases
+    all buffered state, and removes the callback, so a later reuse of the same fd
+    can never be reached by the old queue.
+
+  * Tests: task_tests/deadline_tcp.cpp (registered through task_support/check.h
+    as the framing / deadlines / lifecycle groups) drives the production entry
+    points with an in-memory writer (short write, EAGAIN, EINTR, hard error) and
+    an advanceable clock.  Run it with:  bash task_support/run.sh target
+    (the untouched default path is covered by "bash task_support/run.sh baseline").
+

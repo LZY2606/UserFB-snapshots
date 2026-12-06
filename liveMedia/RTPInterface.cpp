@@ -78,6 +78,20 @@ static int tcpSendBufferSize(int sock) {
 #endif
 }
 
+// Extract the 32-bit RTP timestamp from a packet for the send-queue deadline
+// computation.  RTCP (payload type 200..204) and malformed/short packets have
+// no RTP timestamp; the caller gives those a per-interface clock only if it sets
+// one, and an RTCP-only interface simply has no media clock (no deadline).
+static u_int32_t extractRTPTimestamp(unsigned char const* packet, unsigned packetSize) {
+  if (packet == NULL || packetSize < 4) return 0;
+  unsigned const payloadType = packet[1] & 0x7F;
+  if (payloadType >= 200 && payloadType <= 204) return 0; // RTCP, no RTP timestamp
+  // RTP header: 12 bytes minimum; timestamp is bytes 4..7.
+  if (packetSize < 8) return 0;
+  return ((u_int32_t)packet[4] << 24) | ((u_int32_t)packet[5] << 16)
+       | ((u_int32_t)packet[6] << 8)  |  (u_int32_t)packet[7];
+}
+
 static Boolean tcpSendBufferState(int sock, int sndbufCached, int& sndbuf, int& queued, int& errnoOut) {
   sndbuf = -1; queued = -1; errnoOut = 0;
 #if defined(__linux__)
@@ -222,7 +236,7 @@ private:
 
 unsigned PeerProbe::fInFlight = 0;
 
-class SocketDescriptor {
+class SocketDescriptor: public RTPInterleavedSendQueueHost {
 public:
   SocketDescriptor(UsageEnvironment& env, int socketNum, TLSState* tlsState);
   virtual ~SocketDescriptor();
@@ -233,13 +247,41 @@ public:
   void deregisterRTPInterface(unsigned char streamChannelId);
 
   void setServerRequestAlternativeByteHandler(ServerRequestAlternativeByteHandler* handler, void* clientData) {
+    if (fSendQueue != NULL && handler != NULL) {
+      // The queue and RTSP control traffic must stay mutually exclusive.  The
+      // queue was enabled first, so refuse the handler and say so rather than
+      // let the two paths silently interleave on one socket.
+      fEnv << TX_CODE_UNEXPECTED << " SocketDescriptor(socket " << fOurSocketNum
+           << "): refusing an alternative-byte (RTSP control) handler because the interleaved"
+              " send queue is enabled on this connection; clearing it instead.  Queue mode is"
+              " only for application-managed RTP/RTCP-only connections.\n";
+      return;
+    }
     fServerRequestAlternativeByteHandler = handler;
     fServerRequestAlternativeByteHandlerClientData = clientData;
   }
+  Boolean hasServerRequestAlternativeByteHandler() const {
+    return fServerRequestAlternativeByteHandler != NULL;
+  }
 
+  // ---- shared per-connection interleaved send queue ----
+  Boolean enableSendQueue(unsigned maxQueuedBytes, RTPInterleavedQueueHooks const& hooks);
+  RTPInterleavedSendQueue* sendQueue() const { return fSendQueue; }
+  Boolean sendQueueEnabled() const { return fSendQueue != NULL; }
+
+  // RTPInterleavedSendQueueHost:
+  virtual void interleavedQueueWritableInterestChanged(RTPInterleavedSendQueue* queue,
+                                                       Boolean wantWritable);
+
+  void updateBackgroundHandling();
+  void clearSendQueue(); // terminate + delete; safe from the read loop
+
+public:
   // Disconnect an evicted downstream consumer for real.
   //
   // Removing our tcpStreamRecords only stops us SENDING to it. The consumer's RTSP session stays
+  // established, so it sits there receiving nothing, forever -- and the eviction log's promise that
+  // "it will reconnect" was one the code could not keep. Worse: with no read error recorded, this
   // established, so it sits there receiving nothing, forever -- and the eviction log's promise that
   // "it will reconnect" was one the code could not keep. Worse: with no read error recorded, this
   // descriptor's destructor hands the server 0xFE ("take the socket back"), i.e. the exact opposite
@@ -351,6 +393,10 @@ private:
   StreamRole fStreamRole;
   void noteStreamRole(StreamRole role);
 
+  // Shared interleaved send queue for this connection (NULL unless explicitly
+  // enabled).  Owned here: it is terminated and deleted in the destructor.
+  RTPInterleavedSendQueue* fSendQueue;
+
   // ---- TIME-based stream-stall detector (distinct from the busy-loop guard above) ----
   //
   // fPacketStallCount is a CPU BUSY-LOOP guard: it counts read DISPATCHES, so it only works while the
@@ -429,6 +475,8 @@ RTPInterface::RTPInterface(Medium* owner, Groupsock* gs)
     fStoredReadFd(-1),
     fAuxReadHandlerFunc(NULL), fAuxReadHandlerClientData(NULL),
     fFarEndCloseProven(False),
+    fHasMediaClock(False), fClockRate(0), fRTPBaseTimestamp(0),
+    fLocalBaseMicros(0), fBufferMicros(0), fSendQueue(NULL),
     fSendRateAccumBytes(0), fSendBytesPerSec(0.0) {
   fSendRateWindowStart.tv_sec = 0; fSendRateWindowStart.tv_usec = 0;
   // Make the socket non-blocking, even though it will be read from only asynchronously, when packets arrive.
@@ -546,10 +594,86 @@ void RTPInterface::clearServerRequestAlternativeByteHandler(UsageEnvironment& en
   setServerRequestAlternativeByteHandler(env, socketNum, NULL, NULL);
 }
 
+Boolean RTPInterface::enableSendQueue(int sockNum, unsigned char streamChannelId,
+                                      unsigned maxQueuedBytes,
+                                      RTPInterleavedQueueHooks const& hooks) {
+  if (sockNum < 0 || maxQueuedBytes == 0) return False;
+  if (fTCPStreams == NULL) return False; // no stream socket registered yet
+  // The channel must already be one of ours on this socket.
+  Boolean found = False;
+  for (tcpStreamRecord* s = fTCPStreams; s != NULL; s = s->fNext) {
+    if (s->fStreamSocketNum == sockNum && s->fStreamChannelId == streamChannelId) { found = True; break; }
+  }
+  if (!found) return False;
+
+  SocketDescriptor* d = lookupSocketDescriptor(envir(), sockNum, NULL, False);
+  if (d == NULL) return False;
+  // TLS consumers are handled inside the TLS layer and are out of scope for
+  // this queue; alternative-byte handling is rejected by the descriptor.
+  for (tcpStreamRecord* s = fTCPStreams; s != NULL; s = s->fNext) {
+    if (s->fStreamSocketNum == sockNum && s->fTLSState != NULL) return False;
+  }
+  if (!d->enableSendQueue(maxQueuedBytes, hooks)) return False;
+  fSendQueue = d->sendQueue();
+  return True;
+}
+Boolean RTPInterface::sendQueueEnabled(int sockNum) const {
+  SocketDescriptor* d = lookupSocketDescriptor(envir(), sockNum, NULL, False);
+  return d != NULL && d->sendQueueEnabled();
+}
+
+RTPInterleavedSendQueue* RTPInterface::sendQueue(int sockNum) const {
+  SocketDescriptor* d = lookupSocketDescriptor(envir(), sockNum, NULL, False);
+  return d == NULL ? NULL : d->sendQueue();
+}
+
+Boolean RTPInterface::setMediaClock(int sockNum, unsigned clockRate,
+                                    u_int32_t rtpBaseTimestamp, int64_t localBaseMicros,
+                                    int64_t bufferMicros) {
+  if (clockRate == 0) return False;
+  // Only a registered stream socket can own a media clock; and the clock must
+  // be set before the first packet is queued (it is not required that the
+  // queue itself be enabled yet).
+  Boolean found = False;
+  for (tcpStreamRecord* s = fTCPStreams; s != NULL; s = s->fNext) {
+    if (s->fStreamSocketNum == sockNum) { found = True; break; }
+  }
+  if (!found) return False;
+
+  fClockRate = clockRate;
+  fRTPBaseTimestamp = rtpBaseTimestamp;
+  fLocalBaseMicros = localBaseMicros;
+  fBufferMicros = bufferMicros;
+  fHasMediaClock = True;
+  return True;
+}
+
+int64_t RTPInterface::packetDeadlineMicros(u_int32_t rtpTimestamp) const {
+  // signed 32-bit difference: consecutive media input differs by < half a turn,
+  // so a timestamp wrap is handled correctly.
+  int32_t const delta = (int32_t)(rtpTimestamp - fRTPBaseTimestamp);
+  int64_t const scaled = (int64_t)delta * 1000000;
+  int64_t ticks;
+  if (scaled >= 0) ticks = scaled / (int64_t)fClockRate;
+  else ticks = -(((-scaled) + (int64_t)fClockRate - 1) / (int64_t)fClockRate); // floor
+  return fLocalBaseMicros + fBufferMicros + ticks;
+}
+
 Boolean RTPInterface::sendPacket(unsigned char* packet, unsigned packetSize) {
+  // ---- Optional explicitly-enabled interleaved send queue ----
+  // A TCP destination that opted in (RTPInterleavedSendQueue) takes the buffered
+  // path, where success means "copied and owned".  EVERY other destination -
+  // the UDP datagram and any TCP stream that did NOT opt in - keeps the exact
+  // historical immediate-send behaviour.  These per-destination choices never
+  // overlap, so a packet is delivered to each destination exactly once.
+  int64_t deadline = 0;
+  Boolean const hasDeadline = fHasMediaClock == True;
+  if (hasDeadline) deadline = packetDeadlineMicros(extractRTPTimestamp(packet, packetSize));
+
   Boolean success = True; // we'll return False instead if any of the sends fail
 
-  // Normal case: Send as a UDP packet:
+  // Normal case: Send as a UDP packet (unchanged; a queue-mode connection
+  // normally has no UDP destinations, so this is a no-op there):
   if (!fGS->output(envir(), packet, packetSize)) success = False;
 
   // Maintain a coarse send-rate estimate (bytes/sec, ~1s window) so the per-consumer drift
@@ -600,6 +724,21 @@ Boolean RTPInterface::sendPacket(unsigned char* packet, unsigned packetSize) {
   tcpStreamRecord* nextStream;
   for (tcpStreamRecord* stream = fTCPStreams; stream != NULL; stream = nextStream) {
     nextStream = stream->fNext; // Set this now, in case the following deletes "stream":
+
+    // If this TCP destination opted into the interleaved send queue, hand the
+    // packet to it (no backlog probing, no blocking send in the queue path) and
+    // move on.  A refused enqueue (oversized / expired / over cap / terminated)
+    // is a failed send for the caller, but never affects other destinations.
+    if (stream->fTLSState == NULL) {
+      SocketDescriptor* d = lookupSocketDescriptor(envir(), stream->fStreamSocketNum, NULL, False);
+      if (d != NULL && d->sendQueueEnabled()) {
+        if (!d->sendQueue()->enqueue(stream->fStreamChannelId, packet, packetSize,
+                                     hasDeadline, deadline)) {
+          success = False;
+        }
+        continue;
+      }
+    }
 
     // Per-consumer non-blocking decision (TLS consumers buffer inside the TLS layer, so the
     // socket-level check doesn't apply — they take the normal send path). The policy lives in the
@@ -1013,6 +1152,7 @@ SocketDescriptor::SocketDescriptor(UsageEnvironment& env, int socketNum, TLSStat
    fSkipBytesRemaining(0), fFrameChannelRegistered(False),
    fBytesSinceFrame(0), fEverSawFrame(False), fPacketStallCount(0), fStallPeek(TCP_PEEK_NONE),
    fStreamStartSec(monotonicSeconds()), fStreamRole(STREAM_ROLE_UNKNOWN),
+   fSendQueue(NULL),
    fLastProgressSec(monotonicSeconds()), fStallReported(False), fStallCheckTask(NULL) {
   describeTcpPeer(socketNum, fPeerDesc, sizeof(fPeerDesc));
   capturePeerAddress(socketNum, fPeerIp, sizeof(fPeerIp), fPeerPort);
@@ -1062,6 +1202,11 @@ SocketDescriptor::~SocketDescriptor() {
   // reason the stall detector deliberately does not also perform teardown.
   fEnv.taskScheduler().unscheduleDelayedTask(fStallCheckTask);
   fStallCheckTask = NULL;
+
+  // The send queue owns scheduler tasks (deadline) and a writable registration;
+  // tear it down BEFORE disabling background handling and before the hash table
+  // is emptied, so its callback can never outlive this fd.
+  clearSendQueue();
 
   fDeleteMyselfNext = False;
   fEnv.taskScheduler().turnOffBackgroundReadHandling(fOurSocketNum);
@@ -1116,6 +1261,51 @@ void SocketDescriptor::noteStreamRole(StreamRole role) {
   fStreamRole = STREAM_ROLE_UNKNOWN;
 }
 
+void SocketDescriptor::updateBackgroundHandling() {
+  if (fSubChannelHashTable == NULL || fSubChannelHashTable->IsEmpty()) return;
+  int mask = SOCKET_READABLE | SOCKET_EXCEPTION;
+  if (fSendQueue != NULL && fSendQueue->wantsWritable()) mask |= SOCKET_WRITABLE;
+  fEnv.taskScheduler().setBackgroundHandling(fOurSocketNum, mask,
+                                             (TaskScheduler::BackgroundHandlerProc*)&tcpReadHandler,
+                                             this);
+}
+
+void SocketDescriptor
+::interleavedQueueWritableInterestChanged(RTPInterleavedSendQueue* /*queue*/,
+                                          Boolean /*wantWritable*/) {
+  // Combine read and write into ONE handler registration on this fd: the
+  // read handler above ignores the writable bit and the queue handler ignores
+  // the readable bit, so there is no duplicate registration for the fd.
+  updateBackgroundHandling();
+}
+
+Boolean SocketDescriptor::enableSendQueue(unsigned maxQueuedBytes,
+                                          RTPInterleavedQueueHooks const& hooks) {
+  if (fSendQueue != NULL) return True; // already enabled; unchanged
+  if (fServerRequestAlternativeByteHandler != NULL) {
+    // A connection that carries RTSP control (alternative-byte handling) must
+    // not also carry a decoupled send queue: the two would silently race over
+    // the socket.  Refuse, and leave all prior state unchanged.
+    return False;
+  }
+  // The queue's default writer is a NON-BLOCKING send() and the whole design
+  // (EAGAIN -> wait for writable) depends on the fd never blocking.  Ensure it
+  // here rather than relying on the application to have done it.
+  makeSocketNonBlocking(fOurSocketNum);
+  fSendQueue = RTPInterleavedSendQueue::createNew(fEnv, fOurSocketNum, maxQueuedBytes, hooks, this);
+  return fSendQueue != NULL;
+}
+
+void SocketDescriptor::clearSendQueue() {
+  if (fSendQueue == NULL) return;
+  // The queue's destructor unschedules its deadline task and detaches writable
+  // interest.  Deleting here (before the read handler is disabled) is safe
+  // because the queue never deletes its host.
+  delete fSendQueue;
+  fSendQueue = NULL;
+  updateBackgroundHandling(); // drop SOCKET_WRITABLE if it was set
+}
+
 void SocketDescriptor::registerRTPInterface(unsigned char streamChannelId,
 					    RTPInterface* rtpInterface) {
   Boolean isFirstRegistration = fSubChannelHashTable->IsEmpty();
@@ -1139,11 +1329,10 @@ void SocketDescriptor::registerRTPInterface(unsigned char streamChannelId,
   }
 
   if (isFirstRegistration) {
-    // Arrange to handle reads on this TCP socket:
-    TaskScheduler::BackgroundHandlerProc* handler
-      = (TaskScheduler::BackgroundHandlerProc*)&tcpReadHandler;
-    fEnv.taskScheduler().
-      setBackgroundHandling(fOurSocketNum, SOCKET_READABLE|SOCKET_EXCEPTION, handler, this);
+    // Arrange to handle reads on this TCP socket (and writes too, if the
+    // interleaved send queue wants them; updateBackgroundHandling() combines
+    // both into one registration on this fd):
+    updateBackgroundHandling();
   }
 }
 
@@ -1158,6 +1347,10 @@ void SocketDescriptor
 #if defined(DEBUG_SEND)||defined(DEBUG_RECEIVE)
   fprintf(stderr, "SocketDescriptor(socket %d)::deregisterRTPInterface(channel %d)\n", fOurSocketNum, streamChannelId);
 #endif
+  // Withdraw this channel's not-yet-started frames from the shared queue.
+  // Frames that have already started writing are left to finish.
+  if (fSendQueue != NULL) fSendQueue->removeChannel(streamChannelId);
+
   fSubChannelHashTable->Remove((char const*)(long)streamChannelId);
 
   if (fSubChannelHashTable->IsEmpty()) {
@@ -1185,6 +1378,14 @@ void SocketDescriptor::tcpReadHandler(SocketDescriptor* socketDescriptor, int ma
 			   << socketDescriptor->fOurSocketNum
                            << " was marked for deletion but still registered in the event loop -- "
                               "deregistering it to stop a zero-syscall pselect CPU busy-loop.\n";
+  }
+
+  // Writable interest (send queue back-pressure) is serviced FIRST: the read
+  // handler loop below only consumes readable bytes and would spin on a
+  // writable-only dispatch.  When the queue drains everything it drops the
+  // writable interest, so the combination never remains armed needlessly.
+  if ((mask & SOCKET_WRITABLE) != 0 && socketDescriptor->fSendQueue != NULL) {
+    socketDescriptor->fSendQueue->handleWritable();
   }
 
   // Call the read handler until it returns false, with a limit to avoid starving other sockets

@@ -35,6 +35,11 @@ along with this library; if not, write to the Free Software Foundation, Inc.,
 #ifndef _STREAM_ROLE_HH
 #include "StreamRole.hh"
 #endif
+#ifndef _RTP_INTERLEAVED_SEND_QUEUE_HH
+#include "RTPInterleavedSendQueue.hh"
+#endif
+
+#include <stdint.h>
 
 // Typedef for an optional auxilliary handler function, to be called
 // when each new packet is read:
@@ -98,6 +103,45 @@ public:
   void noteFarEndCloseProven() { fFarEndCloseProven = True; }
   Boolean farEndCloseProven() const { return fFarEndCloseProven; }
 
+  // ---- Explicitly enabled send-queue mode (low-latency multiplexed TCP) ----
+  //
+  // The queue is shared by ALL RTPInterfaces on the same plaintext socket.
+  // "maxQueuedBytes" bounds the bytes buffered but not yet handed to the lower
+  // layer; it must be non-zero.  In this mode a successful "sendPacket()"
+  // means the data was COPIED and ownership taken, so the caller may reuse its
+  // buffer immediately.  UDP and the default (disabled) mode are unchanged.
+  //
+  // Restricted to application-managed, plaintext RTP/RTCP connections: setting
+  // this up on a socket that already has (or later gains) an
+  // alternative-byte handler, or a TLS stream, returns False and leaves prior
+  // state unchanged.
+  Boolean enableSendQueue(int sockNum, unsigned char streamChannelId,
+                          unsigned maxQueuedBytes,
+                          RTPInterleavedQueueHooks const& hooks
+                              = RTPInterleavedQueueHooks());
+      // Fails (returns False) if "maxQueuedBytes" is 0; also refuses a socket
+      // that has alternative-byte handlers on it or a TLS stream socket.
+  Boolean sendQueueEnabled(int sockNum) const;
+  RTPInterleavedSendQueue* sendQueue(int sockNum) const;
+
+  // Per-media-interface play-out clock.  Must be called before the first
+  // packet is queued (rate > 0, else False).  All values are signed 64-bit:
+  // "clockRate" frames/s, "rtpBaseTimestamp" the RTP timestamp anchor,
+  // "localBaseMicros" the monotonic time of that anchor, "bufferMicros" the
+  // play-out buffer.  The deadline of a packet is
+  //   localBaseMicros + bufferMicros
+  //     + floor(signed32(timestamp - rtpBaseTimestamp) * 1000000 / clockRate)
+  // For consecutive media input the signed 32-bit difference is < half a turn,
+  // so a wrap is computed correctly.  Fragments sharing a timestamp share a
+  // deadline.  An interface without a clock (e.g. RTCP) has no deadline but
+  // still shares the same FIFO.
+  Boolean setMediaClock(int sockNum, unsigned clockRate,
+                        u_int32_t rtpBaseTimestamp, int64_t localBaseMicros,
+                        int64_t bufferMicros);
+  Boolean hasMediaClock() const { return fHasMediaClock; }
+  int64_t packetDeadlineMicros(u_int32_t rtpTimestamp) const;
+      // Undefined unless hasMediaClock(); may be in the past.
+
   void forgetOurGroupsock() { fGS = NULL; fStoredReadFd = -1; }
     // This may be called - *only immediately prior* to deleting this - to prevent our destructor
     // from turning off background reading on the 'groupsock'.  (This is in case the 'groupsock'
@@ -147,6 +191,18 @@ private:
   // setStreamSocket() so a re-established connection never inherits the previous generation's
   // verdict (a stale True would reset the fresh session immediately, in a loop).
   Boolean fFarEndCloseProven;
+
+  // ---- per-interface media play-out clock (send-queue mode; see .cpp) ----
+  Boolean fHasMediaClock;
+  unsigned fClockRate;
+  u_int32_t fRTPBaseTimestamp;
+  int64_t fLocalBaseMicros;
+  int64_t fBufferMicros;
+
+  // The shared queue pointer is not owned or freed here; it is owned by the
+  // SocketDescriptor for the connection and only referenced while this
+  // interface is registered on that socket.
+  RTPInterleavedSendQueue* fSendQueue;
 
   // Coarse outgoing send-rate estimate (bytes/sec) over a ~1s sliding window, maintained in
   // sendPacket(). Used only to convert a downstream consumer's queued bytes into a TIME-behind
