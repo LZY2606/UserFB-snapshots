@@ -51,6 +51,26 @@
 #define NULL 0
 #endif
 
+/* ------------------------------------------------------------------ */
+/* Read-only QMF observation points for the independent numerical      */
+/* regression in tests/qmf_contract.c.  Compiled only when the test    */
+/* build defines TASK_QMF_OBSERVE; the production, example and         */
+/* baseline builds compile this block out completely, so the algorithm, */
+/* public ABI and bitstream behaviour are unchanged.  The hooks copy    */
+/* the two pre-QMF bands and the post-QMF output into the test reference */
+/* store; they never read or modify codec state beyond the call.      */
+/* layer: 1 = the 16 kHz-axis QMF (standalone WB or the UWB inner WB), */
+/*        2 = the 32 kHz-axis UWB outer QMF.                           */
+/* site:  0 = PLC/lost path, 1 = null/NB-only high band, 2 = normal.  */
+/* ------------------------------------------------------------------ */
+#ifdef TASK_QMF_OBSERVE
+extern void qmf_observe_synth_begin(const void *inst, int layer, int site,
+                                    int n, int m,
+                                    const void *x1, const void *x2);
+extern void qmf_observe_synth_end(const void *inst, int layer, int site,
+                                  int n, int m, const void *y);
+#endif
+
 /* Default size for the encoder and decoder stack (can be changed at compile time).
    This does not apply when using variable-size arrays or alloca. */
 #ifndef SB_ENC_STACK
@@ -1203,7 +1223,16 @@ static void sb_decode_lost(SBDecState *st, spx_word16_t *out, int dtx, char *sta
 
 
    /* Reconstruct the original */
+#ifdef TASK_QMF_OBSERVE
+   qmf_observe_synth_begin((const void *)st, (st->full_frame_size >= 640) ? 2 : 1, 0,
+                           st->full_frame_size, QMF_ORDER,
+                           (const void *)out, (const void *)(out + st->frame_size));
+#endif
    qmf_synth(out, out+st->frame_size, h0, out, st->full_frame_size, QMF_ORDER, st->g0_mem, st->g1_mem, stack);
+#ifdef TASK_QMF_OBSERVE
+   qmf_observe_synth_end((const void *)st, (st->full_frame_size >= 640) ? 2 : 1, 0,
+                         st->full_frame_size, QMF_ORDER, (const void *)out);
+#endif
    if (dtx)
    {
       st->submodeID=saved_modeid;
@@ -1298,7 +1327,16 @@ int sb_decode(void *state, SpeexBits *bits, void *vout)
       /* Final signal synthesis from excitation */
       iir_mem16(out+st->frame_size, st->interp_qlpc, out+st->frame_size, st->frame_size, st->lpcSize, st->mem_sp, stack);
 
+#ifdef TASK_QMF_OBSERVE
+      qmf_observe_synth_begin((const void *)st, (st->full_frame_size >= 640) ? 2 : 1, 1,
+                              st->full_frame_size, QMF_ORDER,
+                              (const void *)out, (const void *)(out + st->frame_size));
+#endif
       qmf_synth(out, out+st->frame_size, h0, out, st->full_frame_size, QMF_ORDER, st->g0_mem, st->g1_mem, stack);
+#ifdef TASK_QMF_OBSERVE
+      qmf_observe_synth_end((const void *)st, (st->full_frame_size >= 640) ? 2 : 1, 1,
+                            st->full_frame_size, QMF_ORDER, (const void *)out);
+#endif
 
       return 0;
 
@@ -1432,7 +1470,16 @@ int sb_decode(void *state, SpeexBits *bits, void *vout)
    }
    st->last_ener = spx_sqrt(exc_ener_sum);
 
+#ifdef TASK_QMF_OBSERVE
+   qmf_observe_synth_begin((const void *)st, (st->full_frame_size >= 640) ? 2 : 1, 2,
+                           st->full_frame_size, QMF_ORDER,
+                           (const void *)out, (const void *)(out + st->frame_size));
+#endif
    qmf_synth(out, out+st->frame_size, h0, out, st->full_frame_size, QMF_ORDER, st->g0_mem, st->g1_mem, stack);
+#ifdef TASK_QMF_OBSERVE
+   qmf_observe_synth_end((const void *)st, (st->full_frame_size >= 640) ? 2 : 1, 2,
+                         st->full_frame_size, QMF_ORDER, (const void *)out);
+#endif
    for (i=0;i<st->lpcSize;i++)
       st->old_qlsp[i] = qlsp[i];
 

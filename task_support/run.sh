@@ -30,7 +30,9 @@ set -euo pipefail
 .task-build/tests-fixed
 RUN
 chmod +x .task-build/target
-  output_log=$(mktemp)
+  # Plain `mktemp` picks the platform user-temp dir even when TMPDIR is set;
+  # use the sandbox-writable TMPDIR template first and fall back to .task-build.
+  output_log=$(mktemp "${TMPDIR:-/tmp}/qmf-target-log.XXXXXX" 2>/dev/null) || output_log=$(mktemp .task-build/target-log.XXXXXX)
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

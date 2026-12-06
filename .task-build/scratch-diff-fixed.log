@@ -1,0 +1,5 @@
+DIFF config=fixed blocks=28 sched_full_total=6144 T=8192
+analysis chunked blocks=28 pos=6144 out=3072 failures=0
+synthesis chunked blocks=28 bandpos=3072 out=6144 failures=0
+primitives: half(-1)=-1 half(-3)=-2 r15(16384)=1 r15(-16384)=0 r15(49152)=2 sat(40000)=32767 sat(-40000)=-32767
+DIFF_RESULT failures=0

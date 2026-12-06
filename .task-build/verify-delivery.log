@@ -1,0 +1,143 @@
+QMF_TRACE_OK path=.task-build/trace-float.AIJBCp config=float mode=1 frames=12 frame_size=320 lookahead_enc=143 lookahead_dec=80 comp=223 rows=12
+QMF_TRACE_OK path=.task-build/trace-fixed.2othxi config=fixed mode=1 frames=12 frame_size=320 lookahead_enc=143 lookahead_dec=80 comp=223 rows=12
+ANALYSIS_COEFFICIENTS taps=64 q16_sum=65534 l1=129902 scale=2^16 source=libspeex/sb_celp.c:h0
+CASE analysis coefficient_table checks=200
+ANALYSIS_BLOCK_CONTRACT instances=4 interleaved_blocks=120 schedules=A(28)+B(24) tail_blocks=4 per instance config=float
+CASE analysis block_contract checks=57
+QMF_OVERFLOW_PROOF analysis-sat-low accumulator_l1=2128184466 limit=2147483647
+ANALYSIS_EDGE_VECTORS midpoint=yes odd_pm=yes saturation=yes overflow_proof=yes config=float
+CASE analysis edge_vectors checks=18
+GROUP analysis cases=3 checks=275 COMPLETE
+SYNTHESIS_BLOCK_CONTRACT instances=6 interleaved_blocks=180 modes=low-only/high-only/two-different tail_blocks=4 config=float
+CASE synthesis block_contract checks=75
+QMF_OVERFLOW_PROOF synthesis-sat-low accumulator_l1=1299020000 limit=2147483647
+SYNTHESIS_EDGE_VECTORS midpoint=yes odd_pm=yes saturation=yes overflow_proof=yes config=float
+CASE synthesis edge_vectors checks=3
+GROUP synthesis cases=2 checks=78 COMPLETE
+FRAMES_LOOKAHEAD nb_enc=40 nb_dec=40 | wb_enc=143(exp 143) wb_dec=80(exp 80) | uwb_enc=349(exp 349) uwb_dec=160(exp 160) config=float
+CASE frames lookahead_recursion checks=9
+FRAMES_PUBLIC_QMF_OBSERVATION wb_frames=18 uwb_frames=18 nb_cross=6 records=72 L1=48 L2=24 sites(lost/null/normal)=9/18/45 chain=24 distinct_inner_instance=yes guards_bad=0 config=float
+CASE frames public_qmf_observation checks=52
+GROUP frames cases=2 checks=61 COMPLETE
+TARGET_COMPLETE cases=7
+ANALYSIS_COEFFICIENTS taps=64 q16_sum=65534 l1=129902 scale=2^16 source=libspeex/sb_celp.c:h0
+CASE analysis coefficient_table checks=200
+ANALYSIS_BLOCK_CONTRACT instances=4 interleaved_blocks=120 schedules=A(28)+B(24) tail_blocks=4 per instance config=fixed
+CASE analysis block_contract checks=57
+QMF_OVERFLOW_PROOF analysis-sat-low accumulator_l1=2128184466 limit=2147483647
+ANALYSIS_EDGE_VECTORS midpoint=yes odd_pm=yes saturation=yes overflow_proof=yes config=fixed
+CASE analysis edge_vectors checks=22
+GROUP analysis cases=3 checks=279 COMPLETE
+SYNTHESIS_BLOCK_CONTRACT instances=6 interleaved_blocks=180 modes=low-only/high-only/two-different tail_blocks=4 config=fixed
+CASE synthesis block_contract checks=75
+QMF_OVERFLOW_PROOF synthesis-sat-low accumulator_l1=1299020000 limit=2147483647
+SYNTHESIS_EDGE_VECTORS midpoint=yes odd_pm=yes saturation=yes overflow_proof=yes config=fixed
+CASE synthesis edge_vectors checks=7
+GROUP synthesis cases=2 checks=82 COMPLETE
+FRAMES_LOOKAHEAD nb_enc=40 nb_dec=40 | wb_enc=143(exp 143) wb_dec=80(exp 80) | uwb_enc=349(exp 349) uwb_dec=160(exp 160) config=fixed
+CASE frames lookahead_recursion checks=9
+FRAMES_PUBLIC_QMF_OBSERVATION wb_frames=18 uwb_frames=18 nb_cross=6 records=72 L1=48 L2=24 sites(lost/null/normal)=9/18/45 chain=24 distinct_inner_instance=yes guards_bad=0 config=fixed
+CASE frames public_qmf_observation checks=52
+GROUP frames cases=2 checks=61 COMPLETE
+TARGET_COMPLETE cases=7
+QMF_TRACE_OK path=.task-build/trace-float.14jvip config=float mode=1 frames=12 frame_size=320 lookahead_enc=143 lookahead_dec=80 comp=223 rows=12
+QMF_TRACE_OK path=.task-build/trace-fixed.miGkV9 config=fixed mode=1 frames=12 frame_size=320 lookahead_enc=143 lookahead_dec=80 comp=223 rows=12
+ANALYSIS_COEFFICIENTS taps=64 q16_sum=65534 l1=129902 scale=2^16 source=libspeex/sb_celp.c:h0
+CASE analysis coefficient_table checks=200
+CONTENT_MISMATCH config=float layer=analysis-long-high family=0 frame=-1 expected=0.460098 actual=-0.460098
+FAIL tests/qmf_contract.c:163 0
+ANALYSIS_COEFFICIENTS taps=64 q16_sum=65534 l1=129902 scale=2^16 source=libspeex/sb_celp.c:h0
+CASE analysis coefficient_table checks=200
+CONTENT_MISMATCH config=float layer=analysis-long-high family=0 frame=-1 expected=0.460098 actual=-0.460098
+FAIL tests/qmf_contract.c:163 0
+ANALYSIS_COEFFICIENTS taps=64 q16_sum=65534 l1=129902 scale=2^16 source=libspeex/sb_celp.c:h0
+CASE analysis coefficient_table checks=200
+CONTENT_MISMATCH config=fixed layer=analysis-long-high family=0 frame=-1 expected=1.000000 actual=-1.000000
+FAIL tests/qmf_contract.c:151 0
+DETECTED analysis_sign
+QMF_TRACE_OK path=.task-build/trace-float.36ColP config=float mode=1 frames=12 frame_size=320 lookahead_enc=143 lookahead_dec=80 comp=223 rows=12
+QMF_TRACE_OK path=.task-build/trace-fixed.TJMqBu config=fixed mode=1 frames=12 frame_size=320 lookahead_enc=143 lookahead_dec=80 comp=223 rows=12
+ANALYSIS_COEFFICIENTS taps=64 q16_sum=65534 l1=129902 scale=2^16 source=libspeex/sb_celp.c:h0
+CASE analysis coefficient_table checks=200
+ANALYSIS_BLOCK_CONTRACT instances=4 interleaved_blocks=120 schedules=A(28)+B(24) tail_blocks=4 per instance config=float
+CASE analysis block_contract checks=57
+QMF_OVERFLOW_PROOF analysis-sat-low accumulator_l1=2128184466 limit=2147483647
+ANALYSIS_EDGE_VECTORS midpoint=yes odd_pm=yes saturation=yes overflow_proof=yes config=float
+CASE analysis edge_vectors checks=18
+GROUP analysis cases=3 checks=275 COMPLETE
+CONTENT_MISMATCH config=float layer=synthesis-chunk mode=3 block=1 frame=9 expected=1.000305 actual=0.000072
+FAIL tests/qmf_contract.c:163 0
+ANALYSIS_COEFFICIENTS taps=64 q16_sum=65534 l1=129902 scale=2^16 source=libspeex/sb_celp.c:h0
+CASE analysis coefficient_table checks=200
+ANALYSIS_BLOCK_CONTRACT instances=4 interleaved_blocks=120 schedules=A(28)+B(24) tail_blocks=4 per instance config=float
+CASE analysis block_contract checks=57
+QMF_OVERFLOW_PROOF analysis-sat-low accumulator_l1=2128184466 limit=2147483647
+ANALYSIS_EDGE_VECTORS midpoint=yes odd_pm=yes saturation=yes overflow_proof=yes config=float
+CASE analysis edge_vectors checks=18
+GROUP analysis cases=3 checks=275 COMPLETE
+CONTENT_MISMATCH config=float layer=synthesis-chunk mode=3 block=1 frame=9 expected=1.000305 actual=0.000072
+FAIL tests/qmf_contract.c:163 0
+ANALYSIS_COEFFICIENTS taps=64 q16_sum=65534 l1=129902 scale=2^16 source=libspeex/sb_celp.c:h0
+CASE analysis coefficient_table checks=200
+ANALYSIS_BLOCK_CONTRACT instances=4 interleaved_blocks=120 schedules=A(28)+B(24) tail_blocks=4 per instance config=fixed
+CASE analysis block_contract checks=57
+QMF_OVERFLOW_PROOF analysis-sat-low accumulator_l1=2128184466 limit=2147483647
+ANALYSIS_EDGE_VECTORS midpoint=yes odd_pm=yes saturation=yes overflow_proof=yes config=fixed
+CASE analysis edge_vectors checks=22
+GROUP analysis cases=3 checks=279 COMPLETE
+CONTENT_MISMATCH config=fixed layer=synthesis-chunk mode=3 block=1 frame=9 expected=1.000000 actual=0.000000
+FAIL tests/qmf_contract.c:151 0
+DETECTED high_history
+QMF_TRACE_OK path=.task-build/trace-float.2G0ooa config=float mode=1 frames=12 frame_size=320 lookahead_enc=80 lookahead_dec=80 comp=160 rows=12
+QMF_TRACE_OK path=.task-build/trace-fixed.kA1OQl config=fixed mode=1 frames=12 frame_size=320 lookahead_enc=80 lookahead_dec=80 comp=160 rows=12
+ANALYSIS_COEFFICIENTS taps=64 q16_sum=65534 l1=129902 scale=2^16 source=libspeex/sb_celp.c:h0
+CASE analysis coefficient_table checks=200
+ANALYSIS_BLOCK_CONTRACT instances=4 interleaved_blocks=120 schedules=A(28)+B(24) tail_blocks=4 per instance config=float
+CASE analysis block_contract checks=57
+QMF_OVERFLOW_PROOF analysis-sat-low accumulator_l1=2128184466 limit=2147483647
+ANALYSIS_EDGE_VECTORS midpoint=yes odd_pm=yes saturation=yes overflow_proof=yes config=float
+CASE analysis edge_vectors checks=18
+GROUP analysis cases=3 checks=275 COMPLETE
+SYNTHESIS_BLOCK_CONTRACT instances=6 interleaved_blocks=180 modes=low-only/high-only/two-different tail_blocks=4 config=float
+CASE synthesis block_contract checks=75
+QMF_OVERFLOW_PROOF synthesis-sat-low accumulator_l1=1299020000 limit=2147483647
+SYNTHESIS_EDGE_VECTORS midpoint=yes odd_pm=yes saturation=yes overflow_proof=yes config=float
+CASE synthesis edge_vectors checks=3
+GROUP synthesis cases=2 checks=78 COMPLETE
+CONTENT_MISMATCH config=float layer=frames-lookahead-wb-encoder frame=-1 expected=143.000000 actual=80.000000
+FAIL tests/qmf_contract.c:1262 0
+ANALYSIS_COEFFICIENTS taps=64 q16_sum=65534 l1=129902 scale=2^16 source=libspeex/sb_celp.c:h0
+CASE analysis coefficient_table checks=200
+ANALYSIS_BLOCK_CONTRACT instances=4 interleaved_blocks=120 schedules=A(28)+B(24) tail_blocks=4 per instance config=float
+CASE analysis block_contract checks=57
+QMF_OVERFLOW_PROOF analysis-sat-low accumulator_l1=2128184466 limit=2147483647
+ANALYSIS_EDGE_VECTORS midpoint=yes odd_pm=yes saturation=yes overflow_proof=yes config=float
+CASE analysis edge_vectors checks=18
+GROUP analysis cases=3 checks=275 COMPLETE
+SYNTHESIS_BLOCK_CONTRACT instances=6 interleaved_blocks=180 modes=low-only/high-only/two-different tail_blocks=4 config=float
+CASE synthesis block_contract checks=75
+QMF_OVERFLOW_PROOF synthesis-sat-low accumulator_l1=1299020000 limit=2147483647
+SYNTHESIS_EDGE_VECTORS midpoint=yes odd_pm=yes saturation=yes overflow_proof=yes config=float
+CASE synthesis edge_vectors checks=3
+GROUP synthesis cases=2 checks=78 COMPLETE
+CONTENT_MISMATCH config=float layer=frames-lookahead-wb-encoder frame=-1 expected=143.000000 actual=80.000000
+FAIL tests/qmf_contract.c:1262 0
+ANALYSIS_COEFFICIENTS taps=64 q16_sum=65534 l1=129902 scale=2^16 source=libspeex/sb_celp.c:h0
+CASE analysis coefficient_table checks=200
+ANALYSIS_BLOCK_CONTRACT instances=4 interleaved_blocks=120 schedules=A(28)+B(24) tail_blocks=4 per instance config=fixed
+CASE analysis block_contract checks=57
+QMF_OVERFLOW_PROOF analysis-sat-low accumulator_l1=2128184466 limit=2147483647
+ANALYSIS_EDGE_VECTORS midpoint=yes odd_pm=yes saturation=yes overflow_proof=yes config=fixed
+CASE analysis edge_vectors checks=22
+GROUP analysis cases=3 checks=279 COMPLETE
+SYNTHESIS_BLOCK_CONTRACT instances=6 interleaved_blocks=180 modes=low-only/high-only/two-different tail_blocks=4 config=fixed
+CASE synthesis block_contract checks=75
+QMF_OVERFLOW_PROOF synthesis-sat-low accumulator_l1=1299020000 limit=2147483647
+SYNTHESIS_EDGE_VECTORS midpoint=yes odd_pm=yes saturation=yes overflow_proof=yes config=fixed
+CASE synthesis edge_vectors checks=7
+GROUP synthesis cases=2 checks=82 COMPLETE
+CONTENT_MISMATCH config=fixed layer=frames-lookahead-wb-encoder frame=-1 expected=143.000000 actual=80.000000
+FAIL tests/qmf_contract.c:1262 0
+DETECTED recursive_delay
+QMF_CONTRACT_OK mutants=3
+VERIFY_DELIVERY_EXIT=0

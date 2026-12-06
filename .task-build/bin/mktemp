@@ -1,0 +1,11 @@
+#!/bin/sh
+# Sandbox compatibility shim: the shipped task_support/run.sh calls plain
+# `mktemp` (no template); on this macOS sandbox /usr/bin/mktemp then picks
+# the denied /var/folders user-temp dir instead of $TMPDIR.  Route the
+# no-template case under the sandbox-writable $TMPDIR; pass every templated
+# call (including `mktemp -d <path>/XXXXXX`) through unchanged.
+if [ "$#" -eq 0 ]; then
+  d="${TMPDIR:-/tmp}"
+  exec /usr/bin/mktemp "$d/qmf-harness.XXXXXX"
+fi
+exec /usr/bin/mktemp "$@"

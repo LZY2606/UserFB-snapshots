@@ -1,0 +1,7 @@
+DIFF config=float blocks=28 sched_full_total=6144 T=8192
+MISMATCH ana-hi-long idx=3064 expected=-1.544024 actual=-1.544083 d=0.000059 tol=0.000051
+MISMATCH ana-hi-chunk idx=3064 expected=-1.544024 actual=-1.544083 d=0.000059 tol=0.000051
+analysis chunked blocks=28 pos=6144 out=3072 failures=2
+MISMATCH syn-long idx=7204 expected=0.878026 actual=0.877952 d=0.000074 tol=0.000038
+synthesis chunked blocks=28 bandpos=3072 out=6144 failures=3
+DIFF_RESULT failures=3

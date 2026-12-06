@@ -1,0 +1,3 @@
+QMF_TRACE_OK path=.task-build/trace-float.T0ODZS config=float mode=1 frames=12 frame_size=320 lookahead_enc=143 lookahead_dec=80 comp=223 rows=12
+QMF_TRACE_OK path=.task-build/trace-fixed.veEG7w config=fixed mode=1 frames=12 frame_size=320 lookahead_enc=143 lookahead_dec=80 comp=223 rows=12
+mktemp: mkstemp failed on /var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/tmp.28Ku31r3Vm: Operation not permitted
