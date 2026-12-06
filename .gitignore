@@ -54,3 +54,6 @@ old
 #Deps
 *.d
 
+# Task support build/output directory
+.task-build/
+

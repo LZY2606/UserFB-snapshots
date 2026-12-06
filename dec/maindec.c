@@ -98,6 +98,7 @@ int main(int argc, char** argv)
     FILE *infile,*outfile;
     decoder_info_t decoder_info;
     stream_t stream;
+    memset(&stream, 0, sizeof(stream));
     yuv_frame_t rec[MAX_REORDER_BUFFER+1];  // Last is for temp use
     yuv_frame_t ref[MAX_REF_FRAMES];
     int rec_available[MAX_REORDER_BUFFER]={0};
@@ -113,18 +114,43 @@ int main(int argc, char** argv)
     init_use_simd();
 
     parse_arg(argc, argv, &infile, &outfile);
-    char *p = strrchr(argv[2], '.');
+    const char *out_path = (argc > 2) ? argv[2] : NULL;
+    char *p = out_path ? strrchr(out_path, '.') : NULL;
     int y4m_output = p != NULL && !strcmp(p,".y4m");
-    
+
     fseek(infile, 0, SEEK_END);
     int input_file_size = ftell(infile);
     fseek(infile, 0, SEEK_SET);
-    
-    initbits_dec(infile, &stream);
+
+    int first_rc = initbits_dec(infile, &stream);
+    if (first_rc == 2)
+    {
+        fprintf(stderr, "Thordec: truncated or invalid first packet\n");
+        return 1;
+    }
 
     decoder_info.stream = &stream;
-
     memset(&decoder_info.bit_count,0,sizeof(bit_count_t));
+
+    /* Detect the protect extension prefix on the first packet payload,
+     * before the original sequence header.  Old streams never carry it. */
+    protect_map_t protect_map;
+    protect_map_init(&protect_map);
+    int protect_ext = 0;
+    if (stream.mem && stream.mem_len >= PROTECT_MAGIC_LEN &&
+        !memcmp(stream.mem, protect_magic, 4))
+    {
+        if (stream.mem[4] != PROTECT_VERSION)
+        {
+            fprintf(stderr, "Thordec: unknown protection extension version %d\n", stream.mem[4]);
+            return 1;
+        }
+        protect_ext = 1;
+        stream.bitcnt = PROTECT_MAGIC_LEN * 8; /* skip the 5 magic bytes */
+    }
+    decoder_info.protect_ext = protect_ext;
+    decoder_info.protect = protect_ext ? &protect_map : NULL;
+    decoder_info.decode_error = 0;
 
     int bit_start = stream.bitcnt;
     /* Read sequence header */
@@ -132,6 +158,19 @@ int main(int argc, char** argv)
     read_sequence_header(&decoder_info, &stream);
     width = decoder_info.width;
     height = decoder_info.height;
+    if (protect_ext)
+    {
+        if (decoder_info.bitdepth != 8 || decoder_info.subsample != 420)
+        {
+            fprintf(stderr, "Thordec: protect extension only supports 8-bit I420\n");
+            return 1;
+        }
+        if (protect_map_init_geometry(&protect_map, width, height) != 0)
+        {
+            fprintf(stderr, "Thordec: invalid protect geometry %dx%d\n", width, height);
+            return 1;
+        }
+    }
     if (decoder_info.qmtx) {
       alloc_wmatrices(decoder_info.iwmatrix, 1);
     }
@@ -176,11 +215,24 @@ int main(int argc, char** argv)
     do
     {
       decoder_info.frame_info.decode_order_frame_num = decode_frame_num;
-      decode_frame(&decoder_info,rec);
+      if (decode_frame(&decoder_info,rec) != 0 || decoder_info.decode_error)
+      {
+        fprintf(stderr, "Thordec: protect decode failed at frame %d (first inconsistent frame)\n", decode_frame_num);
+        protect_map_free(&protect_map);
+        free(stream.mem);
+        return 1;
+      }
       rec_buffer_idx = decoder_info.frame_info.display_frame_num%MAX_REORDER_BUFFER;
       rec_available[rec_buffer_idx]=1;
 
-      done = initbits_dec(infile, &stream);
+      int next_rc = initbits_dec(infile, &stream);
+      if (next_rc == 2)
+      {
+        fprintf(stderr, "Thordec: truncated packet after frame %d\n", decode_frame_num);
+        protect_map_free(&protect_map);
+        return 1;
+      }
+      done = (next_rc == 1);
 
       op_rec_buffer_idx = (last_frame_output+1)%MAX_REORDER_BUFFER;
       if (rec_available[op_rec_buffer_idx]) {
@@ -361,6 +413,8 @@ int main(int argc, char** argv)
 #if CDEF
     free(decoder_info.cdef);
 #endif
+    protect_map_free(&protect_map);
+    free(stream.mem);
     if (infile)
       fclose(infile);
     if (outfile)

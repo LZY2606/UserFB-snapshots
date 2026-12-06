@@ -611,6 +611,154 @@ static int decode_super_mode(decoder_info_t *decoder_info, int size, int decode_
 }
 
 
+#ifndef HBD
+/* ================================================================== */
+/* Protect extension: decode one protected 8x8 leaf.  The syntax is   */
+/* read through the bounded packet reader; prediction reuses the same */
+/* intra / single-L0 inter paths as the ordinary 8x8 blocks.         */
+/* ================================================================== */
+
+static int decode_protect_leaf(decoder_info_t *di, int ypos, int xpos, int sub)
+{
+    stream_t *s = di->stream;
+    int width = di->width, height = di->height;
+    int sb_size = 1 << di->log2_sb_size;
+    int yc = ypos >> sub, xc = xpos >> sub;
+    protect_br_t br;
+    protect_leaf_t leaf;
+    uint8_t py[PROTECT_LUMA_SAMPLES];
+    uint8_t pu[PROTECT_CHROMA_SAMPLES];
+    uint8_t pv[PROTECT_CHROMA_SAMPLES];
+    yuv_frame_t *rec = di->rec;
+    SAMPLE *left = (SAMPLE *)thor_alloc((2 * MAX_TR_SIZE + 2) * sizeof(SAMPLE), 32) + 1;
+    SAMPLE *top = (SAMPLE *)thor_alloc((2 * MAX_TR_SIZE + 2) * sizeof(SAMPLE), 32) + 1;
+    SAMPLE top_left;
+    int rc;
+
+    protect_br_init(&br, s->mem, s->mem_len, (size_t)s->bitcnt);
+    rc = protect_leaf_read(&br, &leaf,
+                           di->frame_info.frame_type == I_FRAME,
+                           di->frame_info.num_intra_modes,
+                           di->frame_info.num_ref);
+    if (rc != 0 || br.error)
+    {
+        fprintf(stderr, "Thordec: illegal/truncated protect leaf at frame=%d x=%d y=%d\n",
+                di->frame_info.decode_order_frame_num, xpos, ypos);
+        thor_free(top - 1);
+        thor_free(left - 1);
+        return -1;
+    }
+    /* Hand the consumed bit position back to the ordinary stream cursor. */
+    s->bitcnt = (int)br.bitpos;
+
+    if (leaf.pred_type == 0)
+    {
+        int mode = leaf.intra_mode;
+        int up_avail = get_upright_available(ypos, xpos, 8, 8, width, height, sb_size);
+        int dl_avail = get_downleft_available(ypos, xpos, 8, 8, width, height, sb_size);
+        int up_c = get_upright_available(yc, xc, 4, 4, width >> 1, height >> 1, sb_size);
+        int dl_c = get_downleft_available(yc, xc, 4, 4, width >> 1, height >> 1, sb_size);
+
+        TEMPLATE(make_top_and_left)(left, top, &top_left,
+                                    rec->y + ypos * rec->stride_y + xpos, rec->stride_y,
+                                    NULL, 0, 0, 0, ypos, xpos, 8,
+                                    up_avail, dl_avail, 0, di->bitdepth);
+        TEMPLATE(get_intra_prediction)(left, top, top_left, ypos, xpos, 8,
+                                       (SAMPLE *)py, 8, (intra_mode_t)mode, di->bitdepth);
+
+        TEMPLATE(make_top_and_left)(left, top, &top_left,
+                                    rec->u + yc * rec->stride_c + xc, rec->stride_c,
+                                    NULL, 0, 0, 0, yc, xc, 4,
+                                    up_c, dl_c, 0, di->bitdepth);
+        TEMPLATE(get_intra_prediction)(left, top, top_left, yc, xc, 4,
+                                       (SAMPLE *)pu, 4, (intra_mode_t)mode, di->bitdepth);
+        TEMPLATE(make_top_and_left)(left, top, &top_left,
+                                    rec->v + yc * rec->stride_c + xc, rec->stride_c,
+                                    NULL, 0, 0, 0, yc, xc, 4,
+                                    up_c, dl_c, 0, di->bitdepth);
+        TEMPLATE(get_intra_prediction)(left, top, top_left, yc, xc, 4,
+                                       (SAMPLE *)pv, 4, (intra_mode_t)mode, di->bitdepth);
+    }
+    else
+    {
+        int r = di->frame_info.ref_array[leaf.ref_idx];
+        yuv_frame_t *ref;
+        block_pos_t bpos;
+        mv_t mv;
+        int sign;
+        if (r < 0 || r >= MAX_REF_FRAMES || !di->ref[r])
+        {
+            fprintf(stderr, "Thordec: protect leaf references unavailable ref %d\n", leaf.ref_idx);
+            thor_free(top - 1);
+            thor_free(left - 1);
+            return -1;
+        }
+        ref = di->ref[r];
+        memset(&bpos, 0, sizeof(bpos));
+        bpos.ypos = (uint16_t)ypos;
+        bpos.xpos = (uint16_t)xpos;
+        bpos.size = 8;
+        bpos.bwidth = 8;
+        bpos.bheight = 8;
+        bpos.sb_size = (uint8_t)sb_size;
+        mv.x = (int16_t)leaf.mvx;
+        mv.y = (int16_t)leaf.mvy;
+        sign = ref->frame_num > rec->frame_num;
+        TEMPLATE(get_inter_prediction_yuv)(ref, (SAMPLE *)py, (SAMPLE *)pu, (SAMPLE *)pv,
+                                           &bpos, &mv, sign, width, height, 0, 0,
+                                           di->bitdepth);
+    }
+
+    thor_free(top - 1);
+    thor_free(left - 1);
+
+    /* Exact reconstruction with strict range checking: no clipping. */
+    if (protect_apply_residual(py, 8, leaf.res, 8,
+                              rec->y + ypos * rec->stride_y + xpos, rec->stride_y) != 0 ||
+        protect_apply_residual(pu, 4, leaf.res + 64, 4,
+                              rec->u + yc * rec->stride_c + xc, rec->stride_c) != 0 ||
+        protect_apply_residual(pv, 4, leaf.res + 80, 4,
+                              rec->v + yc * rec->stride_c + xc, rec->stride_c) != 0)
+    {
+        fprintf(stderr, "Thordec: protect leaf residual out of range at x=%d y=%d\n", xpos, ypos);
+        return -1;
+    }
+
+    /* Keep the deblock/CLPF records truthful: real prediction type and
+     * whether each plane's residual was nonzero. */
+    {
+        int stride4 = width / MIN_PB_SIZE;
+        int py4 = ypos / MIN_PB_SIZE;
+        int px4 = xpos / MIN_PB_SIZE;
+        int cby = protect_residual_any_nonzero(leaf.res, PROTECT_LUMA_SAMPLES);
+        int cbu = protect_residual_any_nonzero(leaf.res + 64, PROTECT_CHROMA_SAMPLES);
+        int cbv = protect_residual_any_nonzero(leaf.res + 80, PROTECT_CHROMA_SAMPLES);
+        int m, n;
+        for (m = 0; m < 2; ++m)
+        {
+            for (n = 0; n < 2; ++n)
+            {
+                deblock_data_t *d = &di->deblock_data[(py4 + m) * stride4 + (px4 + n)];
+                d->mode = (leaf.pred_type == 0) ? MODE_INTRA : MODE_INTER;
+                d->cbp.y = cby;
+                d->cbp.u = cbu;
+                d->cbp.v = cbv;
+                d->tb_split = 0;
+                d->pb_part = PART_NONE;
+                d->size = 8;
+                d->inter_pred.mv0.x = (int16_t)leaf.mvx;
+                d->inter_pred.mv0.y = (int16_t)leaf.mvy;
+                d->inter_pred.mv1 = d->inter_pred.mv0;
+                d->inter_pred.ref_idx0 = (leaf.pred_type == 1) ? (uint32_t)leaf.ref_idx : 0;
+                d->inter_pred.ref_idx1 = d->inter_pred.ref_idx0;
+                d->inter_pred.bipred_flag = 0;
+            }
+        }
+    }
+    return 0;
+}
+#endif /* HBD */
+
 void TEMPLATE(process_block_dec)(decoder_info_t *decoder_info,int size,int yposY,int xposY,int sub)
 {
   int width = decoder_info->width;
@@ -618,6 +766,9 @@ void TEMPLATE(process_block_dec)(decoder_info_t *decoder_info,int size,int yposY
   stream_t *stream = decoder_info->stream;
   frame_type_t frame_type = decoder_info->frame_info.frame_type;
   int split_flag = 0;
+
+  if (decoder_info->decode_error)
+    return;
 
   if (yposY >= height || xposY >= width)
     return;
@@ -632,6 +783,57 @@ void TEMPLATE(process_block_dec)(decoder_info_t *decoder_info,int size,int yposY
   block_context_t block_context;
   TEMPLATE(find_block_contexts)(yposY, xposY, height, width, size, decoder_info->deblock_data, &block_context, decoder_info->use_block_contexts);
   decoder_info->block_context = &block_context;
+
+#ifndef HBD
+  /* Protect tree: nodes overlapping a protected unit must split to 8x8;
+   * the protected 8x8 leaf uses the new exact-residual syntax. */
+  if (decoder_info->protect &&
+      protect_node_intersects(decoder_info->protect,
+                              decoder_info->frame_info.decode_order_frame_num,
+                              yposY, xposY, size))
+  {
+    if (size > MIN_BLOCK_SIZE)
+    {
+      split_flag = decode_super_mode(decoder_info, size, decode_this_size);
+      if (decoder_info->decode_error)
+        return;
+      if (!split_flag)
+      {
+        fprintf(stderr, "Thordec: illegal split at protect node x=%d y=%d size=%d\n",
+                xposY, yposY, size);
+        decoder_info->decode_error = 1;
+        return;
+      }
+      if (size == (1 << decoder_info->log2_sb_size) &&
+          (split_flag || decoder_info->mode != MODE_SKIP) &&
+          decoder_info->max_delta_qp > 0)
+      {
+        int delta_qp = read_delta_qp(stream);
+        int prev_qp;
+        if (yposY == 0 && xposY == 0)
+          prev_qp = decoder_info->frame_info.qp;
+        else
+          prev_qp = decoder_info->frame_info.qpb;
+        decoder_info->frame_info.qpb = prev_qp + delta_qp;
+      }
+      decoder_info->bit_count.super_mode[decoder_info->bit_count.stat_frame_type] +=
+          (stream->bitcnt - bit_start);
+
+      {
+        int new_size = size / 2;
+        TEMPLATE(process_block_dec)(decoder_info, new_size, yposY + 0 * new_size, xposY + 0 * new_size, sub);
+        TEMPLATE(process_block_dec)(decoder_info, new_size, yposY + 1 * new_size, xposY + 0 * new_size, sub);
+        TEMPLATE(process_block_dec)(decoder_info, new_size, yposY + 0 * new_size, xposY + 1 * new_size, sub);
+        TEMPLATE(process_block_dec)(decoder_info, new_size, yposY + 1 * new_size, xposY + 1 * new_size, sub);
+      }
+      return;
+    }
+
+    if (decode_protect_leaf(decoder_info, yposY, xposY, sub) != 0)
+      decoder_info->decode_error = 1;
+    return;
+  }
+#endif
 
   split_flag = decode_super_mode(decoder_info,size,decode_this_size);
   mode = decoder_info->mode;

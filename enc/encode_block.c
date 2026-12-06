@@ -38,6 +38,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "strings.h"
 #include "snr.h"
 #include "mainenc.h"
+#include "encode_block.h"
 #include "write_bits.h"
 #include "putvlc.h"
 #include "transform.h"
@@ -2398,6 +2399,371 @@ static const uint16_t iq_8x8[52] =
 768, 862, 968, 1086, 1219, 1368, 1536, 1724, 1935, 2172 };
 
 
+#ifndef HBD
+/* ================================================================== */
+/* Protect extension: forced 8x8 leaves with exact signed residuals.  */
+/* Only compiled into the 8-bit encoder object; the HBD include skips */
+/* this whole section (protect mode is 8-bit I420 only).             */
+/* ================================================================== */
+
+typedef struct
+{
+    int pred_type;                 /* 0 intra, 1 inter */
+    int intra_mode;
+    int ref_idx;
+    mv_t mv;
+    int nbits;                     /* real new-syntax bit count */
+    int16_t res[PROTECT_LEAF_RES_N];
+    uint8_t py[PROTECT_LUMA_SAMPLES];
+    uint8_t pu[PROTECT_CHROMA_SAMPLES];
+    uint8_t pv[PROTECT_CHROMA_SAMPLES];
+} protect_cand_t;
+
+/* Flush a canonical protect leaf bitstream (produced by the shared
+ * common/protect.c writer) into the encoder's bit stream, bit by bit. */
+static void protect_flush_leaf_bits(stream_t *stream, const protect_leaf_t *leaf)
+{
+    unsigned char buf[256];
+    protect_bw_t bw;
+    size_t i;
+    protect_bw_init(&bw, buf, sizeof(buf));
+    if (protect_leaf_write(&bw, leaf) != 0 || bw.error)
+        fatalerror("Protect leaf bitstream overflow.");
+    for (i = 0; i < bw.bitpos; ++i)
+        put_flc(1, (buf[i >> 3] >> (7 - (i & 7))) & 1u, stream);
+}
+
+static int protect_candidate_bit_count(const protect_cand_t *c)
+{
+    protect_leaf_t leaf;
+    memset(&leaf, 0, sizeof(leaf));
+    leaf.pred_type = c->pred_type;
+    leaf.intra_mode = c->intra_mode;
+    leaf.ref_idx = c->ref_idx;
+    leaf.mvx = c->mv.x;
+    leaf.mvy = c->mv.y;
+    memcpy(leaf.res, c->res, sizeof(leaf.res));
+    return protect_leaf_bits(&leaf);
+}
+
+/* All intra modes allowed by the frame header, evaluated with the same
+ * prediction routines and neighbour state as the ordinary 8x8 intra path. */
+static int protect_build_intra_candidates(encoder_info_t *ei, int ypos, int xpos,
+                                         protect_cand_t *cands, int *ncand)
+{
+    yuv_frame_t *rec = ei->rec;
+    int width = ei->width, height = ei->height;
+    int sb_size = 1 << ei->params->log2_sb_size;
+    int num_modes = ei->frame_info.num_intra_modes;
+    SAMPLE *left = (SAMPLE *)thor_alloc((2 * MAX_TR_SIZE + 2) * sizeof(SAMPLE), 32) + 1;
+    SAMPLE *top = (SAMPLE *)thor_alloc((2 * MAX_TR_SIZE + 2) * sizeof(SAMPLE), 32) + 1;
+    SAMPLE top_left;
+    int up_avail = get_upright_available(ypos, xpos, 8, 8, width, height, sb_size);
+    int dl_avail = get_downleft_available(ypos, xpos, 8, 8, width, height, sb_size);
+    int yc = ypos >> 1, xc = xpos >> 1;
+    int up_c = get_upright_available(yc, xc, 4, 4, width >> 1, height >> 1, sb_size);
+    int dl_c = get_downleft_available(yc, xc, 4, 4, width >> 1, height >> 1, sb_size);
+    int m;
+
+    if (num_modes > PROTECT_MAX_INTRA_MODES)
+        num_modes = PROTECT_MAX_INTRA_MODES;
+
+    for (m = 0; m < num_modes; ++m)
+    {
+        protect_cand_t *c = &cands[*ncand];
+        memset(c, 0, sizeof(*c));
+        c->pred_type = 0;
+        c->intra_mode = m;
+
+        TEMPLATE(make_top_and_left)(left, top, &top_left,
+                                    rec->y + ypos * rec->stride_y + xpos, rec->stride_y,
+                                    NULL, 0, 0, 0, ypos, xpos, 8,
+                                    up_avail, dl_avail, 0, ei->params->bitdepth);
+        TEMPLATE(get_intra_prediction)(left, top, top_left, ypos, xpos, 8,
+                                       (SAMPLE *)c->py, 8, (intra_mode_t)m,
+                                       ei->params->bitdepth);
+
+        TEMPLATE(make_top_and_left)(left, top, &top_left,
+                                    rec->u + yc * rec->stride_c + xc, rec->stride_c,
+                                    NULL, 0, 0, 0, yc, xc, 4,
+                                    up_c, dl_c, 0, ei->params->bitdepth);
+        TEMPLATE(get_intra_prediction)(left, top, top_left, yc, xc, 4,
+                                       (SAMPLE *)c->pu, 4, (intra_mode_t)m,
+                                       ei->params->bitdepth);
+        TEMPLATE(make_top_and_left)(left, top, &top_left,
+                                    rec->v + yc * rec->stride_c + xc, rec->stride_c,
+                                    NULL, 0, 0, 0, yc, xc, 4,
+                                    up_c, dl_c, 0, ei->params->bitdepth);
+        TEMPLATE(get_intra_prediction)(left, top, top_left, yc, xc, 4,
+                                       (SAMPLE *)c->pv, 4, (intra_mode_t)m,
+                                       ei->params->bitdepth);
+
+        protect_compute_residual(ei->orig->y, ei->orig->stride_y, ypos, xpos,
+                                 c->py, 8, 8, c->res);
+        protect_compute_residual(ei->orig->u, ei->orig->stride_c, yc, xc,
+                                 c->pu, 4, 4, c->res + 64);
+        protect_compute_residual(ei->orig->v, ei->orig->stride_c, yc, xc,
+                                 c->pv, 4, 4, c->res + 80);
+        c->nbits = protect_candidate_bit_count(c);
+        ++*ncand;
+    }
+
+    thor_free(top - 1);
+    thor_free(left - 1);
+    return 0;
+}
+
+/* For every real L0 reference, run the original 8x8 motion search and offer
+ * the predictor plus the search's best vector as complete 8x8 candidates. */
+static int protect_build_inter_candidates(encoder_info_t *ei, int ypos, int xpos,
+                                          protect_cand_t *cands, int *ncand)
+{
+    int width = ei->width, height = ei->height;
+    int sb_size = 1 << ei->params->log2_sb_size;
+    frame_info_t *fi = &ei->frame_info;
+    uint8_t org8[PROTECT_LUMA_SAMPLES];
+    int y, x, ref_idx;
+    int yc = ypos >> 1, xc = xpos >> 1;
+
+    for (y = 0; y < 8; ++y)
+        for (x = 0; x < 8; ++x)
+            org8[y * 8 + x] = ei->orig->y[(ypos + y) * ei->orig->stride_y + (xpos + x)];
+
+    for (ref_idx = 0; ref_idx < fi->num_ref; ++ref_idx)
+    {
+        int r = fi->ref_array[ref_idx];
+        mv_t mvp, center, mvp2, best;
+        mv_t mlist[64];
+        int nlist = 0;
+        uint64_t mask = 0;
+        mv_t offer[2];
+        int k;
+        yuv_frame_t *ref;
+        block_pos_t bpos;
+
+        if (r < 0)
+            continue; /* interpolated references are outside the supported set */
+        ref = ei->ref[r];
+
+        mvp = TEMPLATE(get_mv_pred)(ypos, xpos, width, height, 8, 8, sb_size,
+                                   ref_idx, ei->deblock_data);
+        add_mvcandidate(&mvp, mlist, &nlist, &mask);
+        center = mvp;
+        mvp2 = mvp;
+        best.x = best.y = 0;
+
+        (void)motion_estimate(org8, ref->y + ypos * ref->stride_y + xpos,
+                             8, ref->stride_y, 8, 8, &best, &center, &mvp2,
+                             sqrt(ei->frame_info.lambda), ei->params, 0,
+                             width, height, ypos, xpos, mlist, &nlist, 0);
+
+        offer[0] = mvp;
+        offer[1] = best;
+        for (k = 0; k < 2; ++k)
+        {
+            protect_cand_t *c;
+            int i, dup = 0;
+            for (i = 0; i < *ncand; ++i)
+            {
+                if (cands[i].pred_type == 1 && cands[i].ref_idx == ref_idx &&
+                    cands[i].mv.x == offer[k].x && cands[i].mv.y == offer[k].y)
+                {
+                    dup = 1;
+                    break;
+                }
+            }
+            if (dup)
+                continue;
+            if (*ncand >= 32)
+                fatalerror("Protect candidate overflow.");
+            c = &cands[*ncand];
+            memset(c, 0, sizeof(*c));
+            c->pred_type = 1;
+            c->ref_idx = ref_idx;
+            c->mv = offer[k];
+
+            memset(&bpos, 0, sizeof(bpos));
+            bpos.ypos = (uint16_t)ypos;
+            bpos.xpos = (uint16_t)xpos;
+            bpos.size = 8;
+            bpos.bwidth = 8;
+            bpos.bheight = 8;
+            bpos.sb_size = (uint8_t)sb_size;
+            {
+                mv_t mvarg = c->mv;
+                TEMPLATE(get_inter_prediction_yuv)(ref, c->py, c->pu, c->pv,
+                                                   &bpos, &mvarg, 0,
+                                                   width, height, 0, 0,
+                                                   ei->params->bitdepth);
+            }
+
+            protect_compute_residual(ei->orig->y, ei->orig->stride_y, ypos, xpos,
+                                     c->py, 8, 8, c->res);
+            protect_compute_residual(ei->orig->u, ei->orig->stride_c, yc, xc,
+                                     c->pu, 4, 4, c->res + 64);
+            protect_compute_residual(ei->orig->v, ei->orig->stride_c, yc, xc,
+                                     c->pv, 4, 4, c->res + 80);
+            c->nbits = protect_candidate_bit_count(c);
+            ++*ncand;
+        }
+    }
+    return 0;
+}
+
+/* Minimum-bit selection with the mandated tie-break: intra first, then mode
+ * number, reference number, MV vertical then horizontal ascending. */
+static int protect_cand_less(const protect_cand_t *a, const protect_cand_t *b)
+{
+    int amode, bmode, aref, bref;
+    if (a->nbits != b->nbits)
+        return a->nbits < b->nbits;
+    if (a->pred_type != b->pred_type)
+        return a->pred_type < b->pred_type; /* 0 (intra) before 1 (inter) */
+    amode = (a->pred_type == 0) ? a->intra_mode : 0;
+    bmode = (b->pred_type == 0) ? b->intra_mode : 0;
+    if (amode != bmode)
+        return amode < bmode;
+    aref = (a->pred_type == 1) ? a->ref_idx : 0;
+    bref = (b->pred_type == 1) ? b->ref_idx : 0;
+    if (aref != bref)
+        return aref < bref;
+    if (a->mv.y != b->mv.y)
+        return a->mv.y < b->mv.y;
+    return a->mv.x < b->mv.x;
+}
+
+/* Record the real prediction type and residual-nonzero flags on the 4x4
+ * deblock grid covered by this 8x8 unit, mirroring copy_deblock_data(). */
+static void protect_record_deblock(encoder_info_t *ei, int ypos, int xpos,
+                                   const protect_cand_t *w)
+{
+    int stride4 = ei->width / MIN_PB_SIZE;
+    int py4 = ypos / MIN_PB_SIZE;
+    int px4 = xpos / MIN_PB_SIZE;
+    int cby = protect_residual_any_nonzero(w->res, PROTECT_LUMA_SAMPLES);
+    int cbu = protect_residual_any_nonzero(w->res + 64, PROTECT_CHROMA_SAMPLES);
+    int cbv = protect_residual_any_nonzero(w->res + 80, PROTECT_CHROMA_SAMPLES);
+    int m, n;
+    for (m = 0; m < 2; ++m)
+    {
+        for (n = 0; n < 2; ++n)
+        {
+            deblock_data_t *d = &ei->deblock_data[(py4 + m) * stride4 + (px4 + n)];
+            d->mode = (w->pred_type == 0) ? MODE_INTRA : MODE_INTER;
+            d->cbp.y = cby;
+            d->cbp.u = cbu;
+            d->cbp.v = cbv;
+            d->tb_split = 0;
+            d->pb_part = PART_NONE;
+            d->size = 8;
+            d->inter_pred.mv0 = w->mv;
+            d->inter_pred.mv1 = w->mv;
+            d->inter_pred.ref_idx0 = (w->pred_type == 1) ? (uint32_t)w->ref_idx : 0;
+            d->inter_pred.ref_idx1 = d->inter_pred.ref_idx0;
+            d->inter_pred.bipred_flag = 0;
+        }
+    }
+}
+
+/* Entry point for a coding node that intersects the protection map.
+ * Nodes larger than 8x8 are forced through the original split syntax and
+ * recursed; an 8x8 node is a protected leaf.  Returns a cost-ish value used
+ * by the parent's accounting (the protect tree has no competing RDO). */
+static int protect_process_node(encoder_info_t *ei, int size, int ypos, int xpos,
+                                int qp, int sub)
+{
+    stream_t *stream = ei->stream;
+    protect_map_t *pm = ei->protect_map;
+    int frame = ei->frame_info.frame_num;
+    int width = ei->width, height = ei->height;
+    int encode_this_size = (ypos + size <= height && xpos + size <= width);
+
+    (void)pm; (void)frame; (void)qp; (void)sub;
+
+    if (size > MIN_BLOCK_SIZE)
+    {
+        block_context_t bc;
+        block_info_t bi;
+        block_param_t bp;
+        int ns = size / 2;
+        int cost = 0;
+
+        TEMPLATE(find_block_contexts)(ypos, xpos, height, width, size,
+                                      ei->deblock_data, &bc,
+                                      ei->params->use_block_contexts);
+        memset(&bi, 0, sizeof(bi));
+        memset(&bp, 0, sizeof(bp));
+        bi.block_pos.size = (uint8_t)size;
+        bi.block_pos.ypos = (uint16_t)ypos;
+        bi.block_pos.xpos = (uint16_t)xpos;
+        bi.block_pos.bwidth = (uint8_t)min(size, width - xpos);
+        bi.block_pos.bheight = (uint8_t)min(size, height - ypos);
+        bi.block_pos.sb_size = (uint8_t)(1 << ei->params->log2_sb_size);
+        bi.block_context = &bc;
+
+        /* Original split syntax (split_flag = 1).  For partial edge nodes
+         * write_super_mode emits the inverted flag / nothing, exactly as the
+         * ordinary split branch does. */
+        write_super_mode(stream, ei, &bi, &bp, 1, encode_this_size);
+
+        cost += TEMPLATE(process_block)(ei, ns, ypos + 0 * ns, xpos + 0 * ns, qp, sub);
+        cost += TEMPLATE(process_block)(ei, ns, ypos + 1 * ns, xpos + 0 * ns, qp, sub);
+        cost += TEMPLATE(process_block)(ei, ns, ypos + 0 * ns, xpos + 1 * ns, qp, sub);
+        cost += TEMPLATE(process_block)(ei, ns, ypos + 1 * ns, xpos + 1 * ns, qp, sub);
+        return cost;
+    }
+
+    /* Protected 8x8 leaf: evaluate every allowed intra mode and every real
+     * L0 inter candidate from the original motion search. */
+    protect_cand_t cands[32];
+    int ncand = 0;
+    int best, i;
+    protect_cand_t *w;
+    protect_leaf_t leaf;
+    int yc = ypos >> sub, xc = xpos >> sub;
+
+    protect_build_intra_candidates(ei, ypos, xpos, cands, &ncand);
+    if (ei->frame_info.frame_type != I_FRAME)
+        protect_build_inter_candidates(ei, ypos, xpos, cands, &ncand);
+    if (ncand == 0)
+        fatalerror("Protect leaf produced no candidates.");
+
+    best = 0;
+    for (i = 1; i < ncand; ++i)
+        if (protect_cand_less(&cands[i], &cands[best]))
+            best = i;
+    w = &cands[best];
+
+    /* Commit the winner's syntax (the only bits written for this leaf). */
+    memset(&leaf, 0, sizeof(leaf));
+    leaf.pred_type = w->pred_type;
+    leaf.intra_mode = w->intra_mode;
+    leaf.ref_idx = w->ref_idx;
+    leaf.mvx = w->mv.x;
+    leaf.mvy = w->mv.y;
+    memcpy(leaf.res, w->res, sizeof(leaf.res));
+    protect_flush_leaf_bits(stream, &leaf);
+
+    /* Commit the exact reconstruction so later leaves' prediction and the
+     * loop filters / reference window see the true samples. */
+    if (protect_apply_residual(w->py, 8, w->res, 8,
+                               ei->rec->y + ypos * ei->rec->stride_y + xpos,
+                               ei->rec->stride_y) != 0 ||
+        protect_apply_residual(w->pu, 4, w->res + 64, 4,
+                               ei->rec->u + yc * ei->rec->stride_c + xc,
+                               ei->rec->stride_c) != 0 ||
+        protect_apply_residual(w->pv, 4, w->res + 80, 4,
+                               ei->rec->v + yc * ei->rec->stride_c + xc,
+                               ei->rec->stride_c) != 0)
+    {
+        fatalerror("Protect leaf reconstruction outside 0..255 range.");
+    }
+
+    protect_record_deblock(ei, ypos, xpos, w);
+    return w->nbits;
+}
+#endif /* HBD */
+
 int TEMPLATE(process_block)(encoder_info_t *encoder_info,int size,int ypos,int xpos,int qp,int sub){
 
   int height = encoder_info->height;
@@ -2411,6 +2777,19 @@ int TEMPLATE(process_block)(encoder_info_t *encoder_info,int size,int ypos,int x
 
   if (ypos + MIN_BLOCK_SIZE > height || xpos + MIN_BLOCK_SIZE > width)
     return 0;
+
+#ifndef HBD
+  /* Protection state enters the real coding tree: any node overlapping a
+   * protected 8x8 unit is forced down to 8x8; protected leaves use the exact
+   * residual path.  All other nodes keep the original RDO flow below. */
+  if (encoder_info->protect_map &&
+      protect_node_intersects(encoder_info->protect_map,
+                              encoder_info->frame_info.frame_num,
+                              ypos, xpos, size))
+  {
+    return protect_process_node(encoder_info, size, ypos, xpos, qp, sub);
+  }
+#endif
 
   int encode_smaller_size = size > MIN_BLOCK_SIZE;
   int encode_this_size = ypos + size <= height && xpos + size <= width;

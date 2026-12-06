@@ -30,6 +30,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <stdio.h>
 #include "getbits.h"
 #include "types.h"
+#include "protect.h"
 
 typedef struct 
 {
@@ -97,6 +98,12 @@ typedef struct
   int bitdepth;
   int input_bitdepth;
   qmtx_t *iwmatrix[NUM_QM_LEVELS][3][2][TR_SIZE_RANGE];
+  /* Protect extension: non-NULL for streams carrying the TL magic; the map is
+   * filled frame by frame from the in-stream bitmaps.  decode_error latches
+   * any bounds/validation failure in the protect tree path. */
+  protect_map_t *protect;
+  int protect_ext;
+  int decode_error;
 #if CDEF
   cdef_strengths *cdef;
   cdef_preset cdef_presets[8];

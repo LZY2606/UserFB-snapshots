@@ -38,6 +38,13 @@ typedef struct
   int incnt;
   int bitcnt;
   uint32_t length;
+  /* Protect extension: when mem != NULL the whole current packet payload is
+   * held here and all bit reads are served MSB-first from it.  bitcnt is the
+   * cursor; oob latches a read past mem_len*8 so the protect path can reject
+   * truncated streams instead of decoding zero padding. */
+  unsigned char *mem;
+  uint32_t mem_len;
+  int oob;
 } stream_t;
 
 int initbits_dec(FILE *infile, stream_t *str);

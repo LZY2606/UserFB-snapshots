@@ -31,6 +31,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "putbits.h"
 #include "types.h"
 #include "rc.h"
+#include "protect.h"
 
 typedef struct
 {
@@ -42,6 +43,7 @@ typedef struct
   char *outfilestr;
   char *reconfilestr;
   char *statfilestr;
+  char *protectfilestr;
   unsigned int file_headerlen;
   unsigned int frame_headerlen;
   int num_frames;
@@ -183,6 +185,9 @@ typedef struct
   int cdef_uv_strengths[8];
   stream_pos_t cdef_header_pos;
 #endif
+  /* Non-NULL when -protect was given and the mask validated.  The map is
+   * owned by main() and lives for the whole encode. */
+  protect_map_t *protect_map;
 } encoder_info_t;
 
 #endif

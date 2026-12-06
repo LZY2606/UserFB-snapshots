@@ -51,6 +51,12 @@ int initbits_dec(FILE *infile, stream_t *str)
   uint32_t length;
   int ret;
 
+  /* Release the previous packet's memory-backed copy. */
+  free(str->mem);
+  str->mem = NULL;
+  str->mem_len = 0;
+  str->oob = 0;
+
   str->incnt = 0;
   str->rdptr = str->rdbfr + 2048;
   str->bitcnt = 0;
@@ -65,7 +71,43 @@ int initbits_dec(FILE *infile, stream_t *str)
   }
   str->length = length;
 
-  return ret;
+  if (!ret && length != 0)
+  {
+    /* Load the complete packet so the protect syntax can be bounds-checked
+     * against the exact packet payload and the ordinary reader can also use
+     * the memory path.  A short read is a truncated packet: report 2. */
+    uint8_t *buf = (uint8_t *)malloc(length);
+    if (!buf)
+      return 2;
+    if (fread(buf, 1, length, infile) != length)
+    {
+      free(buf);
+      return 2;
+    }
+    str->mem = buf;
+    str->mem_len = length;
+  }
+
+  return ret ? 1 : 0;
+}
+
+/* MSB-first bounded read from the memory-backed packet.  Mirrors the bit
+ * order of the streaming reader and the encoder's big-endian packing. */
+static unsigned int mem_getbits(stream_t *str, int n)
+{
+  unsigned int v = 0;
+  int i;
+  for (i = 0; i < n; ++i)
+  {
+    uint32_t pos = (uint32_t)str->bitcnt++;
+    if (pos >= (uint32_t)(str->mem_len << 3))
+    {
+      str->oob = 1;
+      return v;
+    }
+    v = (v << 1) | ((str->mem[pos >> 3] >> (7 - (pos & 7))) & 1u);
+  }
+  return v;
 }
 
 int fillbfr(stream_t *str)
@@ -109,6 +151,9 @@ int fillbfr(stream_t *str)
 unsigned int getbits(stream_t *str, int n)
 {
 
+  if (str->mem)
+    return mem_getbits(str, n);
+
   if (str->incnt < n)
   {
     fillbfr(str);
@@ -131,6 +176,9 @@ unsigned int getbits(stream_t *str, int n)
 
 unsigned int getbits1(stream_t *str)
 {
+  if (str->mem)
+    return mem_getbits(str, 1);
+
   if (str->incnt < 1)
   {
     fillbfr(str);
@@ -142,6 +190,14 @@ unsigned int getbits1(stream_t *str)
 
 unsigned int showbits(stream_t *str, int n)
 {
+  if (str->mem)
+  {
+    int save = str->bitcnt;
+    unsigned int v = mem_getbits(str, n);
+    str->bitcnt = save;
+    return v;
+  }
+
   if (str->incnt < n)
   {
     fillbfr(str);
@@ -157,6 +213,11 @@ unsigned int showbits(stream_t *str, int n)
 
 int flushbits(stream_t *str, int n)
 {
+  if (str->mem)
+  {
+    str->bitcnt += n;
+    return 0;
+  }
   str->incnt -= n;
   str->bitcnt += n;
   return 0;

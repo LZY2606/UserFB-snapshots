@@ -691,6 +691,18 @@ void TEMPLATE(encode_frame)(encoder_info_t *encoder_info)
 
   write_frame_header(stream, encoder_info);
 
+  /* Protect bitmap for this frame, immediately after the frame header:
+   * one bit per 8x8 unit in raster order, no byte padding. */
+  if (encoder_info->protect_map)
+  {
+    protect_map_t *pm = encoder_info->protect_map;
+    int pf = encoder_info->frame_info.frame_num;
+    int uy, ux;
+    for (uy = 0; uy < pm->uy; ++uy)
+      for (ux = 0; ux < pm->ux; ++ux)
+        put_flc(1, protect_map_unit(pm, pf, ux, uy), stream);
+  }
+
   // Initialize prev_qp to qp used in frame header
   encoder_info->frame_info.prev_qp = encoder_info->frame_info.qp;
 
@@ -757,10 +769,11 @@ void TEMPLATE(encode_frame)(encoder_info_t *encoder_info)
 
   if (encoder_info->params->deblocking){
     //TODO: Use QP per SB or average QP
-    TEMPLATE(deblock_frame_y)(encoder_info->rec, encoder_info->deblock_data, width, height, qp, encoder_info->params->bitdepth);
+    int prot_frame = encoder_info->frame_info.frame_num;
+    TEMPLATE(deblock_frame_y)(encoder_info->rec, encoder_info->deblock_data, width, height, qp, encoder_info->params->bitdepth, encoder_info->protect_map, prot_frame);
     if (encoder_info->params->subsample != 400) {
       int qpc = encoder_info->params->subsample != 444 ? chroma_qp[qp] : qp;
-      TEMPLATE(deblock_frame_uv)(encoder_info->rec, encoder_info->deblock_data, width, height, qpc, encoder_info->params->bitdepth);
+      TEMPLATE(deblock_frame_uv)(encoder_info->rec, encoder_info->deblock_data, width, height, qpc, encoder_info->params->bitdepth, encoder_info->protect_map, prot_frame);
     }
   }
 
@@ -784,6 +797,7 @@ void TEMPLATE(encode_frame)(encoder_info_t *encoder_info)
 #endif
 
   if (encoder_info->params->clpf){
+    int prot_frame = encoder_info->frame_info.frame_num;
     if (qp <= 16) // CLPF will have no effect if the quality is very high
       put_flc(2, 0, stream);
     else {
@@ -805,12 +819,12 @@ void TEMPLATE(encode_frame)(encoder_info_t *encoder_info)
       // Apply the filter using the chosen strengths
       if (strength_y) {
         put_flc(2, (fb_size_log2 - 4)*enable_fb_flag, stream);
-        TEMPLATE(clpf_frame)(encoder_info->rec, encoder_info->orig, encoder_info->deblock_data, stream, enable_fb_flag, strength_y, fb_size_log2, encoder_info->params->bitdepth, PLANE_Y, qp, clpf_decision);
+        TEMPLATE(clpf_frame)(encoder_info->rec, encoder_info->orig, encoder_info->deblock_data, stream, enable_fb_flag, strength_y, fb_size_log2, encoder_info->params->bitdepth, PLANE_Y, qp, clpf_decision, encoder_info->protect_map, prot_frame);
       }
       if (strength_u)
-        TEMPLATE(clpf_frame)(encoder_info->rec, encoder_info->orig, encoder_info->deblock_data, stream, 0, strength_u, 4, encoder_info->params->bitdepth, PLANE_U, qp, NULL);
+        TEMPLATE(clpf_frame)(encoder_info->rec, encoder_info->orig, encoder_info->deblock_data, stream, 0, strength_u, 4, encoder_info->params->bitdepth, PLANE_U, qp, NULL, encoder_info->protect_map, prot_frame);
       if (strength_v)
-        TEMPLATE(clpf_frame)(encoder_info->rec, encoder_info->orig, encoder_info->deblock_data, stream, 0, strength_v, 4, encoder_info->params->bitdepth, PLANE_V, qp, NULL);
+        TEMPLATE(clpf_frame)(encoder_info->rec, encoder_info->orig, encoder_info->deblock_data, stream, 0, strength_v, 4, encoder_info->params->bitdepth, PLANE_V, qp, NULL, encoder_info->protect_map, prot_frame);
     }
   }
 

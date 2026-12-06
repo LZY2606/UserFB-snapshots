@@ -121,6 +121,45 @@ int main(int argc, char **argv)
   }
   check_parameters(params);
 
+  /* Protection extension setup.  All validation happens before the output
+   * bitstream file is created, so a bad mask or unsupported configuration
+   * leaves no output file behind. */
+  protect_map_t protect_map;
+  protect_map_init(&protect_map);
+  if (params->protectfilestr)
+  {
+    char perr[512];
+    if (protect_map_load_file(params->protectfilestr, (int)params->width,
+                              (int)params->height, params->num_frames,
+                              &protect_map, perr, sizeof(perr)) != 0)
+    {
+      fprintf(stderr, "Thorenc -protect: %s\n", perr);
+      return 1;
+    }
+    if (params->bitdepth != 8 || params->input_bitdepth != 8 ||
+        params->subsample != 420 ||
+        (params->width & 7) || (params->height & 7) ||
+        params->qp < 17 || params->qp > 51 ||
+        params->dqpI != 0 || params->dqpP != 0 || params->mqpP != 1.0f ||
+        params->bitrate != 0 || params->max_delta_qp != 0 ||
+        params->num_reorder_pics != 0 || params->interp_ref != 0 ||
+        params->cfl_intra != 0 || params->cfl_inter != 0 ||
+        params->enable_pb_split != 0 || params->enable_tb_split != 0 ||
+        params->cdef != 0 ||
+        params->log2_sb_size < 6 || params->log2_sb_size > 7)
+    {
+      fprintf(stderr,
+              "Thorenc -protect: unsupported configuration.  Requires 8-bit I420, "
+              "width/height multiples of 8, fixed QP 17..51, I/P only (no reorder, "
+              "no interpolated references), CFL/PB/TB split/CDEF disabled; "
+              "deblocking and CLPF may stay enabled.\n");
+      protect_map_free(&protect_map);
+      return 1;
+    }
+    fprintf(stdout, "Protect map loaded: %dx%d units=%d/frame frames=%d\n",
+            protect_map.ux, protect_map.uy, protect_map.units_per_frame, protect_map.frames);
+  }
+
   /* Open files */
   if (!(infile = fopen(params->infilestr,"rb")))
   {
@@ -171,6 +210,7 @@ int main(int argc, char **argv)
   csize = ((ysize >> 2*(params->subsample != 444)) << (params->subsample == 422)) * (params->subsample != 400);
   frame_size = (ysize + 2*csize) * (1 + (params->input_bitdepth > 8));
   encoder_info.params = params;
+  encoder_info.protect_map = params->protectfilestr ? &protect_map : NULL;
 
   /* Create frames*/
   TEMPLATE(create_yuv_frame)(&orig,width,height,params->subsample,0,0,params->bitdepth,params->input_bitdepth);
@@ -217,6 +257,14 @@ int main(int argc, char **argv)
   alloc_wmatrices(encoder_info.iwmatrix, 1);
 
   /* Write sequence header */ //TODO: Separate function for sequence header
+  /* Protect extension: place the 5-byte TL v1 marker at the very start of
+   * the first packet payload, before the original sequence header bits.
+   * The bit writer starts consuming at bytepos == 5. */
+  if (encoder_info.protect_map)
+  {
+    memcpy(stream.bitstream, protect_magic, PROTECT_MAGIC_LEN);
+    stream.bytepos = PROTECT_MAGIC_LEN;
+  }
   start_bits = get_bit_pos(&stream);
   write_sequence_header(&stream, params);
 
@@ -699,6 +747,7 @@ int main(int argc, char **argv)
     delete_rate_control_per_sequence(&rc);
   }
 
+  protect_map_free(&protect_map);
   delete_config_params(params);
   return 0;
-}    
+}

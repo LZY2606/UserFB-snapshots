@@ -35,6 +35,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "getvlc.h"
 #include "inter_prediction.h"
 #include "read_bits.h"
+#include "protect.h"
 
 extern int chroma_qp[52];
 
@@ -49,7 +50,7 @@ static int clpf_bit(int k, int l, const yuv_frame_t *r, const yuv_frame_t *o, co
   return get_flc(1, (stream_t*)stream);
 }
 
-void decode_frame(decoder_info_t *decoder_info, yuv_frame_t* rec_buffer)
+int decode_frame(decoder_info_t *decoder_info, yuv_frame_t* rec_buffer)
 {
   int height = decoder_info->height;
   int width = decoder_info->width;
@@ -64,6 +65,24 @@ void decode_frame(decoder_info_t *decoder_info, yuv_frame_t* rec_buffer)
 
   decoder_info->frame_info.interp_ref = 0;
   read_frame_header(decoder_info, stream);
+
+  /* The protect bitmap immediately follows the frame header: one bit per
+   * 8x8 unit in raster order, no byte padding.  It is read through the
+   * bounded packet reader so truncation is a hard error. */
+  if (decoder_info->protect)
+  {
+    protect_br_t br;
+    int frame_idx = decoder_info->frame_info.decode_order_frame_num;
+    protect_br_init(&br, stream->mem, stream->mem_len, (size_t)stream->bitcnt);
+    if (protect_map_read_frame_bits(decoder_info->protect, frame_idx, &br) != 0)
+    {
+      fprintf(stderr, "Thordec: truncated/illegal protect bitmap frame %d\n", frame_idx);
+      decoder_info->decode_error = 1;
+      return 1;
+    }
+    stream->bitcnt = (int)br.bitpos;
+  }
+
   decoder_info->bit_count.stat_frame_type = decoder_info->frame_info.frame_type;
   int qp = decoder_info->frame_info.qp;
   if (decoder_info->frame_info.frame_type != I_FRAME) {
@@ -123,9 +142,16 @@ void decode_frame(decoder_info_t *decoder_info, yuv_frame_t* rec_buffer)
       int sub = decoder_info->subsample == 400 ? 31 : decoder_info->subsample == 420;
       int xposY = l*sb_size;
       int yposY = k*sb_size;
+      if (decoder_info->decode_error)
+        break;
       TEMPLATE(process_block_dec)(decoder_info, sb_size, yposY, xposY, sub);
     }
+    if (decoder_info->decode_error)
+      break;
   }
+
+  if (decoder_info->decode_error)
+    return 1;
 
   qp = decoder_info->frame_info.qp = decoder_info->frame_info.qpb;
 
@@ -140,14 +166,21 @@ void decode_frame(decoder_info_t *decoder_info, yuv_frame_t* rec_buffer)
   }
 
   if (decoder_info->deblocking){
-    TEMPLATE(deblock_frame_y)(decoder_info->rec, decoder_info->deblock_data, width, height, qp, decoder_info->bitdepth);
+    int prot_frame = decoder_info->frame_info.decode_order_frame_num;
+    TEMPLATE(deblock_frame_y)(decoder_info->rec, decoder_info->deblock_data, width, height, qp, decoder_info->bitdepth, decoder_info->protect, prot_frame);
     if (decoder_info->subsample != 400) {
       int qpc = decoder_info->subsample != 444 ? chroma_qp[qp] : qp;
-      TEMPLATE(deblock_frame_uv)(decoder_info->rec, decoder_info->deblock_data, width, height, qpc, decoder_info->bitdepth);
+      TEMPLATE(deblock_frame_uv)(decoder_info->rec, decoder_info->deblock_data, width, height, qpc, decoder_info->bitdepth, decoder_info->protect, prot_frame);
     }
   }
 
 #if CDEF
+  if (decoder_info->protect_ext) {
+    /* The protect configuration closes CDEF and the encoder signalled the
+     * zero CDEF header (already consumed by read_frame_header).  Do not run
+     * the CDEF filter at all. */
+  }
+  else
   if (decoder_info->cdef_enable) {
     int nhfb = (height + CDEF_BLOCKSIZE - 1) >> CDEF_BLOCKSIZE_LOG2;
     int nvfb = (width + CDEF_BLOCKSIZE - 1) >> CDEF_BLOCKSIZE_LOG2;
@@ -180,6 +213,7 @@ void decode_frame(decoder_info_t *decoder_info, yuv_frame_t* rec_buffer)
 #endif
 
   if (decoder_info->clpf) {
+    int prot_frame = decoder_info->frame_info.decode_order_frame_num;
     int strength_y = get_flc(2, stream);
     int strength_u = get_flc(2, stream);
     int strength_v = get_flc(2, stream);
@@ -188,12 +222,12 @@ void decode_frame(decoder_info_t *decoder_info, yuv_frame_t* rec_buffer)
       int enable_fb_flag = fb_size_log2 != 4;
       if (fb_size_log2 == 4)
         fb_size_log2 = 7;
-      TEMPLATE(clpf_frame)(decoder_info->rec, 0, decoder_info->deblock_data, stream, enable_fb_flag, strength_y + (strength_y == 3), fb_size_log2, decoder_info->bitdepth, PLANE_Y, qp, enable_fb_flag ? clpf_bit : clpf_true);
+      TEMPLATE(clpf_frame)(decoder_info->rec, 0, decoder_info->deblock_data, stream, enable_fb_flag, strength_y + (strength_y == 3), fb_size_log2, decoder_info->bitdepth, PLANE_Y, qp, enable_fb_flag ? clpf_bit : clpf_true, decoder_info->protect, prot_frame);
     }
     if (strength_u)
-      TEMPLATE(clpf_frame)(decoder_info->rec, 0, decoder_info->deblock_data, stream, 0, strength_u + (strength_u == 3), 4, decoder_info->bitdepth, PLANE_U, qp, clpf_true);
+      TEMPLATE(clpf_frame)(decoder_info->rec, 0, decoder_info->deblock_data, stream, 0, strength_u + (strength_u == 3), 4, decoder_info->bitdepth, PLANE_U, qp, clpf_true, decoder_info->protect, prot_frame);
     if (strength_v)
-      TEMPLATE(clpf_frame)(decoder_info->rec, 0, decoder_info->deblock_data, stream, 0, strength_v + (strength_v == 3), 4, decoder_info->bitdepth, PLANE_V, qp, clpf_true);
+      TEMPLATE(clpf_frame)(decoder_info->rec, 0, decoder_info->deblock_data, stream, 0, strength_v + (strength_v == 3), 4, decoder_info->bitdepth, PLANE_V, qp, clpf_true, decoder_info->protect, prot_frame);
   }
 
   /* Sliding window operation for reference frame buffer by circular buffer */
@@ -209,6 +243,8 @@ void decode_frame(decoder_info_t *decoder_info, yuv_frame_t* rec_buffer)
 
   /* Pad the reconstructed frame and write into ref[0] */
   TEMPLATE(create_reference_frame)(decoder_info->ref[0],decoder_info->rec);
+
+  return 0;
 }
 
 
