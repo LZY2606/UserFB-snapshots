@@ -1,7 +1,9 @@
 import { atom } from '../atom/index.js'
 import { warn } from '../warn/index.js'
+import { listenPaths } from './listen-paths.js'
 import { getPath, setPath } from './path.js'
 
+export { listenPaths, parsePathPattern } from './listen-paths.js'
 export { getPath, setByKey, setPath } from './path.js'
 
 /* @__NO_SIDE_EFFECTS__ */
@@ -21,6 +23,8 @@ export const deepMap = (initial = {}) => {
       $deepMap.notify(oldValue, key)
     }
   }
+  $deepMap.listenPaths = (pattern, callback) =>
+    listenPaths($deepMap, pattern, callback)
   return $deepMap
 }
 

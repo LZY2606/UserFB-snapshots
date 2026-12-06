@@ -16,6 +16,37 @@ export {
   setPath
 } from './path.js'
 
+export interface PathAdded {
+  path: string
+  value: unknown
+}
+
+export interface PathRemoved {
+  path: string
+  value: unknown
+}
+
+export interface PathChanged {
+  oldValue: unknown
+  path: string
+  value: unknown
+}
+
+/**
+ * Diff of the matched field set between two store values. Every group is
+ * sorted stably by path. A field present with an explicit `undefined` value
+ * appears in `added`/`removed`/`changed` like any other value; a missing
+ * field only appears in `added` (when it appears) or `removed` (when it
+ * disappears). The diff object, its groups and its entries are frozen.
+ */
+export interface PathDiff {
+  added: readonly PathAdded[]
+  changed: readonly PathChanged[]
+  removed: readonly PathRemoved[]
+}
+
+export type PathDiffCallback = (diff: PathDiff) => void
+
 export type DeepMapStore<T extends BaseDeepMap> = {
   /**
    * Subscribe to store changes.
@@ -62,6 +93,32 @@ export type DeepMapStore<T extends BaseDeepMap> = {
   ) => void
 
   /**
+   * Observe the set of deep fields matched by a single pattern.
+   *
+   * Pattern segments are separated by `.`. A plain segment matches an object
+   * key or an array index, `*` matches exactly one level (no recursive
+   * wildcards), and `\` escapes `.`, `*` and `\` inside object keys. Invalid
+   * patterns throw before any listener is mounted.
+   *
+   * ```js
+   * $store.listenPaths('sections.*.items.*.price', diff => {
+   *   console.log(diff.added, diff.removed, diff.changed)
+   * })
+   * ```
+   *
+   * The callback receives a frozen `{ added, removed, changed }` diff, each
+   * group sorted stably by path. The current match set is emitted as `added`
+   * on subscription; both `setKey()` and whole-value `set()` produce later
+   * rounds. Calling `setKey()` inside the callback starts a new independent
+   * diff round.
+   *
+   * @param pattern Path pattern with optional single-level `*` wildcards.
+   * @param callback Callback with the path diff of the matched set.
+   * @returns Function to remove the listener.
+   */
+  listenPaths(pattern: string, callback: PathDiffCallback): () => void
+
+  /**
    * Subscribe to store changes and call listener immediately.
    *
    * ```
@@ -95,6 +152,21 @@ export type DeepMapStore<T extends BaseDeepMap> = {
  * @deprecated Use `@nanostores/deepmap`.
  */
 export function deepMap<T extends BaseDeepMap>(init?: T): DeepMapStore<T>
+
+/**
+ * Subscribe to the set of deep fields of a store matched by a path pattern.
+ * Same as {@link DeepMapStore#listenPaths} but as a standalone function.
+ *
+ * @param store The store to observe.
+ * @param pattern Path pattern with optional single-level `*` wildcards.
+ * @param callback Callback with the path diff of the matched set.
+ * @returns Function to remove the listener.
+ */
+export function listenPaths<T extends BaseDeepMap>(
+  store: DeepMapStore<T>,
+  pattern: string,
+  callback: PathDiffCallback
+): () => void
 
 /**
  * Get a value by key from a store with an object value.
