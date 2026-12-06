@@ -272,6 +272,22 @@ static bool mpack_tree_parse_children(mpack_tree_t* tree, mpack_node_data_t* nod
     mpack_type_t type = node->type;
     size_t total = node->len;
 
+    // Enforce the opt-in nesting depth limit before doing anything else for
+    // this container: we have not yet allocated its child node storage,
+    // grown the parsing stack or reserved/read any of its child bytes.
+    //
+    // The node currently being parsed was taken from stack level
+    // parser->level. Stack level 0 holds the message root, so a container
+    // parsed from level L is at depth L + 1 from the root. A root container
+    // is therefore depth 1; a root scalar never reaches this function and is
+    // depth 0; containers with len 0 still reach here and count as a level.
+    // Depth is reset to 0 for each new message in mpack_tree_parse_start().
+    size_t depth;
+    if (mpack_checked_add_z(&depth, parser->level, 1) || depth > tree->max_depth) {
+        mpack_tree_flag_error(tree, mpack_error_too_big);
+        return false;
+    }
+
     // Calculate total elements to read
     if (type == mpack_type_map) {
         if ((uint64_t)total * 2 > SIZE_MAX) {
@@ -1018,6 +1034,7 @@ static void mpack_tree_init_clear(mpack_tree_t* tree) {
     tree->missing_node.type = mpack_type_missing;
     tree->max_size = SIZE_MAX;
     tree->max_nodes = SIZE_MAX;
+    tree->max_depth = SIZE_MAX;
 }
 
 #ifdef MPACK_MALLOC
@@ -1096,6 +1113,22 @@ void mpack_tree_set_limits(mpack_tree_t* tree, size_t max_message_size, size_t m
     mpack_assert(max_message_nodes > 0);
     tree->max_size = max_message_size;
     tree->max_nodes = max_message_nodes;
+}
+
+bool mpack_tree_set_depth_limit(mpack_tree_t* tree, size_t max_depth) {
+    // The depth limit is configuration for the next message. It may be set
+    // before the first parse or after a complete message has been published
+    // (parser state "parsed".) It must not be changed while a partially
+    // parsed message is suspended in progress, since the stack and remaining
+    // bytes of that message keep their original contract. A tree that has
+    // errored is never recoverable (errors are not cleared), so leave the
+    // configuration untouched there as well.
+    if (tree->error != mpack_ok ||
+            tree->parser.state == mpack_tree_parse_state_in_progress)
+        return false;
+
+    tree->max_depth = max_depth;
+    return true;
 }
 
 #if MPACK_STDIO

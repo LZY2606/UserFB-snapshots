@@ -260,6 +260,7 @@ struct mpack_tree_t {
 
     size_t max_size;  // maximum message size
     size_t max_nodes; // maximum nodes in a message
+    size_t max_depth; // maximum nesting depth of map/array containers; SIZE_MAX means no limit
 
     mpack_tree_parser_t parser;
     mpack_node_data_t* root;
@@ -449,6 +450,51 @@ void mpack_tree_init_stdfile(mpack_tree_t* tree, FILE* stdfile, size_t max_bytes
  */
 void mpack_tree_set_limits(mpack_tree_t* tree, size_t max_message_size,
         size_t max_message_nodes);
+
+/**
+ * Sets the maximum nesting depth of map and array containers allowed in a
+ * message. This limit is opt-in; the default is @c SIZE_MAX, which preserves
+ * the parser's existing behaviour (only the byte and node limits, plus the
+ * fixed parsing stack in builds without @c malloc(), bound nesting.)
+ *
+ * Depth is counted from the message root and counts only map and array
+ * containers. A root container has depth 1, a root scalar has depth 0, and
+ * an empty container still counts as one level. Map and array levels are
+ * counted together along the nesting path.
+ *
+ * Passing @c 0 rejects every root container (only a root scalar is accepted.)
+ * Passing @c SIZE_MAX removes a previously configured depth limit. The byte
+ * and node limits configured with @ref mpack_tree_set_limits() remain in
+ * effect independently.
+ *
+ * The limit is configuration for the next message. It may be set immediately
+ * after initializing the tree, or after a complete message has been parsed
+ * (the tree is then ready to parse the next message, whose depth is counted
+ * again from its root.) It cannot be changed while a partially parsed message
+ * is suspended, for example after @ref mpack_tree_try_parse() returned false
+ * because more input was needed: in that case this returns false and the
+ * previous limit is left unchanged. It also returns false without changing
+ * the configuration once the tree is in an error state; errors are never
+ * cleared and the tree must still be destroyed.
+ *
+ * If a container would exceed the limit, @ref mpack_error_too_big is flagged
+ * before its child node storage is allocated, before the parsing stack is
+ * grown and before its child values are read. The error is sticky: subsequent
+ * parse attempts do not report "need more input". The parent container's
+ * already-reserved slots are not rolled back; the tree is destroyed as usual.
+ *
+ * This applies to both @ref mpack_tree_parse() and
+ * @ref mpack_tree_try_parse(). A read callback returning 0 only suspends
+ * parsing; when parsing resumes the stack and remaining bytes keep their
+ * existing contract.
+ *
+ * @param tree The tree parser
+ * @param max_depth The maximum allowed map/array nesting depth, or @c SIZE_MAX
+ *        for no depth limit
+ * @return true if the depth limit was updated, false if it was not (a message
+ *         is mid-parse or the tree is in an error state)
+ */
+bool mpack_tree_set_depth_limit(mpack_tree_t* tree, size_t max_depth);
 
 /**
  * Parses a MessagePack message into a tree of immutable nodes.
