@@ -1,0 +1,11 @@
+# 构建产物
+/bin/
+*.test
+/installwizard
+
+# 本地演示运行时目录（默认在 TMPDIR 下，这里仅防止误在仓库内指定）
+.demo-root/
+iw-*-root/
+
+# Go
+vendor/

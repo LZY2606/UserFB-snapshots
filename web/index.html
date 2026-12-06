@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>内网桌面应用 · 安全安装向导（演示）</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark">IW</div>
+    <div>
+      <h1>内网桌面应用 · 安装向导</h1>
+      <p class="subtitle">Go 本地执行文件操作 · 材料包离线安装 · 计划 / 进度 / 取消 / 恢复 / 冲突对照</p>
+    </div>
+  </div>
+  <div class="top-meta">
+    <div class="meta-pill" title="程序只允许在这个目录内写入">
+      <span class="dot" id="connDot"></span>
+      <span id="rootLabel">根目录加载中…</span>
+    </div>
+    <div class="meta-pill" id="pkgPill">材料包校验中…</div>
+  </div>
+</header>
+
+<nav class="tabs" id="tabs">
+  <button class="tab active" data-tab="plan">① 安装计划</button>
+  <button class="tab" data-tab="progress">② 进度与取消</button>
+  <button class="tab" data-tab="recovery">③ 恢复与冲突</button>
+  <button class="tab" data-tab="journal">④ 可恢复日志</button>
+</nav>
+
+<main>
+  <!-- ============ 计划 ============ -->
+  <section class="panel active" id="tab-plan">
+    <div class="card grid-2">
+      <div>
+        <h2>安装来源（材料中的目录与清单，不下载）</h2>
+        <div id="packageInfo" class="muted">加载中…</div>
+      </div>
+      <div>
+        <h2>磁盘需求预览（含覆盖备份）</h2>
+        <div id="diskCard"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row between wrap">
+        <h2>演示场景 / 安装计划</h2>
+        <div class="row wrap controls">
+          <label>场景
+            <select id="scenarioSelect">
+              <option value="package">真实材料包：materials/manifest.json</option>
+              <option value="normal">案例 normal：backup:cfg → write:cfg=new → fail</option>
+              <option value="counterexample">案例 counterexample：新建 v1 → 外部改 v2 → 取消</option>
+              <option value="recovery">案例 recovery：step2-complete 后中断重启</option>
+            </select>
+          </label>
+          <button class="btn" id="btnPreview">刷新计划</button>
+          <button class="btn ghost" id="btnReset">重置演示环境</button>
+        </div>
+      </div>
+      <p class="hint" id="scenarioHint"></p>
+      <div id="planList" class="step-list"></div>
+
+      <div class="fault-bar">
+        <strong>可控失败点：</strong>
+        <label>在某步执行前注入失败
+          <select id="failStepSelect"><option value="">（不注入）</option></select>
+        </label>
+        <label>模拟真实进程崩溃于
+          <select id="crashStepSelect"><option value="">（不崩溃）</option></select>
+        </label>
+        <button class="btn primary big" id="btnStart">开始安装</button>
+      </div>
+      <p class="hint">说明：失败/取消后引擎按反序补偿；覆盖前的原字节与权限从备份恢复；被其他程序修改的文件会列为冲突并保留修改。崩溃选项会让 Go 进程以退出码 77 结束，需重新运行启动命令后刷新页面（恢复页也提供“页内模拟重启”）。</p>
+    </div>
+  </section>
+
+  <!-- ============ 进度 ============ -->
+  <section class="panel" id="tab-progress">
+    <div class="card">
+      <div class="row between">
+        <h2>安装进度</h2>
+        <div class="row">
+          <span class="status-badge" id="runStatusBadge">空闲</span>
+          <button class="btn danger" id="btnCancel" disabled>取消安装</button>
+        </div>
+      </div>
+      <div class="progress-track"><div class="progress-bar" id="progressBar" style="width:0%"></div></div>
+      <div class="progress-meta" id="progressMeta">尚未开始</div>
+      <div id="progressSteps" class="step-list"></div>
+    </div>
+
+    <div class="card">
+      <h2>演示控制（模拟外部程序 / 中断）</h2>
+      <div class="row wrap controls">
+        <label>目标步骤
+          <select id="extStepSelect"></select>
+        </label>
+        <label>外部写入内容
+          <input id="extContent" value="v2" size="10">
+        </label>
+        <button class="btn warn" id="btnExternal">模拟其他程序改写文件</button>
+        <button class="btn" id="btnAutoCounter">一键演示反例（写入→篡改→取消）</button>
+        <button class="btn" id="btnInterruptRecovery">演示恢复（页内中断→重启引擎）</button>
+        <button class="btn ghost" id="btnRestartEngine">从日志重启引擎</button>
+      </div>
+      <p class="hint">“模拟其他程序改写”绕过安装器直接写目标文件并记录 external-modify 事件；随后取消即可看到冲突保留。所有按钮操作的都是 <code id="rootHint2"></code> 内的真实文件。</p>
+      <div id="liveLog" class="log-console"></div>
+    </div>
+  </section>
+
+  <!-- ============ 恢复 / 冲突 ============ -->
+  <section class="panel" id="tab-recovery">
+    <div id="recoveryBanner" class="banner hidden"></div>
+    <div class="card">
+      <h2>恢复操作</h2>
+      <div class="row wrap controls">
+        <button class="btn primary" id="btnResumeContinue">继续安装（跳过已完成步骤）</button>
+        <button class="btn danger" id="btnResumeRollback">按日志反序回滚</button>
+      </div>
+      <p class="hint">重启后引擎重放 <code>state/journal.jsonl</code>：已完成步骤标记为“日志恢复、未重复执行”，不会再次备份或覆盖。</p>
+    </div>
+    <div class="card">
+      <h2>回滚冲突报告</h2>
+      <div id="conflictList"></div>
+    </div>
+  </section>
+
+  <!-- ============ 日志 ============ -->
+  <section class="panel" id="tab-journal">
+    <div class="card">
+      <div class="row between">
+        <h2>可恢复日志 journal.jsonl</h2>
+        <button class="btn ghost" id="btnRefreshJournal">刷新</button>
+      </div>
+      <p class="hint">每完成一步立即 fsync 追加一条事件；中断后据此识别已执行 / 未执行动作。</p>
+      <pre id="journalView" class="journal-view">加载中…</pre>
+    </div>
+  </section>
+</main>
+
+<!-- ============ 文件对照模态框 ============ -->
+<div class="modal-backdrop hidden" id="compareModal">
+  <div class="modal">
+    <div class="modal-head">
+      <h2 id="compareTitle">文件对照</h2>
+      <button class="btn ghost" id="btnCloseCompare">关闭</button>
+    </div>
+    <div id="compareMeta" class="compare-meta"></div>
+    <div class="row wrap controls" id="comparePair"></div>
+    <div id="compareBody"></div>
+  </div>
+</div>
+
+<footer class="footer">
+  <span>安装向导为本地演示：仅监听 127.0.0.1，无任何网络下载；不写系统目录、不碰注册表。</span>
+  <span id="footerTime"></span>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
