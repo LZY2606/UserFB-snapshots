@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Fixture Lab — local test runner</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <h1>Fixture Lab</h1>
+        <p>Local test runner · fixture isolation &amp; cleanup</p>
+      </div>
+      <div class="controls">
+        <label>
+          Scenario
+          <select id="scenario-select"></select>
+        </label>
+        <label>
+          Clock
+          <select id="clock-select">
+            <option value="system">real-time</option>
+            <option value="manual" selected>manual (paused time)</option>
+          </select>
+        </label>
+        <button id="start-btn" class="primary">Start run</button>
+        <button id="pause-btn" disabled>Pause</button>
+        <button id="resume-btn" disabled>Resume</button>
+        <button id="cancel-btn" disabled>Cancel</button>
+        <label class="advance">
+          Advance clock
+          <input id="advance-ms" type="number" min="1" step="50" value="500" />
+          <button id="advance-btn" disabled>Advance</button>
+        </label>
+      </div>
+    </header>
+
+    <div id="run-banner" class="banner idle">
+      <span id="run-state">idle</span>
+      <span id="run-meta"></span>
+    </div>
+
+    <main>
+      <section class="panel results">
+        <h2>Tests</h2>
+        <table id="tests-table">
+          <thead>
+            <tr><th>Test</th><th>Status</th><th>Attempts</th><th>Final outcome</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <p class="hint">Outcomes come from the real child-process event stream, never from stdout text.</p>
+      </section>
+
+      <section class="panel fixtures">
+        <h2>Suite fixtures</h2>
+        <table id="fixtures-table">
+          <thead>
+            <tr>
+              <th>Fixture</th><th>Suite</th><th>Deps</th><th>State</th>
+              <th>Users left</th><th>Init count</th><th>Teardown count</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <p class="hint">Initialised before the first test that needs them; torn down after the last user finishes.</p>
+      </section>
+
+      <section class="panel audit">
+        <h2>Live audit <span id="audit-verdict" class="verdict"></span></h2>
+        <div class="audit-grid">
+          <div><span class="label">Active processes</span><strong id="audit-active">0</strong></div>
+          <div><span class="label">Known processes</span><strong id="audit-known">0</strong></div>
+          <div><span class="label">Initialised</span><strong id="audit-inits">{}</strong></div>
+          <div><span class="label">Torn down</span><strong id="audit-teardowns">{}</strong></div>
+          <div><span class="label">Late (history only)</span><strong id="audit-late">0</strong></div>
+          <div><span class="label">Unattributed child events</span><strong id="audit-unattributed">0</strong></div>
+          <div><span class="label">Wrong-run events</span><strong id="audit-wrongrun">0</strong></div>
+          <div><span class="label">Clock now</span><strong id="audit-clock">0 ms</strong></div>
+        </div>
+        <ul id="audit-problems" class="problems"></ul>
+      </section>
+
+      <section class="panel events">
+        <h2>
+          Event log
+          <span class="counter" id="event-count">0 events</span>
+          <label class="filter">
+            <input id="show-late" type="checkbox" checked /> show history-only events
+          </label>
+        </h2>
+        <div class="event-table-wrap">
+          <table id="events-table">
+            <thead>
+              <tr>
+                <th>#</th><th>Source</th><th>Kind</th><th>Test</th>
+                <th>Attempt</th><th>Fixture</th><th>PID</th><th>Detail</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

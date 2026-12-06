@@ -1,0 +1,14 @@
+{
+  "name": "fixture-lab-runner",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Browser-based local test runner for fixture isolation and cleanup",
+  "scripts": {
+    "start": "node server.mjs",
+    "check": "node task_support/run-checks.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
