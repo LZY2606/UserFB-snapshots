@@ -44,6 +44,10 @@
 #define DPF_VST3_MAX_SAMPLE_RATE 384000
 #define DPF_VST3_MAX_LATENCY     DPF_VST3_MAX_SAMPLE_RATE * 10
 
+// Maximum number of host parameter points handled per block when sample-accurate parameters are enabled.
+// Points are stored in a fixed-size, non-allocating buffer so the audio thread never allocates.
+#define DPF_VST3_MAX_SAMPLE_ACCURATE_POINTS 4096
+
 #if DISTRHO_PLUGIN_HAS_UI
 # include "../extra/RingBuffer.hpp"
 #endif
@@ -54,6 +58,7 @@
 #include "travesty/factory.h"
 #include "travesty/host.h"
 
+#include <algorithm>
 #include <map>
 #include <string>
 #include <vector>
@@ -613,6 +618,17 @@ public:
        #if DISTRHO_PLUGIN_WANT_PROGRAMS
         , fCurrentProgram(0)
         , fProgramCountMinusOne(fPlugin.getProgramCount()-1)
+       #endif
+       #if DISTRHO_PLUGIN_VST3_SAMPLE_ACCURATE_PARAMETERS
+        , fSegmentStartFrame(0)
+       #if DISTRHO_PLUGIN_WANT_MIDI_OUTPUT
+        , fSegmentMidiOutputActive(false)
+       #endif
+        , fSegmentPointCount(0)
+        , fSegmentPointSequence(0)
+       #if DISTRHO_PLUGIN_WANT_MIDI_INPUT
+        , fMidiEventCount(0)
+       #endif
        #endif
     {
        #if !DPF_VST3_USES_SEPARATE_CONTROLLER
@@ -1595,6 +1611,7 @@ public:
                 if (v3_cpp_obj(queue)->get_point_count(queue) <= 0)
                     continue;
 
+              #if ! DISTRHO_PLUGIN_VST3_SAMPLE_ACCURATE_PARAMETERS
                 // if there are any parameter changes at frame 0, handle them here
                 if (v3_cpp_obj(queue)->get_point(queue, 0, &offset, &normalized) != V3_OK)
                     break;
@@ -1604,8 +1621,25 @@ public:
 
                 const uint32_t index = rindex - kVst3InternalParameterCount;
                 _setNormalizedPluginParameterValue(index, normalized);
+              #else
+                // frame-0 (and all other) real parameter points are applied inside processSegmented()
+                (void)offset;
+                (void)normalized;
+              #endif
             }
         }
+
+      #if DISTRHO_PLUGIN_VST3_SAMPLE_ACCURATE_PARAMETERS
+        // opted-in plugins validate the queues and run in sub-blocks at every event boundary
+        const v3_result segmentedResult = processSegmented(data, inputs, outputs);
+
+       #if DISTRHO_PLUGIN_WANT_MIDI_OUTPUT
+        // always drop the host handle, even when the block was rejected before any run
+        fHostEventOutputHandle = nullptr;
+       #endif
+
+        return segmentedResult;
+      #else
 
        #if DISTRHO_PLUGIN_WANT_MIDI_INPUT
         const uint32_t midiEventCount = inputEventList.convert(fMidiEvents);
@@ -1655,6 +1689,7 @@ public:
 
         updateParametersFromProcessing(data->output_params, data->nframes - 1);
         return V3_OK;
+      #endif // DISTRHO_PLUGIN_VST3_SAMPLE_ACCURATE_PARAMETERS
     }
 
     uint32_t getTailSamples() const noexcept
@@ -2496,6 +2531,29 @@ private:
    #if DISTRHO_PLUGIN_WANT_TIMEPOS
     TimePosition fTimePosition;
    #endif
+   #if DISTRHO_PLUGIN_VST3_SAMPLE_ACCURATE_PARAMETERS
+    // sample offset of the current segment within the original host block, used to:
+    // - rebase plugin MIDI output frames back to absolute block positions
+    // - advance the TimePosition seen inside each segment
+    uint32_t fSegmentStartFrame;
+   #if DISTRHO_PLUGIN_WANT_MIDI_OUTPUT
+    bool fSegmentMidiOutputActive;
+   #endif
+    // queued host parameter points that split the block into segments
+    struct SegmentParameterPoint {
+        int32_t  offset;
+        uint32_t pluginIndex;
+        uint32_t sequence;
+        double   normalized;
+    };
+    SegmentParameterPoint fSegmentPoints[DPF_VST3_MAX_SAMPLE_ACCURATE_POINTS];
+    uint32_t fSegmentPointCount;
+    uint32_t fSegmentPointSequence;
+   #if DISTRHO_PLUGIN_WANT_MIDI_INPUT
+    uint32_t fMidiEventCount;
+    MidiEvent fSegmentMidiEvents[kMaxMidiEvents];
+   #endif
+   #endif
 
     // ----------------------------------------------------------------------------------------------------------------
     // helper functions for dealing with buses
@@ -2876,6 +2934,229 @@ private:
    #endif
 
     // ----------------------------------------------------------------------------------------------------------------
+    // sample-accurate parameter handling, only used when the plugin opts in
+
+#if DISTRHO_PLUGIN_VST3_SAMPLE_ACCURATE_PARAMETERS
+    /* Validate every host parameter queue for this block and, at the same time, collect the points that target
+       real (non internal) plugin parameters.
+       Internal MIDI-CC parameters are not collected here, they are already routed into the MIDI input list.
+       Returns false when a queue is invalid (negative offset, offset past the block, or out-of-order points),
+       in which case no audio of this block has been processed yet. */
+    bool collectSegmentParameterPoints(v3_param_changes** const inparamsptr, const int32_t nframes)
+    {
+        fSegmentPointCount = 0;
+        fSegmentPointSequence = 0;
+
+        if (inparamsptr == nullptr)
+            return true;
+
+        int32_t offset;
+        double normalized;
+
+        for (int32_t i = 0, count = v3_cpp_obj(inparamsptr)->get_param_count(inparamsptr); i < count; ++i)
+        {
+            v3_param_value_queue** const queue = v3_cpp_obj(inparamsptr)->get_param_data(inparamsptr, i);
+            DISTRHO_SAFE_ASSERT_RETURN(queue != nullptr, false);
+
+            const v3_param_id rindex = v3_cpp_obj(queue)->get_param_id(queue);
+            DISTRHO_SAFE_ASSERT_UINT_RETURN(rindex < fVst3ParameterCount, rindex, false);
+
+            const int32_t pcount = v3_cpp_obj(queue)->get_point_count(queue);
+
+            // validate every point of this queue, offsets must stay within [0, nframes] and never go backwards
+            int32_t lastOffset = 0;
+            for (int32_t j = 0; j < pcount; ++j)
+            {
+                if (v3_cpp_obj(queue)->get_point(queue, j, &offset, &normalized) != V3_OK)
+                    return false;
+
+                if (offset < 0 || offset > nframes || offset < lastOffset)
+                {
+                    d_stderr("DPF VST3: rejected invalid parameter queue, offset %d outside [0, %d] or out of order",
+                             offset, nframes);
+                    return false;
+                }
+
+                lastOffset = offset;
+            }
+
+           #if DPF_VST3_HAS_INTERNAL_PARAMETERS
+            // internal parameters (MIDI-CC and friends) never reach the DSP parameter path
+            if (rindex < kVst3InternalParameterCount)
+                continue;
+           #endif
+
+            const uint32_t pluginIndex = rindex - kVst3InternalParameterCount;
+
+            for (int32_t j = 0; j < pcount; ++j)
+            {
+                if (v3_cpp_obj(queue)->get_point(queue, j, &offset, &normalized) != V3_OK)
+                    return false;
+
+                // a parameter with several points at the same offset keeps the last queued one
+                bool replaced = false;
+                for (uint32_t k = 0; k < fSegmentPointCount; ++k)
+                {
+                    SegmentParameterPoint& point(fSegmentPoints[k]);
+                    if (point.offset == offset && point.pluginIndex == pluginIndex)
+                    {
+                        point.normalized = normalized;
+                        point.sequence = fSegmentPointSequence++;
+                        replaced = true;
+                        break;
+                    }
+                }
+
+                if (replaced)
+                    continue;
+
+                if (fSegmentPointCount >= DPF_VST3_MAX_SAMPLE_ACCURATE_POINTS)
+                {
+                    d_stderr("DPF VST3: sample-accurate parameter point limit (%d) reached, dropping events",
+                             DPF_VST3_MAX_SAMPLE_ACCURATE_POINTS);
+                    break;
+                }
+
+                SegmentParameterPoint& point(fSegmentPoints[fSegmentPointCount++]);
+                point.offset = offset;
+                point.pluginIndex = pluginIndex;
+                point.sequence = fSegmentPointSequence++;
+                point.normalized = normalized;
+            }
+        }
+
+        // merge all input queues: boundaries ordered by offset, then parameter id, then arrival order
+        std::sort(fSegmentPoints, fSegmentPoints + fSegmentPointCount,
+                  [](const SegmentParameterPoint& a, const SegmentParameterPoint& b)
+                  {
+                      if (a.offset != b.offset)
+                          return a.offset < b.offset;
+                      if (a.pluginIndex != b.pluginIndex)
+                          return a.pluginIndex < b.pluginIndex;
+                      return a.sequence < b.sequence;
+                  });
+
+        return true;
+    }
+
+    /* Run the plugin in sub-blocks at every parameter event boundary.
+       MIDI input events are distributed into the half-open sample interval they belong to, with their frames
+       rebased to segment-local positions; plugin MIDI output frames get the segment start added back.
+       Output parameters, trigger resets and host notifications are settled once for the whole block afterwards. */
+    v3_result processSegmented(v3_process_data* const data, const float** const inputs, float** const outputs)
+    {
+        const int32_t nframes = data->nframes;
+
+        if (! collectSegmentParameterPoints(data->input_params, nframes))
+            return V3_INVALID_ARG;
+
+       #if DISTRHO_PLUGIN_WANT_MIDI_INPUT
+        fMidiEventCount = inputEventList.convert(fMidiEvents);
+       #endif
+
+       #if DISTRHO_PLUGIN_WANT_MIDI_OUTPUT
+        fHostEventOutputHandle = data->output_events;
+        fSegmentMidiOutputActive = true;
+       #endif
+
+       #if DISTRHO_PLUGIN_WANT_TIMEPOS
+        const TimePosition blockTimePosition(fTimePosition);
+       #endif
+
+        uint32_t pointIndex = 0;
+        int32_t segmentStart = 0;
+
+        // apply every point sitting at frame 0 before any audio runs
+        while (pointIndex < fSegmentPointCount && fSegmentPoints[pointIndex].offset == 0)
+        {
+            const SegmentParameterPoint& point(fSegmentPoints[pointIndex++]);
+            _setNormalizedPluginParameterValue(point.pluginIndex, point.normalized);
+        }
+
+        while (segmentStart < nframes)
+        {
+            // next boundary strictly inside the block defines the end of this segment;
+            // points are sorted, and every point at the previous offset has already been consumed
+            int32_t segmentEnd = nframes;
+            if (pointIndex < fSegmentPointCount && fSegmentPoints[pointIndex].offset < nframes)
+                segmentEnd = fSegmentPoints[pointIndex].offset;
+
+            const uint32_t segmentFrames = static_cast<uint32_t>(segmentEnd - segmentStart);
+            fSegmentStartFrame = static_cast<uint32_t>(segmentStart);
+
+           #if DISTRHO_PLUGIN_WANT_TIMEPOS
+            // each segment sees the original block context, advanced by the number of frames already processed
+            fTimePosition = blockTimePosition;
+            fTimePosition.frame = blockTimePosition.frame + static_cast<uint64_t>(segmentStart);
+            fPlugin.setTimePosition(fTimePosition);
+           #endif
+
+            // offset audio pointers of every active bus to this segment
+            const float* segmentInputs[DISTRHO_PLUGIN_NUM_INPUTS != 0 ? DISTRHO_PLUGIN_NUM_INPUTS : 1];
+            /* */ float* segmentOutputs[DISTRHO_PLUGIN_NUM_OUTPUTS != 0 ? DISTRHO_PLUGIN_NUM_OUTPUTS : 1];
+
+            for (int32_t i = 0; i < std::max(1, DISTRHO_PLUGIN_NUM_INPUTS); ++i)
+                segmentInputs[i] = inputs[i] + segmentStart;
+            for (int32_t i = 0; i < std::max(1, DISTRHO_PLUGIN_NUM_OUTPUTS); ++i)
+                segmentOutputs[i] = outputs[i] + segmentStart;
+
+           #if DISTRHO_PLUGIN_WANT_MIDI_INPUT
+            // distribute MIDI events into this segment's half-open [segmentStart, segmentEnd) interval
+            uint32_t segmentMidiCount = 0;
+            for (uint32_t i = 0; i < fMidiEventCount; ++i)
+            {
+                const MidiEvent& event(fMidiEvents[i]);
+
+                if (static_cast<int32_t>(event.frame) < segmentStart ||
+                    static_cast<int32_t>(event.frame) >= segmentEnd)
+                    continue;
+
+                MidiEvent& segmentEvent(fSegmentMidiEvents[segmentMidiCount++]);
+                segmentEvent = event;
+                segmentEvent.frame = event.frame - static_cast<uint32_t>(segmentStart);
+            }
+
+            fPlugin.run(segmentInputs, segmentOutputs, segmentFrames, fSegmentMidiEvents, segmentMidiCount);
+           #else
+            fPlugin.run(segmentInputs, segmentOutputs, segmentFrames);
+           #endif
+
+            segmentStart = segmentEnd;
+
+            // apply all values that change at this boundary, in stable parameter id order
+            while (pointIndex < fSegmentPointCount && fSegmentPoints[pointIndex].offset == segmentStart)
+            {
+                const SegmentParameterPoint& point(fSegmentPoints[pointIndex++]);
+                _setNormalizedPluginParameterValue(point.pluginIndex, point.normalized);
+            }
+        }
+
+        // points exactly at the block tail are committed after the last run, without creating a zero-length run
+        while (pointIndex < fSegmentPointCount)
+        {
+            const SegmentParameterPoint& point(fSegmentPoints[pointIndex++]);
+            DISTRHO_SAFE_ASSERT_INT_BREAK(point.offset == nframes, point.offset);
+            _setNormalizedPluginParameterValue(point.pluginIndex, point.normalized);
+        }
+
+       #if DISTRHO_PLUGIN_WANT_MIDI_OUTPUT
+        fSegmentMidiOutputActive = false;
+        fHostEventOutputHandle = nullptr;
+       #endif
+
+       #if DISTRHO_PLUGIN_WANT_TIMEPOS
+        // restore the block-level context for settlement, mirroring the non-segmented behaviour
+        fTimePosition = blockTimePosition;
+        fPlugin.setTimePosition(fTimePosition);
+       #endif
+
+        // settle output parameters, trigger resets and host notifications once for the whole block
+        updateParametersFromProcessing(data->output_params, nframes - 1);
+        return V3_OK;
+    }
+#endif
+
+    // ----------------------------------------------------------------------------------------------------------------
     // helper functions called during process, cannot block
 
     void updateParametersFromProcessing(v3_param_changes** const outparamsptr, const int32_t offset)
@@ -3068,6 +3349,12 @@ private:
         v3_event event;
         std::memset(&event, 0, sizeof(event));
         event.sample_offset = midiEvent.frame;
+
+       #if DISTRHO_PLUGIN_VST3_SAMPLE_ACCURATE_PARAMETERS
+        // while running a sub-block, plugin frames are segment-relative; rebase them back onto the host block
+        if (fSegmentMidiOutputActive)
+            event.sample_offset += static_cast<int32_t>(fSegmentStartFrame);
+       #endif
 
         const uint8_t* const data = midiEvent.size > MidiEvent::kDataSize ? midiEvent.dataExt : midiEvent.data;
 

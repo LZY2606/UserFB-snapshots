@@ -94,6 +94,13 @@
 # define DISTRHO_PLUGIN_WANT_TIMEPOS 0
 #endif
 
+// Whether VST3 parameter changes queued by the host with a sample offset must be applied at that exact
+// sample position, by splitting the audio block into multiple run() calls at every event boundary.
+// Disabled by default, plugins must explicitly opt in; only VST3 is affected.
+#ifndef DISTRHO_PLUGIN_VST3_SAMPLE_ACCURATE_PARAMETERS
+# define DISTRHO_PLUGIN_VST3_SAMPLE_ACCURATE_PARAMETERS 0
+#endif
+
 #ifndef DISTRHO_UI_FILE_BROWSER
 # define DISTRHO_UI_FILE_BROWSER 0
 #endif

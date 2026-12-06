@@ -928,6 +928,32 @@ START_NAMESPACE_DISTRHO
 #define DPF_VST3_DONT_USE_BRAND_ID
 
 /**
+   Whether VST3 host parameter changes carry their sample offset exactly, on VST3 builds only.@n
+   Disabled by default, so a plugin keeps the historical behaviour of applying frame-0 changes up front and all
+   other queued changes only after the whole block has run.@n
+
+   When enabled (set to 1 in the plugin's DistrhoPluginInfo.h), the VST3 layer splits the host audio block at every
+   parameter event boundary and calls the existing run() once per sub-block, so no extra processing function has to
+   be written. Only discrete, stepped (staircase) parameter values are applied; there is no interpolation between
+   points.@n
+
+   The boundaries of every input parameter queue are merged, the audio before each boundary is processed first and the
+   new values are applied at the boundary. If one parameter has several points at the same offset the last queued one
+   wins; simultaneous changes to different parameters are applied in stable parameter-id order. Offsets must be within
+   [0, block length]; an update exactly at the block length is committed at the tail without a zero-length run, and
+   invalid queues (negative offset, offset past the block or out-of-order points) are rejected before any audio of the
+   block is processed.@n
+
+   Input MIDI events are assigned to the half-open sample interval they fall in, their frames become segment-local,
+   and plugin MIDI output frames get the segment start added back. Internal MIDI-CC parameters keep going through the
+   existing MIDI mapping rather than being treated as regular DSP parameters. TimePosition, when used, sees the
+   original block context advanced by the already processed frames, while a transport discontinuity is only reflected
+   at the start of the original block. Output parameters, trigger resets and host notifications are still settled once
+   for the whole block.
+ */
+#define DISTRHO_PLUGIN_VST3_SAMPLE_ACCURATE_PARAMETERS
+
+/**
    Disable resource files, like internally used fonts.@n
    Must be set as compiler macro when building DGL. (e.g. `CXXFLAGS="-DDGL_NO_SHARED_RESOURCES"`)
  */
