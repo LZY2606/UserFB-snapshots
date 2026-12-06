@@ -11116,6 +11116,91 @@ MA_API void ma_delay_node_set_dry(ma_delay_node* pDelayNode, float value);
 MA_API float ma_delay_node_get_dry(const ma_delay_node* pDelayNode);
 MA_API void ma_delay_node_set_decay(ma_delay_node* pDelayNode, float value);
 MA_API float ma_delay_node_get_decay(const ma_delay_node* pDelayNode);
+
+
+/*
+Scene Rotation Node
+===================
+
+A four-input, four-output node that applies a quaternion rotation to a first-order Ambisonics
+(ACN/SN3D) stream with the channel order [W, Y, Z, X]. The W channel is passed through unchanged
+while [Y, Z, X] are unpacked into an [X, Y, Z] vector, rotated about the origin (active rotation
+in a right-handed coordinate system) and written back in the original channel order.
+
+The node consumes one input bus and produces one output bus. Both must have exactly four
+channels. Orientation is supplied as a sequence of keyframes expressed on the node graph's global
+frame clock (the same clock used by `ma_node_graph_read_pcm_frames()`), each keyframe consisting
+of an absolute frame index and a quaternion in [w, x, y, z] order. Between keyframes the
+orientation is interpolated with shortest-arc slerp; before the first and after the last keyframe
+the nearest keyframe's orientation is held. `q` and `-q` are treated as identical.
+
+The keyframe plan is submitted from the control thread with `ma_scene_rotation_node_set_plan()`
+between two graph reads. A new plan takes effect at the current graph frame, and its first
+keyframe must match the value the current plan delivers at that frame so that audio which has
+already been handed out is never changed. Invalid, non-finite or non-monotonic plans are rejected
+and the previous plan is retained. Only graphs configured with `processingSizeInFrames` of 0 are
+supported.
+
+Processing does not allocate or lock. The plan is published by copying it into the node's plan
+storage, which callers do between graph reads; the audio thread only reads that storage.
+
+    ```c
+    ma_scene_rotation_node_config config = ma_scene_rotation_node_config_init();
+    ma_scene_rotation_node node;
+    result = ma_scene_rotation_node_init(&nodeGraph, &config, NULL, &node);
+    ```
+*/
+typedef struct
+{
+    /* A single orientation keyframe. `frame` is an absolute graph frame. `q` is [w, x, y, z]. */
+    ma_uint64 frame;
+    float q[4];
+} ma_scene_rotation_keyframe;
+
+#define MA_SCENE_ROTATION_MAX_KEYFRAMES 256
+
+/* The number of channels required by the scene rotation node: ACN/SN3D first order [W, Y, Z, X]. */
+#define MA_SCENE_ROTATION_CHANNELS      4
+
+typedef struct
+{
+    ma_node_config nodeConfig;
+} ma_scene_rotation_node_config;
+
+MA_API ma_scene_rotation_node_config ma_scene_rotation_node_config_init(void);
+
+
+typedef struct
+{
+    ma_node_base baseNode;
+    ma_uint32 channels;
+
+    /* The absolute graph frame the next output frame corresponds to. Written only from the
+       processing callback. It lets the node stay on the graph clock across a temporary
+       detachment, while still making progress within a single graph read that is split into
+       several processing periods by the node cache. */
+    ma_uint64 frameCursor;
+
+    /* The plan the audio thread is currently using. Written by the control thread between
+       graph reads and read by the audio thread while processing. `audioPlanKeyframeCount` is 0
+       when no plan has been published yet, in which case the node passes audio through
+       unrotated. */
+    ma_uint32 audioPlanKeyframeCount;
+    ma_scene_rotation_keyframe audioPlanKeyframes[MA_SCENE_ROTATION_MAX_KEYFRAMES];
+} ma_scene_rotation_node;
+
+MA_API ma_result ma_scene_rotation_node_init(ma_node_graph* pNodeGraph, const ma_scene_rotation_node_config* pConfig, const ma_allocation_callbacks* pAllocationCallbacks, ma_scene_rotation_node* pNode);
+MA_API void ma_scene_rotation_node_uninit(ma_scene_rotation_node* pNode, const ma_allocation_callbacks* pAllocationCallbacks);
+
+/*
+Publishes a new keyframe plan. The plan's frames are absolute graph frames and must be strictly
+increasing. The first keyframe's frame must be the current graph frame and must carry the
+orientation the current plan delivers at that frame (q and -q are equivalent); with no current
+plan any valid first orientation is accepted. Returns MA_INVALID_ARGS, leaving the current plan
+untouched, for empty or oversized plans, non-finite or zero-length quaternions, frames that are
+not strictly increasing, or a first keyframe that does not continue the current plan.
+*/
+MA_API ma_result ma_scene_rotation_node_set_plan(ma_scene_rotation_node* pNode, const ma_scene_rotation_keyframe* pKeyframes, ma_uint32 keyframeCount);
 #endif  /* MA_NO_NODE_GRAPH */
 
 
@@ -76796,6 +76881,402 @@ MA_API float ma_delay_node_get_decay(const ma_delay_node* pDelayNode)
 
     return ma_delay_get_decay(&pDelayNode->delay);
 }
+
+
+
+/* Scene Rotation Node */
+MA_API ma_scene_rotation_node_config ma_scene_rotation_node_config_init(void)
+{
+    ma_scene_rotation_node_config config;
+
+    MA_ZERO_OBJECT(&config);
+    config.nodeConfig = ma_node_config_init();
+
+    return config;
+}
+
+static ma_bool32 ma_scene_rotation_quat_is_finite(const float q[4])
+{
+    return isfinite(q[0]) && isfinite(q[1]) && isfinite(q[2]) && isfinite(q[3]);
+}
+
+static ma_bool32 ma_scene_rotation_quat_normalize(const float qIn[4], float qOut[4])
+{
+    double len2;
+    double invLen;
+
+    if (!ma_scene_rotation_quat_is_finite(qIn)) {
+        return MA_FALSE;
+    }
+
+    len2 = (double)qIn[0]*qIn[0] + (double)qIn[1]*qIn[1] + (double)qIn[2]*qIn[2] + (double)qIn[3]*qIn[3];
+    if (!(len2 > 0.0)) {
+        return MA_FALSE;   /* Zero length quaternion cannot represent an orientation. */
+    }
+
+    invLen = 1.0 / ma_sqrtd(len2);
+    qOut[0] = (float)(qIn[0] * invLen);
+    qOut[1] = (float)(qIn[1] * invLen);
+    qOut[2] = (float)(qIn[2] * invLen);
+    qOut[3] = (float)(qIn[3] * invLen);
+
+    return MA_TRUE;
+}
+
+/* Forces q and -q to represent the same orientation by choosing the hemisphere where w is
+   non-negative. For w == 0, the sign of the first non-zero component is used instead. */
+static void ma_scene_rotation_quat_canonicalize(float q[4])
+{
+    if (q[0] < 0.0f || (q[0] == 0.0f && (q[1] < 0.0f || (q[1] == 0.0f && (q[2] < 0.0f || (q[2] == 0.0f && q[3] < 0.0f)))))) {
+        q[0] = -q[0];
+        q[1] = -q[1];
+        q[2] = -q[2];
+        q[3] = -q[3];
+    }
+}
+
+static float ma_scene_rotation_quat_dot(const float a[4], const float b[4])
+{
+    return a[0]*b[0] + a[1]*b[1] + a[2]*b[2] + a[3]*b[3];
+}
+
+/* Shortest-arc slerp from a to b. Both must be normalized. The result is normalized and
+   canonicalized so that equivalent input pairs are handled identically. */
+static void ma_scene_rotation_quat_slerp(const float a[4], const float b[4], float t, float qOut[4])
+{
+    float aAdj[4];
+    float bAdj[4];
+    float dot;
+    float theta;
+    float sinTheta;
+    float wa;
+    float wb;
+    ma_uint32 i;
+
+    dot = ma_scene_rotation_quat_dot(a, b);
+
+    /* Take the shorter arc. This also removes any remaining double-cover ambiguity for inputs
+       that were not canonicalized by the caller. */
+    if (dot < 0.0f) {
+        for (i = 0; i < 4; i += 1) {
+            aAdj[i] = -a[i];
+            bAdj[i] = -b[i];
+        }
+        dot = -dot;
+    } else {
+        for (i = 0; i < 4; i += 1) {
+            aAdj[i] = a[i];
+            bAdj[i] = b[i];
+        }
+    }
+
+    if (dot > 0.999999f) {
+        /* Nearly identical. Interpolate linearly and renormalize to avoid the division by a
+           vanishing sine. */
+        for (i = 0; i < 4; i += 1) {
+            qOut[i] = aAdj[i] + (bAdj[i] - aAdj[i]) * t;
+        }
+        if (!ma_scene_rotation_quat_normalize(qOut, qOut)) {
+            for (i = 0; i < 4; i += 1) {
+                qOut[i] = aAdj[i];
+            }
+        }
+    } else {
+        theta    = acosf(dot);
+        sinTheta = sinf(theta);
+        wa       = sinf((1.0f - t) * theta) / sinTheta;
+        wb       = sinf(t * theta) / sinTheta;
+
+        for (i = 0; i < 4; i += 1) {
+            qOut[i] = wa * aAdj[i] + wb * bAdj[i];
+        }
+        if (!ma_scene_rotation_quat_normalize(qOut, qOut)) {
+            for (i = 0; i < 4; i += 1) {
+                qOut[i] = aAdj[i];
+            }
+        }
+    }
+
+    ma_scene_rotation_quat_canonicalize(qOut);
+}
+
+/* Evaluates the orientation of a plan at an absolute graph frame. Before the first keyframe and
+   after the last keyframe the nearest keyframe's orientation is held. */
+static void ma_scene_rotation_evaluate_plan(const ma_scene_rotation_keyframe* pKeyframes, ma_uint32 keyframeCount, ma_uint64 frame, float qOut[4])
+{
+    ma_uint32 i;
+
+    MA_ASSERT(pKeyframes != NULL);
+    MA_ASSERT(keyframeCount > 0);
+
+    if (frame <= pKeyframes[0].frame) {
+        for (i = 0; i < 4; i += 1) {
+            qOut[i] = pKeyframes[0].q[i];
+        }
+        return;
+    }
+
+    if (frame >= pKeyframes[keyframeCount - 1].frame) {
+        for (i = 0; i < 4; i += 1) {
+            qOut[i] = pKeyframes[keyframeCount - 1].q[i];
+        }
+        return;
+    }
+
+    for (i = 0; i + 1 < keyframeCount; i += 1) {
+        if (frame >= pKeyframes[i].frame && frame < pKeyframes[i + 1].frame) {
+            ma_uint64 span = pKeyframes[i + 1].frame - pKeyframes[i].frame;
+            ma_uint64 offset = frame - pKeyframes[i].frame;
+            float t = (float)((double)offset / (double)span);
+            ma_scene_rotation_quat_slerp(pKeyframes[i].q, pKeyframes[i + 1].q, t, qOut);
+            return;
+        }
+    }
+
+    /* Should not be reachable, but hold the last keyframe for safety. */
+    for (i = 0; i < 4; i += 1) {
+        qOut[i] = pKeyframes[keyframeCount - 1].q[i];
+    }
+}
+
+/* Applies the active rotation corresponding to quaternion q ([w, x, y, z], unit length) to
+   vector v ([X, Y, Z]) using the right-handed convention (v' = q v q*). */
+static void ma_scene_rotation_rotate_vector(const float q[4], const float v[3], float vOut[3])
+{
+    float w  = q[0];
+    float x  = q[1];
+    float y  = q[2];
+    float z  = q[3];
+    float xx = x*x, yy = y*y, zz = z*z;
+    float xy = x*y, xz = x*z, yz = y*z;
+    float wx = w*x, wy = w*y, wz = w*z;
+
+    vOut[0] = (1.0f - 2.0f*(yy + zz))*v[0] + 2.0f*(xy - wz)*v[1] + 2.0f*(xz + wy)*v[2];
+    vOut[1] = 2.0f*(xy + wz)*v[0] + (1.0f - 2.0f*(xx + zz))*v[1] + 2.0f*(yz - wx)*v[2];
+    vOut[2] = 2.0f*(xz - wy)*v[0] + 2.0f*(yz + wx)*v[1] + (1.0f - 2.0f*(xx + yy))*v[2];
+}
+
+static void ma_scene_rotation_node_process_pcm_frames(ma_node* pNode, const float** ppFramesIn, ma_uint32* pFrameCountIn, float** ppFramesOut, ma_uint32* pFrameCountOut)
+{
+    ma_scene_rotation_node* pRotationNode = (ma_scene_rotation_node*)pNode;
+    const float* pFramesIn;
+    float* pFramesOut;
+    ma_uint32 frameCountIn;
+    ma_uint32 frameCountOut;
+    ma_uint32 frameCount;
+    ma_uint32 iFrame;
+    ma_uint64 startFrame;
+    ma_uint32 keyframeCount;
+    const ma_scene_rotation_keyframe* pKeyframes;
+
+    MA_ASSERT(pRotationNode != NULL);
+    MA_ASSERT(ma_node_get_input_bus_count(pRotationNode) == 1);
+    MA_ASSERT(ma_node_get_output_bus_count(pRotationNode) == 1);
+
+    /* Not a resampler: one output frame per input frame. Process the smaller of the two counts. */
+    frameCountIn  = *pFrameCountIn;
+    frameCountOut = *pFrameCountOut;
+    frameCount    = ma_min(frameCountIn, frameCountOut);
+
+    pFramesIn        = ppFramesIn[0];
+    pFramesOut       = ppFramesOut[0];
+    keyframeCount    = pRotationNode->audioPlanKeyframeCount;
+    pKeyframes       = pRotationNode->audioPlanKeyframes;
+
+    /*
+    Keyframes are aligned to the graph's global clock, which advances by the number of frames
+    read from the endpoint. `frameCursor` tracks the absolute frame of the next output frame so
+    that a graph read spanning several processing periods stays contiguous, while a gap caused
+    by the node having been detached is resolved by snapping back to the graph clock: the
+    orientation must keep following the graph even while this node was not being pulled.
+    */
+    {
+        ma_uint64 graphFrame = ma_node_graph_get_time(pRotationNode->baseNode.pNodeGraph);
+        if (pRotationNode->frameCursor < graphFrame) {
+            pRotationNode->frameCursor = graphFrame;
+        }
+    }
+    startFrame = pRotationNode->frameCursor;
+    pRotationNode->frameCursor = startFrame + frameCount;
+
+    for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
+        const float* pIn  = pFramesIn  + iFrame * MA_SCENE_ROTATION_CHANNELS;
+        float*       pOut = pFramesOut + iFrame * MA_SCENE_ROTATION_CHANNELS;
+        float q[4];
+        float xyz[3];
+        float rotated[3];
+
+        /* W passes through untouched. */
+        pOut[0] = pIn[0];
+
+        /* Input channels are [W, Y, Z, X]; unpack into an [X, Y, Z] vector. */
+        xyz[0] = pIn[3];    /* X */
+        xyz[1] = pIn[1];    /* Y */
+        xyz[2] = pIn[2];    /* Z */
+
+        if (keyframeCount > 0) {
+            ma_scene_rotation_evaluate_plan(pKeyframes, keyframeCount, startFrame + iFrame, q);
+            ma_scene_rotation_rotate_vector(q, xyz, rotated);
+        } else {
+            rotated[0] = xyz[0];
+            rotated[1] = xyz[1];
+            rotated[2] = xyz[2];
+        }
+
+        /* Write back in the original channel order: [W, Y, Z, X]. */
+        pOut[1] = rotated[1];   /* Y */
+        pOut[2] = rotated[2];   /* Z */
+        pOut[3] = rotated[0];   /* X */
+    }
+
+    *pFrameCountOut = frameCount;
+    *pFrameCountIn  = frameCount;
+}
+
+static ma_node_vtable g_ma_scene_rotation_node_vtable =
+{
+    ma_scene_rotation_node_process_pcm_frames,
+    NULL,       /* onGetRequiredInputFrameCount */
+    1,          /* 1 input bus. */
+    1,          /* 1 output bus. */
+    0           /* Flags. */
+};
+
+MA_API ma_result ma_scene_rotation_node_init(ma_node_graph* pNodeGraph, const ma_scene_rotation_node_config* pConfig, const ma_allocation_callbacks* pAllocationCallbacks, ma_scene_rotation_node* pNode)
+{
+    ma_result result;
+    ma_node_config baseConfig;
+    ma_uint32 channels;
+
+    if (pNode == NULL) {
+        return MA_INVALID_ARGS;
+    }
+
+    MA_ZERO_OBJECT(pNode);
+
+    if (pConfig == NULL) {
+        return MA_INVALID_ARGS;
+    }
+
+    /* The node is only defined for first-order ACN/SN3D. */
+    if (pNodeGraph == NULL) {
+        return MA_INVALID_ARGS;
+    }
+
+    /* Only graphs with processingSizeInFrames == 0 are supported. */
+    if (ma_node_graph_get_processing_size_in_frames(pNodeGraph) != 0) {
+        return MA_INVALID_ARGS;
+    }
+
+    channels = MA_SCENE_ROTATION_CHANNELS;
+
+    pNode->channels = channels;
+    pNode->audioPlanKeyframeCount = 0;
+    pNode->frameCursor = 0;
+
+    baseConfig = pConfig->nodeConfig;
+    baseConfig.vtable          = &g_ma_scene_rotation_node_vtable;
+    baseConfig.inputBusCount   = 1;
+    baseConfig.outputBusCount  = 1;
+    baseConfig.pInputChannels  = &channels;
+    baseConfig.pOutputChannels = &channels;
+
+    result = ma_node_init(pNodeGraph, &baseConfig, pAllocationCallbacks, pNode);
+    if (result != MA_SUCCESS) {
+        return result;
+    }
+
+    return MA_SUCCESS;
+}
+
+MA_API void ma_scene_rotation_node_uninit(ma_scene_rotation_node* pNode, const ma_allocation_callbacks* pAllocationCallbacks)
+{
+    if (pNode == NULL) {
+        return;
+    }
+
+    ma_node_uninit(pNode, pAllocationCallbacks);
+}
+
+MA_API ma_result ma_scene_rotation_node_set_plan(ma_scene_rotation_node* pNode, const ma_scene_rotation_keyframe* pKeyframes, ma_uint32 keyframeCount)
+{
+    ma_scene_rotation_keyframe normalized[MA_SCENE_ROTATION_MAX_KEYFRAMES];
+    ma_uint32 i;
+    ma_uint64 currentFrame;
+
+    if (pNode == NULL) {
+        return MA_INVALID_ARGS;
+    }
+
+    if (pKeyframes == NULL || keyframeCount == 0 || keyframeCount > MA_SCENE_ROTATION_MAX_KEYFRAMES) {
+        return MA_INVALID_ARGS;
+    }
+
+    /* Validate and normalize into scratch space so a rejected plan leaves the current plan intact. */
+    for (i = 0; i < keyframeCount; i += 1) {
+        if (!ma_scene_rotation_quat_normalize(pKeyframes[i].q, normalized[i].q)) {
+            return MA_INVALID_ARGS; /* Non-finite or zero-length quaternion. */
+        }
+        ma_scene_rotation_quat_canonicalize(normalized[i].q);
+        normalized[i].frame = pKeyframes[i].frame;
+
+        if (i > 0 && normalized[i].frame <= normalized[i - 1].frame) {
+            return MA_INVALID_ARGS; /* Frames must be strictly increasing. */
+        }
+    }
+
+    /*
+    A new plan takes over at the current graph frame. Its first keyframe must be at that frame
+    and must carry the same orientation the current plan delivers there (the double cover is
+    ignored: q and -q are equivalent). This is what guarantees audio that has already been handed
+    out to the caller is never altered by a subsequent plan submission.
+    */
+    currentFrame = ma_node_graph_get_time(pNode->baseNode.pNodeGraph);
+
+    if (normalized[0].frame != currentFrame) {
+        return MA_INVALID_ARGS; /* The takeover frame must be the current graph frame. */
+    }
+
+    for (i = 1; i < keyframeCount; i += 1) {
+        if (normalized[i].frame <= currentFrame) {
+            return MA_INVALID_ARGS; /* All later keyframes must be in the future. */
+        }
+    }
+
+    if (pNode->audioPlanKeyframeCount > 0) {
+        float currentOrientation[4];
+        float q0[4];
+        ma_uint32 k;
+
+        ma_scene_rotation_evaluate_plan(pNode->audioPlanKeyframes, pNode->audioPlanKeyframeCount, currentFrame, currentOrientation);
+        ma_scene_rotation_quat_canonicalize(currentOrientation);
+
+        for (k = 0; k < 4; k += 1) {
+            q0[k] = normalized[0].q[k];
+        }
+        ma_scene_rotation_quat_canonicalize(q0);
+
+        /* Both are canonicalized, so once the double cover is removed a direct comparison suffices. */
+        for (k = 0; k < 4; k += 1) {
+            if (fabsf(q0[k] - currentOrientation[k]) > 1e-5f) {
+                return MA_INVALID_ARGS; /* First keyframe does not continue the current plan. */
+            }
+        }
+    }
+
+    /*
+    Publish the plan. Callers submit plans between graph reads, when the audio thread is not
+    processing; the copy is performed here rather than in the processing callback so the audio
+    thread never allocates or locks.
+    */
+    for (i = 0; i < keyframeCount; i += 1) {
+        pNode->audioPlanKeyframes[i] = normalized[i];
+    }
+    pNode->audioPlanKeyframeCount = keyframeCount;
+
+    return MA_SUCCESS;
+}
+
 #endif  /* MA_NO_NODE_GRAPH */
 
 
