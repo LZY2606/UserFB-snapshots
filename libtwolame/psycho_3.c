@@ -524,7 +524,18 @@ static void psycho_3_dump(int *tonelabel, FLOAT * Xtm, int *noiselabel, FLOAT * 
 void twolame_psycho_3(twolame_options * glopts, short int buffer[2][1152], FLOAT scale[2][32],
                       FLOAT ltmin[2][32])
 {
-    psycho_3_mem *mem;
+    if (!glopts->p3mem) {
+        glopts->p3mem = twolame_psycho_3_init(glopts);
+    }
+    twolame_psycho_3_analyze(glopts, glopts->p3mem, buffer, scale, ltmin);
+}
+
+/* Same analysis as twolame_psycho_3() but run against an explicitly supplied
+   memory block, which lets the on-demand model switcher keep a private model 3
+   history next to the encoder's regular one. */
+void twolame_psycho_3_analyze(twolame_options * glopts, psycho_3_mem * mem,
+                              short int buffer[2][1152], FLOAT scale[2][32], FLOAT ltmin[2][32])
+{
     int nch = glopts->num_channels_out;
     int k, i;
     FLOAT sample[BLKSIZE];
@@ -535,11 +546,6 @@ void twolame_psycho_3(twolame_options * glopts, short int buffer[2][1152], FLOAT
     int tonelabel[HBLKSIZE], noiselabel[HBLKSIZE] = {0};
     FLOAT LTg[HBLKSIZE];
     FLOAT Lsb[SBLIMIT];
-
-    if (!glopts->p3mem) {
-        glopts->p3mem = twolame_psycho_3_init(glopts);
-    }
-    mem = glopts->p3mem;
 
     for (k = 0; k < nch; k++) {
         int ok = mem->off[k] % 1408;
@@ -571,6 +577,12 @@ void twolame_psycho_3(twolame_options * glopts, short int buffer[2][1152], FLOAT
         psycho_3_minimummasking(LTg, &ltmin[k][0], mem->freq_subset);
         psycho_3_smr(&ltmin[k][0], Lsb);
     }
+}
+
+/* Allocate a standalone model 3 memory block for the model switcher */
+psycho_3_mem *twolame_psycho_3_state_init(twolame_options * glopts)
+{
+    return twolame_psycho_3_init(glopts);
 }
 
 

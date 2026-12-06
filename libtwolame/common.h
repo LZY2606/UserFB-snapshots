@@ -226,6 +226,27 @@ typedef struct subband_mem_struct {
 
 
 /***************************************************************************************
+ On-demand switching between psychoacoustic models 3 and 4.
+
+ Both models keep their own analysis memory, their own saved input
+ buffer (model 4) and their own cached SMR, so a model that has not
+ been selected for a while still owns the full analysis history of
+ every frame it has seen.
+****************************************************************************************/
+typedef struct psycho_switch_state_struct {
+    psycho_3_mem *psy3;          /* model 3 analysis memory (FFT ring buffer, tables...) */
+    psycho_4_mem *psy4;          /* model 4 analysis memory (predictors, partitions...) */
+    FLOAT smr3[2][SBLIMIT];      /* last SMR produced by model 3 (its quick mode cache) */
+    FLOAT smr4[2][SBLIMIT];      /* last SMR produced by model 4 (its quick mode cache) */
+    short int sam4[2][1056];     /* model 4 saved input window, zeroed at each frame */
+    int active_model;            /* model used for the current/last frame */
+    int pending_model;           /* model requested for the next analysed frame */
+    int pending_valid;           /* a legal request is waiting to be consumed */
+} psycho_switch_state;
+
+
+
+/***************************************************************************************
  Header and frame information
 ****************************************************************************************/
 
@@ -283,6 +304,12 @@ struct twolame_options_struct {
     FLOAT athlevel;             // Adjust the Absolute Threshold of Hearing curve by [0] dB
     int quickmode;              // Only calculate psy model ever X frames [FALSE]
     int quickcount;             // Only calculate psy model every [10] frames
+
+    // Optional on-demand switching between psycho models 3 and 4.
+    // Disabled by default; when enabled the fixed psymodel above must be 3 or 4
+    // and becomes the preferred (initial) model.
+    int psy_switch_enabled;
+    psycho_switch_state *psy_switch;
 
     // VBR Options
     int vbr;                    // turn on VBR mode TRUE [FALSE]

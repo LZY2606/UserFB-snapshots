@@ -162,7 +162,7 @@ static FLOAT psycho_4_spreading_function(FLOAT bark)
 /********************************
  * init psycho model 2
  ********************************/
-static psycho_4_mem *twolame_psycho_4_init(twolame_options * glopts, int sfreq)
+psycho_4_mem *twolame_psycho_4_init(twolame_options * glopts, int sfreq)
 {
     psycho_4_mem *mem;
     FLOAT *cbval, *rnorm;
@@ -298,7 +298,20 @@ void twolame_psycho_4(twolame_options * glopts,
                       short int buffer[2][1152], short int savebuf[2][1056], FLOAT smr[2][32])
 /* to match prototype : FLOAT args are always FLOAT */
 {
-    psycho_4_mem *mem;
+    if (!glopts->p4mem) {
+        glopts->p4mem = twolame_psycho_4_init(glopts, glopts->samplerate_out);
+    }
+    twolame_psycho_4_analyze(glopts, glopts->p4mem, buffer, savebuf, smr);
+}
+
+/* Same analysis as twolame_psycho_4() but run against an explicitly supplied
+   memory block and saved input window, which lets the on-demand model switcher
+   keep a private model 4 history and predictor state. */
+void twolame_psycho_4_analyze(twolame_options * glopts, psycho_4_mem * mem,
+                              short int buffer[2][1152], short int savebuf[2][1056],
+                              FLOAT smr[2][32])
+/* to match prototype : FLOAT args are always FLOAT */
+{
     unsigned int run, i, j, k, ch;
     FLOAT r_prime, phi_prime;
     FLOAT npart, epart;
@@ -317,13 +330,7 @@ void twolame_psycho_4(twolame_options * glopts,
     F2HBLK *r, *phi_sav;
 
     int nch = glopts->num_channels_out;
-    int sfreq = glopts->samplerate_out;
 
-    if (!glopts->p4mem) {
-        glopts->p4mem = twolame_psycho_4_init(glopts, sfreq);
-    }
-
-    mem = glopts->p4mem;
     {
         grouped_c = mem->grouped_c;
         grouped_e = mem->grouped_e;

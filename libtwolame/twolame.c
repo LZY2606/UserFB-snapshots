@@ -39,6 +39,7 @@
 #include "psycho_2.h"
 #include "psycho_3.h"
 #include "psycho_4.h"
+#include "psycho_switch.h"
 #include "availbits.h"
 #include "subband.h"
 #include "encode.h"
@@ -117,6 +118,9 @@ twolame_options *twolame_init(void)
     newoptions->p2mem = NULL;
     newoptions->p3mem = NULL;
     newoptions->p4mem = NULL;
+
+    newoptions->psy_switch_enabled = FALSE;
+    newoptions->psy_switch = NULL;
 
     return (newoptions);
 }
@@ -424,6 +428,26 @@ int twolame_init_params(twolame_options * glopts)
     if (twolame_init_subband(&glopts->smem) < 0) {
         return -1;
     }
+
+    // Optional on-demand switching between psycho models 3 and 4. Only fixed
+    // sample rate, fixed CBR mono/stereo is supported (checked above).
+    if (glopts->psy_switch_enabled) {
+        if (glopts->psymodel != 3 && glopts->psymodel != 4) {
+            fprintf(stderr,
+                    "twolame_init_params(): psycho model switching requires psy model 3 or 4.\n");
+            return -1;
+        }
+        if (glopts->vbr) {
+            fprintf(stderr,
+                    "twolame_init_params(): psycho model switching requires fixed CBR output.\n");
+            return -1;
+        }
+        glopts->psy_switch = twolame_psy_switch_init(glopts, glopts->psymodel);
+        if (glopts->psy_switch == NULL) {
+            return -1;
+        }
+    }
+
     // All initialised now :)
     glopts->twolame_init++;
 
@@ -551,7 +575,29 @@ static int encode_frame(twolame_options * glopts, bit_stream * bs)
         twolame_scalefactor_calc(glopts->j_sample, &glopts->j_scale, 1, glopts->sblimit);
     }
 
-    if ((glopts->quickmode == TRUE) && (++glopts->psycount % glopts->quickcount != 0)) {
+    if (glopts->psy_switch_enabled) {
+        // Optional on-demand switching between models 3 and 4. Both models
+        // are advanced in lockstep on the shared absolute frame counter, each
+        // reusing its own analysis memory and cached SMR; only the selected
+        // model's SMR reaches the bit allocation below.
+        unsigned int frame_index = glopts->psycount++;
+        unsigned int quick_period = glopts->quickcount > 0
+                                    ? (unsigned int) glopts->quickcount : 1u;
+        // Frame 0 is always analysed so both models own a usable prediction
+        // from the first frame; afterwards analysis runs every quickcount
+        // frames (quick mode) or on every frame. The zero-padded flush frame
+        // advances through here with the same rules.
+        int analyze = (glopts->quickmode != TRUE) || (frame_index % quick_period) == 0;
+        if (analyze) {
+            // A full frame is actually analysed here; any queued model
+            // request takes effect (and is consumed) at this point.
+            twolame_psy_switch_analyze(glopts, glopts->buffer, glopts->max_sc, glopts->smr);
+        } else {
+            // Non-analysis frame: reuse the selected model's own cached SMR.
+            // A pending request keeps waiting for the next analysis frame.
+            twolame_psy_switch_reuse(glopts->psy_switch, glopts->smr);
+        }
+    } else if ((glopts->quickmode == TRUE) && (++glopts->psycount % glopts->quickcount != 0)) {
         /* We're using quick mode, so we're only calculating the model every 'quickcount' frames.
            Otherwise, just copy the old ones across */
         for (ch = 0; ch < nch; ch++) {
@@ -988,6 +1034,7 @@ void twolame_close(twolame_options ** glopts)
         return;
 
     // free mem
+    twolame_psy_switch_deinit(&opts->psy_switch);
     twolame_psycho_4_deinit(&opts->p4mem);
     twolame_psycho_3_deinit(&opts->p3mem);
     twolame_psycho_2_deinit(&opts->p2mem);

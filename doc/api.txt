@@ -79,3 +79,28 @@ Steps to encode PCM to MP2
     associated with this set of encoding parameters.
     POST: glopts = NULL
 
+
+7. Optional: on-demand switching between psychoacoustic models 3 and 4.
+
+   For fixed sample rate, fixed CBR mono/stereo streams the encoder can
+   keep both psychoacoustic models alive at once (each with its own
+   analysis history and SMR cache) and let the caller choose which model
+   drives each frame:
+
+        twolame_set_psymodel(encodeOptions, 3);        // preferred model
+        twolame_set_psy_model_switch(encodeOptions, TRUE);
+        twolame_init_params(encodeOptions);
+
+        // between encode calls, select the model for the next analysed frame
+        twolame_set_next_psy_model(encodeOptions, 4);  // only 3 or 4 accepted
+
+   A request takes effect when the next full frame of 1152 PCM samples is
+   actually analysed (including the zero-padded flush frame); the last
+   legal request between two analyses wins, and illegal model numbers are
+   rejected without disturbing a pending request. In quick mode both
+   models share one analysis cadence, so a request applies at the next
+   analysis frame and non-analysis frames reuse the active model's cached
+   SMR. The subband filter, bit allocation, padding and frame writing still
+   run exactly once per frame; only the selected model's SMR is used.
+   twolame_get_active_psy_model() reports the model of the latest frame.
+

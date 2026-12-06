@@ -415,6 +415,66 @@ TL_API int twolame_set_psymodel(twolame_options * glopts, int psymodel);
 TL_API int twolame_get_psymodel(twolame_options * glopts);
 
 
+/** Enable/disable on-demand switching between psychoacoustic models 3 and 4.
+ *
+ *  This optional mode keeps two independent psychoacoustic analyses (models
+ *  3 and 4) with their own analysis histories and SMR caches, and lets the
+ *  caller choose which model drives each encoded frame. Only fixed sample
+ *  rate, fixed CBR mono/stereo encoding is supported; the rest of the
+ *  encoding pipeline (subband filtering, bit allocation, padding and frame
+ *  writing) still runs exactly once per frame.
+ *
+ *  Must be called before twolame_init_params(). The model set with
+ *  twolame_set_psymodel() (which must be 3 or 4) becomes the preferred
+ *  initial model.
+ *
+ *  Default: FALSE (disabled, the fixed-model behaviour is unchanged)
+ *
+ *  \param glopts          pointer to twolame options pointer
+ *  \param enable          TRUE to enable switching, FALSE to disable
+ *  \return                0 if successful, non-zero on failure
+ */
+TL_API int twolame_set_psy_model_switch(twolame_options * glopts, int enable);
+
+
+/** Get the state of on-demand psycho model switching.
+ *
+ *  \param glopts          pointer to twolame options pointer
+ *  \return                TRUE if switching is enabled, FALSE otherwise
+ */
+TL_API int twolame_get_psy_model_switch(twolame_options * glopts);
+
+
+/** Select the psychoacoustic model (3 or 4) for the next analysed frame.
+ *
+ *  The request is only acted on when the next full frame of 1152 PCM
+ *  samples is actually analysed (including the zero-padded final frame
+ *  produced by twolame_encode_flush()). Several requests may be made
+ *  between encoded frames; the last legal request wins. In quick mode the
+ *  analysis cadence is shared between both models, so the request applies
+ *  to the next frame on that cadence.
+ *
+ *  An illegal model number is rejected (returns non-zero) and must not
+ *  overwrite any previously queued, still pending request.
+ *
+ *  \param glopts          pointer to twolame options pointer
+ *  \param psymodel        the requested psychoacoustic model (3 or 4)
+ *  \return                0 if the request was accepted, non-zero otherwise
+ */
+TL_API int twolame_set_next_psy_model(twolame_options * glopts, int psymodel);
+
+
+/** Get the psychoacoustic model used for the most recently analysed frame.
+ *
+ *  When switching is enabled this reports the model that produced the SMR
+ *  of the latest encoded frame; otherwise it reports the fixed model.
+ *
+ *  \param glopts          pointer to twolame options pointer
+ *  \return                the active psychoacoustic model number
+ */
+TL_API int twolame_get_active_psy_model(twolame_options * glopts);
+
+
 /** Set the number of channels in the input stream.
  *
  *  If this is different the number of channels in

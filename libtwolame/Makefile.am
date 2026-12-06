@@ -43,6 +43,8 @@ libtwolame_la_SOURCES = \
 	psycho_4.h \
 	psycho_n1.c \
 	psycho_n1.h \
+	psycho_switch.c \
+	psycho_switch.h \
 	subband.c \
 	subband.h \
 	twolame.c \

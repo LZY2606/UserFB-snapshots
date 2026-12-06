@@ -32,6 +32,7 @@
 #include "mem.h"
 #include "util.h"
 #include "energy.h"
+#include "psycho_switch.h"
 
 
 
@@ -72,6 +73,49 @@ int twolame_set_psymodel(twolame_options * glopts, int psymodel)
 
 int twolame_get_psymodel(twolame_options * glopts)
 {
+    return (glopts->psymodel);
+}
+
+
+/* Enable/disable the optional on-demand switching between psycho models 3
+   and 4. Must be configured before twolame_init_params(); the currently
+   selected psymodel (3 or 4) becomes the preferred initial model. */
+int twolame_set_psy_model_switch(twolame_options * glopts, int enable)
+{
+    if (glopts->twolame_init) {
+        fprintf(stderr,
+                "twolame_set_psy_model_switch(): must be called before twolame_init_params().\n");
+        return (-1);
+    }
+    glopts->psy_switch_enabled = enable ? TRUE : FALSE;
+    return (0);
+}
+
+int twolame_get_psy_model_switch(twolame_options * glopts)
+{
+    return (glopts->psy_switch_enabled);
+}
+
+/* Request the psycho model (3 or 4) to use for the next analysed frame.
+   The request takes effect when the next full 1152-sample frame is actually
+   analysed; the last legal request wins. Illegal model numbers are rejected
+   and leave any earlier pending request untouched. */
+int twolame_set_next_psy_model(twolame_options * glopts, int psymodel)
+{
+    if (!glopts->psy_switch_enabled || glopts->psy_switch == NULL) {
+        fprintf(stderr,
+                "twolame_set_next_psy_model(): psycho model switching is not enabled.\n");
+        return (-1);
+    }
+    return twolame_psy_switch_request(glopts->psy_switch, psymodel);
+}
+
+/* Psycho model used for the most recently analysed frame while switching is
+   enabled; otherwise the fixed configured model. */
+int twolame_get_active_psy_model(twolame_options * glopts)
+{
+    if (glopts->psy_switch_enabled && glopts->psy_switch != NULL)
+        return twolame_psy_switch_active_model(glopts->psy_switch);
     return (glopts->psymodel);
 }
 
