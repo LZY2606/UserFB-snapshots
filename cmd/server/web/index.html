@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>借用图指令编辑与路径检查</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1>借用图指令编辑</h1>
+  <p class="subtitle">对象仍然存活，为什么某条访问依然不合法？用只读开关把每条路径都走一遍。</p>
+</header>
+
+<main>
+  <section class="editor-panel">
+    <div class="toolbar">
+      <span class="hint-inline">只读开关在 JSON 顶层的 <code>flags</code> 中声明（最多 8 个）。</span>
+      <button id="checkBtn" class="primary" type="button">检查全部赋值</button>
+      <span id="status" class="status" role="status" aria-live="polite"></span>
+    </div>
+
+    <div class="editor-wrap">
+      <label for="programInput" class="visually-hidden">指令编辑区</label>
+      <textarea id="programInput" spellcheck="false" rows="18"></textarea>
+      <div class="gutter" id="gutter" aria-hidden="true"></div>
+    </div>
+
+    <div class="examples" role="group" aria-label="示例">
+      <span>示例：</span>
+      <button type="button" data-example="shared">正常共享</button>
+      <button type="button" data-example="reborrow">重借用冻结</button>
+      <button type="button" data-example="branch">相关分支</button>
+      <button type="button" data-example="recovery">分支不误报</button>
+    </div>
+    <p class="hint">文本指令每行一条；<code>if</code> 使用对象形式（JSON 数组），见示例。非法指令只记录诊断、不改变状态，检查会继续该路径。</p>
+  </section>
+
+  <section class="result-panel">
+    <div class="summary" id="summary"></div>
+
+    <div class="tabs" id="tabs" role="tablist">
+      <button role="tab" data-tab="diagnostics" class="tab active" aria-selected="true">诊断与见证</button>
+      <button role="tab" data-tab="trace" class="tab" aria-selected="false">单步冻结 / 恢复</button>
+      <button role="tab" data-tab="paths" class="tab" aria-selected="false">所有路径</button>
+    </div>
+
+    <div id="diagnostics" class="tab-panel" role="tabpanel">
+      <div id="diagList" class="diag-list"></div>
+      <div id="diagDetail" class="diag-detail" hidden></div>
+    </div>
+
+    <div id="trace" class="tab-panel" role="tabpanel" hidden>
+      <div class="trace-controls">
+        <label>路径赋值：
+          <select id="assignmentSelect"></select>
+        </label>
+        <button id="prevStep" type="button">上一步</button>
+        <button id="nextStep" type="button">下一步</button>
+        <button id="resetStep" type="button">回到开头</button>
+        <span id="stepLabel" class="step-label"></span>
+      </div>
+      <div id="traceBody" class="trace-body">
+        <div class="trace-steps" id="traceSteps"></div>
+        <div class="trace-state">
+          <h3>当前绑定图</h3>
+          <div id="graph" class="graph"></div>
+          <h3>状态变化</h3>
+          <p id="stateNote" class="state-note"></p>
+        </div>
+      </div>
+    </div>
+
+    <div id="paths" class="tab-panel" role="tabpanel" hidden>
+      <table class="path-table">
+        <thead><tr><th>#</th><th>赋值</th><th>结果</th><th>违规行</th></tr></thead>
+        <tbody id="pathRows"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>服务端是 Go 检查器，浏览器端只调用本地 HTTP API；不解析 C/Rust，也不执行本机代码。</p>
+</footer>
+
+<script src="app.js" type="module"></script>
+</body>
+</html>
