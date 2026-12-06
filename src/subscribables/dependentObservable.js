@@ -14,6 +14,10 @@ ko.computed = ko.dependentObservable = function (evaluatorFunctionOrOptions, eva
     if (typeof options["read"] != "function")
         throw Error("Pass a function that returns the value of the ko.computed");
 
+    var isAsync = options["async"] === true;
+    if (isAsync && options["pure"])
+        throw Error("An async ko.computed cannot be 'pure'");
+
     var writeFunction = options["write"];
     var state = {
         latestValue: undefined,
@@ -100,8 +104,12 @@ ko.computed = ko.dependentObservable = function (evaluatorFunctionOrOptions, eva
         }
     }
 
-    // Evaluate, unless sleeping or deferEvaluation is true
-    if (!state.isSleeping && !options['deferEvaluation']) {
+    if (isAsync) {
+        // The async evaluator starts in a microtask after the constructor
+        // returns; until its first success it exposes initialValue.
+        ko._asyncComputed.overrides._asyncInitialize.call(computedObservable, options);
+    } else if (!state.isSleeping && !options['deferEvaluation']) {
+        // Evaluate, unless sleeping or deferEvaluation is true
         computedObservable.evaluateImmediate();
     }
 

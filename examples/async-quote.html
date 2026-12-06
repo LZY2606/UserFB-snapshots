@@ -1,0 +1,307 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Async quote form</title>
+<style>
+    body { font: 13px/1.5 system-ui, sans-serif; margin: 1.5em; }
+    fieldset { margin: 0.8em 0; padding: 0.8em 1em; }
+    output, .mono { font-family: ui-monospace, Menlo, monospace; }
+    table { border-collapse: collapse; }
+            td, th { border: 1px solid #bbb; padding: 2px 10px; text-align: left; }
+    button { margin: 2px 4px 2px 0; }
+    #log { height: 9em; overflow: auto; background: #f5f5f5; padding: 6px; }
+    #result { background: #eef; padding: 6px; white-space: pre-wrap; }
+</style>
+<h2>异步报价表单（ko.computed async:true）</h2>
+<div id="form">
+    <fieldset>
+        <label>数量 q：<input id="quantity" data-bind="textInput: quantity"></label>
+        <label><input id="branchToggle" type="checkbox" data-bind="checked: branchEnabled"> 启用运费分支（实际参与合计读取）</label>
+    </fieldset>
+    <fieldset>
+        <legend>手动放行本地 Promise（每个分支每一轮一个 gate）</legend>
+        <div>
+            小计 10*q：
+            <button data-bind="click: releaseSubOld">放行旧请求</button>
+            <button data-bind="click: releaseSubNew">放行最新请求</button>
+            <button data-bind="click: rejectSubLatest">拒绝最新请求</button>
+        </div>
+        <div>
+            运费 q+1：
+            <button data-bind="click: releaseShipOld">放行旧请求</button>
+            <button data-bind="click: releaseShipNew">放行最新请求</button>
+            <button data-bind="click: rejectShipLatest">拒绝最新请求</button>
+        </div>
+        <div>
+            场景：
+            <button data-bind="click: scenarioOldLateReversed">旧请求晚到 + 新请求倒序</button>
+            <button data-bind="click: scenarioDoubleInput">连续两次输入合并</button>
+            <button data-bind="click: toggleBranch">切换运费分支</button>
+            <button id="disposeBtn" data-bind="click: disposeForm">销毁表单</button>
+        </div>
+    </fieldset>
+    <table>
+        <tr><th></th><th>已提交值</th><th>pending</th><th>error</th></tr>
+        <tr><td>小计</td><td id="subValue"><output data-bind="text: subtotal"></output></td>
+            <td id="subPending" class="mono" data-bind="text: subtotal.pending()"></td>
+            <td class="mono" data-bind="text: subtotal.error()"></td></tr>
+        <tr><td>运费</td><td id="shipValue"><output data-bind="text: freight"></output></td>
+            <td id="shipPending" class="mono" data-bind="text: freight.pending()"></td>
+            <td class="mono" data-bind="text: freight.error()"></td></tr>
+        <tr><td><b>合计</b></td><td id="totalValue"><output data-bind="text: total"></output></td>
+            <td id="totalPending" class="mono" data-bind="text: total.pending()"></td>
+            <td id="totalError" class="mono" data-bind="text: total.error()"></td></tr>
+    </table>
+    <p>quantity 订阅数：<span id="subCount" class="mono" data-bind="text: subscriptionCount"></span></p>
+    <div id="log" class="mono"></div>
+</div>
+<pre id="result">PENDING</pre>
+<script src="../.task-build/knockout.js"></script>
+<script>
+(function () {
+    'use strict';
+    const result = document.getElementById('result');
+    const logEl = document.getElementById('log');
+    let checks = 0;
+    function equal(actual, expected, message) {
+        checks++;
+        if (actual !== expected) {
+            throw new Error(message + ': ' + actual + ' !== ' + expected);
+        }
+    }
+    function ok(cond, message) {
+        checks++;
+        if (!cond) { throw new Error(message); }
+    }
+    function log(line) {
+        logEl.textContent += line + '\n';
+        logEl.scrollTop = logEl.scrollHeight;
+    }
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    async function waitUntil(predicate, message) {
+        const deadline = Date.now() + 2000;
+        while (!predicate()) {
+            if (Date.now() > deadline) { throw new Error('timed out: ' + message); }
+            await wait(2);
+        }
+    }
+    function makeGateStore(label) {
+        const gates = [];
+        return {
+            gates,
+            next() {
+                let resolve, reject;
+                const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+                const gate = { promise, resolve, reject, round: gates.length };
+                gates.push(gate);
+                log(label + ' 第 ' + gate.round + ' 轮请求开始，等待手动放行');
+                return promise;
+            },
+            release(index) {
+                const gate = gates[index];
+                if (gate) { gate.resolve(); log('放行 ' + label + ' 第 ' + index + ' 轮'); }
+            },
+            reject(index) {
+                const gate = gates[index];
+                if (gate) { gate.reject(new Error(label + ' 第 ' + index + ' 轮被手动拒绝')); }
+            },
+            releaseOld() { this.release(0); },
+            releaseNew() { this.release(gates.length - 1); },
+            rejectLatest() { this.reject(gates.length - 1); }
+        };
+    }
+
+    function buildViewModel() {
+        const quantity = ko.observable(1);
+        const branchEnabled = ko.observable(true);
+        const subGates = makeGateStore('小计');
+        const shipGates = makeGateStore('运费');
+
+        // 分支一：小计 = 10*q，本地 Promise 手动放行
+        const subtotal = ko.computed({
+            async: true, initialValue: 0,
+            read: async (read) => {
+                const q = Number(await read(quantity));
+                await subGates.next();
+                return 10 * q;
+            }
+        });
+        // 分支二：运费 = q+1，本地 Promise 手动放行
+        const freight = ko.computed({
+            async: true, initialValue: 0,
+            read: async (read) => {
+                const q = Number(await read(quantity));
+                await shipGates.next();
+                return q + 1;
+            }
+        });
+        // 合计：等待两条分支当前最新一轮的提交值
+        const total = ko.computed({
+            async: true, initialValue: 0,
+            read: async (read) => {
+                const sub = await read(subtotal);
+                if (await read(branchEnabled)) {
+                    return sub + (await read(freight));
+                }
+                return sub;
+            }
+        });
+
+        const vm = {
+            quantity, branchEnabled, subtotal, freight, total,
+            subscriptionCount: ko.observable(0),
+            releaseSubOld: () => subGates.releaseOld(),
+            releaseSubNew: () => subGates.releaseNew(),
+            rejectSubLatest: () => subGates.rejectLatest(),
+            releaseShipOld: () => shipGates.releaseOld(),
+            releaseShipNew: () => shipGates.releaseNew(),
+            rejectShipLatest: () => shipGates.rejectLatest(),
+            toggleBranch() { branchEnabled(!branchEnabled()); },
+            async scenarioOldLateReversed() {
+                setQuantity(2);
+                await waitUntil(() => subGates.gates.length >= 2 && shipGates.gates.length >= 2, 'new gates');
+                subGates.release(0); shipGates.release(0);      // 旧请求晚到
+                await wait(5);
+                shipGates.release(1); subGates.release(1);      // 新请求倒序完成
+            },
+            async scenarioDoubleInput() {
+                setQuantity(1);
+                await waitUntil(() => subGates.gates.length >= 4, 'q=1 gates');
+                setQuantity(2);
+                await waitUntil(() => subGates.gates.length >= 5, 'q=2 gates');
+                shipGates.release(4); subGates.release(4);      // 最新两轮倒序
+                subGates.release(3); shipGates.release(3);      // 被合并的旧轮最后放行
+            },
+            disposeForm() {
+                total.dispose();
+                freight.dispose();
+                subtotal.dispose();
+                ko.cleanNode(document.getElementById('form'));
+                vm.subscriptionCount(quantity.getSubscriptionsCount());
+                log('表单已销毁，quantity 订阅数=' + quantity.getSubscriptionsCount());
+            }
+        };
+        function refreshCount() { vm.subscriptionCount(quantity.getSubscriptionsCount()); }
+        total.subscribe(refreshCount);
+        return { vm, quantity, subtotal, freight, total, subGates, shipGates, branchEnabled };
+    }
+
+    // 通过真实 DOM 输入事件改数量，走 textInput 绑定
+    function setQuantity(value) {
+        const input = document.getElementById('quantity');
+        input.value = String(value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        log('输入数量 q=' + value);
+    }
+
+    async function run() {
+        const parts = buildViewModel();
+        const { vm, quantity, subtotal, freight, total, subGates, shipGates, branchEnabled } = parts;
+        const renderedTotals = [];
+        total.subscribe(v => { renderedTotals.push(v); log('合计提交 change=' + v); });
+
+        ko.applyBindings(vm, document.getElementById('form'));
+
+        // --- 初始 12：放行第一轮两条分支 -----------------------------------
+        await waitUntil(() => subGates.gates.length >= 1 && shipGates.gates.length >= 1, 'first gates');
+        equal(total(), 0, '首次成功前只能看到 initialValue');
+        equal(document.getElementById('totalValue').textContent, '0', 'DOM 显示 initialValue');
+        subGates.release(0);
+        shipGates.release(0);
+        await waitUntil(() => total.pending() === false, 'first total settle');
+        equal(total(), 12, '初始合计 10*1+(1+1)');
+        equal(document.getElementById('totalValue').textContent, '12', 'DOM 提交初始合计');
+        const initial = total();
+
+        // --- q 1->2：挂起期间保留旧值，pending 立即可见 --------------------
+        setQuantity(2);
+        await waitUntil(() => subGates.gates.length >= 2 && shipGates.gates.length >= 2, 'second gates');
+        equal(total.pending(), true, '重算时 pending 立即为 true');
+        equal(document.getElementById('totalPending').textContent, 'true', 'DOM pending 绑定');
+        equal(total(), 12, '挂起期间合计仍为旧值');
+        equal(document.getElementById('totalValue').textContent, '12', '挂起期间 DOM 保留旧值');
+        const heldWhilePending = total();
+
+        // --- 旧请求晚到、新请求倒序：只能提交 23，禁止 13/22 ---------------
+        subGates.release(0); shipGates.release(0);   // 再次放行（幂等）旧轮
+        await wait(5);
+        equal(total(), 12, '旧轮晚到不能产生混合结果');
+        shipGates.release(1);                         // 新轮倒序：先运费后小计
+        await wait(5);
+        equal(total(), 12, '单条新分支也不能提交混合结果');
+        subGates.release(1);
+        await waitUntil(() => total.pending() === false, 'diamond settle');
+        equal(total(), 23, '倒序完成后合计只能是 23');
+        equal(document.getElementById('totalValue').textContent, '23', 'DOM 提交 23');
+        const firstFinal = total();
+
+        // --- 连续两次输入（2->1->2），最新轮倒序、被合并轮最后放行 --------
+        setQuantity(1);
+        await waitUntil(() => subGates.gates.length >= 3, 'q=1 subtotal gate');
+        setQuantity(2);
+        await waitUntil(() => subGates.gates.length >= 4, 'q=2 subtotal gate');
+        shipGates.release(3); subGates.release(3);     // 最新一轮倒序
+        await waitUntil(() => total.pending() === false, 'stress settle A');
+        equal(total(), 23, '连续输入后仍提交 23');
+        subGates.release(2); shipGates.release(2);     // 被合并的旧轮最后放行
+        await wait(5);
+        equal(total(), 23, '被合并轮晚到不改变状态');
+        const stressFinal = total();
+
+        // --- 切换一个实际读取的分支 ---------------------------------------
+        document.getElementById('branchToggle').click();
+        await waitUntil(() => total.pending() === false, 'branch off settle');
+        equal(branchEnabled(), false, 'checkbox 真实切换');
+        equal(total(), 20, '关闭运费分支后合计=小计 20');
+        const branchOff = total();
+        document.getElementById('branchToggle').click();
+        await waitUntil(() => total.pending() === false, 'branch on settle');
+        equal(total(), 23, '重新启用运费分支后合计恢复 23');
+        const branchOn = total();
+
+        // --- 失败与恢复：error 绑定真实显示，保留最近成功值 ---------------
+        setQuantity(3);
+        await waitUntil(() => subGates.gates.length >= 5 && shipGates.gates.length >= 5, 'failure gates');
+        const lastGood = total();
+        const failSubIndex = subGates.gates.length - 1;
+        const failShipIndex = shipGates.gates.length - 1;
+        subGates.release(failSubIndex);              // 先放行小计，合计随后才会等到运费
+        shipGates.reject(failShipIndex);             // 运费这一轮失败
+        await waitUntil(() => total.error() !== null, 'error visible');
+        equal(total(), lastGood, '失败时保留最近成功值');
+        ok(document.getElementById('totalError').textContent.indexOf('拒绝') >= 0, 'DOM error 绑定显示实际错误');
+        setQuantity(2);
+        await waitUntil(() => shipGates.gates.length > failShipIndex + 1, 'recovery gate');
+        const recoverIndex = shipGates.gates.length - 1;
+        shipGates.release(recoverIndex);
+        subGates.release(subGates.gates.length - 1);
+        await waitUntil(() => total.pending() === false && total.error() === null, 'recovery settle');
+        equal(total(), 23, '上游重新求值后恢复');
+        equal(document.getElementById('totalError').textContent, '', 'DOM error 清除');
+
+        // --- 销毁表单：释放全部订阅与等待关系 -----------------------------
+        equal(quantity.getSubscriptionsCount() > 0, true, '销毁前存在源订阅');
+        document.getElementById('disposeBtn').click();
+        await wait(5);
+        equal(quantity.getSubscriptionsCount(), 0, '销毁后源订阅为 0');
+        equal(subtotal.getSubscriptionsCount(), 0, '分支订阅释放');
+        equal(freight.getSubscriptionsCount(), 0, '分支订阅释放');
+
+        const forbidden = renderedTotals.filter(v => v === 13 || v === 22);
+        equal(forbidden.length, 0, '全过程从未提交 13 或 22');
+        ok(renderedTotals.indexOf(12) >= 0 && renderedTotals.indexOf(23) >= 0, '提交过 12 和 23');
+
+        result.textContent = 'ASYNC_QUOTE_OK initial=' + initial +
+            ' heldWhilePending=' + heldWhilePending +
+            ' final=' + firstFinal +
+            ' forbiddenMix=' + (forbidden.length ? forbidden.join(',') : 'none') +
+            ' stressFinal=' + stressFinal +
+            ' branchOff=' + branchOff + ' branchOn=' + branchOn +
+            ' subscriptions=' + quantity.getSubscriptionsCount() +
+            ' assertions=' + checks;
+    }
+
+    run().catch(error => {
+        result.textContent = 'BROWSER_FAIL ' + (error && error.stack ? error.stack : error);
+    });
+})();
+</script>

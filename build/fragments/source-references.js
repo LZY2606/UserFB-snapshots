@@ -16,6 +16,7 @@ knockoutDebugCallback([
     'src/subscribables/observableArray.js',
     'src/subscribables/observableArray.changeTracking.js',
     'src/subscribables/dependentObservable.js',
+    'src/subscribables/asyncDependentObservable.js',
     'src/subscribables/mappingHelpers.js',
     'src/subscribables/observableUtils.js',
     'src/binding/selectExtensions.js',
