@@ -1,0 +1,96 @@
+-- Setting namespace to 'MaterialX_v1_39_6'
+-- Configuring done (0.1s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/lzy/pro/UserFB/workspace/RE20261207BZ20080/attempts/20261206T160651788538Z/repo/.task-build/mx
+[  2%] Building CXX object source/MaterialXCore/CMakeFiles/MaterialXCore.dir/Definition.cpp.o
+[  2%] Building CXX object source/MaterialXCore/CMakeFiles/MaterialXCore.dir/Document.cpp.o
+[  3%] Building CXX object source/MaterialXCore/CMakeFiles/MaterialXCore.dir/Interface.cpp.o
+[  6%] Building CXX object source/MaterialXCore/CMakeFiles/MaterialXCore.dir/Look.cpp.o
+[  6%] Building CXX object source/MaterialXCore/CMakeFiles/MaterialXCore.dir/Geom.cpp.o
+[  7%] Building CXX object source/MaterialXCore/CMakeFiles/MaterialXCore.dir/Element.cpp.o
+[  8%] Building CXX object source/MaterialXCore/CMakeFiles/MaterialXCore.dir/Material.cpp.o
+[ 10%] Building CXX object source/MaterialXCore/CMakeFiles/MaterialXCore.dir/Node.cpp.o
+[ 11%] Building CXX object source/MaterialXCore/CMakeFiles/MaterialXCore.dir/Property.cpp.o
+[ 12%] Building CXX object source/MaterialXCore/CMakeFiles/MaterialXCore.dir/Traversal.cpp.o
+[ 13%] Building CXX object source/MaterialXCore/CMakeFiles/MaterialXCore.dir/Types.cpp.o
+[ 15%] Building CXX object source/MaterialXCore/CMakeFiles/MaterialXCore.dir/Unit.cpp.o
+[ 16%] Building CXX object source/MaterialXCore/CMakeFiles/MaterialXCore.dir/Util.cpp.o
+[ 17%] Building CXX object source/MaterialXCore/CMakeFiles/MaterialXCore.dir/Value.cpp.o
+[ 18%] Building CXX object source/MaterialXCore/CMakeFiles/MaterialXCore.dir/Variant.cpp.o
+[ 20%] Building CXX object source/MaterialXCore/CMakeFiles/MaterialXCore.dir/Version.cpp.o
+[ 21%] Linking CXX static library ../../lib/libMaterialXCore.a
+[ 21%] Built target MaterialXCore
+[ 22%] Building CXX object source/MaterialXFormat/CMakeFiles/MaterialXFormat.dir/Environ.cpp.o
+[ 25%] Building CXX object source/MaterialXFormat/CMakeFiles/MaterialXFormat.dir/Util.cpp.o
+[ 25%] Building CXX object source/MaterialXFormat/CMakeFiles/MaterialXFormat.dir/XmlIo.cpp.o
+[ 26%] Building CXX object source/MaterialXFormat/CMakeFiles/MaterialXFormat.dir/File.cpp.o
+[ 27%] Building CXX object source/MaterialXFormat/CMakeFiles/MaterialXFormat.dir/External/PugiXML/pugixml.cpp.o
+[ 28%] Linking CXX static library ../../lib/libMaterialXFormat.a
+[ 28%] Built target MaterialXFormat
+[ 30%] Building CXX object source/MaterialXGenShader/CMakeFiles/MaterialXGenShader.dir/Nodes/MaterialNode.cpp.o
+[ 31%] Building CXX object source/MaterialXGenShader/CMakeFiles/MaterialXGenShader.dir/ColorManagementSystem.cpp.o
+[ 35%] Building CXX object source/MaterialXGenShader/CMakeFiles/MaterialXGenShader.dir/Nodes/CompoundNode.cpp.o
+[ 35%] Building CXX object source/MaterialXGenShader/CMakeFiles/MaterialXGenShader.dir/GenContext.cpp.o
+[ 35%] Building CXX object source/MaterialXGenShader/CMakeFiles/MaterialXGenShader.dir/DefaultColorManagementSystem.cpp.o
+[ 36%] Building CXX object source/MaterialXGenShader/CMakeFiles/MaterialXGenShader.dir/Nodes/OcioNode.cpp.o
+[ 37%] Building CXX object source/MaterialXGenShader/CMakeFiles/MaterialXGenShader.dir/Nodes/SourceCodeNode.cpp.o
+[ 38%] Building CXX object source/MaterialXGenShader/CMakeFiles/MaterialXGenShader.dir/OcioColorManagementSystem.cpp.o
+[ 40%] Building CXX object source/MaterialXGenShader/CMakeFiles/MaterialXGenShader.dir/Shader.cpp.o
+[ 41%] Building CXX object source/MaterialXGenShader/CMakeFiles/MaterialXGenShader.dir/ShaderGenerator.cpp.o
+[ 42%] Building CXX object source/MaterialXGenShader/CMakeFiles/MaterialXGenShader.dir/ShaderGraph.cpp.o
+[ 43%] Building CXX object source/MaterialXGenShader/CMakeFiles/MaterialXGenShader.dir/ShaderGraphRefactor.cpp.o
+[ 45%] Building CXX object source/MaterialXGenShader/CMakeFiles/MaterialXGenShader.dir/ShaderNode.cpp.o
+[ 46%] Building CXX object source/MaterialXGenShader/CMakeFiles/MaterialXGenShader.dir/ShaderNodeImpl.cpp.o
+[ 47%] Building CXX object source/MaterialXGenShader/CMakeFiles/MaterialXGenShader.dir/ShaderStage.cpp.o
+[ 48%] Building CXX object source/MaterialXGenShader/CMakeFiles/MaterialXGenShader.dir/ShaderTranslator.cpp.o
+[ 50%] Building CXX object source/MaterialXGenShader/CMakeFiles/MaterialXGenShader.dir/Syntax.cpp.o
+[ 51%] Building CXX object source/MaterialXGenShader/CMakeFiles/MaterialXGenShader.dir/TypeDesc.cpp.o
+[ 52%] Building CXX object source/MaterialXGenShader/CMakeFiles/MaterialXGenShader.dir/UnitSystem.cpp.o
+[ 53%] Building CXX object source/MaterialXGenShader/CMakeFiles/MaterialXGenShader.dir/Util.cpp.o
+[ 55%] Linking CXX static library ../../lib/libMaterialXGenShader.a
+[ 55%] Built target MaterialXGenShader
+[ 60%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/Nodes/HwFrameNode.cpp.o
+[ 60%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/Nodes/HwGeomColorNode.cpp.o
+[ 60%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/HwImplementation.cpp.o
+[ 60%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/HwConstants.cpp.o
+[ 62%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/Nodes/HwBitangentNode.cpp.o
+[ 62%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/HwShaderGenerator.cpp.o
+[ 63%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/Nodes/HwGeomPropValueNode.cpp.o
+[ 65%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/Nodes/HwImageNode.cpp.o
+[ 66%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/Nodes/HwLightCompoundNode.cpp.o
+[ 67%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/Nodes/HwLightNode.cpp.o
+[ 68%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/Nodes/HwLightSamplerNode.cpp.o
+[ 70%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/Nodes/HwLightShaderNode.cpp.o
+[ 71%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/Nodes/HwMaterialCompoundNode.cpp.o
+[ 72%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/Nodes/HwNormalNode.cpp.o
+[ 73%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/Nodes/HwNumLightsNode.cpp.o
+[ 75%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/Nodes/HwPositionNode.cpp.o
+[ 76%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/Nodes/HwSurfaceNode.cpp.o
+[ 77%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/Nodes/HwTangentNode.cpp.o
+[ 78%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/Nodes/HwTexCoordNode.cpp.o
+[ 80%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/Nodes/HwTimeNode.cpp.o
+[ 81%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/Nodes/HwTransformNode.cpp.o
+[ 82%] Building CXX object source/MaterialXGenHw/CMakeFiles/MaterialXGenHw.dir/Nodes/HwViewDirectionNode.cpp.o
+[ 83%] Linking CXX static library ../../lib/libMaterialXGenHw.a
+[ 83%] Built target MaterialXGenHw
+[ 86%] Building CXX object source/MaterialXGenGlsl/CMakeFiles/MaterialXGenGlsl.dir/EsslShaderGenerator.cpp.o
+[ 86%] Building CXX object source/MaterialXGenGlsl/CMakeFiles/MaterialXGenGlsl.dir/EsslSyntax.cpp.o
+[ 87%] Building CXX object source/MaterialXGenGlsl/CMakeFiles/MaterialXGenGlsl.dir/GlslShaderGenerator.cpp.o
+[ 88%] Building CXX object source/MaterialXGenGlsl/CMakeFiles/MaterialXGenGlsl.dir/GlslSyntax.cpp.o
+[ 90%] Building CXX object source/MaterialXGenGlsl/CMakeFiles/MaterialXGenGlsl.dir/GlslResourceBindingContext.cpp.o
+[ 91%] Building CXX object source/MaterialXGenGlsl/CMakeFiles/MaterialXGenGlsl.dir/Sensitivity.cpp.o
+/Users/lzy/pro/UserFB/workspace/RE20261207BZ20080/attempts/20261206T160651788538Z/repo/source/MaterialXGenGlsl/Sensitivity.cpp:1302:12: warning: unused variable 'closeBrace' [-Wunused-variable]
+ 1302 |     size_t closeBrace = findMatchingBrace(pixelSource, openBrace);
+      |            ^~~~~~~~~~
+[ 92%] Building CXX object source/MaterialXGenGlsl/CMakeFiles/MaterialXGenGlsl.dir/VkResourceBindingContext.cpp.o
+[ 93%] Building CXX object source/MaterialXGenGlsl/CMakeFiles/MaterialXGenGlsl.dir/VkShaderGenerator.cpp.o
+[ 95%] Building CXX object source/MaterialXGenGlsl/CMakeFiles/MaterialXGenGlsl.dir/VkSyntax.cpp.o
+[ 96%] Building CXX object source/MaterialXGenGlsl/CMakeFiles/MaterialXGenGlsl.dir/WgslResourceBindingContext.cpp.o
+[ 97%] Building CXX object source/MaterialXGenGlsl/CMakeFiles/MaterialXGenGlsl.dir/WgslShaderGenerator.cpp.o
+1 warning generated.
+[ 98%] Building CXX object source/MaterialXGenGlsl/CMakeFiles/MaterialXGenGlsl.dir/WgslSyntax.cpp.o
+[100%] Linking CXX static library ../../lib/libMaterialXGenGlsl.a
+[100%] Built target MaterialXGenGlsl
+SENSITIVITY_API_CONSUMER_OK parameters=1 pullbacks=0 calls=0
+mktemp: mkstemp failed on /var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/tmp.ck7WAr00OT: Operation not permitted
+RUN_SH_TARGET_EXIT=1

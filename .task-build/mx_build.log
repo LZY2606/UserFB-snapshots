@@ -1,0 +1,11 @@
+[ 21%] Built target MaterialXCore
+[ 28%] Built target MaterialXFormat
+[ 55%] Built target MaterialXGenShader
+[ 83%] Built target MaterialXGenHw
+[ 85%] Building CXX object source/MaterialXGenGlsl/CMakeFiles/MaterialXGenGlsl.dir/Sensitivity.cpp.o
+/Users/lzy/pro/UserFB/workspace/RE20261207BZ20080/attempts/20261206T160651788538Z/repo/source/MaterialXGenGlsl/Sensitivity.cpp:1302:12: warning: unused variable 'closeBrace' [-Wunused-variable]
+ 1302 |     size_t closeBrace = findMatchingBrace(pixelSource, openBrace);
+      |            ^~~~~~~~~~
+1 warning generated.
+[ 86%] Linking CXX static library ../../lib/libMaterialXGenGlsl.a
+[100%] Built target MaterialXGenGlsl

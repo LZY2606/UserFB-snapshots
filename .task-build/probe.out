@@ -1,0 +1,193 @@
+########## SIMPLE FIXTURE ##########
+GRAPH name='numeric' nodes=1
+ graphInputSockets(4):
+  GIS name='in1' var='in1' path='m/in1' type=float uniform=0 conns=0 value='0.5'
+  GIS name='in2' var='in2' path='m/in2' type=float uniform=0 conns=0 value='2'
+  GIS name='m_in1' var='m_in1' path='m/in1' type=float uniform=0 conns=1 value='0.5'
+  GIS name='m_in2' var='m_in2' path='m/in2' type=float uniform=0 conns=1 value='2'
+ graphOutputSockets(1):
+  GOS name='root' var='root' path='root' type=float conn=m_out
+ NODE name='m' uid='m' impl='IM_multiply_float_genglsl' class=0x1
+   IN  name='in1' var='m_in11' path='m/in1' type=float uniform=0 conn=numeric_m_in1 value='0.5'
+   IN  name='in2' var='m_in21' path='m/in2' type=float uniform=0 conn=numeric_m_in2 value='2'
+   OUT name='out' var='m_out' path='' type=float downConns=1
+PUBLIC UNIFORMS:
+  U var='m_in1' name='m_in1' type=float value=0.5
+  U var='m_in2' name='m_in2' type=float value=2
+PIXEL OUTPUTS:
+  O var='root' type=color4
+########## COMPOUND DOC ##########
+GRAPH name='probe' nodes=5
+ graphInputSockets(7):
+  GIS name='in1' var='in1' path='tail/in1' type=float uniform=0 conns=0
+  GIS name='in2' var='in2' path='tail/in2' type=float uniform=0 conns=0
+  GIS name='c2_a' var='c2_a' path='c2/a' type=float uniform=0 conns=1 value='9'
+  GIS name='c2_b' var='c2_b' path='c2/b' type=float uniform=0 conns=1 value='10'
+  GIS name='c1_a' var='c1_a' path='c1/a' type=float uniform=0 conns=1 value='7'
+  GIS name='c1_b' var='c1_b' path='c1/b' type=float uniform=0 conns=1 value='8'
+  GIS name='dp_in2' var='dp_in2' path='dp/in2' type=vector3 uniform=0 conns=1 value='1, 2, 3'
+ graphOutputSockets(1):
+  GOS name='root' var='root' path='root' type=float conn=tail_out
+ NODE name='c2' uid='c2' impl='pairGraph' class=0x1
+   IN  name='a' var='c2_a1' path='c2/a' type=float uniform=0 conn=probe_c2_a value='9'
+   IN  name='b' var='c2_b1' path='c2/b' type=float uniform=0 conn=probe_c2_b value='10'
+   OUT name='o1' var='c2_o1' path='' type=float downConns=1
+   OUT name='o2' var='c2_o2' path='' type=vector3 downConns=0
+    GRAPH name='pairGraph' nodes=2
+     graphInputSockets(2):
+      GIS name='a' var='a' path='ND_pair/a' type=float uniform=0 conns=1 value='1'
+      GIS name='b' var='b' path='ND_pair/b' type=float uniform=0 conns=0 value='2'
+     graphOutputSockets(2):
+      GOS name='o1' var='o1' path='' type=float conn=px_out
+      GOS name='o2' var='o2' path='' type=vector3 conn=cb_out
+     NODE name='px' uid='pairGraph/px' impl='IM_multiply_float_genglsl' class=0x1
+       IN  name='in1' var='px_in1' path='pairGraph/px/in1' type=float uniform=0 conn=pairGraph_a value='0'
+       IN  name='in2' var='px_in2' path='pairGraph/px/in2' type=float uniform=0 conn=none value='3'
+       OUT name='out' var='px_out' path='' type=float downConns=2
+     NODE name='cb' uid='pairGraph/cb' impl='IM_combine3_vector3_genglsl' class=0x1
+       IN  name='in1' var='cb_in1' path='pairGraph/cb/in1' type=float uniform=0 conn=px_out value='0'
+       IN  name='in2' var='cb_in2' path='pairGraph/cb/in2' type=float uniform=0 conn=none value='4'
+       IN  name='in3' var='cb_in3' path='pairGraph/cb/in3' type=float uniform=0 conn=none value='5'
+       OUT name='out' var='cb_out' path='' type=vector3 downConns=1
+ NODE name='c1' uid='c1' impl='pairGraph' class=0x1
+   IN  name='a' var='c1_a1' path='c1/a' type=float uniform=0 conn=probe_c1_a value='7'
+   IN  name='b' var='c1_b1' path='c1/b' type=float uniform=0 conn=probe_c1_b value='8'
+   OUT name='o1' var='c1_o1' path='' type=float downConns=1
+   OUT name='o2' var='c1_o2' path='' type=vector3 downConns=1
+    GRAPH name='pairGraph' nodes=2
+     graphInputSockets(2):
+      GIS name='a' var='a' path='ND_pair/a' type=float uniform=0 conns=1 value='1'
+      GIS name='b' var='b' path='ND_pair/b' type=float uniform=0 conns=0 value='2'
+     graphOutputSockets(2):
+      GOS name='o1' var='o1' path='' type=float conn=px_out
+      GOS name='o2' var='o2' path='' type=vector3 conn=cb_out
+     NODE name='px' uid='pairGraph/px' impl='IM_multiply_float_genglsl' class=0x1
+       IN  name='in1' var='px_in1' path='pairGraph/px/in1' type=float uniform=0 conn=pairGraph_a value='0'
+       IN  name='in2' var='px_in2' path='pairGraph/px/in2' type=float uniform=0 conn=none value='3'
+       OUT name='out' var='px_out' path='' type=float downConns=2
+     NODE name='cb' uid='pairGraph/cb' impl='IM_combine3_vector3_genglsl' class=0x1
+       IN  name='in1' var='cb_in1' path='pairGraph/cb/in1' type=float uniform=0 conn=px_out value='0'
+       IN  name='in2' var='cb_in2' path='pairGraph/cb/in2' type=float uniform=0 conn=none value='4'
+       IN  name='in3' var='cb_in3' path='pairGraph/cb/in3' type=float uniform=0 conn=none value='5'
+       OUT name='out' var='cb_out' path='' type=vector3 downConns=1
+ NODE name='dp' uid='dp' impl='IM_dotproduct_vector3_genglsl' class=0x1
+   IN  name='in1' var='dp_in1' path='dp/in1' type=vector3 uniform=0 conn=c1_o2 value='0, 0, 0'
+   IN  name='in2' var='dp_in21' path='dp/in2' type=vector3 uniform=0 conn=probe_dp_in2 value='1, 2, 3'
+   OUT name='out' var='dp_out' path='' type=float downConns=1
+ NODE name='rootm' uid='rootm' impl='IM_multiply_float_genglsl' class=0x1
+   IN  name='in1' var='rootm_in1' path='rootm/in1' type=float uniform=0 conn=c1_o1 value='0'
+   IN  name='in2' var='rootm_in2' path='rootm/in2' type=float uniform=0 conn=dp_out value='1'
+   OUT name='out' var='rootm_out' path='' type=float downConns=1
+ NODE name='tail' uid='tail' impl='IM_add_float_genglsl' class=0x1
+   IN  name='in1' var='tail_in1' path='tail/in1' type=float uniform=0 conn=c2_o1 value='0'
+   IN  name='in2' var='tail_in2' path='tail/in2' type=float uniform=0 conn=rootm_out value='0'
+   OUT name='out' var='tail_out' path='' type=float downConns=1
+PUBLIC UNIFORMS:
+  U var='c2_a' name='c2_a' type=float value=9
+  U var='c2_b' name='c2_b' type=float value=10
+  U var='c1_a' name='c1_a' type=float value=7
+  U var='c1_b' name='c1_b' type=float value=8
+  U var='dp_in2' name='dp_in2' type=vector3 value=1, 2, 3
+PIXEL OUTPUTS:
+  O var='root' type=color4
+===== COMPOUND SOURCE =====
+#version 400
+
+
+struct BSDF { vec3 response; vec3 throughput; };
+#define EDF vec3
+struct VDF { vec3 response; vec3 throughput; };
+struct surfaceshader { vec3 color; vec3 transparency; };
+struct volumeshader { vec3 color; vec3 transparency; };
+struct displacementshader { vec3 offset; float scale; };
+struct lightshader { vec3 intensity; vec3 direction; };
+#define material surfaceshader
+
+// Uniform block: PublicUniforms
+uniform float c2_a = 9.000000;
+uniform float c2_b = 10.000000;
+uniform float c1_a = 7.000000;
+uniform float c1_b = 8.000000;
+uniform vec3 dp_in2 = vec3(1.000000, 2.000000, 3.000000);
+
+// Pixel shader outputs
+out vec4 root;
+
+#define M_FLOAT_EPS 1e-8
+#define M_PI 3.1415926535897932
+
+#define mx_mod mod
+#define mx_inverse inverse
+#define mx_inversesqrt inversesqrt
+#define mx_sin sin
+#define mx_cos cos
+#define mx_tan tan
+#define mx_asin asin
+#define mx_acos acos
+#define mx_atan atan
+#define mx_radians radians
+#define mx_float_bits_to_int floatBitsToInt
+
+bool mx_isinf(float x) { return isinf(x); }
+
+vec2 mx_matrix_mul(vec2 v, mat2 m) { return v * m; }
+vec3 mx_matrix_mul(vec3 v, mat3 m) { return v * m; }
+vec4 mx_matrix_mul(vec4 v, mat4 m) { return v * m; }
+vec2 mx_matrix_mul(mat2 m, vec2 v) { return m * v; }
+vec3 mx_matrix_mul(mat3 m, vec3 v) { return m * v; }
+vec4 mx_matrix_mul(mat4 m, vec4 v) { return m * v; }
+mat2 mx_matrix_mul(mat2 m1, mat2 m2) { return m1 * m2; }
+mat3 mx_matrix_mul(mat3 m1, mat3 m2) { return m1 * m2; }
+mat4 mx_matrix_mul(mat4 m1, mat4 m2) { return m1 * m2; }
+
+float mx_square(float x)
+{
+    return x*x;
+}
+
+vec2 mx_square(vec2 x)
+{
+    return x*x;
+}
+
+vec3 mx_square(vec3 x)
+{
+    return x*x;
+}
+
+vec3 mx_srgb_encode(vec3 color)
+{
+    bvec3 isAbove = greaterThan(color, vec3(0.0031308));
+    vec3 linSeg = color * 12.92;
+    vec3 powSeg = 1.055 * pow(max(color, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055;
+    return mix(linSeg, powSeg, isAbove);
+}
+
+#define AIRY_FRESNEL_ITERATIONS 2
+
+void pairGraph(float a, float b, out float o1, out vec3 o2)
+{
+    const float px_in2_tmp = 3.000000;
+    float px_out = a * px_in2_tmp;
+    const float cb_in2_tmp = 4.000000;
+    const float cb_in3_tmp = 5.000000;
+    vec3 cb_out = vec3(px_out,cb_in2_tmp,cb_in3_tmp);
+    o1 = px_out;
+    o2 = cb_out;
+}
+
+void main()
+{
+    float c2_o1 = 0.0;
+    vec3 c2_o2 = vec3(0.0);
+    pairGraph(c2_a, c2_b, c2_o1, c2_o2);
+    float c1_o1 = 0.0;
+    vec3 c1_o2 = vec3(0.0);
+    pairGraph(c1_a, c1_b, c1_o1, c1_o2);
+    float dp_out = dot(c1_o2, dp_in2);
+    float rootm_out = c1_o1 * dp_out;
+    float tail_out = c2_o1 + rootm_out;
+    root = vec4(tail_out, tail_out, tail_out, 1.0);
+}
+
+

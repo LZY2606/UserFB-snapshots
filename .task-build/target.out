@@ -1,0 +1,16 @@
+CASE adjoints diamond_shared checks=17
+CASE adjoints same_node_both_edges checks=16
+CASE adjoints broadcast_reduction checks=20
+CASE adjoints ifgreater_float_both_sides checks=20
+CASE adjoints ifgreater_vector3 checks=20
+CASE adjoints trig_divide_math checks=20
+CASE adjoints subtract_chain checks=18
+GROUP adjoints cases=7 checks=131 COMPLETE
+CASE compounds dual_output_two_calls_reuse checks=26
+CASE compounds nested_two_layers_reuse_counts checks=28
+GROUP compounds cases=2 checks=54 COMPLETE
+CASE compat failure_then_context_reuse checks=16
+CASE compat parameter_order_swap checks=39
+CASE compat document_unchanged_and_normal_generate checks=9
+GROUP compat cases=3 checks=64 COMPLETE
+TARGET_COMPLETE cases=12
