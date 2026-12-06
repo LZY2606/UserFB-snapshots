@@ -146,3 +146,119 @@ Bug reports
 Bug reports can be filed in the libwebm issue tracker:
 https://issues.webmproject.org/.
 For security reports, select 'Security report' from the Template dropdown.
+
+
+Appending to an existing WebM file (InitAppend)
+
+A long recording may be produced by several short-lived processes. A new
+`mkvmuxer::Segment` can reopen the WebM file written by the previous run
+and continue writing into the same Segment with
+`Segment::InitAppend(mkvparser::IMkvReader*, mkvmuxer::IMkvWriter*)`.
+The already recorded clusters stay in place; the old Cue points are
+merged into the new tail Cues and new clusters are appended starting at
+the old Cues position (the old Cues element is replaced in place).
+
+The supported input is a seekable file produced by this library in
+`kFile` mode: one VP8/VP9 video track and optionally one Vorbis/Opus
+audio track, a single non-empty Segment with a known size and Cues at the
+tail, with no chunking, accurate cluster duration, Cues moved before
+clusters, lacing, Chapters, Tags, encryption or block additions. The
+TimecodeScale may differ from the default. `InitAppend` reads only
+metadata and block headers -- old frame payload bytes are never read --
+and restores the track numbers, UIDs, CodecID/CodecPrivate,
+DefaultDuration, audio/video parameters and CodecDelay/SeekPreRoll. The
+reader can be released as soon as `InitAppend` returns; the writer must
+stay alive until `Finalize()`.
+
+Open the existing file with `"r+b"` (read/write, no truncation) and pass
+the `FILE*` to `mkvmuxer::MkvWriter(FILE*)`. Do NOT use
+`MkvWriter::Open(path)` for resume: that opens with `"wb"` and truncates
+the file. Position the writer at end of file before `InitAppend`; the
+reader and writer describe the same bytes and their read/write
+consistency is the caller's responsibility.
+
+```cpp
+#include <cstdint>
+#include <cstdio>
+
+#include "mkvmuxer/mkvmuxer.h"
+#include "mkvmuxer/mkvwriter.h"
+#include "mkvparser/mkvparser.h"
+#include "mkvparser/mkvreader.h"
+
+// Appends one video keyframe (and any following frames) to a finalized
+// libwebm WebM recording, continuing on the original nanosecond timeline.
+bool AppendKeyframe(const char* path, const unsigned char* frame,
+                    std::size_t frame_size, uint64_t timestamp_ns,
+                    uint64_t duration_ns, uint64_t video_track_number) {
+  // Reader handle used only by InitAppend (metadata and block headers).
+  FILE* read_fp = std::fopen(path, "rb");
+  if (!read_fp)
+    return false;
+  mkvparser::MkvReader reader(read_fp);
+
+  // Writer handle on the SAME file, opened with "r+b": the existing bytes
+  // are preserved. MkvWriter(FILE*) does not take ownership of the FILE*.
+  FILE* write_fp = std::fopen(path, "r+b");
+  if (!write_fp) {
+    std::fclose(read_fp);
+    return false;
+  }
+  std::fseek(write_fp, 0, SEEK_END);  // writer starts at the old EOF
+
+  mkvmuxer::MkvWriter writer(write_fp);
+  mkvmuxer::Segment segment;  // must be a fresh Segment, never Init()'d
+
+  if (!segment.InitAppend(&reader, &writer)) {
+    // Read error or unsupported layout: InitAppend writes nothing and does
+    // not move the writer; the file contents are unchanged.
+    std::fclose(read_fp);
+    std::fclose(write_fp);
+    return false;
+  }
+  std::fclose(read_fp);  // the reader is no longer needed
+
+  // Timestamps remain on the original timeline: they are not reset or
+  // shifted. Every new Frame must carry a positive duration, timestamps
+  // must be strictly after the largest old block timestamp and
+  // non-decreasing among new frames, and the first committed new frame
+  // must be a video keyframe. It starts a fresh cluster at the old Cues
+  // offset; subsequent frames go through the normal AddGenericFrame path
+  // (audio staging, keyframe cluster splitting, ForceNewClusterOnNextFrame
+  // and the cluster duration/size thresholds).
+  mkvmuxer::Frame f;
+  if (!f.Init(frame, static_cast<uint64_t>(frame_size))) {
+    std::fclose(write_fp);
+    return false;
+  }
+  f.set_track_number(video_track_number);  // number recovered from the file
+  f.set_timestamp(timestamp_ns);
+  f.set_duration(duration_ns);
+  f.set_is_key(true);
+  if (!segment.AddGenericFrame(&f)) {
+    // A rejected frame (unknown track, bad ordering, missing duration, ...)
+    // writes nothing and leaves the session usable; a real I/O failure
+    // latches the Segment, after which AddGenericFrame/Finalize fail.
+    std::fclose(write_fp);
+    return false;
+  }
+
+  // Add further frames with segment.AddGenericFrame(...).
+
+  if (!segment.Finalize()) {
+    std::fclose(write_fp);
+    return false;
+  }
+
+  // Backfills the Segment size and Duration, rewrites the SeekHead reserve
+  // area and writes the merged tail Cues (old points keep their original
+  // positions and blocks; new keyframe points address the written clusters).
+  std::fclose(write_fp);
+  return true;
+}
+```
+
+If no frame is added before `Finalize()`, the resume session finalizes as a
+no-op and the file remains byte-for-byte identical. After `Finalize()`, the
+file can be reopened again with a fresh reader, writer and Segment to append
+further rounds.

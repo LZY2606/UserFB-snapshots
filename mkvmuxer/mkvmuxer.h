@@ -1452,6 +1452,11 @@ class SeekHead {
   // Returns true on success.
   bool SetSeekEntry(int index, uint32_t id, uint64_t position);
 
+  // Sets the absolute file position where the SeekHead element (and its
+  // reservation) starts. Used by Segment::InitAppend to rewrite the original
+  // SeekHead reserved area in place.
+  void SetStartPosition(int64_t start_pos) { start_pos_ = start_pos; }
+
   // Reserves space by writing out a Void element which will be updated with
   // a SeekHead element later. Returns true on success.
   bool Write(IMkvWriter* writer);
@@ -1546,6 +1551,26 @@ class Segment {
   // Initializes |SegmentInfo| and returns result. Always returns false when
   // |ptr_writer| is NULL.
   bool Init(IMkvWriter* ptr_writer);
+
+  // Resumes writing into an existing, already finalized WebM file produced by
+  // this library in kFile mode. |reader| and |writer| must refer to the same
+  // bytes of the same seekable file; |writer| must be positioned at the end of
+  // the file. On success the Segment is initialized from the file's metadata
+  // and block headers (tracks, timecode scale, old cue points and the old
+  // timeline boundary are recovered); no old frame payload is read and nothing
+  // is written. The reader may be destroyed as soon as InitAppend returns;
+  // |writer| must remain valid until Finalize().
+  //
+  // Only a freshly constructed Segment that has never been Init()'d may call
+  // this. Supports a single known-size Segment with Cues at the tail and at
+  // most one VP8/VP9 video track plus one Vorbis/Opus audio track, without
+  // chunking, lacing, Chapters, Tags, encryption or block additions. Returns
+  // false (without modifying the file or the writer position) on read errors,
+  // unsupported layouts or out-of-range data. After a successful call the
+  // caller must not add or reconfigure tracks. New frames are appended on the
+  // original nanosecond timeline; the first accepted frame must be a video
+  // keyframe and starts a new cluster at the old Cues position.
+  bool InitAppend(mkvparser::IMkvReader* reader, IMkvWriter* writer);
 
   // Adds a generic track to the segment.  Returns the newly-allocated
   // track object (which is owned by the segment) on success, NULL on
@@ -1757,6 +1782,11 @@ class Segment {
   // Adds the frame to our frame array.
   bool QueueFrame(Frame* frame);
 
+  // Gives a duration-bearing non-key queued frame the same reference block
+  // timestamp that AddGenericFrame assigns to directly written frames, so
+  // Frame::IsValid() accepts it when the audio staging queue is drained.
+  void TagQueuedFrameReference(Frame* frame);
+
   // Output all frames that are queued. Returns -1 on error, otherwise
   // it returns the number of frames written.
   int WriteFramesAll();
@@ -1769,6 +1799,10 @@ class Segment {
   // Outputs the segment header, Segment Information element, SeekHead element,
   // and Tracks element to |writer_|.
   bool WriteSegmentHeader();
+
+  // Append-resume counterparts used after a successful InitAppend().
+  bool FinalizeAppend();
+  bool ValidateAppendFrame(const Frame* frame);
 
   // Given a frame with the specified timestamp (nanosecond units) and
   // keyframe status, determine whether a new cluster should be
@@ -1942,6 +1976,45 @@ class Segment {
 
   // If |duration_| is > 0, then explicitly set the duration of the segment.
   double duration_;
+
+  // True after a successful InitAppend(): the Segment resumes an existing file
+  // instead of writing a fresh EBML/Segment header.
+  bool append_mode_;
+
+  // Latched after a real write or backfill failure. Once set, AddGenericFrame
+  // and Finalize always return false; already written bytes are not rolled
+  // back.
+  bool io_failed_;
+
+  // Number of new frames that have been accepted (returned true) in append
+  // mode. A resume session with zero accepted frames finalizes as a no-op so
+  // the existing file stays byte-identical.
+  uint64_t append_accepted_frames_;
+
+  // Maximum absolute timestamp (nanoseconds) found in the old blocks. The first
+  // appended frame must be strictly later than this.
+  uint64_t append_old_max_timestamp_ns_;
+
+  // Old Segment Duration as serialized in the file (timecode units, float32
+  // precision), parsed from the Duration element.
+  double append_old_duration_tc_;
+
+  // Maximum timestamp + duration endpoint (nanoseconds) over accepted appended
+  // frames, including frames still held in the audio staging queue.
+  uint64_t append_max_end_ns_;
+
+  // Timestamp (nanoseconds) of the most recently accepted appended frame, used
+  // to enforce global non-decreasing ordering among new frames.
+  uint64_t append_last_accepted_timestamp_ns_;
+
+  // Absolute file offset where the old Cues element starts. The first new
+  // cluster is written at this position, replacing the old Cues (whose points
+  // were recovered into |cues_|).
+  int64_t append_write_position_;
+
+  // Absolute file offset of the old Duration element identifier, used to
+  // backfill the updated duration in place with the same fixed-width element.
+  int64_t append_duration_element_pos_;
 
   // Pointer to the writer objects. Not owned by this class.
   IMkvWriter* writer_cluster_;
