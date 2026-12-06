@@ -53,5 +53,12 @@
 u32 h264bsdInterPrediction(mbStorage_t *pMb, macroblockLayer_t *pMbLayer,
     dpbStorage_t *dpb, u32 mbNum, image_t *image, u8 *data);
 
+/* Motion-compensated prediction only: fills the tight YUV420 scratch
+ * buffer (256 Y + 64 Cb + 64 Cr bytes) with prediction samples. The SP
+ * reconstruction path feeds this prediction into the clause 8.6 switching
+ * synthesis instead of the normal residual add/write. */
+u32 h264bsdInterPredictSamples(mbStorage_t *pMb, macroblockLayer_t *pMbLayer,
+    dpbStorage_t *dpb, u32 mbNum, image_t *image, u8 *data);
+
 #endif /* #ifdef H264SWDEC_INTER_PREDICTION_H */
 

@@ -1,0 +1,15 @@
+FAIL tests/sp_switch_cases.c:1781 r.fatal == 0
+CASE syntax sp_type3_header checks=393
+CASE syntax sp_type8_all checks=7
+CASE syntax qs_range_chroma_map checks=9
+CASE syntax unsupported_rejected checks=6
+CASE syntax cavlc_writer_roundtrip checks=268
+GROUP syntax cases=5 checks=683 COMPLETE
+CASE switching fixed_vectors_model checks=5
+CASE switching primary_secondary_converge checks=12
+CASE switching deblock_filter_active checks=6
+CASE switching post_p_detects_reference checks=7
+CASE switching sp_for_switch_zero_branch checks=5
+CASE switching partition_modes checks=20
+CASE switching fractional_motion checks=6
+CASE switching sp_intra_and_pcm checks=10

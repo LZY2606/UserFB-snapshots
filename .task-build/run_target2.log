@@ -1,0 +1,4 @@
+SP_FIXED_CONSUMER pictures=2 samples=768 errors=0
+sp_decode: 2 frame(s), 768 YUV420 byte(s) -> .task-build/example.75xTQc/decoded.yuv
+SP_EXAMPLE fresh_bytes=768 zero_samples=768
+mktemp: mkstemp failed on /var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/tmp.YAClkXl9u0: Operation not permitted

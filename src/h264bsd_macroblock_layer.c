@@ -54,6 +54,7 @@
 #include "h264bsd_transform.h"
 #include "h264bsd_intra_prediction.h"
 #include "h264bsd_inter_prediction.h"
+#include "h264bsd_sp.h"
 
 #ifdef H264DEC_OMXDL
 #include "omxtypes.h"
@@ -1093,8 +1094,19 @@ u32 h264bsdDecodeMacroblock(mbStorage_t *pMb, macroblockLayer_t *pMbLayer,
             tmp = ProcessChromaResidual(pMb, data, &pSrc);
 
 #else
-            tmp = ProcessResidual(pMb, pMbLayer->residual.level,
-                pMbLayer->residual.coeffMap);
+            /* SP inter macroblocks keep the raw CAVLC levels for the
+             * clause 8.6 switching synthesis in h264bsd_sp.c; running the
+             * normal QP inverse transform here would consume them. */
+            if (pMb->spSlice &&
+                h264bsdMbPartPredMode(mbType) == PRED_MODE_INTER)
+            {
+                tmp = HANTRO_OK;
+            }
+            else
+            {
+                tmp = ProcessResidual(pMb, pMbLayer->residual.level,
+                    pMbLayer->residual.coeffMap);
+            }
 #endif
             if (tmp != HANTRO_OK)
                 return (tmp);
@@ -1104,6 +1116,31 @@ u32 h264bsdDecodeMacroblock(mbStorage_t *pMb, macroblockLayer_t *pMbLayer,
             memset(pMb->totalCoeff, 0, 27*sizeof(*pMb->totalCoeff));
             pMb->qpY = (u32)*qpY;
         }
+#ifndef H264DEC_OMXDL
+        /* SP slice inter macroblocks (including P_Skip and every inter
+         * partition/sub-partition) are reconstructed by the clause 8.6
+         * SP process: motion compensation first, then transform/scale/
+         * switching-quantizer synthesis, then a normal macroblock write
+         * so the result enters the DPB like any decoded picture. */
+        if (pMb->spSlice &&
+            h264bsdMbPartPredMode(mbType) == PRED_MODE_INTER)
+        {
+            if (pMb->decoded > 1)
+                return HANTRO_OK;
+
+            tmp = h264bsdInterPredictSamples(pMb, pMbLayer, dpb, mbNum,
+                currImage, (u8*)data);
+            if (tmp != HANTRO_OK)
+                return (tmp);
+
+            tmp = h264bsdSpReconstructMb(pMb, pMbLayer, (u8*)data);
+            if (tmp != HANTRO_OK)
+                return (tmp);
+
+            h264bsdWriteMacroblock(currImage, (u8*)data);
+            return HANTRO_OK;
+        }
+#endif
 #ifdef H264DEC_OMXDL
         /* if decoded flag > 1 -> mb has already been successfully decoded and
          * written to output -> do not write again */

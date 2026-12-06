@@ -1,0 +1,8 @@
+FAIL tests/sp_switch_cases.c:1788 diff > 0
+CASE syntax sp_type3_header checks=393
+CASE syntax sp_type8_all checks=7
+CASE syntax qs_range_chroma_map checks=9
+CASE syntax unsupported_rejected checks=6
+CASE syntax cavlc_writer_roundtrip checks=268
+GROUP syntax cases=5 checks=683 COMPLETE
+CASE switching fixed_vectors_model checks=5

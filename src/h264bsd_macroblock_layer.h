@@ -168,6 +168,12 @@ typedef struct mbStorage
     i32 filterOffsetB;
     u32 qpY;
     i32 chromaQpIndexOffset;
+    /* SP slice switching state for this macroblock; refreshed for every
+     * macroblock from its own slice header so state never leaks across
+     * slices */
+    u32 spSlice;
+    u32 spForSwitch;
+    u32 qsY;
 #ifdef H264DEC_OMXDL
     u8 totalCoeff[27];
 #else

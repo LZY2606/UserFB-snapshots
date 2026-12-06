@@ -269,6 +269,9 @@ void SetMbParams(mbStorage_t *pMb, sliceHeader_t *pSlice, u32 sliceId,
     pMb->filterOffsetA = tmp2;
     pMb->filterOffsetB = tmp3;
     pMb->chromaQpIndexOffset = chromaQpIndexOffset;
+    pMb->spSlice = IS_SP_SLICE(pSlice->sliceType) ? HANTRO_TRUE : HANTRO_FALSE;
+    pMb->spForSwitch = pSlice->spForSwitchFlag;
+    pMb->qsY = pSlice->sliceQsY;
 
 }
 

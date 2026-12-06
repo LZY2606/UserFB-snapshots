@@ -46,7 +46,9 @@
 
 enum {
     P_SLICE = 0,
-    I_SLICE = 2
+    I_SLICE = 2,
+    /* SP (switching primary) slice, slice_type values 3 and 8 */
+    SP_SLICE = 3
 };
 
 enum {NO_LONG_TERM_FRAME_INDICES = 0xFFFF};
@@ -54,6 +56,14 @@ enum {NO_LONG_TERM_FRAME_INDICES = 0xFFFF};
 /* macro to determine if slice is an inter slice, sliceTypes 0 and 5 */
 #define IS_P_SLICE(sliceType) (((sliceType) == P_SLICE) || \
     ((sliceType) == P_SLICE + 5))
+
+/* macro to determine if slice is an SP slice, sliceTypes 3 and 8 */
+#define IS_SP_SLICE(sliceType) (((sliceType) == SP_SLICE) || \
+    ((sliceType) == SP_SLICE + 5))
+
+/* macro to determine if slice uses inter prediction syntax (P or SP) */
+#define IS_INTER_SLICE(sliceType) (IS_P_SLICE(sliceType) || \
+    IS_SP_SLICE(sliceType))
 
 /* macro to determine if slice is an intra slice, sliceTypes 2 and 7 */
 #define IS_I_SLICE(sliceType) (((sliceType) == I_SLICE) || \
@@ -120,6 +130,11 @@ typedef struct
     u32 numRefIdxActiveOverrideFlag;
     u32 numRefIdxL0Active;
     i32 sliceQpDelta;
+    /* SP switching parameters (only valid for SP slices) */
+    u32 spForSwitchFlag;
+    i32 sliceQsDelta;
+    /* absolute luma switching Qs: Clip3(0,51, picInitQs + sliceQsDelta) */
+    u32 sliceQsY;
     u32 disableDeblockingFilterIdc;
     i32 sliceAlphaC0Offset;
     i32 sliceBetaOffset;

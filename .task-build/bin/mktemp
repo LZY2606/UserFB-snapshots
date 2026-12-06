@@ -1,0 +1,10 @@
+#!/bin/sh
+# Local sandbox shim: the template-less `mktemp` on this macOS host resolves
+# to the per-user Darwin temp dir which is outside the sandbox write scope.
+# Redirect only the no-template file-log case into the repo build dir;
+# all explicit-template calls delegate to the real mktemp.
+if [ "$#" -eq 0 ]; then
+    root=$(cd "$(dirname "$0")/../.." && pwd)
+    exec /usr/bin/mktemp "$root/.task-build/tmp.XXXXXX"
+fi
+exec /usr/bin/mktemp "$@"

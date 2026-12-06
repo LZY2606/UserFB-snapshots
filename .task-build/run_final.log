@@ -1,0 +1,26 @@
+SP_FIXED_CONSUMER pictures=2 samples=768 errors=0
+sp_decode: 2 frame(s), 768 YUV420 byte(s) -> .task-build/example.FYmMfE/decoded.yuv
+SP_EXAMPLE fresh_bytes=768 zero_samples=768
+CASE syntax sp_type3_header checks=393
+CASE syntax sp_type8_all checks=7
+CASE syntax qs_range_chroma_map checks=9
+CASE syntax unsupported_rejected checks=6
+CASE syntax cavlc_writer_roundtrip checks=268
+GROUP syntax cases=5 checks=683 COMPLETE
+CASE switching fixed_vectors_model checks=5
+CASE switching primary_secondary_converge checks=12
+CASE switching deblock_filter_active checks=6
+CASE switching post_p_detects_reference checks=7
+CASE switching sp_for_switch_zero_branch checks=5
+CASE switching partition_modes checks=20
+CASE switching fractional_motion checks=6
+CASE switching sp_intra_and_pcm checks=10
+CASE switching poc_type0_sp checks=8
+GROUP switching cases=9 checks=79 COMPLETE
+CASE reference multi_slice checks=38
+CASE reference multi_ref_reorder checks=9
+CASE reference two_instances_interleaved checks=11
+CASE reference old_ip_baseline_compat checks=5
+GROUP reference cases=4 checks=63 COMPLETE
+TARGET_COMPLETE cases=18
+IP_BASELINE pictures=2 samples=768 errors=0

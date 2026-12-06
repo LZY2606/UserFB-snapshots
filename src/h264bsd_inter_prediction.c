@@ -358,7 +358,7 @@ u32 h264bsdInterPrediction(mbStorage_t *pMb, macroblockLayer_t *pMbLayer,
           HANTRO_NOK    error in motion vector prediction
 
 ------------------------------------------------------------------------------*/
-u32 h264bsdInterPrediction(mbStorage_t *pMb, macroblockLayer_t *pMbLayer,
+u32 h264bsdInterPredictSamples(mbStorage_t *pMb, macroblockLayer_t *pMbLayer,
     dpbStorage_t *dpb, u32 mbNum, image_t *currImage, u8 *data)
 {
 
@@ -462,6 +462,25 @@ u32 h264bsdInterPrediction(mbStorage_t *pMb, macroblockLayer_t *pMbLayer,
             }
             break;
     }
+
+    return(HANTRO_OK);
+}
+
+u32 h264bsdInterPrediction(mbStorage_t *pMb, macroblockLayer_t *pMbLayer,
+    dpbStorage_t *dpb, u32 mbNum, image_t *currImage, u8 *data)
+{
+
+/* Code */
+
+    u32 tmp;
+
+    ASSERT(pMb);
+    ASSERT(pMbLayer);
+
+    tmp = h264bsdInterPredictSamples(pMb, pMbLayer, dpb, mbNum,
+        currImage, data);
+    if (tmp != HANTRO_OK)
+        return(tmp);
 
     /* if decoded flag > 1 -> mb has already been successfully decoded and
      * written to output -> do not write again */
