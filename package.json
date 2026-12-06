@@ -7,6 +7,8 @@
   "types": "./index.d.ts",
   "scripts": {
     "build": "npm run rollup && npm run minify",
+    "contracts": "node --import ./task_support/loader.mjs ./task_support/run-contracts.mjs",
+    "browser-contracts": "node task_support/browser.mjs test/selection/contracts-page.html SELECTION_CONTRACTS_OK",
     "test": "npm run build && npm run test-browser && npm run lint",
     "benchmark": "npm run benchmark-browser",
     "all": "npm run all-browser && npm run lint",

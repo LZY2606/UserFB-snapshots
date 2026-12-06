@@ -2,6 +2,7 @@
 
 import { compareNodeNames, toElement, moveChildren, createElementNS, doc } from './util';
 import specialElHandlers from './specialElHandlers';
+import { captureSelection, restoreSelection } from './selection';
 
 var ELEMENT_NODE = 1;
 var DOCUMENT_FRAGMENT_NODE = 11;
@@ -55,6 +56,24 @@ export default function morphdomFactory(morphAttrs) {
     var skipFromChildren = options.skipFromChildren || noop;
     var addChild = options.addChild || function(parent, child){ return parent.appendChild(child); };
     var childrenOnly = options.childrenOnly === true;
+
+    // Optional selection preservation. The snapshot is taken BEFORE any DOM
+    // mutation and records anchor/focus separately as keyed-block + UTF-16
+    // offset chains. A null snapshot means "do not touch the Selection"
+    // (feature disabled, no usable selection, selection outside the root or
+    // an endpoint inside a contenteditable=false subtree).
+    var selectionSnapshot = options.preserveSelection
+      ? captureSelection(fromNode, getNodeKey, options.preserveSelection)
+      : null;
+
+    function restorePreservedSelection(resultNode) {
+      if (selectionSnapshot) {
+        // Restore against the ACTUAL product (the returned root), not the
+        // target tree: callback skips/replacements, root swaps and keyed moves
+        // can make the real tree differ from `toNode`.
+        restoreSelection(selectionSnapshot, resultNode || morphedNode, getNodeKey);
+      }
+    }
 
     // This object is used as a lookup to quickly find all keyed elements in the original DOM tree.
     var fromNodesLookup = Object.create(null);
@@ -439,6 +458,7 @@ export default function morphdomFactory(morphAttrs) {
             morphedNode.nodeValue = toNode.nodeValue;
           }
 
+          restorePreservedSelection(morphedNode);
           return morphedNode;
         } else {
           // Text node to something else
@@ -453,6 +473,7 @@ export default function morphdomFactory(morphAttrs) {
       onNodeDiscarded(fromNode);
     } else {
       if (toNode.isSameNode && toNode.isSameNode(morphedNode)) {
+        restorePreservedSelection(morphedNode);
         return;
       }
 
@@ -484,6 +505,10 @@ export default function morphdomFactory(morphAttrs) {
       // we know is the case if it has a parent node.
       fromNode.parentNode.replaceChild(morphedNode, fromNode);
     }
+
+    // All diffing, lifecycle hooks and keyed cleanup have run: restore the
+    // captured Selection against the final, actual DOM tree.
+    restorePreservedSelection(morphedNode);
 
     return morphedNode;
   };

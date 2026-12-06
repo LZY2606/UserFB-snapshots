@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>morphdom preserveSelection browser contracts</title>
+  <style>
+    body { font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 16px; color: #1a1a1a; }
+    #result { font-weight: 700; font-size: 16px; padding: 8px 12px; border-radius: 6px; display: inline-block; }
+    #result.ok { background: #e6f4ea; color: #1e7d32; }
+    #result.fail { background: #fce8e6; color: #c5221f; }
+    #details { white-space: pre-wrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; margin-top: 12px; color: #b00020; }
+    #summary { color: #555; margin-top: 8px; }
+    #fixture { margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <h1>morphdom <code>preserveSelection</code> — real browser contract suite</h1>
+  <div id="result">PENDING</div>
+  <div id="summary"></div>
+  <div id="details"></div>
+  <div id="fixture"></div>
+
+  <!-- Classic scripts only, so the page works from file:// under
+       task_support/browser.mjs (and by direct opening). The IIFE bundle is
+       built from src/ via esbuild; scenarios-browser.js is generated from
+       scenarios.mjs by test/selection/build-browser-assets.mjs. -->
+  <script src="../../dist/morphdom.iife.js"></script>
+  <script src="./scenarios-browser.js"></script>
+  <script>
+  (function () {
+    'use strict';
+
+    var bundle = window.morphdom || {};
+    var morphdom = typeof bundle.default === 'function' ? bundle.default : bundle;
+    var runSelectionScenarios = window.runSelectionScenarios;
+
+    var resultEl = document.querySelector('#result');
+    var detailsEl = document.querySelector('#details');
+    var summaryEl = document.querySelector('#summary');
+
+    var assertions = 0;
+    var assert = {
+      ok: function (condition, message) {
+        assertions++;
+        if (!condition) {
+          throw new Error('assert.ok failed: ' + (message || ''));
+        }
+      },
+      equal: function (actual, expected, message) {
+        assertions++;
+        if (!Object.is(actual, expected)) {
+          throw new Error(
+            'assert.equal failed: ' + (message || '') +
+            '\n  actual:   ' + describe(actual) +
+            '\n  expected: ' + describe(expected)
+          );
+        }
+      },
+      strictEqual: function (actual, expected, message) {
+        this.equal(actual, expected, message);
+      }
+    };
+    var check = function (condition, message) { assert.ok(condition, message); };
+
+    function describe(value) {
+      if (value === null) return 'null';
+      if (value === undefined) return 'undefined';
+      if (typeof value === 'string') return JSON.stringify(value.length > 80 ? value.slice(0, 80) + '…' : value);
+      if (value && value.nodeType) {
+        return '<' + (value.nodeName || (value.constructor && value.constructor.name) || 'Node') + '>' +
+          (value.nodeType === 3 ? '#' + JSON.stringify(value.nodeValue) : '');
+      }
+      try { return String(value); } catch (e) { return '[unserializable]'; }
+    }
+
+    function report(marker, count, summary, detail) {
+      resultEl.textContent = marker + ':' + count;
+      resultEl.className = marker.indexOf('OK') !== -1 ? 'ok' : 'fail';
+      summaryEl.textContent = summary || '';
+      if (detail) {
+        detailsEl.textContent = detail;
+      }
+      window.__SELECTION_CONTRACT_RECEIPT__ = {
+        marker: marker, count: count, summary: summary || '', detail: detail || null
+      };
+    }
+
+    window.addEventListener('error', function (event) {
+      report('SELECTION_CONTRACTS_FAIL', 0, 'uncaught error',
+        String(event.error && event.error.stack || event.message));
+    });
+    window.addEventListener('unhandledrejection', function (event) {
+      report('SELECTION_CONTRACTS_FAIL', 0, 'unhandled rejection',
+        String(event.reason && event.reason.stack || event.reason));
+    });
+
+    try {
+      if (typeof morphdom !== 'function') {
+        throw new Error('morphdom bundle did not load (window.morphdom.default missing)');
+      }
+      if (typeof runSelectionScenarios !== 'function') {
+        throw new Error('scenarios-browser.js did not load (window.runSelectionScenarios missing)');
+      }
+      var result = runSelectionScenarios({
+        doc: document,
+        morphdom: morphdom,
+        assert: assert,
+        check: check,
+        isolatedSelection: false
+      });
+      report('SELECTION_CONTRACTS_OK', assertions,
+        'scenarios=' + result.scenarioCount + ' assertions=' + assertions +
+        ' (real ' + navigator.userAgent + ')');
+    } catch (error) {
+      console.error(error);
+      report('SELECTION_CONTRACTS_FAIL', assertions, 'suite threw',
+        String(error && error.stack || error));
+    }
+  })();
+  </script>
+</body>
+</html>

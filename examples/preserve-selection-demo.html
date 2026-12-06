@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>morphdom preserveSelection 浏览器演示</title>
+  <link rel="stylesheet" href="preserve-selection-demo.css">
+</head>
+<body>
+  <header class="page-header">
+    <h1>morphdom <code>preserveSelection</code> 选区保持演示</h1>
+    <p>
+      在下方富文本编辑器里放置光标或拖选文字，再点击工具栏按钮——页面会用 morphdom 的差分路径
+      把编辑器更新到新的 HTML（更换 strong/span 包裹、拆合文本节点、插入删除、移动 keyed 块、回调跳过），
+      选区会回到同一逻辑文字处，并分别保留 anchor / focus 角色（含反向与跨块选区）。
+    </p>
+  </header>
+
+  <section class="panel controls" id="controls">
+    <label class="switch">
+      <input type="checkbox" id="preserve-enabled" checked>
+      <span>启用 <code>preserveSelection</code></span>
+    </label>
+    <label>anchor 吸附
+      <select id="anchor-affinity">
+        <option value="forward" selected>forward（默认，替换区起点）</option>
+        <option value="backward">backward（替换区终点）</option>
+      </select>
+    </label>
+    <label>focus 吸附
+      <select id="focus-affinity">
+        <option value="forward" selected>forward（默认）</option>
+        <option value="backward">backward</option>
+      </select>
+    </label>
+    <span class="spacer"></span>
+    <button type="button" id="act-demo-selection" class="btn secondary">放置示例光标</button>
+    <button type="button" id="act-format" class="btn primary">格式换标签（文字不变）</button>
+    <button type="button" id="act-split" class="btn">拆分文本节点</button>
+    <button type="button" id="act-merge" class="btn">合并文本节点</button>
+    <button type="button" id="act-insert" class="btn">插入文字</button>
+    <button type="button" id="act-delete" class="btn">删除文字</button>
+    <button type="button" id="act-reorder" class="btn">移动块顺序</button>
+    <button type="button" id="act-crossmove" class="btn">跨容器移动 keyed 块</button>
+    <button type="button" id="act-skip" class="btn warn">回调跳过 recipe 块</button>
+    <button type="button" id="act-reset" class="btn ghost">重置</button>
+  </section>
+
+  <main class="layout">
+    <section class="panel editor-panel">
+      <div class="panel-title">
+        可编辑区域 <span class="hint">（contenteditable，key 取自 data-block / id）</span>
+      </div>
+      <div id="editor" class="editor" contenteditable="true" spellcheck="false"></div>
+      <p class="tip">提示：点击“放置示例光标”可自动把光标放到「红烧肉」中；也可以手动在任意文字中点击或拖选（试试反向拖选、跨段落选择）。
+        取消勾选“启用 preserveSelection”后再点格式按钮，可对比默认行为下选区被浏览器吞掉的效果。</p>
+    </section>
+
+    <aside class="panel inspector">
+      <div class="panel-title">选区端点诊断</div>
+      <dl class="status">
+        <dt>更新前记录（anchor 链 / offset）</dt>
+        <dd id="before-info" class="mono">—</dd>
+        <dt>恢复后 anchor</dt>
+        <dd id="anchor-info" class="mono">—</dd>
+        <dt>恢复后 focus</dt>
+        <dd id="focus-info" class="mono">—</dd>
+        <dt>方向 / 模式</dt>
+        <dd id="mode-info" class="mono">—</dd>
+      </dl>
+      <div class="panel-title">操作日志</div>
+      <ul id="log" class="log"></ul>
+    </aside>
+  </main>
+
+  <section class="panel contracts">
+    <div class="panel-title">自动化回归（真实浏览器 + Node 契约）</div>
+    <p>同一套 30 个场景在 <code>task_support/contracts.mjs</code> 中通过内置 DOM/Selection 实际断言（219 条），
+      并可由支架驱动真实 Chrome 运行 <code>test/selection/contracts-page.html</code>：</p>
+    <pre class="cmd">node --import ./task_support/loader.mjs ./task_support/run-contracts.mjs
+node task_support/browser.mjs test/selection/contracts-page.html SELECTION_CONTRACTS_OK
+# 若 Chrome 不在默认路径：CHROME_BIN=/path/to/Chrome node task_support/browser.mjs ...</pre>
+    <p>浏览器契约页：<a href="../test/selection/contracts-page.html">test/selection/contracts-page.html</a>（经典脚本，可直接用 Chrome 打开，页面底部显示 <code>SELECTION_CONTRACTS_OK:161</code>；自动化收据走上面的 <code>task_support/browser.mjs</code> 命令）。</p>
+  </section>
+
+  <script src="../dist/morphdom.iife.js"></script>
+  <script src="preserve-selection-demo.js"></script>
+</body>
+</html>
