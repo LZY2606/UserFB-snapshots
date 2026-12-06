@@ -19,10 +19,20 @@ export default class DOMLocalization extends Localization {
    * @param {Array<String>}    resourceIds     - List of resource IDs
    * @param {Function}         generateBundles - Function that returns a
    *                                             generator over FluentBundles
+   * @param {Object}           [overlayOptions] - Options forwarded to
+   *                                             `translateElement`, e.g.
+   *                                             `{ preserveNamed: true }` to
+   *                                             keep matched named nodes alive.
    * @returns {DOMLocalization}
    */
-  constructor(resourceIds, generateBundles) {
+  constructor(resourceIds, generateBundles, overlayOptions) {
     super(resourceIds, generateBundles);
+
+    // Options passed to every translateElement call in applyTranslations.
+    // Null when omitted so the overlay keeps its original behavior.
+    this.overlayOptions = overlayOptions || null;
+    this.preserveNamed =
+      Boolean(overlayOptions && overlayOptions.preserveNamed === true);
 
     // A Set of DOM trees observed by the `MutationObserver`.
     this.roots = new Set();
@@ -311,7 +321,7 @@ export default class DOMLocalization extends Localization {
 
     for (let i = 0; i < elements.length; i++) {
       if (translations[i] !== undefined) {
-        translateElement(elements[i], translations[i]);
+        translateElement(elements[i], translations[i], this.overlayOptions);
       }
     }
 
