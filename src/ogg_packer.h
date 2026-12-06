@@ -67,6 +67,26 @@ int oggp_flush_page(oggpacker *oggp);
     invalidated on the next call to oggp_get_next_page() or oggp_commit_packet(). */
 int oggp_get_next_page(oggpacker *oggp, unsigned char **page, oggp_int32 *bytes);
 
+/** Render the next available page without removing it from the queue. The
+    returned pointer remains valid (and the bytes stay identical on repeated
+    calls) until the page is dropped with oggp_ack_page() or the oggpacker is
+    destroyed. While a page is held this way, no packet can be committed and
+    no page can be flushed, so the held page can never be overwritten.
+    Returns 1 when a page is available and 0 when the queue is empty. */
+int oggp_peek_next_page(oggpacker *oggp, unsigned char **page, oggp_int32 *bytes);
+
+/** Drop the page previously obtained with oggp_peek_next_page(). Returns 0 on
+    success and 1 when no page is currently held. */
+int oggp_ack_page(oggpacker *oggp);
+
+/** Returns 1 when a page is held (peeked but not yet acknowledged). */
+int oggp_page_pending(oggpacker *oggp);
+
+/** Returns the Ogg header flags of the first queued page (0 if the queue is
+    empty). Can be used right after oggp_peek_next_page() to tell whether the
+    held page is an end-of-stream page. */
+int oggp_peek_page_flags(oggpacker *oggp);
+
 /** Creates a new (chained) stream. This closes all outstanding pages. These
     pages remain available with oggp_get_next_page(). */
 int oggp_chain(oggpacker *oggp, oggp_int32 serialno);

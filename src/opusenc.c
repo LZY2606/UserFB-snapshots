@@ -163,6 +163,8 @@ int ope_comments_add_picture_from_memory(OggOpusComments *comments, const char *
 
 typedef struct EncStream EncStream;
 
+static void stream_destroy(EncStream *stream);
+
 struct EncStream {
   void *user_data;
   int serialno_is_set;
@@ -251,6 +253,9 @@ struct OggOpusEnc {
   oggpacker *oggp;
   int unrecoverable;
   int pull_api;
+  /* Set for encoders created with ope_encoder_create_file() (stdio callbacks
+     are internal, so they cannot be distinguished otherwise). */
+  int file_api;
   int rate;
   int channels;
   float *buffer;
@@ -276,16 +281,59 @@ struct OggOpusEnc {
   int comment_padding;
   EncStream *streams;
   EncStream *last_stream;
+  /* Nonblocking mode state. All cached state beyond the fixed decision window,
+     the resampler/encoder state and the current packet stays bounded: at most
+     one page is ever waiting to be acknowledged. */
+  int nonblocking;
+  /* Header emission stage for oggp page-by-page startup (0..2). */
+  int nb_hdr_stage;
+  /* Set once ope_encoder_drain_nonblocking() has closed the input. */
+  int nb_finish_requested;
+  /* Set once the EOS page was acknowledged and close() succeeded. */
+  int nb_finished;
+  /* Set once the one-shot LPC/resampler/encoder padding was generated. */
+  int nb_pad_done;
 };
 
 static int output_pages(OggOpusEnc *enc) {
   unsigned char *page;
   int len;
-  while (oggp_get_next_page(enc->oggp, &page, &len)) {
-    int ret = enc->callbacks.write(enc->streams->user_data, page, len);
-    if (ret) return ret;
+  if (!enc->nonblocking) {
+    while (oggp_get_next_page(enc->oggp, &page, &len)) {
+      int ret = enc->callbacks.write(enc->streams->user_data, page, len);
+      if (ret) return ret;
+    }
+    return 0;
   }
-  return 0;
+  /* Nonblocking mode: peek/ack split, with the current page retried verbatim. */
+  while (oggp_peek_next_page(enc->oggp, &page, &len)) {
+    int is_eos = oggp_peek_page_flags(enc->oggp) & 0x04;
+    int ret = enc->callbacks.write(enc->streams->user_data, page, len);
+    if (ret < 0 || ret > 1) {
+      /* Sticky: no further write callback calls are ever made. */
+      enc->unrecoverable = OPE_WRITE_FAIL;
+      return OPE_WRITE_FAIL;
+    }
+    if (ret == 1) return OPE_WOULD_BLOCK;
+    oggp_ack_page(enc->oggp);
+    if (is_eos) {
+      EncStream *stream = enc->streams;
+      int close_ret;
+      /* Clear before the call so even a close failure cannot make destroy()
+         invoke close() a second time. */
+      stream->close_at_end = 0;
+      close_ret = enc->callbacks.close(stream->user_data);
+      if (close_ret) {
+        enc->unrecoverable = OPE_CLOSE_FAIL;
+        return OPE_CLOSE_FAIL;
+      }
+      enc->nb_finished = 1;
+      enc->streams = NULL;
+      enc->last_stream = NULL;
+      stream_destroy(stream);
+    }
+  }
+  return OPE_OK;
 }
 static int oe_flush_page(OggOpusEnc *enc) {
   oggp_flush_page(enc->oggp);
@@ -327,6 +375,7 @@ OggOpusEnc *ope_encoder_create_file(const char *path, OggOpusComments *comments,
     free(obj);
     return NULL;
   }
+  enc->file_api = 1;
   obj->file = opeint_fopen(path, "wb");
   if (!obj->file) {
     if (error) *error = OPE_CANNOT_OPEN;
@@ -443,6 +492,11 @@ static OggOpusEnc *ope_encoder_create_callbacks_impl(const OpusEncCallbacks *cal
   enc->write_sample = 0;
   enc->last_page_granule = 0;
   enc->draining = 0;
+  enc->nonblocking = 0;
+  enc->nb_hdr_stage = 0;
+  enc->nb_finish_requested = 0;
+  enc->nb_finished = 0;
+  enc->nb_pad_done = 0;
   if ( (enc->buffer = malloc(sizeof(*enc->buffer)*BUFFER_SAMPLES*channels)) == NULL) goto fail;
   if (rate != 48000) {
     /* Allocate an extra LPC_PADDING samples so we can do the padding in-place. */
@@ -457,6 +511,7 @@ static OggOpusEnc *ope_encoder_create_callbacks_impl(const OpusEncCallbacks *cal
   } else {
     enc->pull_api = 1;
   }
+  enc->file_api = 0;
   enc->streams->user_data = user_data;
   enc->streams->end_sample = 0;
   if (error) *error = OPE_OK;
@@ -749,10 +804,396 @@ static void encode_buffer(OggOpusEnc *enc) {
   assert(enc->buffer_end < BUFFER_SAMPLES);
 }
 
+#define CONVERT_BUFFER 4096
+
+/* ============================ Nonblocking mode ============================ */
+
+static void extend_signal(float *x, int before, int after, int channels);
+
+/* Enable checks shared by every nonblocking entry point. Returns an OPE_*
+   error code (OPE_OK when the call may proceed). */
+static int nb_check_ready(OggOpusEnc *enc) {
+  if (enc == NULL) return OPE_BAD_ARG;
+  if (enc->unrecoverable) return enc->unrecoverable;
+  if (!enc->nonblocking) return OPE_UNIMPLEMENTED;
+  return OPE_OK;
+}
+
+/* Create the oggpacker and emit the two header pages one packet at a time,
+   driving each page through the write callback before touching the next one.
+   Returns OPE_OK / OPE_WOULD_BLOCK / negative error. */
+static int nb_init_stream(OggOpusEnc *enc) {
+  int ret;
+  if (enc->nb_finished || enc->streams == NULL) return OPE_OK;
+  /* A header page may already be queued and waiting to be accepted. Retry it
+     first; on success fall through to build the next header stage. */
+  if (enc->oggp != NULL && enc->nb_hdr_stage < 2
+      && oggp_page_pending(enc->oggp)) {
+    ret = output_pages(enc);
+    if (ret != OPE_OK) return ret;
+  }
+  if (enc->oggp == NULL) {
+    if (!enc->streams->serialno_is_set) stream_generate_serialno(enc->streams);
+    enc->oggp = oggp_create(enc->streams->serialno);
+    if (enc->oggp == NULL) {
+      enc->unrecoverable = OPE_ALLOC_FAIL;
+      return OPE_ALLOC_FAIL;
+    }
+    oggp_set_muxing_delay(enc->oggp, enc->max_ogg_delay);
+    opeint_comment_pad(&enc->streams->comment, &enc->streams->comment_length, enc->comment_padding);
+    enc->streams->header_is_frozen = 1;
+    /* Preskip is frozen here, exactly as in the synchronous init_stream(). */
+    if (enc->global_granule_offset == -1) {
+      opus_int32 tmp;
+      if (opeint_encoder_ctl(&enc->st, OPUS_GET_LOOKAHEAD(&tmp)) == OPUS_OK)
+        enc->header.preskip = tmp;
+      else
+        enc->header.preskip = 0;
+      enc->global_granule_offset = enc->header.preskip;
+    }
+  }
+  /* Stage 1: OpusHead packet + page. The stage is advanced before the write
+     callback runs: once flushed, the page is owned by the oggpacker and a
+     refused write only retries the same bytes. */
+  if (enc->nb_hdr_stage == 0) {
+    int header_size = opeint_opus_header_get_size(&enc->header);
+    unsigned char *p = oggp_get_packet_buffer(enc->oggp, header_size);
+    int packet_size = opeint_opus_header_to_packet(&enc->header, p, header_size, &enc->st);
+    if (enc->packet_callback) enc->packet_callback(enc->packet_callback_data, p, packet_size, 0);
+    oggp_commit_packet(enc->oggp, packet_size, 0, 0);
+    oggp_flush_page(enc->oggp);
+    enc->nb_hdr_stage = 1;
+    ret = output_pages(enc);
+    if (ret != OPE_OK) return ret;
+  }
+  /* Stage 2: OpusTags packet + page. */
+  if (enc->nb_hdr_stage == 1) {
+    unsigned char *p = oggp_get_packet_buffer(enc->oggp, enc->streams->comment_length);
+    memcpy(p, enc->streams->comment, enc->streams->comment_length);
+    if (enc->packet_callback) enc->packet_callback(enc->packet_callback_data, p,
+        enc->streams->comment_length, 0);
+    oggp_commit_packet(enc->oggp, enc->streams->comment_length, 0, 0);
+    oggp_flush_page(enc->oggp);
+    enc->nb_hdr_stage = 2;
+    ret = output_pages(enc);
+    if (ret != OPE_OK) return ret;
+  }
+  enc->streams->stream_is_init = 1;
+  enc->streams->packetno = 2;
+  return OPE_OK;
+}
+
+/* Encode as many already-buffered 48 kHz frames as the decision window and
+   the write callback currently allow. One packet is in flight at most: once a
+   packet is committed its frame is consumed from the PCM buffer even if its
+   page is refused, so a resumed call retries the page instead of re-encoding
+   (which would corrupt the encoder state). Returns OPE_OK / OPE_WOULD_BLOCK /
+   a negative error. */
+static int nb_encode_buffer(OggOpusEnc *enc) {
+  opus_int32 max_packet_size;
+  opus_int64 end_granule;
+  /* The EOS page was already acknowledged and the stream torn down. */
+  if (enc->nb_finished || enc->streams == NULL) return OPE_OK;
+  max_packet_size = (1277*6+2)*enc->header.nb_streams;
+  end_granule = compute_end_granule(enc, enc->streams);
+  /* A held page is always retried even when the buffer does not hold a full
+     decision window yet (e.g. while draining the tail). */
+  while (oggp_page_pending(enc->oggp) ||
+      enc->buffer_end-enc->buffer_start > enc->frame_size + enc->decision_delay) {
+    opus_int32 pred;
+    int nbBytes;
+    int e_o_s;
+    int ret;
+    opus_int64 granulepos;
+    unsigned char *packet;
+    if (enc->unrecoverable) return enc->unrecoverable;
+    /* A page is waiting to be acknowledged: retry the same bytes first and
+       do not pack or notify any new packet. */
+    if (oggp_page_pending(enc->oggp)) {
+      ret = output_pages(enc);
+      if (ret != OPE_OK) return ret;
+      if (enc->nb_finished) return OPE_OK;
+      continue;
+    }
+    opeint_encoder_ctl(&enc->st, OPUS_GET_PREDICTION_DISABLED(&pred));
+    /* Last packet may be shrunk to the smallest multiple of 20 ms. */
+    if (enc->draining && enc->frame_size_request > OPUS_FRAMESIZE_20_MS) {
+      opus_int64 last_granule = compute_end_granule(enc, enc->last_stream);
+      if (enc->curr_granule + enc->frame_size >= last_granule) {
+        int min_samples = last_granule - enc->curr_granule;
+        int frame_size_request = OPUS_FRAMESIZE_20_MS;
+        while (compute_frame_samples(frame_size_request) < min_samples) frame_size_request++;
+        assert(frame_size_request <= enc->frame_size_request);
+        ope_encoder_ctl(enc, OPUS_SET_EXPERT_FRAME_DURATION(frame_size_request));
+      }
+    }
+    packet = oggp_get_packet_buffer(enc->oggp, max_packet_size);
+    nbBytes = opeint_encode_float(&enc->st,
+        &enc->buffer[enc->channels*enc->buffer_start],
+        enc->buffer_end-enc->buffer_start, packet, max_packet_size);
+    if (nbBytes < 0) {
+      enc->unrecoverable = OPE_INTERNAL_ERROR;
+      return OPE_INTERNAL_ERROR;
+    }
+    opeint_encoder_ctl(&enc->st, OPUS_SET_PREDICTION_DISABLED(pred));
+    assert(nbBytes > 0);
+    enc->curr_granule += enc->frame_size;
+    granulepos = enc->curr_granule - enc->streams->granule_offset;
+    e_o_s = enc->curr_granule >= end_granule;
+    if (e_o_s) granulepos = end_granule - enc->streams->granule_offset;
+    /* The packet notification is emitted exactly once, before the packet is
+       committed; a refused page happens later and never re-notifies. */
+    if (enc->packet_callback)
+      enc->packet_callback(enc->packet_callback_data, packet, nbBytes, 0);
+    oggp_commit_packet(enc->oggp, nbBytes, granulepos, e_o_s);
+    if (e_o_s) oggp_flush_page(enc->oggp);
+    /* The frame is encoded and the packet is owned by the oggpacker; its PCM
+       is consumed regardless of whether the page write is accepted now. */
+    enc->buffer_start += enc->frame_size;
+    ret = output_pages(enc);
+    if (ret != OPE_OK) return ret;
+    if (enc->nb_finished) return OPE_OK;
+  }
+  if (enc->buffer_end == BUFFER_SAMPLES) shift_buffer(enc);
+  assert(enc->buffer_end < BUFFER_SAMPLES);
+  return OPE_OK;
+}
+
+/* One-shot drain padding: LPC extrapolation, resampler tail and zero fill.
+   Mirrors ope_encoder_drain() but runs at most once for the whole stream. */
+static int nb_generate_padding(OggOpusEnc *enc) {
+  int pad_samples;
+  int resampler_drain = 0;
+  if (enc->nb_pad_done) return OPE_OK;
+  if (enc->re) resampler_drain = speex_resampler_get_output_latency(enc->re);
+  pad_samples = MAX(LPC_PADDING,
+      enc->global_granule_offset + enc->frame_size + resampler_drain + 1);
+  shift_buffer(enc);
+  assert(enc->buffer_end + pad_samples <= BUFFER_SAMPLES);
+  memset(&enc->buffer[enc->channels*enc->buffer_end], 0,
+      pad_samples*enc->channels*sizeof(enc->buffer[0]));
+  if (enc->re) {
+    int remaining = pad_samples;
+    extend_signal(&enc->lpc_buffer[LPC_INPUT*enc->channels], LPC_INPUT,
+        LPC_PADDING, enc->channels);
+    do {
+      spx_uint32_t in_samples = LPC_PADDING;
+      spx_uint32_t out_samples = remaining;
+      speex_resampler_process_interleaved_float(enc->re,
+          &enc->lpc_buffer[LPC_INPUT*enc->channels], &in_samples,
+          &enc->buffer[enc->channels*enc->buffer_end], &out_samples);
+      enc->buffer_end += out_samples;
+      remaining -= out_samples;
+      memset(&enc->lpc_buffer[LPC_INPUT*enc->channels], 0,
+          LPC_PADDING*enc->channels*sizeof(enc->lpc_buffer[0]));
+    } while (remaining > 0);
+  } else {
+    extend_signal(&enc->buffer[enc->channels*enc->buffer_end], enc->buffer_end,
+        LPC_PADDING, enc->channels);
+    enc->buffer_end += pad_samples;
+  }
+  enc->decision_delay = 0;
+  enc->draining = 1;
+  assert(enc->buffer_end <= BUFFER_SAMPLES);
+  enc->nb_pad_done = 1;
+  return OPE_OK;
+}
+
+/* Roll the LPC analysis window forward over exactly the input frames that
+   were pulled into the pipeline. Applying this per pulled prefix is
+   equivalent to the single whole-chunk update done by the blocking API. */
+static void nb_lpc_push(OggOpusEnc *enc, const float *pcm, int frames) {
+  int channels = enc->channels;
+  int i;
+  if (enc->lpc_buffer == NULL || frames == 0) return;
+  if (frames >= LPC_INPUT) {
+    for (i=0;i<LPC_INPUT*channels;i++)
+      enc->lpc_buffer[i] = pcm[(frames-LPC_INPUT)*channels + i];
+  } else {
+    for (i=0;i<(LPC_INPUT-frames)*channels;i++)
+      enc->lpc_buffer[i] = enc->lpc_buffer[frames*channels + i];
+    for (i=0;i<frames*channels;i++)
+      enc->lpc_buffer[(LPC_INPUT-frames)*channels + i] = pcm[i];
+  }
+}
+
+/* Feed float PCM through the resampler/direct copy and the encoder, stopping
+   at the first refused page. *consumed reports input frames per channel
+   actually pulled into the pipeline (always a prefix of the offer). */
+static int nb_write_float_impl(OggOpusEnc *enc, const float *pcm, int frames,
+    int *consumed) {
+  int channels = enc->channels;
+  int offered = frames;
+  int ret;
+  *consumed = 0;
+  ret = nb_check_ready(enc);
+  if (ret != OPE_OK) return ret;
+  if (frames < 0 || (frames > 0 && pcm == NULL) || consumed == NULL)
+    return OPE_BAD_ARG;
+  /* Once the input is closed only zero-frame progress calls remain legal. */
+  if (frames > 0 && (enc->nb_finished || enc->nb_finish_requested))
+    return OPE_TOO_LATE;
+  /* Already finished: nothing left to pull or encode; stay idempotent. */
+  if (enc->nb_finished || enc->last_stream == NULL) {
+    *consumed = 0;
+    return OPE_OK;
+  }
+  /* Header pages go out first; while one is refused no input is pulled in,
+     so the caller can re-offer the exact same PCM verbatim. */
+  ret = nb_init_stream(enc);
+  if (ret != OPE_OK) return ret;
+  enc->last_stream->header_is_frozen = 1;
+  while (frames > 0) {
+    spx_uint32_t in_samples, out_samples;
+    int i;
+    out_samples = BUFFER_SAMPLES-enc->buffer_end;
+    if (enc->re != NULL) {
+      in_samples = frames;
+      speex_resampler_process_interleaved_float(enc->re, pcm, &in_samples,
+          &enc->buffer[channels*enc->buffer_end], &out_samples);
+    } else {
+      int curr = MIN((spx_uint32_t)frames, out_samples);
+      for (i=0;i<channels*curr;i++)
+        enc->buffer[channels*enc->buffer_end+i] = pcm[i];
+      in_samples = out_samples = curr;
+    }
+    /* Account only for frames really pulled in. */
+    enc->write_sample += in_samples;
+    enc->last_stream->end_sample = enc->write_sample;
+    nb_lpc_push(enc, pcm, in_samples);
+    enc->buffer_end += out_samples;
+    pcm += in_samples*channels;
+    frames -= in_samples;
+    *consumed = offered - frames;
+    ret = nb_encode_buffer(enc);
+    if (ret != OPE_OK) return ret;
+  }
+  /* A zero-frame call (or the tail of a finished offer) still drives any
+     audio that is now eligible. */
+  *consumed = offered;
+  ret = nb_encode_buffer(enc);
+  if (ret != OPE_OK) return ret;
+  return OPE_OK;
+}
+
+int ope_encoder_enable_nonblocking(OggOpusEnc *enc) {
+  if (enc == NULL) return OPE_BAD_ARG;
+  if (enc->unrecoverable) return enc->unrecoverable;
+  /* Only brand-new callback encoders: nothing must have been written, drained,
+     pulled, chained or initialized yet. */
+  if (enc->pull_api || enc->file_api) return OPE_UNIMPLEMENTED;
+  if (enc->nonblocking) return OPE_UNIMPLEMENTED;
+  if (enc->oggp != NULL || enc->draining || enc->write_sample != 0
+      || enc->buffer_start != 0 || enc->buffer_end != 0)
+    return OPE_TOO_LATE;
+  if (enc->streams == NULL || enc->streams->next != NULL
+      || enc->streams->stream_is_init || enc->last_stream != enc->streams)
+    return OPE_TOO_LATE;
+  if (enc->header.channel_mapping != 0 && enc->header.channel_mapping != 1)
+    return OPE_UNIMPLEMENTED;
+  if (enc->channels < 1 || enc->channels > 8) return OPE_BAD_ARG;
+  if (enc->callbacks.write == NULL || enc->callbacks.close == NULL)
+    return OPE_BAD_ARG;
+  enc->nonblocking = 1;
+  return OPE_OK;
+}
+
+int ope_encoder_write_float_some(OggOpusEnc *enc, const float *pcm,
+    int frames, int *consumed) {
+  if (consumed) *consumed = 0;
+  if (enc == NULL || consumed == NULL || frames < 0
+      || (frames > 0 && pcm == NULL))
+    return OPE_BAD_ARG;
+  return nb_write_float_impl(enc, pcm, frames, consumed);
+}
+
+int ope_encoder_write_some(OggOpusEnc *enc, const opus_int16 *pcm,
+    int frames, int *consumed) {
+  int channels;
+  int i;
+  int ret;
+  float *fbuf;
+  if (consumed) *consumed = 0;
+  if (enc == NULL) return OPE_BAD_ARG;
+  ret = nb_check_ready(enc);
+  if (ret != OPE_OK) return ret;
+  if (consumed == NULL || frames < 0 || (frames > 0 && pcm == NULL))
+    return OPE_BAD_ARG;
+  channels = enc->channels;
+  if (frames == 0) return nb_write_float_impl(enc, NULL, 0, consumed);
+  /* Bounded scratch buffer: at most CONVERT_BUFFER interleaved values,
+     independent of the total recording length. */
+  fbuf = malloc(sizeof(*fbuf)*CONVERT_BUFFER);
+  if (fbuf == NULL) return OPE_ALLOC_FAIL;
+  {
+    int remaining = frames;
+    const opus_int16 *src = pcm;
+    int total_consumed = 0;
+    while (remaining > 0) {
+      int chunk = MIN(remaining, CONVERT_BUFFER/channels);
+      int used = 0;
+      for (i=0;i<chunk*channels;i++) fbuf[i] = (1.f/32768)*src[i];
+      ret = nb_write_float_impl(enc, fbuf, chunk, &used);
+      total_consumed += used;
+      src += used*channels;
+      remaining -= used;
+      if (ret != OPE_OK) break;
+      if (used == 0) {
+        /* Offered but nothing pulled in: report backpressure, no busy loop. */
+        ret = OPE_WOULD_BLOCK;
+        break;
+      }
+    }
+    free(fbuf);
+    *consumed = total_consumed;
+    return ret;
+  }
+}
+
+int ope_encoder_resume(OggOpusEnc *enc) {
+  int ret;
+  ret = nb_check_ready(enc);
+  if (ret != OPE_OK) return ret;
+  if (enc->nb_finished) return OPE_OK;
+  /* Retry any refused header page first, then buffered audio, then padding. */
+  ret = nb_init_stream(enc);
+  if (ret != OPE_OK) return ret;
+  ret = nb_encode_buffer(enc);
+  if (ret != OPE_OK) return ret;
+  if (enc->nb_finish_requested) {
+    ret = nb_generate_padding(enc);
+    if (ret != OPE_OK) return ret;
+    ret = nb_encode_buffer(enc);
+    if (ret != OPE_OK) return ret;
+    /* Still not finished means a page is still being refused. */
+    return enc->nb_finished ? OPE_OK : OPE_WOULD_BLOCK;
+  }
+  return OPE_OK;
+}
+
+int ope_encoder_drain_nonblocking(OggOpusEnc *enc) {
+  int ret;
+  ret = nb_check_ready(enc);
+  if (ret != OPE_OK) return ret;
+  if (enc->nb_finished) return OPE_OK;
+  /* First call closes the input; the one-shot padding can never be redone. */
+  enc->nb_finish_requested = 1;
+  ret = nb_init_stream(enc);
+  if (ret != OPE_OK) return ret;
+  ret = nb_generate_padding(enc);
+  if (ret != OPE_OK) return ret;
+  ret = nb_encode_buffer(enc);
+  if (ret != OPE_OK) return ret;
+  return enc->nb_finished ? OPE_OK : OPE_WOULD_BLOCK;
+}
+
+/* ========================== End nonblocking mode ========================== */
+
 /* Add/encode any number of float samples to the file. */
 int ope_encoder_write_float(OggOpusEnc *enc, const float *pcm, int samples_per_channel) {
   int channels = enc->channels;
   if (enc->unrecoverable) return enc->unrecoverable;
+  if (enc->nonblocking) return OPE_UNIMPLEMENTED;
   if (enc->last_stream == NULL) return OPE_TOO_LATE;
   enc->last_stream->header_is_frozen = 1;
   if (!enc->streams->stream_is_init) init_stream(enc);
@@ -798,6 +1239,7 @@ int ope_encoder_write_float(OggOpusEnc *enc, const float *pcm, int samples_per_c
 int ope_encoder_write(OggOpusEnc *enc, const opus_int16 *pcm, int samples_per_channel) {
   int channels = enc->channels;
   if (enc->unrecoverable) return enc->unrecoverable;
+  if (enc->nonblocking) return OPE_UNIMPLEMENTED;
   if (enc->last_stream == NULL) return OPE_TOO_LATE;
   enc->last_stream->header_is_frozen = 1;
   if (!enc->streams->stream_is_init) init_stream(enc);
@@ -844,6 +1286,7 @@ int ope_encoder_write(OggOpusEnc *enc, const opus_int16 *pcm, int samples_per_ch
 /* Get the next page from the stream. Returns 1 if there is a page available, 0 if not. */
 int ope_encoder_get_page(OggOpusEnc *enc, unsigned char **page, opus_int32 *len, int flush) {
   if (enc->unrecoverable) return enc->unrecoverable;
+  if (enc->nonblocking) return OPE_UNIMPLEMENTED;
   if (!enc->pull_api || enc->oggp == NULL) return 0;
   else {
     if (flush) oggp_flush_page(enc->oggp);
@@ -857,6 +1300,7 @@ int ope_encoder_drain(OggOpusEnc *enc) {
   int pad_samples;
   int resampler_drain = 0;
   if (enc->unrecoverable) return enc->unrecoverable;
+  if (enc->nonblocking) return OPE_UNIMPLEMENTED;
   /* Check if it's already been drained. */
   if (enc->streams == NULL) return OPE_TOO_LATE;
   if (!enc->streams->stream_is_init) init_stream(enc);
@@ -913,6 +1357,7 @@ void ope_encoder_destroy(OggOpusEnc *enc) {
 /* Ends the stream and create a new stream within the same file. */
 int ope_encoder_chain_current(OggOpusEnc *enc, OggOpusComments *comments) {
   EncStream *prev_stream = enc->last_stream;
+  if (enc->nonblocking) return OPE_UNIMPLEMENTED;
   if (prev_stream == NULL) return OPE_TOO_LATE;
   int ret = ope_encoder_continue_new_callbacks(enc, prev_stream->user_data, comments);
   if (ret != OPE_OK) return ret;
@@ -927,6 +1372,7 @@ int ope_encoder_chain_current(OggOpusEnc *enc, OggOpusComments *comments) {
 int ope_encoder_continue_new_file(OggOpusEnc *enc, const char *path, OggOpusComments *comments) {
   int ret;
   struct StdioObject *obj;
+  if (enc->nonblocking) return OPE_UNIMPLEMENTED;
   if (!(obj = malloc(sizeof(*obj)))) return OPE_ALLOC_FAIL;
   obj->file = opeint_fopen(path, "wb");
   if (!obj->file) {
@@ -945,6 +1391,7 @@ int ope_encoder_continue_new_file(OggOpusEnc *enc, const char *path, OggOpusComm
 int ope_encoder_continue_new_callbacks(OggOpusEnc *enc, void *user_data, OggOpusComments *comments) {
   EncStream *new_stream;
   if (enc->unrecoverable) return enc->unrecoverable;
+  if (enc->nonblocking) return OPE_UNIMPLEMENTED;
   if (enc->last_stream == NULL) return OPE_TOO_LATE;
   new_stream = stream_create(comments);
   if (!new_stream) return OPE_ALLOC_FAIL;
@@ -957,6 +1404,7 @@ int ope_encoder_continue_new_callbacks(OggOpusEnc *enc, void *user_data, OggOpus
 
 int ope_encoder_flush_header(OggOpusEnc *enc) {
   if (enc->unrecoverable) return enc->unrecoverable;
+  if (enc->nonblocking) return OPE_UNIMPLEMENTED;
   /* With chained streams, this function only ensures that the initial
      headers have been written.  Headers for additional chained streams
      will be written as soon as we have enough audio to close out the

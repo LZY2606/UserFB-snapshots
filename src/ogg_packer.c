@@ -145,6 +145,10 @@ struct oggpacker {
   oggp_page *pages;
   size_t pages_size;
   size_t pages_fill;
+  /* Page rendered with oggp_peek_next_page() but not yet acknowledged. While
+     non-NULL the page is locked in place and no packet can be committed. */
+  unsigned char *pending_page;
+  oggp_int32 pending_len;
   oggp_uint64 muxing_delay;
   int is_eos;
   oggp_uint64 curr_granule;
@@ -161,6 +165,8 @@ oggpacker *oggp_create(oggp_int32 serialno) {
   oggp->lacing = NULL;
   oggp->pages = NULL;
   oggp->user_buf = NULL;
+  oggp->pending_page = NULL;
+  oggp->pending_len = 0;
 
   oggp->buf_size = MAX_PAGE_SIZE;
   oggp->lacing_size = 256;
@@ -265,6 +271,8 @@ int oggp_commit_packet(oggpacker *oggp, oggp_int32 bytes, oggp_uint64 granulepos
   size_t i;
   size_t nb_255s;
   assert(oggp->user_buf != NULL);
+  /* Packets cannot be appended while a page is waiting to be acknowledged. */
+  if (oggp->pending_page != NULL) return 1;
   nb_255s = bytes/255;
   if (oggp->lacing_fill-oggp->lacing_begin+nb_255s+1 > 255 ||
       (oggp->muxing_delay && granulepos - oggp->last_granule > oggp->muxing_delay)) {
@@ -314,6 +322,8 @@ int oggp_flush_page(oggpacker *oggp) {
   oggp_page *p;
   int cont = 0;
   size_t nb_lacing;
+  /* A page is held for acknowledgement and cannot be overwritten. */
+  if (oggp->pending_page != NULL) return 1;
   if (oggp->lacing_fill == oggp->lacing_begin) {
     return 1;
   }
@@ -360,20 +370,15 @@ int oggp_flush_page(oggpacker *oggp) {
   return 0;
 }
 
-/** Get a pointer to the contents of the next available page. Pointer is
-    invalidated on the next call to oggp_get_next_page() or oggp_commit_packet(). */
-int oggp_get_next_page(oggpacker *oggp, unsigned char **page, oggp_int32 *bytes) {
+/** Render the first queued page into the header space in front of its body.
+    The rendered bytes stay valid while the page stays first in the queue. */
+static void oggp_render_next_page(oggpacker *oggp) {
   oggp_page *p;
   int i;
   unsigned char *ptr;
   size_t len;
   int header_size;
   oggp_uint64 granule_pos;
-  if (oggp->pages_fill == 0) {
-    *page = NULL;
-    *bytes = 0;
-    return 0;
-  }
   p = &oggp->pages[0];
   header_size = 27 + p->lacing_size;
   /* Don't use indexing in case header_size > p->buf_pos. */
@@ -415,12 +420,62 @@ int oggp_get_next_page(oggpacker *oggp, unsigned char **page, oggp_int32 *bytes)
 
   /* CRC is always last. */
   ogg_page_checksum_set(ptr, len);
+  oggp->pending_len = len;
+  oggp->pending_page = ptr;
+}
 
-  *page = ptr;
-  *bytes = len;
+/** Get a pointer to the contents of the next available page. Pointer is
+    invalidated on the next call to oggp_get_next_page() or oggp_commit_packet(). */
+int oggp_get_next_page(oggpacker *oggp, unsigned char **page, oggp_int32 *bytes) {
+  if (oggp->pages_fill == 0) {
+    *page = NULL;
+    *bytes = 0;
+    return 0;
+  }
+  oggp_render_next_page(oggp);
+  *page = oggp->pending_page;
+  *bytes = oggp->pending_len;
+  oggp->pending_page = NULL;
+  oggp->pending_len = 0;
   oggp->pages_fill--;
   memmove(&oggp->pages[0], &oggp->pages[1], oggp->pages_fill*sizeof(oggp_page));
   return 1;
+}
+
+/** Render the next available page without removing it from the queue. The
+    same pointer (with identical bytes) is returned on every call until the
+    page is acknowledged with oggp_ack_page(). */
+int oggp_peek_next_page(oggpacker *oggp, unsigned char **page, oggp_int32 *bytes) {
+  if (oggp->pages_fill == 0) {
+    *page = NULL;
+    *bytes = 0;
+    return 0;
+  }
+  if (oggp->pending_page == NULL) oggp_render_next_page(oggp);
+  *page = oggp->pending_page;
+  *bytes = oggp->pending_len;
+  return 1;
+}
+
+/** Drop the page previously obtained with oggp_peek_next_page(). */
+int oggp_ack_page(oggpacker *oggp) {
+  if (oggp->pending_page == NULL) return 1;
+  oggp->pending_page = NULL;
+  oggp->pending_len = 0;
+  oggp->pages_fill--;
+  memmove(&oggp->pages[0], &oggp->pages[1], oggp->pages_fill*sizeof(oggp_page));
+  return 0;
+}
+
+/** Returns 1 when a page is held (peeked but not yet acknowledged). */
+int oggp_page_pending(oggpacker *oggp) {
+  return oggp->pending_page != NULL;
+}
+
+/** Returns the Ogg header flags of the first queued page (0 if empty). */
+int oggp_peek_page_flags(oggpacker *oggp) {
+  if (oggp->pages_fill == 0) return 0;
+  return oggp->pages[0].flags;
 }
 
 /** Creates a new (chained) stream. This closes all outstanding pages. These

@@ -87,6 +87,8 @@ extern "C" {
 #define OPE_API_VERSION 0
 
 #define OPE_OK 0
+/* A nonblocking write could not accept the whole page right now; retry later. */
+#define OPE_WOULD_BLOCK 1
 /* Based on the relevant libopus code minus 10. */
 #define OPE_BAD_ARG -11
 #define OPE_INTERNAL_ERROR -13
@@ -376,6 +378,75 @@ OPE_EXPORT int ope_encoder_continue_new_callbacks(OggOpusEnc *enc, void *user_da
     \return Error code
  */
 OPE_EXPORT int ope_encoder_flush_header(OggOpusEnc *enc);
+
+/**\name Nonblocking encoding
+
+   The nonblocking API is meant for callback encoders whose write page callback
+   may temporarily refuse a page because its output queue is full. In this
+   mode the write callback returns:
+   - 0: the whole page was accepted,
+   - 1 (#OPE_WOULD_BLOCK): the page was not accepted at all; the exact same
+     bytes are presented again on the next call,
+   - a negative value: a permanent write failure, after which the write
+     callback is never called again.
+
+   A page stays owned by the encoder until it has been accepted; it cannot be
+   overwritten by later packets. Packet notifications, input sample counters
+   and page acknowledgements are each committed at most once. All buffering
+   stays bounded by the fixed decision delay, the encoder/resampler state and
+   the single page currently in flight.
+
+   The nonblocking API cannot be mixed with the regular write/drain/get_page/
+   flush_header entry points, and does not support chained or continued
+   streams. */
+/**@{*/
+
+/** Switch a freshly-created callback encoder to nonblocking mode.
+    Only mapping families 0 and 1 with 1 to 8 channels are supported, and the
+    encoder must not have processed any data yet. On failure the encoder is
+    left completely unchanged.
+    \param[in,out] enc Encoder created with ope_encoder_create_callbacks()
+    \return #OPE_OK on success, a negative error code otherwise. */
+OPE_EXPORT int ope_encoder_enable_nonblocking(OggOpusEnc *enc);
+
+/** Encode 16-bit PCM without ever blocking on the write page callback.
+    \param[in,out] enc       Encoder in nonblocking mode
+    \param         pcm       Interleaved input samples (may be NULL for a
+                             zero-frame call)
+    \param         frames    Number of samples per channel offered
+    \param[out]    consumed  Number of samples per channel actually taken
+                             (always a prefix of the offer); set to 0 on bad
+                             arguments
+    \return #OPE_OK when all currently available output was pushed through,
+            #OPE_WOULD_BLOCK when the write callback refused a page (some
+            prefix may still have been consumed), or a negative error code. */
+OPE_EXPORT int ope_encoder_write_some(OggOpusEnc *enc, const opus_int16 *pcm,
+    int frames, int *consumed);
+
+/** Encode float PCM without ever blocking on the write page callback.
+    See ope_encoder_write_some() for the semantics. */
+OPE_EXPORT int ope_encoder_write_float_some(OggOpusEnc *enc, const float *pcm,
+    int frames, int *consumed);
+
+/** Retry the page that was refused (if any) and push everything that can
+    currently make progress. Before draining is requested this never closes
+    the input and returns #OPE_OK once all available pages are accepted. After
+    draining is requested it returns #OPE_OK only once the EOS page was
+    accepted and the close callback succeeded, otherwise #OPE_WOULD_BLOCK.
+    \param[in,out] enc Encoder in nonblocking mode
+    \return #OPE_OK, #OPE_WOULD_BLOCK or a negative error code. */
+OPE_EXPORT int ope_encoder_resume(OggOpusEnc *enc);
+
+/** Close the input and drive the one-shot LPC extrapolation, resampler tail
+    and encoder padding to completion. After the first call no non-empty PCM
+    can be accepted anymore. Repeated calls keep retrying the same output.
+    Returns #OPE_OK only once the EOS page was accepted and close succeeded,
+    #OPE_WOULD_BLOCK while a page is still refused, and a negative error code
+    on a sticky failure. Completion is idempotent and close runs at most once.
+    \param[in,out] enc Encoder in nonblocking mode
+    \return #OPE_OK, #OPE_WOULD_BLOCK or a negative error code. */
+OPE_EXPORT int ope_encoder_drain_nonblocking(OggOpusEnc *enc);
+/**@}*/
 
 /** Set encoder options.
     \param[in,out] enc Encoder

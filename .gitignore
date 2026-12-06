@@ -13,6 +13,9 @@ Session.vim
 .dirstamp
 .libs
 
+# Task build output
+/.task-build/
+
 /package_version
 /doc/Doxyfile
 
