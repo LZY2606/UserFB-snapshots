@@ -1,5 +1,6 @@
 ## 5.0.0 (unreleased)
 
+- Add `DockLayout.reopenClosedTab()` with a LIFO history of the last 20 explicitly closed single tabs. Tabs are stored as `saveTab` references and reloaded through the optional `loadClosedTab` (or `loadTab`/`tabs`), so closing still unmounts content and reopening builds a fresh editor component placed into the current layout.
 - Add an optional `tabs` registry for resolving `{id}` references and updating tab definitions without moving tabs or resetting cached component state. `dockMove` and `updateTab` accept tab references, and `loadTab` can return `null` to skip unavailable tabs.
 - Add `sideColumns` with collapsible tab-title rails, accordion panels, outer padding and saved column state.
 - Anchor floating panels near the right and bottom edges, preview anchors during dragging and resizing, and preserve edge gaps when the layout container resizes. Anchors are saved with the layout.

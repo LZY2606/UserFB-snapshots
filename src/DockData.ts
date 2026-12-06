@@ -376,6 +376,7 @@ export type DropDirection =
   | 'move' // dockbox or float panel moved, or float panel resized
   | 'active' // become active tab
   | 'update' // tab updated with updateTab
+  | 'reopen' // closed tab restored with DockLayout.reopenClosedTab
   | 'collapse' // side column collapsed or restored
   | 'accordion' // expanded panel in a side column changed
   ;

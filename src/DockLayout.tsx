@@ -36,6 +36,12 @@ import * as Serializer from "./Serializer";
 import * as DragManager from "./dragdrop/DragManager";
 import {MaxBox} from "./MaxBox";
 import {WindowBox} from "./WindowBox";
+import {
+  captureClosedTab,
+  placeReopenedTab,
+  ClosedTabRecord,
+  ReopenResult,
+} from "./ReopenClosed";
 
 /** DockLayout configuration, tab definitions and persistence callbacks. */
 export interface LayoutProps {
@@ -98,6 +104,15 @@ export interface LayoutProps {
    * @returns Full tab definition, or null to skip an unavailable tab.
    */
   loadTab?(tab: TabBase): TabData | null;
+
+  /**
+   * Resolve a tab when {@link reopenClosedTab} reopens a closed tab.
+   * May be asynchronous. Omitting it reuses {@link loadTab} and the {@link tabs}
+   * registry through the same resolution used for saved tab references.
+   * @param savedTab Reference stored when the tab was closed.
+   * @returns Full tab definition, or null when it cannot be restored.
+   */
+  loadClosedTab?(savedTab: TabBase): TabData | null | Promise<TabData | null>;
 
   /**
    * Add application data to a saved panel by mutating it.
@@ -210,6 +225,21 @@ export class DockLayout extends DockPortalManager implements DockContext {
     return this._ref;
   }
 
+  /** @ignore
+   * closed tab records, newest first; never serialized into the saved layout
+   */
+  _closedTabs: ClosedTabRecord[] = [];
+
+  /** @ignore
+   * the single in-flight reopen request; repeated reopenClosedTab calls reuse it
+   */
+  _reopenRequest: {record: ClosedTabRecord; promise: Promise<ReopenResult>; generation: number} | null = null;
+
+  /** @ignore
+   * invalidates pending reopen requests when the layout is replaced or unmounted
+   */
+  _reopenGeneration = 0;
+
   /** @ignore */
   prepareInitData(data: LayoutBase, tabDefinitions?: TabDefinitions): LayoutData {
     if (!this.props.tabs) {
@@ -300,6 +330,19 @@ export class DockLayout extends DockPortalManager implements DockContext {
         return;
       }
     }
+    // only explicit single-tab removals enter the closed-tab history; panel
+    // moves, drags and whole-panel removals never do
+    let closedRecord: ClosedTabRecord = null;
+    if (direction === 'remove' && !('tabs' in source)) {
+      try {
+        closedRecord = captureClosedTab(source as TabData, this.props.saveTab);
+      } catch {
+        closedRecord = null;
+      }
+      if (!closedRecord?.tab) {
+        closedRecord = null;
+      }
+    }
     let layout = this.getLayout();
     if (direction === 'maximize') {
       layout = Algorithm.maximize(layout, source);
@@ -349,12 +392,141 @@ export class DockLayout extends DockPortalManager implements DockContext {
         layout = Algorithm.addNextToTab(layout, source, target as TabData, direction);
       }
     }
+    let accepted = true;
     if (layout !== this.getLayout()) {
       layout = Algorithm.fixLayoutData(layout, this.props.groups);
       const currentTabId: string = source.hasOwnProperty('tabs') ? (source as PanelData).activeId : (source as TabData).id;
-      this.changeLayout(layout, currentTabId, direction);
+      accepted = this.changeLayout(layout, currentTabId, direction);
     }
     this.onDragStateChange(false);
+    // only record a removal that was actually applied; a controlled parent that
+    // rejects the proposal keeps the tab, so nothing enters the history
+    if (closedRecord && accepted) {
+      this.recordClosedTab(closedRecord);
+    }
+  }
+
+  /** @ignore
+   * push a closed tab onto the LIFO history, dropping any older record for the
+   * same tab id and keeping at most 20 entries for this DockLayout instance
+   */
+  private recordClosedTab(record: ClosedTabRecord) {
+    const id = record.tab?.id;
+    if (id != null) {
+      this._closedTabs = this._closedTabs.filter((item) => item.tab?.id !== id);
+    }
+    this._closedTabs.unshift(record);
+    if (this._closedTabs.length > 20) {
+      this._closedTabs.length = 20;
+    }
+  }
+
+  /**
+   * Reopen the most recently closed tab in the user's current layout.
+   *
+   * The tab content is reloaded through {@link LayoutProps.loadClosedTab} (or
+   * `loadTab`/`tabs` when it is omitted), so the old editor component is never
+   * reused. Repeated calls while a reload is in flight share the same request.
+   *
+   * @returns
+   * - `restored`: the tab was loaded and placed into the current layout.
+   * - `unavailable`: the loader failed, returned null or a different tab id, or
+   *   a controlled parent rejected the restore; the record stays retryable.
+   * - `stale`: a layout replacement or unmount invalidated the request, the tab
+   *   already exists, or it was reopened manually while loading.
+   * - `empty`: no closed tab is available.
+   */
+  reopenClosedTab(): Promise<ReopenResult> {
+    if (this._reopenRequest) {
+      return this._reopenRequest.promise;
+    }
+    const record = this._closedTabs[0];
+    if (!record) {
+      return Promise.resolve('empty');
+    }
+    const generation = this._reopenGeneration;
+    // register before starting: a synchronous loader (or throw) settles the
+    // promise in the same tick and the finally must be able to clear it
+    const request: NonNullable<DockLayout['_reopenRequest']> = {record, promise: null, generation};
+    this._reopenRequest = request;
+    request.promise = this.runReopen(record, generation);
+    return request.promise;
+  }
+
+  /** @ignore */
+  private async runReopen(record: ClosedTabRecord, generation: number): Promise<ReopenResult> {
+    try {
+      return await this.resolveReopen(record, generation);
+    } catch {
+      // an unexpected failure must not reject the promise or leave an empty
+      // panel; the record stays on the history so the caller can retry
+      return 'unavailable';
+    } finally {
+      if (this._reopenRequest?.record === record) {
+        this._reopenRequest = null;
+      }
+    }
+  }
+
+  /** @ignore */
+  private async resolveReopen(record: ClosedTabRecord, generation: number): Promise<ReopenResult> {
+    // the tab already exists (manual reopen or another restore): drop the
+    // stale record without selecting or touching it
+    if (record.tab?.id != null && this.find(record.tab.id, Algorithm.Filter.AnyTab)) {
+      this.discardClosedRecord(record);
+      return 'stale';
+    }
+    let loaded: TabData | null;
+    try {
+      if (this.props.loadClosedTab) {
+        loaded = await this.props.loadClosedTab(record.tab);
+      } else {
+        loaded = this.resolveTab(record.tab);
+      }
+    } catch {
+      return 'unavailable';
+    }
+    // layout replaced/unmounted while loading, or the component instance died
+    if (generation !== this._reopenGeneration || !this._isMounted) {
+      return 'stale';
+    }
+    if (!loaded || !('title' in loaded && 'content' in loaded)) {
+      return 'unavailable';
+    }
+    if (record.tab?.id != null && loaded.id !== record.tab.id) {
+      // null or a different id cannot restore the recorded tab
+      return 'unavailable';
+    }
+    if (this.find(loaded.id, Algorithm.Filter.AnyTab)) {
+      // manually reopened with the same id while the loader was pending
+      this.discardClosedRecord(record);
+      return 'stale';
+    }
+    const placed = placeReopenedTab(this.getLayout(), loaded, record, this.props.groups);
+    if (!placed) {
+      return 'unavailable';
+    }
+    const accepted = this.changeLayout(placed, loaded.id, 'reopen');
+    if (!accepted) {
+      // controlled parent rejected the restore in this React update
+      return 'unavailable';
+    }
+    this.discardClosedRecord(record);
+    return 'restored';
+  }
+
+  /** @ignore */
+  private discardClosedRecord(record: ClosedTabRecord) {
+    this._closedTabs = this._closedTabs.filter((item) => item !== record);
+  }
+
+  /**
+   * Closed-tab records available to {@link reopenClosedTab}, newest first.
+   * The list lives only for this DockLayout instance and is never serialized
+   * into the saved layout.
+   */
+  getClosedTabs(): readonly ClosedTabRecord[] {
+    return this._closedTabs;
   }
 
   /** @inheritDoc */
@@ -661,6 +833,15 @@ export class DockLayout extends DockPortalManager implements DockContext {
    * move focus to panelToFocus
    */
   componentDidUpdate(prevProps: Readonly<LayoutProps>, prevState: Readonly<LayoutState>, snapshot?: any) {
+    if (this.props.layout && this.props.layout !== prevProps.layout) {
+      if (this._emittedLayouts.has(this.props.layout)) {
+        // the parent accepted one of our proposals: it is not an external reset
+        this._emittedLayouts.delete(this.props.layout);
+      } else {
+        // a layout object we never proposed replaced the controlled layout
+        this.invalidateReopenHistory();
+      }
+    }
     if (this.panelToFocus) {
       let panel = this._ref.querySelector(`.dock-panel[data-dockid="${this.panelToFocus}"]`) as HTMLElement;
       if (panel && !panel.contains(this._ref.ownerDocument.activeElement)) {
@@ -677,12 +858,21 @@ export class DockLayout extends DockPortalManager implements DockContext {
     DragManager.removeDragStateListener(this.onDragStateChange);
     this._onWindowResize.cancel();
     this._isMounted = false;
+    // unmount makes every pending reopen stale
+    this.invalidateReopenHistory();
   }
 
   /** @ignore
    * layout state doesn't change instantly after setState, use this to make sure the correct layout is
    */
   tempLayout: LayoutData;
+
+  /** @ignore
+   * saved layout objects emitted through onLayoutChange that have not yet been
+   * seen back as the controlled layout prop; used to tell accepted proposals
+   * apart from externally supplied layout replacements
+   */
+  _emittedLayouts = new Set<LayoutBase>();
 
   /**
    * Replace the runtime layout without calling `onLayoutChange`.
@@ -701,16 +891,41 @@ export class DockLayout extends DockPortalManager implements DockContext {
 
   /** @ignore
    * change layout
+   *
+   * Controlled `remove` and `reopen` changes flush the proposal synchronously
+   * and return whether the parent accepted it in the same React round; other
+   * changes and uncontrolled layouts return true.
    */
-  changeLayout(layoutData: LayoutData, currentTabId: string, direction: DropDirection, silent: boolean = false) {
+  changeLayout(
+    layoutData: LayoutData,
+    currentTabId: string,
+    direction: DropDirection,
+    silent: boolean = false
+  ): boolean {
     let {layout, onLayoutChange} = this.props;
-    let savedLayout: LayoutBase;
     if (onLayoutChange) {
-      savedLayout = Serializer.saveLayoutData(layoutData, this.props.saveTab, this.props.afterPanelSaved);
+      let savedLayout = Serializer.saveLayoutData(layoutData, this.props.saveTab, this.props.afterPanelSaved);
       layoutData.loadedFrom = savedLayout;
+      if (layout) {
+        // remember controlled proposals so a returning layout object is
+        // recognized as an accepted change rather than an external replacement;
+        // entries a parent never sends back can never match a future layout, so
+        // evict the oldest ones once the set grows large
+        if (this._emittedLayouts.size >= 64) {
+          const oldest = this._emittedLayouts.values().next().value;
+          this._emittedLayouts.delete(oldest);
+        }
+        this._emittedLayouts.add(savedLayout);
+      }
+      if (layout && (direction === 'remove' || direction === 'reopen')) {
+        return this.proposeLayout(savedLayout, currentTabId, direction, () => {
+          onLayoutChange(savedLayout, currentTabId, direction);
+          // force an update so the layout prop is either updated or reverted
+          this.forceUpdate();
+        });
+      }
       onLayoutChange(savedLayout, currentTabId, direction);
       if (layout) {
-        // if layout prop is defined, we need to force an update to make sure it's either updated or reverted back
         this.forceUpdate();
       }
     }
@@ -718,6 +933,43 @@ export class DockLayout extends DockPortalManager implements DockContext {
       // uncontrolled layout when Props.layout is not defined
       this.setLayout(layoutData);
     }
+    return true;
+  }
+
+  /** @ignore
+   * emit a controlled proposal and decide within the same React round whether
+   * the parent applied it; flushSync commits the parent's state update (or the
+   * forced revert) before the tab verdict is read
+   */
+  private proposeLayout(
+    savedLayout: LayoutBase,
+    tabId: string,
+    direction: DropDirection,
+    emit: () => void
+  ): boolean {
+    try {
+      ReactDOM.flushSync(emit);
+    } catch {
+      // keep the current layout as the source of truth if a flush fails
+    }
+    const accepted = (() => {
+      const exists = !!Algorithm.find(this.getLayout(), tabId, Algorithm.Filter.AnyTab);
+      return direction === 'reopen' ? exists : !exists;
+    })();
+    if (!accepted) {
+      // the parent rejected this proposal, so its object must stay unknown
+      this._emittedLayouts.delete(savedLayout);
+    }
+    return accepted;
+  }
+
+  /** @ignore
+   * invalidate closed-tab history and any in-flight reopen; late loads can no
+   * longer restore into the replaced layout
+   */
+  private invalidateReopenHistory() {
+    this._reopenGeneration++;
+    this._closedTabs = [];
   }
 
   /** @ignore
@@ -748,6 +1000,9 @@ export class DockLayout extends DockPortalManager implements DockContext {
    * @param savedLayout Previously saved or application-provided layout.
    */
   loadLayout(savedLayout: LayoutBase) {
+    // a directly loaded layout replaces the current one: closed-tab history and
+    // in-flight reopen requests are discarded, late loads cannot restore into it
+    this.invalidateReopenHistory();
     this.setLayout(DockLayout.loadLayoutData(savedLayout, this.props, this._ref.offsetWidth, this._ref.offsetHeight, this.state.tabDefinitions));
   }
 
