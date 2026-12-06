@@ -32,6 +32,7 @@ type Handler struct {
 	rootObjectFn     RootObjectFn
 	resultCallbackFn ResultCallbackFn
 	formatErrorFn    func(err error) gqlerrors.FormattedError
+	uploads          *UploadConfig
 }
 
 type RequestOptions struct {
@@ -127,9 +128,23 @@ func NewRequestOptions(r *http.Request) *RequestOptions {
 // ContextHandler provides an entrypoint into executing graphQL queries with a
 // user-provided context.
 func (h *Handler) ContextHandler(ctx context.Context, w http.ResponseWriter, r *http.Request) {
-	// get query
-	opts := NewRequestOptions(r)
+	// The multipart upload entry point is opt-in and owns its request
+	// lifecycle (spooling, association checks and per-request cleanup).
+	// Every other content type keeps the historical NewRequestOptions path.
+	if h.uploads != nil && isMultipartFormRequest(r) {
+		h.handleUploadRequest(ctx, w, r)
+		return
+	}
 
+	h.executeRequestOptions(ctx, w, r, NewRequestOptions(r))
+}
+
+// executeRequestOptions runs the GraphQL pipeline for already parsed request
+// options, renders IDE pages when configured, encodes the response and runs
+// the result callback. The multipart upload path builds its RequestOptions
+// after validating the form and calls this same method so both entries share
+// one execution and response path.
+func (h *Handler) executeRequestOptions(ctx context.Context, w http.ResponseWriter, r *http.Request, opts *RequestOptions) {
 	// execute graphql query
 	params := graphql.Params{
 		Schema:         *h.Schema,
@@ -220,6 +235,10 @@ type Config struct {
 	RootObjectFn     RootObjectFn
 	ResultCallbackFn ResultCallbackFn
 	FormatErrorFn    func(err error) gqlerrors.FormattedError
+	// Uploads opts in to the multipart/form-data upload entry point. When
+	// nil, multipart requests keep the historical (unhandled) behavior and
+	// JSON/urlencoded/GET requests are unchanged.
+	Uploads *UploadConfig
 }
 
 func NewConfig() *Config {
@@ -250,5 +269,6 @@ func New(p *Config) *Handler {
 		rootObjectFn:     p.RootObjectFn,
 		resultCallbackFn: p.ResultCallbackFn,
 		formatErrorFn:    p.FormatErrorFn,
+		uploads:          p.Uploads,
 	}
 }
