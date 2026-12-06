@@ -71,6 +71,12 @@ public class AudioEvent {
 	private int bytesProcessing;
 
 	/**
+	 * Absolute frame information for the current window. Only set when the
+	 * dispatcher runs with an explicit frame range; otherwise {@code null}.
+	 */
+	private FrameSpan frameSpan;
+
+	/**
 	 * Creates a new audio event with a certain audio format
 	 * @param format The format to use to convert from bytes to floats.
 	 */
@@ -278,7 +284,26 @@ public class AudioEvent {
 	 */
 	public void setBytesProcessing(int bytesProcessing) {
 		this.bytesProcessing = bytesProcessing;
-		
+
 	}
-	
+
+	/**
+	 * Absolute source-frame information for this window.
+	 *
+	 * @return the frame span of this window, or {@code null} when the
+	 *         dispatcher was not configured with an explicit frame range.
+	 */
+	public FrameSpan getFrameSpan(){
+		return frameSpan;
+	}
+
+	/**
+	 * Sets the absolute source-frame information for this window.
+	 *
+	 * @param frameSpan the frame span to associate with this event.
+	 */
+	public void setFrameSpan(FrameSpan frameSpan){
+		this.frameSpan = frameSpan;
+	}
+
 }
