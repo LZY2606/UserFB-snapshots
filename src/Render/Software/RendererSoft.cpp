@@ -167,6 +167,32 @@ void RendererSoft::endRenderPass() {}
 
 void RendererSoft::waitIdle() {}
 
+SoftBindingSnapshot RendererSoft::snapshotBindings() const {
+  SoftBindingSnapshot snapshot;
+  snapshot.viewport = viewport_;
+  snapshot.fbo = fbo_;
+  snapshot.fboColor = fboColor_;
+  snapshot.fboDepth = fboDepth_;
+  snapshot.renderState = renderState_;
+  snapshot.vao = vao_;
+  snapshot.program = shaderProgram_;
+  snapshot.listener = rasterListener_;
+  snapshot.captureTag = captureTag_;
+  return snapshot;
+}
+
+void RendererSoft::restoreBindings(const SoftBindingSnapshot &snapshot) {
+  viewport_ = snapshot.viewport;
+  fbo_ = snapshot.fbo;
+  fboColor_ = snapshot.fboColor;
+  fboDepth_ = snapshot.fboDepth;
+  renderState_ = snapshot.renderState;
+  vao_ = snapshot.vao;
+  shaderProgram_ = snapshot.program;
+  rasterListener_ = snapshot.listener;
+  captureTag_ = snapshot.captureTag;
+}
+
 void RendererSoft::processVertexShader() {
   // init shader varyings
   varyingsCnt_ = shaderProgram_->getShaderVaryingsSize() / sizeof(float);
@@ -355,14 +381,14 @@ void RendererSoft::processFragmentShader(glm::vec4 &screenPos,
   shader->execFragmentShader();
 }
 
-void RendererSoft::processPerSampleOperations(int x, int y, float depth, const glm::vec4 &color, int sample) {
+bool RendererSoft::processPerSampleOperations(int x, int y, float depth, const glm::vec4 &color, int sample) {
   // depth test
   if (!processDepthTest(x, y, depth, sample, false)) {
-    return;
+    return false;
   }
 
   if (!fboColor_) {
-    return;
+    return true;
   }
 
   glm::vec4 color_clamp = glm::clamp(color, 0.f, 1.f);
@@ -372,6 +398,7 @@ void RendererSoft::processPerSampleOperations(int x, int y, float depth, const g
 
   // write final color to fbo
   setFrameColor(x, y, color_clamp * 255.f, sample);
+  return true;
 }
 
 bool RendererSoft::processDepthTest(int x, int y, float depth, int sample, bool skipWrite) {
@@ -738,6 +765,7 @@ void RendererSoft::rasterizationTriangle(VertexHolder *v0, VertexHolder *v1, Ver
         auto pixelQuad = threadQuadCtx_[0];
 #endif
         pixelQuad.frontFacing = frontFacing;
+        pixelQuad.captureTag = captureTag_;
 
         for (int i = 0; i < 3; i++) {
           pixelQuad.vertPos[i] = vert[i]->fragPos;
@@ -845,7 +873,21 @@ void RendererSoft::rasterizationPixelQuad(PixelQuadContext &quad) {
       }
     } else {
       auto &sample = *pixel.sampleShading;
-      processPerSampleOperations(sample.fboCoord.x, sample.fboCoord.y, sample.position.z, builtIn.FragColor, 0);
+      bool depthWon = processPerSampleOperations(sample.fboCoord.x, sample.fboCoord.y, sample.position.z,
+                                                 builtIn.FragColor, 0);
+      // PRT bake-private capture: record the real depth winner with the
+      // perspective-corrected original-face barycentrics carried by varyings.
+      if (depthWon && rasterListener_) {
+        SoftRasterHit hit;
+        hit.x = sample.fboCoord.x;
+        hit.y = sample.fboCoord.y;
+        hit.tag = quad.captureTag;
+        hit.depth = sample.position.z;
+        hit.frontFacing = quad.frontFacing;
+        hit.varyings = pixel.varyingsFrag;
+        hit.varyingFloatCount = varyingsCnt_;
+        rasterListener_->onRasterHit(hit);
+      }
     }
   }
 }

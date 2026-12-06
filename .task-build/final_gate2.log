@@ -1,0 +1,48 @@
+third_party/md5/md5.c:105:6: warning: a function definition without a prototype is deprecated in all versions of C and is not supported in C23 [-Wdeprecated-non-prototype]
+  105 | void MD5_Init (mdContext)
+      |      ^
+third_party/md5/md5.c:122:6: warning: a function definition without a prototype is deprecated in all versions of C and is not supported in C23 [-Wdeprecated-non-prototype]
+  122 | void MD5_Update (mdContext, inBuf, inLen)
+      |      ^
+third_party/md5/md5.c:160:6: warning: a function definition without a prototype is deprecated in all versions of C and is not supported in C23 [-Wdeprecated-non-prototype]
+  160 | void MD5_Final (hash, mdContext)
+      |      ^
+third_party/md5/md5.c:203:13: warning: a function definition without a prototype is deprecated in all versions of C and is not supported in C23 [-Wdeprecated-non-prototype]
+  203 | static void Transform (buf, in)
+      |             ^
+4 warnings generated.
+In file included from src/Base/ImageUtils.cpp:12:
+third_party/stb/include/stb/stb_image_write.h:776:13: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  776 |       len = sprintf(buffer, "EXPOSURE=          1.0000000000000\n\n-Y %d +X %d\n", y, x);
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+1 warning generated.
+API_CONSUMER_BEGIN
+API_CONSUMER_PASS
+baking PRT for 10 vertices / 6 faces at R=12...
+bake work: views=50 full_factorizations=3
+edit work: views=0 full_factorizations=0 update_rank=1
+wrote /Users/lzy/pro/UserFB/workspace/RE20261207Z20012/attempts/20261206T160639628143Z/repo/.task-build/tmp/tmp.1900.13252.1796582119/before.ppm
+wrote /Users/lzy/pro/UserFB/workspace/RE20261207Z20012/attempts/20261206T160639628143Z/repo/.task-build/tmp/tmp.1900.13252.1796582119/after.ppm
+wrote /Users/lzy/pro/UserFB/workspace/RE20261207Z20012/attempts/20261206T160639628143Z/repo/.task-build/tmp/tmp.1900.13252.1796582119/work.csv
+EXAMPLE fresh distinct P6 pair
+clang++: warning: treating 'c' input as 'c++' when in C++ mode, this behavior is deprecated [-Wdeprecated]
+CASE transport ray_reference_corner checks=131
+CASE transport occlusion_backface_clip checks=16
+CASE transport validation checks=16
+GROUP transport cases=3 checks=163 COMPLETE
+CASE edits dense_single_stats checks=22
+CASE edits batch_validation_atomicity checks=122
+CASE edits chain_lowrank checks=22
+GROUP edits cases=3 checks=166 COMPLETE
+CASE integration draw_bytes_restore checks=13
+CASE integration interleaved_resources checks=10
+CASE integration signed_sh_clamp checks=4
+GROUP integration cases=3 checks=27 COMPLETE
+TARGET_COMPLETE cases=9
+BASELINE_OK center=255,0,0 depth=0.25 occluded_green=0 background_blue=255

@@ -15,6 +15,39 @@
 
 namespace SoftGL {
 
+// PRT bake-private capture hook.
+// Ordinary draws never install a listener, so the production path is unchanged.
+// A hit is delivered only for a fragment that passes the final depth test and
+// writes the depth attachment (the real per-pixel depth winner of this submission).
+struct SoftRasterHit {
+  int x = 0;
+  int y = 0;
+  int tag = -1;                 // caller supplied per-draw capture tag (original face id)
+  float depth = 0.f;            // projected depth that was written
+  bool frontFacing = true;      // production winding classification
+  const float *varyings = nullptr;  // interpolated vertex varyings of the draw program
+  size_t varyingFloatCount = 0;
+};
+
+class SoftRasterListener {
+ public:
+  virtual ~SoftRasterListener() = default;
+  virtual void onRasterHit(const SoftRasterHit &hit) = 0;
+};
+
+// Raw binding state that a PRT bake/draw temporarily replaces and then restores.
+struct SoftBindingSnapshot {
+  Viewport viewport{};
+  FrameBufferSoft *fbo = nullptr;
+  std::shared_ptr<ImageBufferSoft<RGBA>> fboColor;
+  std::shared_ptr<ImageBufferSoft<float>> fboDepth;
+  const RenderStates *renderState = nullptr;
+  VertexArrayObjectSoft *vao = nullptr;
+  ShaderProgramSoft *program = nullptr;
+  std::shared_ptr<SoftRasterListener> listener;
+  int captureTag = -1;
+};
+
 class RendererSoft : public Renderer {
  public:
   RendererType type() override { return Renderer_SOFT; }
@@ -52,6 +85,14 @@ class RendererSoft : public Renderer {
  public:
   inline void setEnableEarlyZ(bool enable) { earlyZ_ = enable; };
 
+  // PRT bake-private capture mode (inert when no listener is installed)
+  void setRasterListener(std::shared_ptr<SoftRasterListener> listener) {
+    rasterListener_ = std::move(listener);
+  }
+  void setCaptureTag(int tag) { captureTag_ = tag; }
+  SoftBindingSnapshot snapshotBindings() const;
+  void restoreBindings(const SoftBindingSnapshot &snapshot);
+
  private:
   void processVertexShader();
   void processPrimitiveAssembly();
@@ -61,7 +102,7 @@ class RendererSoft : public Renderer {
   void processFaceCulling();
   void processRasterization();
   void processFragmentShader(glm::vec4 &screenPos, bool frontFacing, void *varyings, ShaderProgramSoft *shader);
-  void processPerSampleOperations(int x, int y, float depth, const glm::vec4 &color, int sample);
+  bool processPerSampleOperations(int x, int y, float depth, const glm::vec4 &color, int sample);
   bool processDepthTest(int x, int y, float depth, int sample, bool skipWrite);
   void processColorBlending(int x, int y, glm::vec4 &color, int sample);
 
@@ -126,6 +167,10 @@ class RendererSoft : public Renderer {
   bool earlyZ_ = true;
   int rasterSamples_ = 1;
   int rasterBlockSize_ = 32;
+
+  // PRT bake-private capture state
+  std::shared_ptr<SoftRasterListener> rasterListener_ = nullptr;
+  int captureTag_ = -1;
 
   ThreadPool threadPool_;
   std::vector<PixelQuadContext> threadQuadCtx_;

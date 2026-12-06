@@ -177,6 +177,9 @@ class PixelQuadContext {
   // triangle Facing
   bool frontFacing = true;
 
+  // PRT bake-private tag propagated to captured hits (original face index)
+  int captureTag = -1;
+
   // shader program
   std::shared_ptr<ShaderProgramSoft> shaderProgram = nullptr;
 

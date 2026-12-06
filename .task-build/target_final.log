@@ -1,0 +1,13 @@
+CASE transport ray_reference_corner checks=131
+CASE transport occlusion_backface_clip checks=16
+CASE transport validation checks=16
+GROUP transport cases=3 checks=163 COMPLETE
+CASE edits dense_single_stats checks=22
+CASE edits batch_validation_atomicity checks=122
+CASE edits chain_lowrank checks=25
+GROUP edits cases=3 checks=169 COMPLETE
+CASE integration draw_bytes_restore checks=13
+CASE integration interleaved_resources checks=10
+CASE integration signed_sh_clamp checks=4
+GROUP integration cases=3 checks=27 COMPLETE
+TARGET_COMPLETE cases=9
