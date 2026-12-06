@@ -1,0 +1,19 @@
+{
+  "name": "debuglab",
+  "version": "1.0.0",
+  "private": true,
+  "description": "版本化函数热替换教学调试器：Go 解释受限语言核心 + 浏览器原生界面",
+  "scripts": {
+    "serve": "go run ./cmd/debuglab serve --addr 127.0.0.1:8080",
+    "replay:recursion": "go run ./cmd/debuglab replay web/examples/recursion-replace.actions.json",
+    "replay:closure": "go run ./cmd/debuglab replay web/examples/closure.actions.json",
+    "check:inputs": "node task_support/check-inputs.mjs",
+    "check": "node task_support/run-checks.mjs",
+    "ui-check": "node tools/check-ui.mjs",
+    "smoke-ui": "node tools/smoke-app.mjs",
+    "test:go": "go test ./..."
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

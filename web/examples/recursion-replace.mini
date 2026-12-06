@@ -1,0 +1,11 @@
+// 递归帧尚未退出时替换 fact：
+// 栈上已进入的 fact 帧继续运行 v1（乘法结构）；
+// 替换之后，经全局名字 fact 发起的新调用进入 v2（加法结构 + 新基例）。
+fn fact(n) {
+  if (n <= 1) {
+    return 1;
+  }
+  return n * fact(n - 1);
+}
+
+let answer = fact(4);

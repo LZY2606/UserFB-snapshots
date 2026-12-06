@@ -1,0 +1,41 @@
+{
+  "schema": "debuglab-actions/1",
+  "name": "递归帧未退出时替换函数",
+  "description": "在 fact@v1 的三层递归帧存活时替换为 fact@v2：旧帧保留 v1 代码版本，新的全局调用进入 v2；bp-base 唯一映射到 v2 基例，bp-rec 无法唯一映射而悬置，由用户在 v2 第 5 行重新绑定后命中 v2 递归语句。最终旧乘法帧与新加法帧混合求值，answer=2424。",
+  "actions": [
+    {
+      "type": "load",
+      "source": "// 递归帧尚未退出时替换 fact：\n// 栈上已进入的 fact 帧继续运行 v1（乘法结构）；\n// 替换之后，经全局名字 fact 发起的新调用进入 v2（加法结构 + 新基例）。\nfn fact(n) {\n  if (n <= 1) {\n    return 1;\n  }\n  return n * fact(n - 1);\n}\n\nlet answer = fact(4);\n"
+    },
+    { "type": "addBreakpoint", "id": "bp-base", "fnName": "fact", "line": 3 },
+    { "type": "addBreakpoint", "id": "bp-rec", "fnName": "fact", "line": 5 },
+    { "type": "step", "mode": "continue" },
+    { "type": "step", "mode": "into" },
+    { "type": "step", "mode": "continue" },
+    { "type": "step", "mode": "into" },
+    { "type": "step", "mode": "continue" },
+    {
+      "type": "replaceFunction",
+      "name": "fact",
+      "source": "fn fact(n) {\n  if (n <= 0) {\n    return 100;\n  }\n  return n + fact(n - 1);\n}\n"
+    },
+    { "type": "rebindBreakpoint", "bpId": "bp-rec", "fnName": "fact", "line": 5 },
+    { "type": "step", "mode": "continue" },
+    { "type": "step", "mode": "continue" },
+    { "type": "step", "mode": "continue" }
+  ],
+  "expect": {
+    "finalState": "finished",
+    "finalGlobals": { "answer": "2424" },
+    "replaceSeq": 9,
+    "replace": {
+      "mapped": ["bp-base"],
+      "suspended": ["bp-rec"]
+    },
+    "checkpoints": [
+      { "afterSeq": 8, "topVersion": "fact#v1", "stackVersionsTopFirst": ["fact#v1", "fact#v1", "fact#v1", "$main#v1"] },
+      { "afterSeq": 11, "topVersion": "fact#v2", "topBp": "bp-rec", "containsVersions": ["fact#v2", "fact#v1"] },
+      { "afterSeq": 12, "topVersion": "fact#v2", "topBp": "bp-base", "topLine": 3 }
+    ]
+  }
+}

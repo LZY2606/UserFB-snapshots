@@ -1,0 +1,15 @@
+// 闭包保留创建时引用的函数体与捕获环境：
+// oldc 由 make@v1 创建，捕获 x=5 与 v1 的 add（x + y）；
+// 之后把全局 make 替换为 v2（x * y + 100），oldc(2) 仍得到 7，
+// 而替换后新建的 newc 走 v2，newc(2) 得到 114。
+fn make(x) {
+  fn add(y) {
+    return x + y;
+  }
+  return add;
+}
+
+let oldc = make(5);
+let r = oldc(2);
+let newc = make(7);
+let r2 = newc(2);

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DebugLab · 函数热替换演示调试器</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">⟳</span>
+    <div>
+      <h1>DebugLab</h1>
+      <p>受限 Go 子集 · 版本化函数 · 语句级单步</p>
+    </div>
+  </div>
+  <div class="status-cluster">
+    <span id="state-badge" class="badge badge-idle">未加载</span>
+    <span id="pause-info" class="pause-info"></span>
+  </div>
+  <div class="toolbar">
+    <button id="btn-load" class="btn btn-primary" title="把左侧编辑区源码重新载入为新程序（重置调试状态）">载入源码 / 重新开始</button>
+    <span class="tool-sep"></span>
+    <button id="btn-into" class="btn" title="单步进入（F11）">步入</button>
+    <button id="btn-over" class="btn" title="单步步过（F10）">步过</button>
+    <button id="btn-out" class="btn" title="步出当前帧（Shift+F11）">步出</button>
+    <button id="btn-continue" class="btn btn-accent" title="继续运行到下一断点（Ctrl+Enter）">继续</button>
+    <span class="tool-sep"></span>
+    <button id="btn-replace-cursor" class="btn btn-warn" title="解析编辑区中光标所在的 fn，成功后发布为该函数的新版本">替换光标处函数</button>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- 左：源码 -->
+  <section class="col col-code">
+    <div class="card code-card">
+      <div class="card-head tabs">
+        <button class="tab active" data-tab="editor">源码编辑</button>
+        <button class="tab" data-tab="frame">帧版本源码 <span id="frame-tab-label" class="tab-sub"></span></button>
+        <div class="tab-tools">
+          <label class="check"><input type="checkbox" id="follow-top" checked> 跟随栈顶</label>
+        </div>
+      </div>
+
+      <!-- 编辑器（可编辑草稿） -->
+      <div id="pane-editor" class="code-pane">
+        <div class="editor" id="editor">
+          <div class="gutter" id="editor-gutter"><div class="gutter-inner" id="editor-gutter-inner"></div></div>
+          <div class="code-layer">
+            <pre class="hl" id="editor-hl" aria-hidden="true"></pre>
+            <textarea id="editor-input" spellcheck="false" autocapitalize="off" autocomplete="off"
+              wrap="off" placeholder="在这里编辑 let / fn / if / return / print / 整数运算 / 函数调用…"></textarea>
+          </div>
+        </div>
+        <div class="editor-foot">
+          <span id="editor-hint">点击左侧行号可在当前最新版本上切换断点；编辑不会自动生效，需点“载入源码”或“替换光标处函数”。</span>
+          <span id="editor-pos" class="pos"></span>
+        </div>
+      </div>
+
+      <!-- 帧版本快照源码（只读，行号属于该帧的实际代码版本） -->
+      <div id="pane-frame" class="code-pane hidden">
+        <div id="frame-source" class="frame-source"></div>
+        <div id="rebind-banner" class="rebind-banner hidden">
+          正在为悬置断点 <b id="rebind-bp-id"></b> 确认新位置：请在下方 <b id="rebind-version"></b> 源码中点击目标语句行（或点行号）。
+          <button id="rebind-cancel" class="btn btn-small">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card output-card">
+      <div class="card-head"><h2>控制台输出 <span class="muted">print</span></h2>
+        <button id="btn-clear-output" class="btn btn-small">清空显示</button>
+      </div>
+      <div id="output" class="output"></div>
+    </div>
+  </section>
+
+  <!-- 中：栈与变量 -->
+  <section class="col col-debug">
+    <div class="card">
+      <div class="card-head"><h2>调用栈 <span class="muted" id="stack-count"></span></h2></div>
+      <ol id="stack" class="stack-list"></ol>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>变量与环境</h2><span id="var-context" class="muted"></span></div>
+      <div id="variables" class="vars"></div>
+    </div>
+  </section>
+
+  <!-- 右：断点 / 动作 / 示例 -->
+  <section class="col col-side">
+    <div class="card">
+      <div class="card-head"><h2>函数版本与断点 <span class="muted" id="bp-count"></span></h2></div>
+      <div id="version-chips" class="version-chips"></div>
+      <div id="bp-list" class="bp-list"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h2>可重放调试动作</h2>
+        <span id="record-dot" class="record-dot" title="正在录制"></span>
+      </div>
+      <div class="action-tools">
+        <select id="example-select" class="select"></select>
+        <button id="btn-replay-example" class="btn btn-small btn-accent">回放脚本</button>
+      </div>
+      <div class="action-tools">
+        <button id="btn-export-log" class="btn btn-small">导出动作 JSON</button>
+        <button id="btn-import-log" class="btn btn-small">导入并回放</button>
+        <input type="file" id="log-file" accept=".json,application/json" class="hidden">
+        <button id="btn-stop-replay" class="btn btn-small hidden">停止回放</button>
+        <button id="btn-clear-log" class="btn btn-small">清空录制</button>
+      </div>
+      <ol id="action-list" class="action-list"></ol>
+    </div>
+
+    <div class="card help-card">
+      <div class="card-head"><h2>课堂演示路线</h2></div>
+      <ol class="help-steps">
+        <li>打开内置脚本「递归帧未退出时替换函数」，点 <b>回放脚本</b> 观看完整过程；或按动作列表手动单步。</li>
+        <li>停在 <code>fact</code> 递归语句、栈上有三层 <code>fact@v1</code> 时，把 <code>fact</code> 改成加法新版本，点 <b>替换光标处函数</b>。</li>
+        <li>观察栈帧版本徽章：旧帧仍是 <code>fact@v1</code>，继续后新调用出现 <code>fact@v2</code>；点旧帧，源码区显示 <b>v1 自己的行号</b>。</li>
+        <li>无法唯一映射的断点进入 <b>悬置</b>，在断点面板或帧源码中重新点选确认，不会被挪到同一行。</li>
+        <li>故意把新版本写成语法错误：替换被拒绝，当前程序与栈帧不受影响，仍可继续单步。</li>
+      </ol>
+      <p class="muted small">本工具只解释限定语言（let/fn/if/return/print/整数运算/调用，int64 溢出报错），不执行任意 Go 或 JavaScript 代码；所有语义由 Go 核心实现。</p>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast hidden"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

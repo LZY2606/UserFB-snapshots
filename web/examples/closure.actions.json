@@ -1,0 +1,27 @@
+{
+  "schema": "debuglab-actions/1",
+  "name": "旧闭包保留旧函数体与捕获环境",
+  "description": "在主程序停在 r = oldc(2) 时替换 make 为 v2；单步进入 oldc 可见其帧版本为 make#v1、捕获 x=5；继续执行后 r=7（旧闭包），r2=114（新版本创建的闭包）。",
+  "actions": [
+    {
+      "type": "load",
+      "source": "// 闭包保留创建时引用的函数体与捕获环境：\n// oldc 由 make@v1 创建，捕获 x=5 与 v1 的 add（x + y）；\n// 之后把全局 make 替换为 v2（x * y + 100），oldc(2) 仍得到 7，\n// 而替换后新建的 newc 走 v2，newc(2) 得到 114。\nfn make(x) {\n  fn add(y) {\n    return x + y;\n  }\n  return add;\n}\n\nlet oldc = make(5);\nlet r = oldc(2);\nlet newc = make(7);\nlet r2 = newc(2);\n"
+    },
+    { "type": "addBreakpoint", "id": "bp-main-r", "fnName": "$main", "line": 13 },
+    { "type": "step", "mode": "continue" },
+    {
+      "type": "replaceFunction",
+      "name": "make",
+      "source": "fn make(x) {\n  fn add(y) {\n    return x * y + 100;\n  }\n  return add;\n}\n"
+    },
+    { "type": "step", "mode": "into" },
+    { "type": "step", "mode": "continue" }
+  ],
+  "expect": {
+    "finalState": "finished",
+    "finalGlobals": { "r": "7", "r2": "114" },
+    "checkpoints": [
+      { "afterSeq": 5, "topDisplayName": "add", "topVersion": "make#v1", "captured": { "x": "5" } }
+    ]
+  }
+}
