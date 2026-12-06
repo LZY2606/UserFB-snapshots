@@ -62,10 +62,14 @@ private:
     }
   };
 
-  // The heap from which memory comes for the Map's purposes.
-  // Objects come from chunks via mmap, and we manage these with a free list.
+  // The heap from which the size-map's own nodes/buckets come.  These are
+  // 64 KiB bump chunks (never individually released) and are metadata, not
+  // user large objects: they always use the raw MmapWrapper rather than the
+  // object Mapper, so a guard-page mapper only reserves attribution slots
+  // for real user objects and does not consume slots for hash-table
+  // bookkeeping.
   class SourceHeap :
-  public HL::FreelistHeap<BumpAlloc<65536, MapAlloc<Mapper> > > { };
+  public HL::FreelistHeap<BumpAlloc<65536, MapAlloc<HL::MmapWrapper> > > { };
 
   /// The map type, with all the pieces in place.
   typedef std::unordered_map<void *, size_t, std::hash<void *>, std::equal_to<void *>, HL::STLAllocator<std::pair<void * const, size_t>, SourceHeap>>  mapType;

@@ -31,6 +31,7 @@ enum { Numerator = 8, Denominator = 7 };
 #include "combineheap.h"
 #include "diehard.h"
 #include "largeheap.h"
+#include "guard_api.h"
 #include "diehardheap.h"
 #include "util/bitmap.h"
 #include "util/atomicbitmap.h"
@@ -40,8 +41,40 @@ enum { Numerator = 8, Denominator = 7 };
 
 /*************************  define the DieHard heap ************************/
 
-class TheLargeHeap : public OneHeap<LargeHeap<MmapWrapper> > {
-  typedef OneHeap<LargeHeap<MmapWrapper> > Super;
+#if DIEHARD_GUARDED_LARGE
+
+// Build-time switch for the selectable guard-page mode.  The mapper itself
+// dispatches at runtime: before diehard_guard_begin() (and after a
+// successful diehard_guard_end()) it is the original direct MmapWrapper
+// path; while the mode is active it creates the front/data/back guard
+// layout and attributes faults through the guard API.  The small-object
+// random allocation algorithm is untouched.
+class DieHardLargeMapper {
+public:
+  // The guarded data pointer is aligned to the runtime page size (>= 4 KiB,
+  // power of two); 4096 is the portable alignment used in Heap-Layers
+  // alignment gcd checks.
+  enum { Alignment = 4096UL };
+
+  static inline void * map(size_t sz) {
+    return diehard_guard_mapper_map(sz);
+  }
+
+  static inline void unmap(void * ptr, size_t sz) {
+    diehard_guard_mapper_unmap(ptr, sz);
+  }
+};
+
+typedef LargeHeap<DieHardLargeMapper> TheLargeHeapImpl;
+
+#else
+
+typedef LargeHeap<HL::MmapWrapper> TheLargeHeapImpl;
+
+#endif
+
+class TheLargeHeap : public OneHeap<TheLargeHeapImpl> {
+  typedef OneHeap<TheLargeHeapImpl> Super;
 public:
   inline void * malloc(size_t sz) {
     auto ptr = Super::malloc(sz);
