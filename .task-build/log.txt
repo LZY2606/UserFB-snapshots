@@ -1,0 +1,12 @@
+STATE phase id=0 eng=13.4574143291 ref=13.4574136138 d=7.153e-07
+FAIL tests/fm_feedback.c:902 run_reference(&ref, f.synth, blocks - 4, L + 4 * FLUID_BUFSIZE, R + 4 * FLUID_BUFSIZE) == 0
+CASE recurrence api_contract checks=24
+CASE recurrence self_loop checks=7
+CASE recurrence bidirectional checks=8
+CASE recurrence sum_then_clip checks=10
+CASE recurrence offset_clamp checks=9
+CASE recurrence history_lifecycle checks=15
+GROUP recurrence cases=6 checks=73 COMPLETE
+CASE voices four_interpolations checks=20
+CASE voices voice_order checks=1556
+CASE voices multi_zone checks=8

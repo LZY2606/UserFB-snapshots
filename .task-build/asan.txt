@@ -1,0 +1,40 @@
+AddressSanitizer:DEADLYSIGNAL
+=================================================================
+==4381==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000000 (pc 0x0001020e58e4 bp 0x00016dd511d0 sp 0x00016dd51190 T0)
+==4381==The signal is caused by a WRITE memory access.
+==4381==Hint: address points to the zero page.
+    #0 0x0001020e58e4 in fluid_synth_process+0x64 (tasan:arm64+0x1000398e4)
+    #1 0x0001020bdd5c in case_four_entry_points fm_feedback.c:1200
+    #2 0x0001020d1b78 in main driver.c:21
+    #3 0x00018fb10d78 in start+0x19f8 (dyld:arm64e+0x31d78)
+
+==4381==Register values:
+ x[0] = 0x0000000000000000   x[1] = 0x0000000000000000   x[2] = 0x000061100000e4bc   x[3] = 0x0000000000000000  
+ x[4] = 0x0000000000000000   x[5] = 0x000000016dd51460   x[6] = 0x0000000000000000   x[7] = 0x0000000000000001  
+ x[8] = 0x0000000000000000   x[9] = 0xf10dabb198a200d9  x[10] = 0x0000000000000020  x[11] = 0x000061100000e260  
+x[12] = 0xffffffffffffffe0  x[13] = 0x0000000000001004  x[14] = 0x00006210003ffd00  x[15] = 0x0000000000000000  
+x[16] = 0x000000000000003f  x[17] = 0x0000000000000047  x[18] = 0x0000000000000000  x[19] = 0x000061e000015080  
+x[20] = 0x0000619000003284  x[21] = 0x0000000000000000  x[22] = 0x000061100000e280  x[23] = 0x000061100000e3c0  
+x[24] = 0x0000000000000100  x[25] = 0x0000000fffffc10c  x[26] = 0x000000016dd520c8  x[27] = 0x00000001fce8ebe0  
+x[28] = 0x0000000102508000     fp = 0x000000016dd511d0     lr = 0x00000001020e5908     sp = 0x000000016dd51190  
+AddressSanitizer can not provide additional info.
+SUMMARY: AddressSanitizer: SEGV (tasan:arm64+0x1000398e4) in fluid_synth_process+0x64
+==4381==ABORTING
+CASE recurrence api_contract checks=24
+CASE recurrence self_loop checks=7
+CASE recurrence bidirectional checks=8
+CASE recurrence sum_then_clip checks=10
+CASE recurrence offset_clamp checks=9
+CASE recurrence history_lifecycle checks=15
+GROUP recurrence cases=6 checks=73 COMPLETE
+CASE voices four_interpolations checks=20
+CASE voices voice_order checks=1556
+CASE voices multi_zone checks=8
+CASE voices release_sustain checks=12
+CASE voices preemption_silence checks=88
+CASE voices route_redirect checks=10
+CASE voices reset_keeps_routes checks=77
+GROUP voices cases=7 checks=1771 COMPLETE
+CASE stream chunked_reads checks=8509
+CASE stream buffer_boundary checks=262
+CASE stream two_instances checks=6

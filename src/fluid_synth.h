@@ -43,6 +43,13 @@
 #define FLUID_NUM_PROGRAMS      128
 #define DRUM_INST_BANK		128
 
+/* FM routing is only defined for the default 16 MIDI channels */
+#define FLUID_FM_CHANNELS       16
+/* Per-edge depth limit in semitones (inclusive) */
+#define FLUID_FM_DEPTH_MAX      24.0
+/* Clamp of the summed per-destination pitch offset, in semitones */
+#define FLUID_FM_OFFSET_MAX     48.0
+
 #if defined(WITH_FLOAT)
 #define FLUID_SAMPLE_FORMAT     FLUID_SAMPLE_FLOAT
 #else
@@ -134,6 +141,15 @@ struct _fluid_synth_t
   fluid_tuning_t* cur_tuning;         /** current tuning in the iteration */
 
   unsigned int min_note_length_ticks; /**< If note-offs are triggered just after a note-on, they will be delayed */
+
+  /* Audio-rate FM routing.  fm_active is zero when no edge is configured,
+   * in which case the original 64-sample synthesis path is used and no
+   * feedback state is maintained.  When active, fm_previous[c] holds the
+   * single most recent clipped mono source sample of channel c; every
+   * edge (self loops included) therefore delays by exactly one sample. */
+  int fm_active;
+  double fm_route[FLUID_FM_CHANNELS][FLUID_FM_CHANNELS]; /**< edge depths, semitones */
+  fluid_real_t fm_previous[FLUID_FM_CHANNELS]; /**< last sample's clipped per-channel source sums */
 };
 
 /** returns 1 if the value has been set, 0 otherwise */
@@ -158,6 +174,16 @@ int fluid_synth_getint(fluid_synth_t* synth, char* name, int* val);
 int fluid_synth_set_reverb_preset(fluid_synth_t* synth, int num);
 
 int fluid_synth_one_block(fluid_synth_t* synth, int do_not_mix_fx_to_out);
+
+/* Render one 64-sample block with per-sample FM feedback.  Only used when
+ * at least one FM edge is configured; the control updates (envelopes, LFOs,
+ * filter coefficients) still happen once per block, while the pitch offset
+ * is recomputed and the phase is re-integrated for every output sample. */
+int fluid_synth_fm_one_block(fluid_synth_t* synth, int do_not_mix_fx_to_out);
+
+/* Drop the one-sample feedback history (system reset, last edge removed).
+ * The routing configuration itself is untouched. */
+void fluid_synth_fm_clear_history(fluid_synth_t* synth);
 
 fluid_preset_t* fluid_synth_get_preset(fluid_synth_t* synth,
 				     unsigned int sfontnum,

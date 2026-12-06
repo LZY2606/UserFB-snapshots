@@ -654,8 +654,55 @@ FLUIDSYNTH_API int fluid_synth_nwrite_float(fluid_synth_t* synth, int len,
    */
 
 FLUIDSYNTH_API int fluid_synth_process(fluid_synth_t* synth, int len,
-				     int nin, float** in, 
+				     int nin, float** in,
 				     int nout, float** out);
+
+
+
+  /*
+   *
+   *  Audio-rate frequency modulation (FM) routing
+   *
+   */
+
+  /** Add, update or remove an audio-rate FM edge between MIDI channels.
+   *
+   *  The mono output of every voice on \p source (taken after sample
+   *  interpolation, amplitude envelope and the low-pass filter, but
+   *  before panning and reverb/chorus sends) is summed per source
+   *  channel and clipped to [-1, 1].  Each destination channel receives
+   *  a per-sample pitch offset of
+   *  clamp(sum_s(depth[s,d] * previous[s]), -48, 48) semitones, where
+   *  previous[s] is the source value of the previous rendered block, so
+   *  every edge (including self loops and multi-channel rings) carries
+   *  exactly one block of delay.  The voice phase increment is scaled by
+   *  2^(offset/12) sample by sample (frequency integration, not a lookup
+   *  position shift).
+   *
+   *  Only the default 16 MIDI channels and the single stereo audio group
+   *  are routed.  A \p semitones value of 0 removes the edge.
+   *
+   *  \param synth The synthesizer object
+   *  \param source Source MIDI channel, 0..15
+   *  \param destination Destination MIDI channel, 0..15
+   *  \param semitones Edge depth in semitones, [-24, 24]; 0 removes the edge
+   *  \return 0 on success, -1 on invalid arguments (the configuration is
+   *  then left unchanged)
+   */
+FLUIDSYNTH_API int fluid_synth_set_fm_route(fluid_synth_t* synth, int source,
+					    int destination, double semitones);
+
+  /** Query an FM edge depth.
+   *
+   *  \param synth The synthesizer object
+   *  \param source Source MIDI channel, 0..15
+   *  \param destination Destination MIDI channel, 0..15
+   *  \param semitones Receives the depth in semitones (0 when no edge exists)
+   *  \return 0 on success, -1 on invalid arguments (the query target is
+   *  then left unchanged)
+   */
+FLUIDSYNTH_API int fluid_synth_get_fm_route(fluid_synth_t* synth, int source,
+					    int destination, double* semitones);
 
 
 

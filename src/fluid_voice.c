@@ -232,39 +232,32 @@ fluid_real_t fluid_voice_gen_value(fluid_voice_t* voice, int num)
 
 
 /*
- * fluid_voice_write
+ * fluid_voice_control_block
  *
- * This is where it all happens. This function is called by the
- * synthesizer to generate the sound samples. The synthesizer passes
- * four audio buffers: left, right, reverb out, and chorus out.
- *
- * The biggest part of this function sets the correct values for all
- * the dsp parameters (all the control data boil down to only a few
- * dsp parameters). The dsp routine is #included in several places (fluid_dsp_core.c).
+ * Performs all control updates that happen once per FLUID_BUFSIZE block,
+ * independently of how the 64 samples are afterwards produced by the DSP
+ * chain (the regular block interpolators or the per-sample FM path).  The
+ * logic is identical to what fluid_voice_write() used to run before its
+ * interpolation dispatch.
  */
 int
-fluid_voice_write(fluid_voice_t* voice,
-		 fluid_real_t* dsp_left_buf, fluid_real_t* dsp_right_buf,
-		 fluid_real_t* dsp_reverb_buf, fluid_real_t* dsp_chorus_buf)
+fluid_voice_control_block(fluid_voice_t* voice)
 {
   fluid_real_t fres;
   fluid_real_t target_amp;	/* target amplitude */
-  int count;
 
-  fluid_real_t dsp_buf[FLUID_BUFSIZE];
   fluid_env_data_t* env_data;
   fluid_real_t x;
 
-
   /* make sure we're playing and that we have sample data */
-  if (!_PLAYING(voice)) return FLUID_OK;
+  if (!_PLAYING(voice)) return FLUID_VOICE_CTRL_OFF;
 
   /******************* sample **********************/
 
   if (voice->sample == NULL)
   {
     fluid_voice_off(voice);
-    return FLUID_OK;
+    return FLUID_VOICE_CTRL_OFF;
   }
 
   if (voice->noteoff_ticks != 0 && voice->ticks >= voice->noteoff_ticks)
@@ -312,7 +305,7 @@ fluid_voice_write(fluid_voice_t* voice,
   if (voice->volenv_section == FLUID_VOICE_ENVFINISHED)
   {
     fluid_voice_off (voice);
-    return FLUID_OK;
+    return FLUID_VOICE_CTRL_OFF;
   }
 
   /******************* mod env **********************/
@@ -389,7 +382,7 @@ fluid_voice_write(fluid_voice_t* voice,
    */
 
   if (voice->volenv_section == FLUID_VOICE_ENVDELAY)
-    goto post_process;	/* The volume amplitude is in hold phase. No sound is produced. */
+    return FLUID_VOICE_CTRL_SILENT;	/* The volume amplitude is in hold phase. No sound is produced. */
 
   if (voice->volenv_section == FLUID_VOICE_ENVATTACK)
   {
@@ -440,7 +433,7 @@ fluid_voice_write(fluid_voice_t* voice,
     if (amp_max < amplitude_that_reaches_noise_floor)
     {
       fluid_voice_off (voice);
-      goto post_process;
+      return FLUID_VOICE_CTRL_OFF_TICK;
     }
   }
 
@@ -449,7 +442,7 @@ fluid_voice_write(fluid_voice_t* voice,
 
   /* no volume and not changing? - No need to process */
   if ((voice->amp == 0.0f) && (voice->amp_incr == 0.0f))
-    goto post_process;
+    return FLUID_VOICE_CTRL_SILENT;
 
   /* Calculate the number of samples, that the DSP loop advances
    * through the original waveform with each step in the output
@@ -564,44 +557,77 @@ fluid_voice_write(fluid_voice_t* voice,
     voice->last_fres = fres;
   }
 
+  return FLUID_VOICE_CTRL_ACTIVE;
+}
 
-  /*********************** run the dsp chain ************************
-   * The sample is mixed with the output buffer.
-   * The buffer has to be filled from 0 to FLUID_BUFSIZE-1.
-   * Depending on the position in the loop and the loop size, this
-   * may require several runs. */
+/*
+ * fluid_voice_write
+ *
+ * This is where it all happens. This function is called by the
+ * synthesizer to generate the sound samples. The synthesizer passes
+ * four audio buffers: left, right, reverb out, and chorus out.
+ *
+ * The biggest part of this function sets the correct values for all
+ * the dsp parameters (all the control data boil down to only a few
+ * dsp parameters). The dsp routine is #included in several places (fluid_dsp_core.c).
+ */
+int
+fluid_voice_write(fluid_voice_t* voice,
+		 fluid_real_t* dsp_left_buf, fluid_real_t* dsp_right_buf,
+		 fluid_real_t* dsp_reverb_buf, fluid_real_t* dsp_chorus_buf)
+{
+  int count;
+  int ctrl;
 
-  voice->dsp_buf = dsp_buf;
+  fluid_real_t dsp_buf[FLUID_BUFSIZE];
 
-  switch (voice->interp_method)
+  ctrl = fluid_voice_control_block(voice);
+
+  if (ctrl == FLUID_VOICE_CTRL_ACTIVE)
   {
-    case FLUID_INTERP_NONE:
-      count = fluid_dsp_float_interpolate_none (voice);
-      break;
-    case FLUID_INTERP_LINEAR:
-      count = fluid_dsp_float_interpolate_linear (voice);
-      break;
-    case FLUID_INTERP_4THORDER:
-    default:
-      count = fluid_dsp_float_interpolate_4th_order (voice);
-      break;
-    case FLUID_INTERP_7THORDER:
-      count = fluid_dsp_float_interpolate_7th_order (voice);
-      break;
+    /*********************** run the dsp chain ************************
+     * The sample is mixed with the output buffer.
+     * The buffer has to be filled from 0 to FLUID_BUFSIZE-1.
+     * Depending on the position in the loop and the loop size, this
+     * may require several runs. */
+
+    voice->dsp_buf = dsp_buf;
+
+    switch (voice->interp_method)
+    {
+      case FLUID_INTERP_NONE:
+	count = fluid_dsp_float_interpolate_none (voice);
+	break;
+      case FLUID_INTERP_LINEAR:
+	count = fluid_dsp_float_interpolate_linear (voice);
+	break;
+      case FLUID_INTERP_4THORDER:
+      default:
+	count = fluid_dsp_float_interpolate_4th_order (voice);
+	break;
+      case FLUID_INTERP_7THORDER:
+	count = fluid_dsp_float_interpolate_7th_order (voice);
+	break;
+    }
+
+    if (count > 0)
+      fluid_voice_effects (voice, count, dsp_left_buf, dsp_right_buf,
+			   dsp_reverb_buf, dsp_chorus_buf);
+
+    /* turn off voice if short count (sample ended and not looping) */
+    if (count < FLUID_BUFSIZE)
+    {
+	fluid_voice_off(voice);
+    }
   }
 
-  if (count > 0)
-    fluid_voice_effects (voice, count, dsp_left_buf, dsp_right_buf,
-			 dsp_reverb_buf, dsp_chorus_buf);
-
-  /* turn off voice if short count (sample ended and not looping) */
-  if (count < FLUID_BUFSIZE)
+  /* Every path except the immediate "voice off" returns advances the
+   * per-voice tick counter by one block, matching the original function. */
+  if (ctrl != FLUID_VOICE_CTRL_OFF)
   {
-      fluid_voice_off(voice);
+    voice->ticks += FLUID_BUFSIZE;
   }
 
- post_process:
-  voice->ticks += FLUID_BUFSIZE;
   return FLUID_OK;
 }
 
@@ -763,6 +789,69 @@ fluid_channel_t*
 fluid_voice_get_channel(fluid_voice_t* voice)
 {
   return voice->channel;
+}
+
+/*
+ * fluid_voice_filter_sample
+ *
+ * One Direct-II form biquad step, matching fluid_voice_effects() including
+ * the per-sample smooth coefficient interpolation.
+ */
+fluid_real_t
+fluid_voice_filter_sample(fluid_voice_t* voice, fluid_real_t in)
+{
+  fluid_real_t centernode = in - voice->a1 * voice->hist1
+    - voice->a2 * voice->hist2;
+  fluid_real_t out = voice->b02 * (centernode + voice->hist2)
+    + voice->b1 * voice->hist1;
+
+  voice->hist2 = voice->hist1;
+  voice->hist1 = centernode;
+
+  if (voice->filter_coeff_incr_count > 0)
+  {
+    voice->a1 += voice->a1_incr;
+    voice->a2 += voice->a2_incr;
+    voice->b02 += voice->b02_incr;
+    voice->b1 += voice->b1_incr;
+    voice->filter_coeff_incr_count--;
+  }
+
+  return out;
+}
+
+/*
+ * fluid_voice_mix_sample
+ *
+ * Pans one mono sample into the dry buffers and applies the effect sends,
+ * using the same gains and the centered-pan fast path as fluid_voice_effects().
+ */
+void
+fluid_voice_mix_sample(fluid_voice_t* voice, fluid_real_t mono,
+		       fluid_real_t* dsp_left_buf, fluid_real_t* dsp_right_buf,
+		       fluid_real_t* dsp_reverb_buf, fluid_real_t* dsp_chorus_buf)
+{
+  float v;
+
+  if ((-0.5 < voice->pan) && (voice->pan < 0.5))
+  {
+    v = voice->amp_left * mono;
+    dsp_left_buf[0] += v;
+    dsp_right_buf[0] += v;
+  }
+  else
+  {
+    if (voice->amp_left != 0.0)
+      dsp_left_buf[0] += voice->amp_left * mono;
+    if (voice->amp_right != 0.0)
+      dsp_right_buf[0] += voice->amp_right * mono;
+  }
+
+  if ((dsp_reverb_buf != NULL) && (voice->amp_reverb != 0.0))
+    dsp_reverb_buf[0] += voice->amp_reverb * mono;
+
+  if ((dsp_chorus_buf != NULL) && (voice->amp_chorus != 0))
+    dsp_chorus_buf[0] += voice->amp_chorus * mono;
 }
 
 /*

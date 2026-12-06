@@ -1232,6 +1232,99 @@ fluid_synth_system_reset(fluid_synth_t* synth)
   fluid_chorus_reset(synth->chorus);
   fluid_revmodel_reset(synth->reverb);
 
+  /* Routing configuration survives a system reset; only the feedback
+   * history is dropped together with the voices. */
+  fluid_synth_fm_clear_history(synth);
+
+  return FLUID_OK;
+}
+
+/*
+ * FM routing
+ *
+ * The depth matrix stores edge depths in semitones.  As long as it
+ * contains at least one non-zero edge, each rendered block maintains a
+ * single most-recent clipped mono source sample per channel; every edge
+ * (self loops and multi-channel rings alike) therefore delays by exactly
+ * one output sample.  Removing the last edge discards that history and
+ * restores the original block synthesis path.
+ */
+
+static int fluid_synth_fm_count_routes(fluid_synth_t* synth)
+{
+  int s, d, n = 0;
+  for (s = 0; s < FLUID_FM_CHANNELS; s++) {
+    for (d = 0; d < FLUID_FM_CHANNELS; d++) {
+      if (synth->fm_route[s][d] != 0.0) n++;
+    }
+  }
+  return n;
+}
+
+void fluid_synth_fm_clear_history(fluid_synth_t* synth)
+{
+  FLUID_MEMSET(synth->fm_previous, 0, sizeof(synth->fm_previous));
+}
+
+/*
+ * fluid_synth_set_fm_route
+ */
+int
+fluid_synth_set_fm_route(fluid_synth_t* synth, int source, int destination,
+			 double semitones)
+{
+  int was_active;
+
+  if (synth == NULL
+      || source < 0 || source >= FLUID_FM_CHANNELS
+      || destination < 0 || destination >= FLUID_FM_CHANNELS
+      || !isfinite(semitones)
+      || semitones < -FLUID_FM_DEPTH_MAX
+      || semitones > FLUID_FM_DEPTH_MAX) {
+    return FLUID_FAILED;
+  }
+
+  /* A zero depth removes the edge; repeated assignment of the same
+   * value must not disturb the feedback history or restart anything. */
+  if (semitones == synth->fm_route[source][destination]) {
+    return FLUID_OK;
+  }
+
+  was_active = synth->fm_active;
+  synth->fm_route[source][destination] = semitones;
+  synth->fm_active = fluid_synth_fm_count_routes(synth) > 0;
+
+  if (synth->fm_active) {
+    if (!was_active) {
+      /* First edge ever: the 16 previous sums start from zero. */
+      fluid_synth_fm_clear_history(synth);
+    }
+    /* Otherwise the existing one-sample history is preserved across
+     * adds, updates and removals of other edges. */
+  } else if (was_active) {
+    /* The last edge was removed: drop the history and return to the
+     * original no-routing synthesis path. */
+    fluid_synth_fm_clear_history(synth);
+  }
+
+  return FLUID_OK;
+}
+
+/*
+ * fluid_synth_get_fm_route
+ */
+int
+fluid_synth_get_fm_route(fluid_synth_t* synth, int source, int destination,
+			 double* semitones)
+{
+  if (synth == NULL
+      || source < 0 || source >= FLUID_FM_CHANNELS
+      || destination < 0 || destination >= FLUID_FM_CHANNELS
+      || semitones == NULL) {
+    return FLUID_FAILED;
+  }
+
+  *semitones = synth->fm_route[source][destination];
   return FLUID_OK;
 }
 
@@ -2198,6 +2291,205 @@ fluid_synth_dither_s16(int *dither_index, int len, float* lin, float* rin,
 }
 
 /*
+ *  fluid_synth_fm_one_block
+ *
+ *  Renders one FLUID_BUFSIZE block while at least one FM edge exists.
+ *
+ *  The control updates (envelopes, LFOs, amplitude, phase increment and
+ *  filter coefficients) still run exactly once per block through
+ *  fluid_voice_control_block().  The 64 output samples are then produced in
+ *  a global per-sample loop so that every edge delays by one sample:
+ *
+ *    1. the 16 destination offsets are computed from the previous sample's
+ *       clipped source sums and converted to 2^(offset/12) factors;
+ *    2. every active voice reads its sample at the current phase, integrates
+ *       that phase with the modulated increment, runs the single-sample
+ *       filter and contributes to the (unclipped) per-channel source sum;
+ *    3. the 16 sums are clipped to [-1, 1] and become the next sample's
+ *       previous[] values.
+ *
+ *  Only stack scratch is used, so rendering performs no heap allocation.
+ */
+int
+fluid_synth_fm_one_block(fluid_synth_t* synth, int do_not_mix_fx_to_out)
+{
+  int i, v, c, auchan;
+  fluid_voice_t* voice;
+  fluid_real_t* left_buf;
+  fluid_real_t* right_buf;
+  fluid_real_t* reverb_buf;
+  fluid_real_t* chorus_buf;
+  int byte_size = FLUID_BUFSIZE * sizeof(fluid_real_t);
+  fluid_real_t factor[FLUID_FM_CHANNELS];
+  fluid_real_t source[FLUID_FM_CHANNELS];
+  double offset;
+  fluid_real_t raw, mono;
+
+  /* clean the audio buffers */
+  for (i = 0; i < synth->nbuf; i++) {
+    FLUID_MEMSET(synth->left_buf[i], 0, byte_size);
+    FLUID_MEMSET(synth->right_buf[i], 0, byte_size);
+  }
+  for (i = 0; i < synth->effects_channels; i++) {
+    FLUID_MEMSET(synth->fx_left_buf[i], 0, byte_size);
+    FLUID_MEMSET(synth->fx_right_buf[i], 0, byte_size);
+  }
+
+  reverb_buf = synth->with_reverb ? synth->fx_left_buf[0] : NULL;
+  chorus_buf = synth->with_chorus ? synth->fx_left_buf[1] : NULL;
+
+  /* Per-block control boundary, identical to the regular path.  Voices that
+   * produce sound this block are flagged and handed to the sample loop. */
+  for (v = 0; v < synth->polyphony; v++) {
+    voice = synth->voice[v];
+    voice->fm_rendering = 0;
+    voice->fm_ended_this_block = 0;
+
+    if (!_PLAYING(voice)) continue;
+
+    i = fluid_voice_control_block(voice);
+
+    if (i == FLUID_VOICE_CTRL_ACTIVE) {
+      voice->fm_rendering = 1;
+      voice->fm_phase = voice->phase;
+      voice->fm_amp = voice->amp;
+      /* Immutable block-start control snapshot for external references. */
+      voice->fm_phase0 = voice->phase;
+      voice->fm_amp0 = voice->amp;
+      voice->fm_amp_incr = voice->amp_incr;
+      voice->fm_phase_incr = voice->phase_incr;
+      voice->fm_a1 = voice->a1;
+      voice->fm_a2 = voice->a2;
+      voice->fm_b02 = voice->b02;
+      voice->fm_b1 = voice->b1;
+      voice->fm_a1_incr = voice->a1_incr;
+      voice->fm_a2_incr = voice->a2_incr;
+      voice->fm_b02_incr = voice->b02_incr;
+      voice->fm_b1_incr = voice->b1_incr;
+      voice->fm_filter_count = voice->filter_coeff_incr_count;
+      /* Cache geometry so a mid-block end remains re-simulable. */
+      voice->fm_saved_sample_data = voice->sample->data;
+      voice->fm_saved_chan = voice->chan;
+      voice->fm_saved_interp = voice->interp_method;
+      voice->fm_saved_looping = (_SAMPLEMODE(voice) == FLUID_LOOP_DURING_RELEASE
+				 || (_SAMPLEMODE(voice) == FLUID_LOOP_UNTIL_RELEASE
+				     && voice->volenv_section < FLUID_VOICE_ENVRELEASE));
+      voice->fm_saved_start = voice->start;
+      voice->fm_saved_end = voice->end;
+      voice->fm_saved_loopstart = voice->loopstart;
+      voice->fm_saved_loopend = voice->loopend;
+    } else {
+      /* Silent blocks and immediate turn-offs still advance the tick
+       * counter by one block, as in fluid_voice_write(). */
+      if (i != FLUID_VOICE_CTRL_OFF) voice->ticks += FLUID_BUFSIZE;
+    }
+  }
+
+  for (i = 0; i < FLUID_BUFSIZE; i++) {
+    /* Step 1: offsets and frequency factors from the previous sample. */
+    for (c = 0; c < FLUID_FM_CHANNELS; c++) {
+      offset = 0.0;
+      for (v = 0; v < FLUID_FM_CHANNELS; v++) {
+	if (synth->fm_route[v][c] != 0.0) {
+	  offset += synth->fm_route[v][c] * (double) synth->fm_previous[v];
+	}
+      }
+      if (offset > FLUID_FM_OFFSET_MAX) offset = FLUID_FM_OFFSET_MAX;
+      else if (offset < -FLUID_FM_OFFSET_MAX) offset = -FLUID_FM_OFFSET_MAX;
+      factor[c] = (fluid_real_t) pow(2.0, offset / 12.0);
+      source[c] = 0.0f;
+    }
+
+    /* Step 2: generate every active voice for this one sample. */
+    for (v = 0; v < synth->polyphony; v++) {
+      voice = synth->voice[v];
+      if (!voice->fm_rendering) continue;
+
+      c = voice->chan;
+
+      if (!fluid_dsp_fm_sample(voice, &voice->fm_phase,
+			       (c >= 0 && c < FLUID_FM_CHANNELS) ? factor[c] : 1.0f,
+			       &raw)) {
+	/* Non-looping sample reached its end: the voice stops here.
+	 * Like the block path it still accounts for the full block in
+	 * its per-voice tick counter. */
+	voice->fm_ended_this_block = 1;
+	fluid_voice_off(voice);
+	voice->fm_rendering = 0;
+	voice->ticks += FLUID_BUFSIZE;
+	continue;
+      }
+
+      mono = raw * voice->fm_amp;
+      voice->fm_amp += voice->amp_incr;
+
+      /* Low-pass filter (history stays in the voice) yields the mono
+       * source signal after interpolation, envelope and filtering. */
+      mono = fluid_voice_filter_sample(voice, mono);
+
+      auchan = (c >= 0 ? c : 0) % synth->audio_groups;
+      left_buf = synth->left_buf[auchan];
+      right_buf = synth->right_buf[auchan];
+      fluid_voice_mix_sample(voice, mono, left_buf + i, right_buf + i,
+			     reverb_buf ? reverb_buf + i : NULL,
+			     chorus_buf ? chorus_buf + i : NULL);
+
+      if (c >= 0 && c < FLUID_FM_CHANNELS) {
+	source[c] += mono;
+      }
+    }
+
+    /* Step 3: clip the per-channel sums and publish for the next sample.
+     * A channel without a voice simply stays at zero. */
+    for (c = 0; c < FLUID_FM_CHANNELS; c++) {
+      mono = source[c];
+      if (mono > 1.0f) mono = 1.0f;
+      else if (mono < -1.0f) mono = -1.0f;
+      synth->fm_previous[c] = mono;
+    }
+  }
+
+  /* Commit the integrated phase and the ramped amplitude, and advance the
+   * per-voice ticks of the voices that rendered the whole block.  The
+   * fm_rendering flag is deliberately left set afterwards: it is reset at
+   * the next control phase, and keeping it lets an external per-sample
+   * reference snapshot the block even after this call returned. */
+  for (v = 0; v < synth->polyphony; v++) {
+    voice = synth->voice[v];
+    if (voice->fm_rendering) {
+      voice->phase = voice->fm_phase;
+      voice->amp = voice->fm_amp;
+      voice->ticks += FLUID_BUFSIZE;
+    }
+  }
+
+  /* Global effects run once on the dry send buffers; the wet signal is
+   * never part of the FM sources. */
+  if (do_not_mix_fx_to_out) {
+    if (reverb_buf) {
+      fluid_revmodel_processreplace(synth->reverb, reverb_buf,
+				    synth->fx_left_buf[0], synth->fx_right_buf[0]);
+    }
+    if (chorus_buf) {
+      fluid_chorus_processreplace(synth->chorus, chorus_buf,
+				  synth->fx_left_buf[1], synth->fx_right_buf[1]);
+    }
+  } else {
+    if (reverb_buf) {
+      fluid_revmodel_processmix(synth->reverb, reverb_buf,
+				synth->left_buf[0], synth->right_buf[0]);
+    }
+    if (chorus_buf) {
+      fluid_chorus_processmix(synth->chorus, chorus_buf,
+			      synth->left_buf[0], synth->right_buf[0]);
+    }
+  }
+
+  synth->ticks += FLUID_BUFSIZE;
+  return 0;
+}
+
+/*
  *  fluid_synth_one_block
  */
 int
@@ -2210,6 +2502,13 @@ fluid_synth_one_block(fluid_synth_t* synth, int do_not_mix_fx_to_out)
   fluid_real_t* reverb_buf;
   fluid_real_t* chorus_buf;
   int byte_size = FLUID_BUFSIZE * sizeof(fluid_real_t);
+
+  /* With any FM edge configured, the block is driven sample by sample so
+   * every edge keeps a one-sample delay.  The control-update boundary and
+   * the effects chain remain identical to the regular path. */
+  if (synth->fm_active) {
+    return fluid_synth_fm_one_block(synth, do_not_mix_fx_to_out);
+  }
 
 /*   fluid_mutex_lock(synth->busy); /\* Here comes the audio thread. Lock the synth. *\/ */
 

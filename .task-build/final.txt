@@ -1,0 +1,23 @@
+CASE recurrence api_contract checks=24
+CASE recurrence self_loop checks=7
+CASE recurrence bidirectional checks=8
+CASE recurrence sum_then_clip checks=10
+CASE recurrence offset_clamp checks=9
+CASE recurrence history_lifecycle checks=15
+GROUP recurrence cases=6 checks=73 COMPLETE
+CASE voices four_interpolations checks=20
+CASE voices voice_order checks=1556
+CASE voices multi_zone checks=8
+CASE voices release_sustain checks=12
+CASE voices preemption_silence checks=88
+CASE voices nonlooping_playout checks=8
+CASE voices route_redirect checks=10
+CASE voices reset_keeps_routes checks=77
+GROUP voices cases=8 checks=1779 COMPLETE
+CASE stream chunked_reads checks=8509
+CASE stream buffer_boundary checks=262
+CASE stream two_instances checks=6
+CASE stream four_entry_points checks=1540
+CASE stream no_route_control checks=6
+GROUP stream cases=5 checks=10323 COMPLETE
+TARGET_COMPLETE cases=19

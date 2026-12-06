@@ -683,3 +683,130 @@ fluid_dsp_float_interpolate_7th_order (fluid_voice_t *voice)
 
   return (dsp_i);
 }
+
+/*
+ * Per-sample interpolation used by the audio-rate FM path.
+ *
+ * It produces one mono, not-yet-amplified sample at the current phase and
+ * then integrates the phase by voice->phase_incr * factor (frequency
+ * integration).  Neighbour access implements the same loop seam (periodic
+ * extension over [loopstart, loopend)) and end-of-sample duplication as the
+ * block interpolators, but evaluated for a single point so any per-sample
+ * step length works.
+ */
+
+/* Fetch one source point, extending periodically across the loop while
+ * looping or clamping (duplicating the end points) otherwise. */
+static short int
+fluid_dsp_fm_neighbour (fluid_voice_t *voice, int j)
+{
+  short int *data = voice->sample->data;
+  int looping = _SAMPLEMODE (voice) == FLUID_LOOP_DURING_RELEASE
+    || (_SAMPLEMODE (voice) == FLUID_LOOP_UNTIL_RELEASE
+	&& voice->volenv_section < FLUID_VOICE_ENVRELEASE);
+
+  if (looping)
+  {
+    int span = (int) (voice->loopend - voice->loopstart);
+    while (j >= (int) voice->loopend) j -= span;
+    while (j < (int) voice->loopstart) j += span;
+  }
+  else
+  {
+    if (j < (int) voice->start) j = (int) voice->start;
+    if (j > (int) voice->end) j = (int) voice->end;
+  }
+  return data[j];
+}
+
+int
+fluid_dsp_fm_sample (fluid_voice_t *voice, fluid_phase_t *phase,
+		     fluid_real_t factor, fluid_real_t *out)
+{
+  short int *data = voice->sample->data;
+  unsigned int idx;
+  unsigned int row;
+  fluid_phase_t step;
+  fluid_real_t v;
+  int looping = _SAMPLEMODE (voice) == FLUID_LOOP_DURING_RELEASE
+    || (_SAMPLEMODE (voice) == FLUID_LOOP_UNTIL_RELEASE
+	&& voice->volenv_section < FLUID_VOICE_ENVRELEASE);
+
+  /* A non-looping voice stops once the rounded playing pointer passes the
+   * last valid sample; the point at index == end is still emitted, exactly
+   * like the block NONE interpolator's "index_round <= end" rule. */
+  if (!looping && fluid_phase_index_round (*phase) > voice->end)
+  {
+    return 0;
+  }
+
+  idx = fluid_phase_index (*phase);
+  row = fluid_phase_fract_to_tablerow (*phase);
+
+  switch (voice->interp_method)
+  {
+    case FLUID_INTERP_NONE:
+    {
+      unsigned int r = fluid_phase_index_round (*phase);
+      if (!looping && r > voice->end) return 0;
+      if (looping && r >= voice->loopend)
+      {
+	fluid_phase_sub_int (*phase, voice->loopend - voice->loopstart);
+	voice->has_looped = 1;
+	r = fluid_phase_index_round (*phase);
+      }
+      v = (fluid_real_t) data[r];
+      break;
+    }
+
+    case FLUID_INTERP_LINEAR:
+    {
+      fluid_real_t *c = interp_coeff_linear[row];
+      v = c[0] * (fluid_real_t) fluid_dsp_fm_neighbour (voice, (int) idx)
+	+ c[1] * (fluid_real_t) fluid_dsp_fm_neighbour (voice, (int) idx + 1);
+      break;
+    }
+
+    case FLUID_INTERP_7THORDER:
+    {
+      /* Shift by half a sample for the 4th-point-centred kernel. */
+      fluid_phase_t shifted = *phase + (fluid_phase_t) 0x80000000;
+      unsigned int sidx = fluid_phase_index (shifted);
+      fluid_real_t *c = sinc_table7[fluid_phase_fract_to_tablerow (shifted)];
+      int k;
+      v = 0.0f;
+      for (k = 0; k < 7; k++)
+      {
+	v += c[k] * (fluid_real_t)
+	  fluid_dsp_fm_neighbour (voice, (int) sidx - 3 + k);
+      }
+      break;
+    }
+
+    case FLUID_INTERP_4THORDER:
+    default:
+    {
+      fluid_real_t *c = interp_coeff[row];
+      v = c[0] * (fluid_real_t) fluid_dsp_fm_neighbour (voice, (int) idx - 1)
+	+ c[1] * (fluid_real_t) fluid_dsp_fm_neighbour (voice, (int) idx)
+	+ c[2] * (fluid_real_t) fluid_dsp_fm_neighbour (voice, (int) idx + 1)
+	+ c[3] * (fluid_real_t) fluid_dsp_fm_neighbour (voice, (int) idx + 2);
+      break;
+    }
+  }
+
+  *out = v;
+
+  /* Integrate the phase with the modulated frequency, then keep the
+   * pointer inside the loop (periodic phase, fractional part retained). */
+  fluid_phase_set_float (step, voice->phase_incr * factor);
+  *phase += step;
+
+  if (looping && fluid_phase_index (*phase) >= voice->loopend)
+  {
+    fluid_phase_sub_int (*phase, voice->loopend - voice->loopstart);
+    voice->has_looped = 1;
+  }
+
+  return 1;
+}

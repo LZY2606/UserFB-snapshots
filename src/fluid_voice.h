@@ -207,6 +207,36 @@ struct _fluid_voice_t
     /* interpolation method, as in fluid_interp in fluidlite.h */
 	int interp_method;
 
+	/* Per-sample FM rendering scratch, valid only while an FM block is
+	 * being driven by the synthesizer.  fm_phase/fm_amp are the running
+	 * (mutable) phase and amplitude integrated sample by sample; the
+	 * fm_*0 fields and fm_*incr capture the immutable block-start control
+	 * values so an external per-sample reference can reproduce the block,
+	 * and fm_a1/fm_a2/fm_b02/fm_b1 hold the block-start biquad
+	 * coefficients (the working a1..b1 above are smoothed during render).
+	 * The IIR filter history keeps living in hist1/hist2. */
+	fluid_phase_t fm_phase;
+	fluid_phase_t fm_phase0;
+	fluid_real_t fm_amp;
+	fluid_real_t fm_amp0;
+	fluid_real_t fm_amp_incr;
+	fluid_real_t fm_phase_incr;
+	fluid_real_t fm_a1, fm_a2, fm_b02, fm_b1;
+	fluid_real_t fm_a1_incr, fm_a2_incr, fm_b02_incr, fm_b1_incr;
+	int fm_filter_count;
+	/* Immutable geometry cached at every FM control phase so a voice that
+	 * ends mid-block can still be re-simulated by an external reference
+	 * after fluid_voice_off() clears voice->sample.  The sample object
+	 * itself stays alive because the soundfont owns it. */
+	const void *fm_saved_sample_data;
+	int fm_saved_chan, fm_saved_interp, fm_saved_looping;
+	int fm_saved_start, fm_saved_end, fm_saved_loopstart, fm_saved_loopend;
+	/* Set when a non-looping voice reaches its sample end during the
+	 * current block, so it can be told apart from preemption (which
+	 * happens between blocks).  Cleared at every control phase. */
+	char fm_ended_this_block;
+	char fm_rendering;
+
 	/* for debugging */
 	int debug;
 };
@@ -216,6 +246,30 @@ fluid_voice_t* new_fluid_voice(fluid_real_t output_rate);
 int delete_fluid_voice(fluid_voice_t* voice);
 
 void fluid_voice_start(fluid_voice_t* voice);
+
+/* Return codes of fluid_voice_control_block(). */
+#define FLUID_VOICE_CTRL_ACTIVE   0 /* DSP chain must run for this block */
+#define FLUID_VOICE_CTRL_SILENT   1 /* no sound this block; ticks still advance */
+#define FLUID_VOICE_CTRL_OFF      2 /* voice was turned off; ticks do not advance */
+#define FLUID_VOICE_CTRL_OFF_TICK 3 /* voice turned off (noise floor); ticks advance */
+
+/* Run the once-per-block control updates of a voice (sample sanity, volume
+ * and modulation envelopes, LFOs, amplitude/phase increment and resonant
+ * filter coefficients).  Shared by the regular 64-sample block path and the
+ * per-sample FM render path so both keep the identical 64-frame control
+ * boundary. */
+int fluid_voice_control_block(fluid_voice_t* voice);
+
+/* Apply one Direct-II form biquad low-pass step to a single sample,
+ * advancing the smooth coefficient interpolation exactly as the block
+ * filter would.  Used only by the per-sample FM path. */
+fluid_real_t fluid_voice_filter_sample(fluid_voice_t* voice, fluid_real_t in);
+
+/* Pan one mono sample into the dry stereo buffers and add its reverb and
+ * chorus sends.  Buffers may be NULL.  Used only by the per-sample FM path. */
+void fluid_voice_mix_sample(fluid_voice_t* voice, fluid_real_t mono,
+			    fluid_real_t* left, fluid_real_t* right,
+			    fluid_real_t* reverb_buf, fluid_real_t* chorus_buf);
 
 int fluid_voice_write(fluid_voice_t* voice,
 		      fluid_real_t* left, fluid_real_t* right,
@@ -287,5 +341,14 @@ int fluid_dsp_float_interpolate_none (fluid_voice_t *voice);
 int fluid_dsp_float_interpolate_linear (fluid_voice_t *voice);
 int fluid_dsp_float_interpolate_4th_order (fluid_voice_t *voice);
 int fluid_dsp_float_interpolate_7th_order (fluid_voice_t *voice);
+
+/* Produce one mono interpolated sample at *phase, then integrate the
+ * (possibly FM-modulated) phase by phase_incr * factor.  Loop wrap, loop
+ * seam neighbours, has_looped and end-of-sample handling mirror the block
+ * interpolators.  Returns 1 when a sample was produced, 0 when a non-looping
+ * voice ran past its end (the caller must turn the voice off).  Defined in
+ * fluid_dsp_float.c; used only by the per-sample FM render path. */
+int fluid_dsp_fm_sample (fluid_voice_t *voice, fluid_phase_t *phase,
+			 fluid_real_t factor, fluid_real_t *out);
 
 #endif /* _FLUID_VOICE_H */
