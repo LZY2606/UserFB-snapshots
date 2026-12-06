@@ -1,0 +1,17 @@
+CASE search repeat_state checks=20
+CASE search sync_commit checks=10
+CASE search pruning_ratio checks=8
+CASE search small_bruteforce checks=7
+CASE search unreachable_optimal checks=4
+CASE search tie_ascending checks=5
+CASE search segment_end checks=3
+GROUP search cases=7 checks=57 COMPLETE
+CASE contact activation_validation checks=16
+CASE contact zero_time_init checks=19
+CASE contact consecutive_playback checks=47
+CASE contact no_pair checks=9
+GROUP contact cases=4 checks=91 COMPLETE
+CASE skinning two_skeletons checks=42
+CASE skinning reference_contact checks=8
+GROUP skinning cases=2 checks=50 COMPLETE
+TARGET_COMPLETE cases=13

@@ -1,0 +1,20 @@
+PAIRED_EXAMPLE frames=24 max_hand_distance=0.000140602 svg=.task-build/demo/paired.svg
+CASE search repeat_state checks=20
+CASE search sync_commit checks=8
+CASE search pruning_ratio checks=7
+CASE search small_bruteforce checks=11
+CASE search unreachable_optimal checks=4
+CASE search tie_ascending checks=5
+CASE search segment_end checks=3
+CASE search independent_worse checks=4
+GROUP search cases=8 checks=62 COMPLETE
+CASE contact activation_validation checks=16
+CASE contact zero_time_init checks=19
+CASE contact consecutive_playback checks=47
+CASE contact no_pair checks=9
+GROUP contact cases=4 checks=91 COMPLETE
+CASE skinning two_skeletons checks=42
+CASE skinning reference_contact checks=8
+GROUP skinning cases=2 checks=50 COMPLETE
+TARGET_COMPLETE cases=14
+BASELINE_OK search=47 cost=0.09 fk=1,1,0 skin=2,1,0 inertia=reset

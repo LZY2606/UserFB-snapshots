@@ -11,7 +11,7 @@ if [[ $mode == target ]]; then
   mkdir -p .task-build/demo
   .task-build/example .task-build/demo
   test -s .task-build/demo/paired.svg
-  output_log=$(mktemp)
+  output_log="${TMPDIR:-.}/paired_target.$$"
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

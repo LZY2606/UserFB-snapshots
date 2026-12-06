@@ -3,7 +3,7 @@
 #include "character.h"
 #include "database.h"
 
-void inertialize_root_adjust(
+inline void inertialize_root_adjust(
     vec3& offset_position,
     vec3& transition_src_position,
     quat& transition_src_rotation,
@@ -34,7 +34,7 @@ void inertialize_root_adjust(
     transition_dst_rotation = quat_mul(rotation_difference, transition_dst_rotation);
 }
 
-void inertialize_pose_reset(
+inline void inertialize_pose_reset(
     slice1d<vec3> bone_offset_positions,
     slice1d<vec3> bone_offset_velocities,
     slice1d<quat> bone_offset_rotations,
@@ -57,7 +57,7 @@ void inertialize_pose_reset(
     transition_dst_rotation = quat();
 }
 
-void inertialize_pose_transition(
+inline void inertialize_pose_transition(
     slice1d<vec3> bone_offset_positions,
     slice1d<vec3> bone_offset_velocities,
     slice1d<quat> bone_offset_rotations,
@@ -134,7 +134,7 @@ void inertialize_pose_transition(
     }
 }
 
-void inertialize_pose_update(
+inline void inertialize_pose_update(
     slice1d<vec3> bone_positions,
     slice1d<vec3> bone_velocities,
     slice1d<quat> bone_rotations,
@@ -219,7 +219,7 @@ void inertialize_pose_update(
     }
 }
 
-void contact_reset(
+inline void contact_reset(
     bool& contact_state,
     bool& contact_lock,
     vec3& contact_position,
@@ -242,7 +242,7 @@ void contact_reset(
     contact_offset_velocity = vec3();
 }
 
-void contact_update(
+inline void contact_update(
     bool& contact_state,
     bool& contact_lock,
     vec3& contact_position,
@@ -322,7 +322,7 @@ void contact_update(
     contact_state = input_contact_state;
 }
 
-void ik_look_at(
+inline void ik_look_at(
     quat& bone_rotation,
     const quat global_parent_rotation,
     const quat global_rotation,
@@ -341,7 +341,7 @@ void ik_look_at(
     }
 }
 
-void ik_two_bone(
+inline void ik_two_bone(
     quat& bone_root_lr, 
     quat& bone_mid_lr,
     const vec3 bone_root, 
