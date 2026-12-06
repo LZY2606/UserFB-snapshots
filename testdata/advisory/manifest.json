@@ -1,0 +1,30 @@
+[
+  {
+    "ref": "M1-stable-amd64",
+    "purl": "pkg:generic/acme/widget@1.4.0?channel=stable&arch=amd64"
+  },
+  {
+    "ref": "M2-beta-arm64",
+    "purl": "pkg:generic/acme/widget@2.1.0?arch=arm64&channel=beta"
+  },
+  {
+    "ref": "M3-stable-noarch-195",
+    "purl": "pkg:generic/acme/widget@1.9.5?Channel=stable"
+  },
+  {
+    "ref": "M4-versionless",
+    "purl": "pkg:generic/acme/widget"
+  },
+  {
+    "ref": "M5-other-package",
+    "purl": "pkg:generic/acme/gadget@3.0.0?channel=stable"
+  },
+  {
+    "ref": "M6-boundary-lower-195",
+    "purl": "pkg:generic/acme/widget@1.9.5?channel=stable&arch=amd64"
+  },
+  {
+    "ref": "M7-boundary-upper-200",
+    "purl": "pkg:generic/acme/widget@2.0.0?channel=stable&arch=amd64"
+  }
+]

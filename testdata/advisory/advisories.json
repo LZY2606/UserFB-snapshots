@@ -1,0 +1,67 @@
+[
+  {
+    "id": "ADV-001",
+    "purl": "pkg:generic/acme/widget?Arch=amd64&channel=stable",
+    "rules": [
+      {
+        "id": "R-01",
+        "strategy": "semver",
+        "lower": { "version": "1.0.0", "inclusive": true },
+        "upper": { "version": "2.0.0", "inclusive": false },
+        "qualifiers": [ { "key": "channel", "value": "stable" } ]
+      },
+      {
+        "id": "R-02",
+        "strategy": "semver",
+        "lower": { "version": "1.0.0", "inclusive": true },
+        "qualifiers": [ { "key": "arch", "value": "arm64" } ]
+      },
+      {
+        "id": "R-03",
+        "strategy": "semver",
+        "lower": { "version": "1.10.0", "inclusive": true },
+        "qualifiers": [ { "key": "channel", "value": "stable" } ]
+      },
+      {
+        "id": "R-04",
+        "strategy": "major-only",
+        "lower": { "version": "1.10.0", "inclusive": true },
+        "qualifiers": [ { "key": "channel", "value": "stable" } ]
+      },
+      {
+        "id": "R-05",
+        "strategy": "unregistered-strategy",
+        "lower": { "version": "1.0.0", "inclusive": true }
+      },
+      {
+        "id": "R-06",
+        "strategy": "broken",
+        "lower": { "version": "1.0.0", "inclusive": true }
+      },
+      {
+        "id": "R-07",
+        "strategy": "semver",
+        "lower": { "version": "1.9.5", "inclusive": true },
+        "upper": { "version": "2.0.0", "inclusive": false }
+      }
+    ]
+  },
+  {
+    "id": "ADV-002",
+    "purl": "pkg:generic/acme/widget?channel=stable&arch=amd64",
+    "rules": [
+      {
+        "id": "F-01",
+        "strategy": "semver",
+        "lower": { "version": "1.0.0", "inclusive": true },
+        "fixed_version": "1.5.0",
+        "qualifiers": [ { "key": "channel", "value": "stable" } ]
+      },
+      {
+        "id": "F-02",
+        "strategy": "semver",
+        "fixed_version": "9.0.0"
+      }
+    ]
+  }
+]
