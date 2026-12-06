@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>应用网络故障演练器</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <h1>应用网络故障演练器</h1>
+  <p class="subtitle">完全离线的虚拟网络：不代理真实网站，不抓取外部数据。时间是虚拟毫秒，只有点击“推进”才会前进。</p>
+</header>
+
+<main class="layout">
+  <section class="panel download" aria-labelledby="dl-title">
+    <div class="panel-head">
+      <h2 id="dl-title">示例下载页面</h2>
+      <span id="pageStatus" class="status-badge status-idle" role="status" aria-live="polite">空闲</span>
+    </div>
+    <p class="meta">当前请求 ID：<code id="pageRequestId">（无）</code></p>
+
+    <div class="field">
+      <h3>响应头（实际收到）</h3>
+      <ul id="pageHeaders" class="headers"><li class="muted">尚未收到响应头</li></ul>
+    </div>
+
+    <div class="field">
+      <h3>已收到的内容</h3>
+      <pre id="pageReceived" class="received">（尚未收到任何字节）</pre>
+      <p id="pageBytes" class="bytes">已确认字节：0 B</p>
+    </div>
+
+    <div class="field">
+      <h3>字节块明细</h3>
+      <ul id="pageChunks" class="chunks"><li class="muted">尚无已交付字节块</li></ul>
+    </div>
+
+    <p id="pageError" class="error" hidden></p>
+    <p id="pageNotice" class="notice" hidden></p>
+    <p id="replayNote" class="notice" aria-live="polite" hidden></p>
+    <p id="staleNotice" class="stale" hidden></p>
+  </section>
+
+  <section class="panel scheduler" aria-labelledby="sch-title">
+    <div class="panel-head">
+      <h2 id="sch-title">调度面板</h2>
+      <span id="clock" class="clock">虚拟时钟：0 ms</span>
+    </div>
+
+    <div class="controls">
+      <button id="btnPlay" type="button" class="primary">推进到下一事件</button>
+      <button id="btnAdvance10" type="button">推进 10 ms</button>
+      <button id="btnPause" type="button" aria-pressed="false">暂停</button>
+      <button id="btnRefresh" type="button">刷新调度面板</button>
+      <button id="btnReplay" type="button">从头重放</button>
+    </div>
+
+    <p id="pauseNote" class="muted" hidden>面板已暂停：所有推进操作被禁用，虚拟时钟不会前进。</p>
+
+    <div class="field">
+      <h3>待执行事件队列（按 time, seq 排序）</h3>
+      <table class="queue">
+        <thead>
+          <tr><th>#</th><th>time (ms)</th><th>seq</th><th>类型</th><th>请求</th><th>内容/原因</th><th>状态码</th></tr>
+        </thead>
+        <tbody id="queueBody"><tr><td colspan="7" class="muted">队列为空</td></tr></tbody>
+      </table>
+    </div>
+
+    <div class="field">
+      <h3>已执行事件</h3>
+      <ul id="executedList" class="executed"><li class="muted">尚未执行任何事件</li></ul>
+    </div>
+
+    <div class="field">
+      <h3>界面状态序列（每次推进后记录）</h3>
+      <ol id="snapshotList" class="snapshots"><li class="muted">尚无快照</li></ol>
+    </div>
+  </section>
+
+  <section class="panel scripts" aria-labelledby="script-title">
+    <div class="panel-head">
+      <h2 id="script-title">演练脚本</h2>
+      <span id="sessionLabel" class="clock">会话：default</span>
+    </div>
+
+    <div class="controls">
+      <label>会话 ID
+        <input id="sessionInput" type="text" value="default" autocomplete="off" spellcheck="false">
+      </label>
+      <button id="btnLoadSession" type="button">切换会话</button>
+    </div>
+
+    <label class="script-label" for="scriptInput">脚本 JSON</label>
+    <textarea id="scriptInput" spellcheck="false" aria-describedby="scriptHelp"></textarea>
+    <p id="scriptHelp" class="muted">
+      动作数组，按顺序执行。示例：<code>{"op":"retry","request":"r2","events":[{"time":5,"kind":"chunk","request":"r2","data":"..."}]}</code>。
+      <code>cancel</code> 会立即撤销该请求剩余事件，但不会改写已交付字节。
+    </p>
+
+    <div class="controls">
+      <button id="btnApplyScript" type="button" class="primary">执行脚本</button>
+      <button id="btnLoadDemo" type="button">载入故障示例（第 1 步）</button>
+      <button id="btnLoadRetry" type="button">载入重试示例（第 2 步）</button>
+      <button id="btnNewSession" type="button">重置当前会话</button>
+    </div>
+    <p id="scriptError" class="error" hidden></p>
+  </section>
+</main>
+
+<footer class="footer">
+  <p>示例页面只渲染虚拟网络实际交付的字节：收到的内容与已确认字节均来自事件执行结果，不使用百分比进度条。</p>
+</footer>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
