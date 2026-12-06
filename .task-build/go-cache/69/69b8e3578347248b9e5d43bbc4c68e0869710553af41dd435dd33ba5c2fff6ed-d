@@ -1,0 +1,10 @@
+./av1codecconfigurationrecord.go
+./cta608.go
+./doc.go
+./frame.go
+./frameheader.go
+./metadata.go
+./mime.go
+./obu.go
+./seqhdr.go
+./tiles.go

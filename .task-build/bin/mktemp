@@ -1,0 +1,8 @@
+#!/bin/bash
+# Sandbox-only wrapper: Apple's /usr/bin/mktemp chooses the Darwin user temp
+# dir (/var/folders/...) for a bare invocation, which this Seatbelt sandbox
+# denies. Route the default template through the writable $TMPDIR.
+if [ "$#" -eq 0 ]; then
+  exec /usr/bin/mktemp "$TMPDIR/tmp.XXXXXXXXXX"
+fi
+exec /usr/bin/mktemp "$@"

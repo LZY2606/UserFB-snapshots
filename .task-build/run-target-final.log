@@ -1,0 +1,31 @@
+error acquiring upload taken: statting token file: stat /Users/lzy/Library/Application Support/go/telemetry/local/upload.token: operation not permitted
+error acquiring upload taken: statting token file: stat /Users/lzy/Library/Application Support/go/telemetry/local/upload.token: operation not permitted
+=== RUN   TestOperatingPointMapping
+    check.go:29: TASK_GROUP_DONE TestOperatingPointMapping checks=124
+--- PASS: TestOperatingPointMapping (0.00s)
+=== RUN   TestOperatingPointPayload
+    operating_point_test.go:939: generated AU NAL counts before selection: layer0=13 layer2=7 layer5=6 layer7=8
+OP_FIXTURE_BEFORE layer_counts=map[0:13 2:7 5:6 7:8]
+    operating_point_test.go:1028: projected MP4 sample NAL counts after -ols 2: layer0=13 layer2=7 layer5=0 layer7=8
+OP_FIXTURE_AFTER_OLS2 layer_counts=map[0:13 2:7 7:8]
+    check.go:29: TASK_GROUP_DONE TestOperatingPointPayload checks=139
+--- PASS: TestOperatingPointPayload (0.00s)
+=== RUN   TestOperatingPointRoundTrip
+    check.go:29: TASK_GROUP_DONE TestOperatingPointRoundTrip checks=113
+--- PASS: TestOperatingPointRoundTrip (0.00s)
+PASS
+ok  	github.com/Eyevinn/mp4ff/cmd/mp4ff-mvhevc	0.072s
+Input MP4: hvc1 (160x120)
+Base VPS: 1, SPS: 1, PPS: 1, SEI: 1
+Enhancement SPS: 1, PPS: 1
+VPS: layers=2 views=2 multiLayer=true
+Timescale: 600, SampleDur: 20
+Reading 10 samples...
+Parsed 10 samples
+Wrote .task-build/remux.mp4 (160x120, 10 samples, 2 layers)
+error acquiring upload taken: statting token file: stat /Users/lzy/Library/Application Support/go/telemetry/local/upload.token: operation not permitted
+MVHEVC_BASELINE samples=10 layers=2 views=2 operating_points=2 width=160 height=120 payload_bytes=3719 layer0_nalus=12 layer1_nalus=10 sha256=8e75c4e7de3a9a0100333804b7c514fb90241b2f19aea182080d57c4dca3e660
+error acquiring upload taken: statting token file: stat /Users/lzy/Library/Application Support/go/telemetry/local/upload.token: operation not permitted
+ok  	github.com/Eyevinn/mp4ff/hevc	0.058s
+ok  	github.com/Eyevinn/mp4ff/mp4	0.071s
+ok  	github.com/Eyevinn/mp4ff/cmd/mp4ff-mvhevc	0.049s

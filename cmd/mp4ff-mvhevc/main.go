@@ -354,6 +354,8 @@ type addOptions struct {
 	hfov     uint
 	hero     string
 	reversed bool
+	ols      int // selected source VPS operating point number; -1 when unset
+	olsSet   bool
 }
 
 func parseAddOptions(fs *flag.FlagSet, args []string) (*addOptions, error) {
@@ -361,15 +363,27 @@ func parseAddOptions(fs *flag.FlagSet, args []string) (*addOptions, error) {
 		fmt.Fprintf(os.Stderr, "%s add [options] <input.hevc|mp4> <output.mp4>\n\noptions:\n", appName)
 		fs.PrintDefaults()
 	}
-	opts := addOptions{}
+	opts := addOptions{ols: -1}
 	fs.Float64Var(&opts.fps, "fps", 0, "frame rate, required for .hevc input (e.g. 23.976, 24, 30, 60)")
 	fs.BoolVar(&opts.spatial, "spatial", false, "add Apple spatial video metadata (vexu/hfov)")
 	fs.UintVar(&opts.baseline, "baseline", 63500, "camera baseline in micrometers")
 	fs.UintVar(&opts.hfov, "hfov", 63500, "horizontal field of view in 1/1000 degrees")
 	fs.StringVar(&opts.hero, "hero", "left", "hero eye: left, right, or none")
 	fs.BoolVar(&opts.reversed, "reversed", false, "eye views are reversed (right eye is base layer)")
+	fs.IntVar(&opts.ols, "ols", -1, "select the source VPS operating point number (non-negative); without -ols all layers are kept")
 	err := fs.Parse(args[1:])
-	return &opts, err
+	if err != nil {
+		return &opts, err
+	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "ols" {
+			opts.olsSet = true
+		}
+	})
+	if opts.olsSet && opts.ols < 0 {
+		return &opts, fmt.Errorf("invalid -ols value %d: must be a non-negative integer", opts.ols)
+	}
+	return &opts, nil
 }
 
 func runAdd(args []string, w io.Writer) error {
@@ -398,6 +412,21 @@ func runAdd(args []string, w io.Writer) error {
 	}
 	if err != nil {
 		return err
+	}
+
+	if opts.olsSet {
+		sel, planErr := planOperatingPoint(inp.vps, opts.ols)
+		if planErr != nil {
+			return fmt.Errorf("-ols %d: %w", opts.ols, planErr)
+		}
+		if projErr := projectInputForOLS(inp, sel); projErr != nil {
+			return fmt.Errorf("-ols %d: %w", opts.ols, projErr)
+		}
+		inp.selection = sel
+		ids := sortedIDs(sel.retainedIDs)
+		outputs := sortedIDs(sel.outputIDs)
+		fmt.Fprintf(w, "Selected source OLS %d (layer set %d): retained layers %v, output layers %v, distinct views %d\n",
+			sel.olsIndex, sel.layerSetIndex, ids, outputs, sel.viewCount)
 	}
 
 	if opts.spatial {
@@ -433,6 +462,11 @@ type mvhevcInput struct {
 	timeScale                          uint32
 	sampleDur                          uint32
 	samples                            []mvhevcSample
+	nalLengthSize                      int // NAL length size in the source samples (1, 2 or 4)
+
+	// selection is non-nil when -ols selected one source operating point;
+	// samples and configuration lists have already been projected onto it.
+	selection *opSelection
 
 	addSpatial  bool
 	stereoFlags byte
@@ -473,15 +507,8 @@ func parseAnnexBInput(inPath string, fps float64, w io.Writer) (*mvhevcInput, er
 	}
 	fmt.Fprintf(w, "Found %d NALUs\n", len(allNalus))
 
-	var baseVPS, baseSPS, basePPS, baseSEI [][]byte
+	var baseVPS, baseSPS, basePPS [][]byte
 	var enhSPS, enhPPS [][]byte
-
-	type sampleNalu struct {
-		nalu    []byte
-		layerID byte
-	}
-	var videoNalus []sampleNalu
-	var currentAU []sampleNalu
 
 	// Deduplicate parameter sets: encoders repeat VPS/SPS/PPS before every IDR
 	// but the decoder configuration records should hold only unique entries.
@@ -493,86 +520,65 @@ func parseAnnexBInput(inPath string, fps float64, w io.Writer) (*mvhevcInput, er
 		}
 	}
 
+	// Route parameter sets to the decoder configuration. All other NALs
+	// (AUD, prefix/suffix SEI, VCL slices and filler) stay in stream order and
+	// are segmented into access units by groupAnnexBAUs, so picture-carried
+	// SEI keeps its AU/layer membership instead of being hoisted to hvcC.
+	var streamNalus [][]byte
 	for _, nalu := range allNalus {
 		if len(nalu) < 2 {
 			continue
 		}
 		info := hevc.ParseNaluHeader(nalu)
-		switch {
-		case info.Type == hevc.NALU_VPS:
-			if info.LayerID == 0 {
-				addUnique(&baseVPS, nalu)
-			}
-		case info.Type == hevc.NALU_SPS:
+		switch info.Type {
+		case hevc.NALU_VPS:
+			addUnique(&baseVPS, nalu)
+		case hevc.NALU_SPS:
 			if info.LayerID == 0 {
 				addUnique(&baseSPS, nalu)
 			} else {
 				addUnique(&enhSPS, nalu)
 			}
-		case info.Type == hevc.NALU_PPS:
+		case hevc.NALU_PPS:
 			if info.LayerID == 0 {
 				addUnique(&basePPS, nalu)
 			} else {
 				addUnique(&enhPPS, nalu)
 			}
-		case info.Type == hevc.NALU_SEI_PREFIX:
-			// Base-layer prefix SEI is hoisted into hvcC. Per-picture and suffix
-			// SEI are not carried into the samples (a muxer simplification).
-			if info.LayerID == 0 {
-				addUnique(&baseSEI, nalu)
-			}
-		case info.Type <= 31: // VCL (slice) NALU types
-			// A new access unit starts at the first slice of a base-layer picture.
-			// first_slice_segment_in_pic_flag is the first bit of the slice header,
-			// i.e. the top bit of the first byte after the 2-byte NAL unit header.
-			firstSlice := len(nalu) > 2 && nalu[2]&0x80 != 0
-			if info.LayerID == 0 && firstSlice && len(currentAU) > 0 {
-				videoNalus = append(videoNalus, currentAU...)
-				videoNalus = append(videoNalus, sampleNalu{nalu: nil}) // AU boundary sentinel
-				currentAU = nil
-			}
-			currentAU = append(currentAU, sampleNalu{nalu: nalu, layerID: info.LayerID})
+		default:
+			streamNalus = append(streamNalus, nalu)
 		}
 	}
-	if len(currentAU) > 0 {
-		videoNalus = append(videoNalus, currentAU...)
-	}
+
+	aus := groupAnnexBAUs(streamNalus)
 
 	// Group NALUs into samples (access units) with 4-byte length prefixes.
 	var samples []mvhevcSample
-	var curData []byte
-	var curSize uint32
-	var curSync bool
-	flush := func() {
-		if curSize > 0 {
-			samples = append(samples, mvhevcSample{data: curData, size: curSize, isSync: curSync})
-			curData, curSize, curSync = nil, 0, false
+	for _, au := range aus {
+		var curData []byte
+		var curSync bool
+		for _, nalu := range au.nalus {
+			info := hevc.ParseNaluHeader(nalu)
+			lenBuf := make([]byte, 4)
+			binary.BigEndian.PutUint32(lenBuf, uint32(len(nalu)))
+			curData = append(curData, lenBuf...)
+			curData = append(curData, nalu...)
+			if info.LayerID == 0 && (info.Type == hevc.NALU_IDR_W_RADL ||
+				info.Type == hevc.NALU_IDR_N_LP || info.Type == hevc.NALU_CRA) {
+				curSync = true
+			}
+		}
+		if len(curData) > 0 {
+			samples = append(samples, mvhevcSample{data: curData, size: uint32(len(curData)), isSync: curSync})
 		}
 	}
-	for _, sn := range videoNalus {
-		if sn.nalu == nil {
-			flush()
-			continue
-		}
-		naluType := hevc.GetNaluType(sn.nalu[0])
-		lenBuf := make([]byte, 4)
-		binary.BigEndian.PutUint32(lenBuf, uint32(len(sn.nalu)))
-		curData = append(curData, lenBuf...)
-		curData = append(curData, sn.nalu...)
-		curSize += 4 + uint32(len(sn.nalu))
-		if sn.layerID == 0 && (naluType == hevc.NALU_IDR_W_RADL ||
-			naluType == hevc.NALU_IDR_N_LP || naluType == hevc.NALU_CRA) {
-			curSync = true
-		}
-	}
-	flush()
 
 	fmt.Fprintf(w, "Samples: %d\n", len(samples))
 	if len(samples) == 0 {
 		return nil, fmt.Errorf("no video samples found")
 	}
-	fmt.Fprintf(w, "Base VPS: %d, SPS: %d, PPS: %d, SEI: %d\n",
-		len(baseVPS), len(baseSPS), len(basePPS), len(baseSEI))
+	fmt.Fprintf(w, "Base VPS: %d, SPS: %d, PPS: %d\n",
+		len(baseVPS), len(baseSPS), len(basePPS))
 	fmt.Fprintf(w, "Enhancement SPS: %d, PPS: %d\n", len(enhSPS), len(enhPPS))
 
 	if len(baseVPS) == 0 {
@@ -598,14 +604,15 @@ func parseAnnexBInput(inPath string, fps float64, w io.Writer) (*mvhevcInput, er
 	fmt.Fprintf(w, "Timescale: %d, SampleDur: %d (%.3f fps)\n", timeScale, sampleDur, fps)
 
 	return &mvhevcInput{
-		baseVPS: baseVPS, baseSPS: baseSPS, basePPS: basePPS, baseSEI: baseSEI,
+		baseVPS: baseVPS, baseSPS: baseSPS, basePPS: basePPS,
 		enhSPS: enhSPS, enhPPS: enhPPS,
-		vps:       vps,
-		width:     uint16(imgW),
-		height:    uint16(imgH),
-		timeScale: timeScale,
-		sampleDur: sampleDur,
-		samples:   samples,
+		vps:           vps,
+		width:         uint16(imgW),
+		height:        uint16(imgH),
+		timeScale:     timeScale,
+		sampleDur:     sampleDur,
+		samples:       samples,
+		nalLengthSize: 4,
 	}, nil
 }
 
@@ -623,6 +630,9 @@ func parseMp4Input(inPath string, w io.Writer) (*mvhevcInput, error) {
 	}
 	if parsedMp4.Moov == nil {
 		return nil, fmt.Errorf("no moov box found")
+	}
+	if parsedMp4.IsFragmented() {
+		return nil, fmt.Errorf("fragmented MP4 input is not supported by mp4ff-mvhevc add; use a progressive, self-contained MP4")
 	}
 
 	var trak *mp4.TrakBox
@@ -737,12 +747,13 @@ func parseMp4Input(inPath string, w io.Writer) (*mvhevcInput, error) {
 	inp := &mvhevcInput{
 		baseVPS: baseVPS, baseSPS: baseSPS, basePPS: basePPS, baseSEI: baseSEI,
 		enhSPS: enhSPS, enhPPS: enhPPS,
-		vps:       vps,
-		width:     vse.Width,
-		height:    vse.Height,
-		timeScale: timeScale,
-		sampleDur: sampleDur,
-		samples:   samples,
+		vps:           vps,
+		width:         vse.Width,
+		height:        vse.Height,
+		timeScale:     timeScale,
+		sampleDur:     sampleDur,
+		samples:       samples,
+		nalLengthSize: int(hdcr.LengthSizeMinusOne) + 1,
 	}
 
 	// Carry over any existing spatial metadata from the input sample entry.
@@ -780,7 +791,13 @@ func buildAndWriteMp4(inp *mvhevcInput, outPath string, w io.Writer) error {
 	}
 
 	var lhvC *mp4.LhvCBox
-	if len(inp.enhSPS) > 0 || len(inp.enhPPS) > 0 {
+	wantLhvC := len(inp.enhSPS) > 0 || len(inp.enhPPS) > 0
+	if inp.selection != nil {
+		// After OLS projection, remove lhvC altogether when no enhancement
+		// layer survives (e.g. a base-only operating point).
+		wantLhvC = inp.selection.hasEnhancement && wantLhvC
+	}
+	if wantLhvC {
 		lhvC = mp4.CreateLhvCFromNalus(inp.enhSPS, inp.enhPPS)
 	}
 
@@ -821,7 +838,10 @@ func buildAndWriteMp4(inp *mvhevcInput, outPath string, w io.Writer) error {
 	if lhvC != nil {
 		vse.AddChild(lhvC)
 	}
-	if inp.addSpatial {
+	// Binocular spatial markers claim a two-eye display. A single-view OLS
+	// (only one distinct output view_order_index) must not carry vexu/stri/
+	// hero markers even when the source or -spatial requested them.
+	if inp.addSpatial && (inp.selection == nil || inp.selection.viewCount >= 2) {
 		vse.AddChild(mp4.CreateVexuBox(inp.stereoFlags, inp.heroEye, inp.baseline, inp.projType))
 		vse.AddChild(&mp4.HfovBox{FieldOfView: inp.hfov})
 	}
@@ -864,8 +884,14 @@ func buildAndWriteMp4(inp *mvhevcInput, outPath string, w io.Writer) error {
 	stco.ChunkOffset = append(stco.ChunkOffset, 0) // placeholder, fixed up after layout
 	stbl.AddChild(stco)
 
-	// oinf and linf sample groups for the layered stream.
-	if inp.vps.IsMultiLayer() {
+	// oinf and linf sample groups for the layered stream. In OLS selection
+	// mode the entries describe only the selected source operating point and
+	// the retained layers (built by planOperatingPoint); otherwise the full
+	// VPS-derived entries are used and the original all-layer behavior stays.
+	if inp.selection != nil && inp.selection.oinf != nil {
+		addSampleGroup(stbl, "oinf", inp.selection.oinf, len(inp.samples))
+		addSampleGroup(stbl, "linf", inp.selection.linf, len(inp.samples))
+	} else if inp.vps.IsMultiLayer() {
 		oinf, err := mp4.BuildOinfFromVPS(inp.vps)
 		if err != nil {
 			return fmt.Errorf("build oinf: %w", err)
@@ -929,8 +955,14 @@ func buildAndWriteMp4(inp *mvhevcInput, outPath string, w io.Writer) error {
 		return fmt.Errorf("write error: %w", err)
 	}
 
-	fmt.Fprintf(w, "Wrote %s (%dx%d, %d samples, %d layers)\n",
-		outPath, inp.width, inp.height, len(inp.samples), inp.vps.GetNumLayers())
+	if inp.selection != nil {
+		fmt.Fprintf(w, "Wrote %s (%dx%d, %d samples, OLS %d, %d retained layers)\n",
+			outPath, inp.width, inp.height, len(inp.samples),
+			inp.selection.olsIndex, len(inp.selection.retainedIDs))
+	} else {
+		fmt.Fprintf(w, "Wrote %s (%dx%d, %d samples, %d layers)\n",
+			outPath, inp.width, inp.height, len(inp.samples), inp.vps.GetNumLayers())
+	}
 	return nil
 }
 

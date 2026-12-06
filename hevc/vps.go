@@ -78,6 +78,15 @@ type VPSExtension struct {
 	NumNecessaryLayers   [maxLayers]int
 	NecessaryLayersFlag  [maxLayers][maxLayers]bool
 
+	// OlsLayerSetIdx[ols] retains the layer-set number that OLS number ols
+	// actually references (the layer_set_idx_for_ols mapping). It keeps the four
+	// indexes distinct: OLS number (first index here), layer-set number
+	// (stored value), VPS layer position (index into LayerIdInNuh / the
+	// dependency matrices) and nuh_layer_id (NAL header id, mapped via
+	// LayerIdInVps). Only the first maxLayers OLSs are retained; callers that
+	// support OLS selection reject larger OLS counts.
+	OlsLayerSetIdx [maxLayers]int
+
 	NumLayersInIdList   [maxLayers]int
 	LayerSetLayerIdList [maxLayers][maxLayers]byte
 
@@ -163,6 +172,13 @@ func (e *VPSExtension) getViewIndex(layerIdx int) byte {
 		}
 	}
 	return 0
+}
+
+// ViewOrderIndex returns the view_order_index scalability dimension value for
+// the given VPS layer position (the index used into LayerIdInNuh, not a
+// nuh_layer_id and not an OLS number).
+func (e *VPSExtension) ViewOrderIndex(layerVpsIdx int) byte {
+	return e.getViewIndex(layerVpsIdx)
 }
 
 // ParseVPSNALUnit parses HEVC VPS NAL unit starting with NAL unit header.
@@ -503,6 +519,11 @@ func parseVPSExtension(vps *VPS, ext *VPSExtension, r *bits.EBSPReader) error {
 		if olsIdxToLsIdx >= maxLayers {
 			return fmt.Errorf("VPS extension layer set index %d exceeds supported maximum %d",
 				olsIdxToLsIdx, maxLayers)
+		}
+		// Retain the OLS -> layer-set mapping for the OLSs that fit the fixed
+		// arrays (the command supports at most maxLayers OLSs).
+		if i < maxLayers {
+			ext.OlsLayerSetIdx[i] = olsIdxToLsIdx
 		}
 		numLayersInOls := ext.NumLayersInIdList[olsIdxToLsIdx]
 

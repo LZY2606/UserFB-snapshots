@@ -39,20 +39,27 @@ func BuildOinfFromVPS(vps *hevc.VPS) (*OinfSampleGroupEntry, error) {
 
 	numDims := popcount16(e.ScalabilityMask)
 
-	// One operating point per output layer set. For MV-HEVC there are no
-	// additional output layer sets, so the OLS index equals its layer-set index;
-	// LayerSetLayerIdList / NecessaryLayersFlag / ProfileTierLevelIdx are all
-	// indexed by that value. Output layer sets that map to a different layer set
-	// (num_add_olss > 0) are not supported here, as that mapping is not retained.
+	// One operating point per output layer set. For OLS indices that map 1:1 to
+	// layer sets the OLS index is the layer-set index; additional OLSs
+	// (num_add_olss > 0) reuse an existing layer set through the retained
+	// OlsLayerSetIdx mapping, while their output/necessary/PTL state is still
+	// indexed by OLS number.
 	numOLS := ext.NumOutputLayerSets
 	if numOLS > len(ext.NumNecessaryLayers) {
 		numOLS = len(ext.NumNecessaryLayers)
 	}
 	for i := 0; i < numOLS; i++ {
+		lsIdx := i
+		if i < len(ext.OlsLayerSetIdx) {
+			lsIdx = ext.OlsLayerSetIdx[i]
+		}
+		if lsIdx >= len(ext.NumLayersInIdList) {
+			return nil, fmt.Errorf("oinf: OLS %d maps to unsupported layer set index %d", i, lsIdx)
+		}
 		op := OinfOperatingPoint{OutputLayerSetIdx: uint16(i)}
-		numInSet := ext.NumLayersInIdList[i]
-		if numInSet > len(ext.LayerSetLayerIdList[i]) {
-			numInSet = len(ext.LayerSetLayerIdList[i])
+		numInSet := ext.NumLayersInIdList[lsIdx]
+		if numInSet > len(ext.LayerSetLayerIdList[lsIdx]) {
+			numInSet = len(ext.LayerSetLayerIdList[lsIdx])
 		}
 		var minW, minH, maxW, maxH uint16
 		var maxChroma, maxBitDepth, maxTid byte
@@ -61,7 +68,7 @@ func BuildOinfFromVPS(vps *hevc.VPS) (*OinfSampleGroupEntry, error) {
 			if !ext.NecessaryLayersFlag[i][k] {
 				continue
 			}
-			nuhLayerID := ext.LayerSetLayerIdList[i][k]
+			nuhLayerID := ext.LayerSetLayerIdList[lsIdx][k]
 			vpsIdx := ext.LayerIdInVps[nuhLayerID]
 			op.Layers = append(op.Layers, OinfOPLayer{
 				PtlIdx:        ext.ProfileTierLevelIdx[i][k],

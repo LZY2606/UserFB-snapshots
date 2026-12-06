@@ -1,0 +1,6 @@
+./doc.go
+./main.go
+./operating_point.go
+./main_test.go
+./operating_point_test.go
+./zz_scratch_dump_test.go

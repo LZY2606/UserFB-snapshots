@@ -1,0 +1,8 @@
+./aac.go
+./adts.go
+./doc.go
+./pce.go
+./usac.go
+./aac_test.go
+./adts_test.go
+./usac_test.go

@@ -1,0 +1,5 @@
+./iamf.go
+./parser.go
+./types.go
+./bounds_test.go
+./iamf_test.go
