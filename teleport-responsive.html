@@ -1,0 +1,75 @@
+<!doctype html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>x-teleport.dynamic — responsive layout example</title>
+    <!-- Local build only (run: node task_support/build-cdn.mjs or npm run build). No remote services. -->
+    <script src="./packages/alpinejs/dist/cdn.js" defer></script>
+    <style>
+        body { font-family: system-ui, sans-serif; margin: 0; color: #1f2933; }
+        header { padding: 1rem; background: #2d3748; color: #fff; }
+        main { display: flex; gap: 1rem; padding: 1rem; }
+        article { flex: 1; }
+        #sidebar-slot {
+            width: 16rem; min-height: 8rem; padding: 1rem;
+            background: #edf2f7; border: 1px dashed #a0aec0;
+        }
+        footer { padding: 1rem; background: #4a5568; color: #fff; }
+        #footer-slot:empty::before, #sidebar-slot:empty::before {
+            content: '(empty slot)'; opacity: .5; font-size: .85rem;
+        }
+        .panel { background: #fff; color: #1f2933; padding: 1rem; border-radius: .5rem; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+        .panel input { width: 100%; box-sizing: border-box; padding: .4rem; }
+        .hint { padding: 0 1rem; font-size: .85rem; color: #4a5568; }
+        /* Narrow screens: the sidebar slot collapses, the panel moves to the footer. */
+        @media (max-width: 767px) {
+            main { flex-direction: column; }
+            #sidebar-slot { display: none; }
+        }
+    </style>
+</head>
+<body>
+    <header>
+        <strong>Responsive x-teleport.dynamic demo</strong> — resize the window across 768px
+    </header>
+
+    <p class="hint">
+        The same "辅助面板" (helper panel) lives in the sidebar on wide screens and in the
+        footer on narrow ones. Type in the input, then resize: the panel <em>moves</em> —
+        it is not re-created — so its contents and local state are preserved.
+    </p>
+
+    <div x-data="{ wide: window.innerWidth >= 768 }" @resize.window="wide = window.innerWidth >= 768">
+        <template x-teleport.dynamic="wide ? '#sidebar-slot' : '#footer-slot'">
+            <div class="panel" x-data="{ draft: '', saved: [] }">
+                <strong>Helper panel</strong>
+                <p>
+                    <input x-model="draft" placeholder="Type something, then resize…">
+                </p>
+                <p>Draft: <span x-text="draft || '—'"></span></p>
+                <button @click="saved.push(draft); draft = ''" x-show="draft">Save note</button>
+                <ul>
+                    <template x-for="note in saved">
+                        <li x-text="note"></li>
+                    </template>
+                </ul>
+            </div>
+        </template>
+    </div>
+
+    <main>
+        <article>
+            <h2>Main content</h2>
+            <p>This column stands in for the page's primary content.</p>
+        </article>
+
+        <aside id="sidebar-slot"></aside>
+    </main>
+
+    <footer>
+        <div>Page footer</div>
+        <div id="footer-slot"></div>
+    </footer>
+</body>
+</html>

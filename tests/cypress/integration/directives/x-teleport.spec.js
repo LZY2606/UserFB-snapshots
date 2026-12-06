@@ -254,3 +254,201 @@ test('conditionally added elements get initialised inside teleport',
         get('#b p').should('exist').and('have.text', 'Teleport content initialised')
     },
 )
+
+test('x-teleport.dynamic moves the same element between targets reactively without losing state',
+    [html`
+        <div x-data="{ wide: true, inits: 0, destroys: 0 }">
+            <button @click="wide = ! wide">Toggle Layout</button>
+
+            <template x-teleport.dynamic="wide ? '#sidebar' : '#footer'">
+                <div x-data="{ label: 'panel', init() { inits++ }, destroy() { destroys++ } }">
+                    <input x-model="label">
+                    <span x-text="label"></span>
+                </div>
+            </template>
+
+            <span id="inits" x-text="inits"></span>
+            <span id="destroys" x-text="destroys"></span>
+        </div>
+
+        <aside id="sidebar"></aside>
+        <footer id="footer"></footer>
+    `],
+    ({ get }) => {
+        // Starts out in the sidebar...
+        get('#sidebar span').should(haveText('panel'))
+        get('#footer span').should(notExist())
+
+        // Local x-data and input values are preserved across moves...
+        get('#sidebar input').clear().type('changed')
+        get('#sidebar span').should(haveText('changed'))
+
+        get('button').click()
+
+        get('#footer span').should(haveText('changed'))
+        get('#sidebar span').should(notExist())
+        get('#footer input').should('have.value', 'changed')
+
+        // ...and back again:
+        get('button').click()
+
+        get('#sidebar span').should(haveText('changed'))
+        get('#footer span').should(notExist())
+        get('#sidebar input').should('have.value', 'changed')
+
+        // Moving never re-initializes or tears down the clone...
+        get('#inits').should(haveText('1'))
+        get('#destroys').should(haveText('0'))
+    },
+)
+
+test('x-teleport.dynamic parks the clone while its target is missing and restores it when the target returns',
+    [html`
+        <div x-data="{ count: 1 }">
+            <button id="remove" @click="document.querySelector('#host').remove()">Remove Host</button>
+            <button id="add" @click="document.querySelector('#root').insertAdjacentHTML('beforeend', '<section id=host></section>')">Add Host</button>
+            <button id="inc" @click="count++">Inc</button>
+
+            <template x-teleport.dynamic="'#host'">
+                <div x-data="{ local: 'kept' }">
+                    <span x-text="count"></span>
+                    <i x-text="local"></i>
+                </div>
+            </template>
+        </div>
+
+        <section id="host"></section>
+    `],
+    ({ get }) => {
+        get('#host span').should(haveText('1'))
+        get('#host i').should(haveText('kept'))
+
+        // Remove the host entirely: the panel is parked, not destroyed...
+        get('button#remove').click()
+        get('#host').should(notExist())
+
+        // Reactivity keeps working while parked (no target, no errors)...
+        get('button#inc').click()
+        get('button#inc').click()
+
+        // Re-insert a fresh target: the same clone moves into it, state intact...
+        get('button#add').click()
+        get('#host span').should(haveText('3'))
+        get('#host i').should(haveText('kept'))
+    },
+)
+
+test('teleported content survives its Alpine-managed host being destroyed and waits for a new one',
+    [html`
+        <div x-data="{ show: true, count: 1 }">
+            <button @click="show = ! show">Toggle Host</button>
+            <button id="inc" @click="count++">Inc</button>
+
+            <template x-if="show">
+                <section id="host" x-data="{}"></section>
+            </template>
+
+            <template x-teleport="#host">
+                <div x-data="{ local: 'kept' }">
+                    <span x-text="count"></span>
+                    <i x-text="local"></i>
+                </div>
+            </template>
+        </div>
+    `],
+    ({ get }) => {
+        get('#host span').should(haveText('1'))
+
+        // The host is destroyed (it has x-data, so Alpine tears its tree down)...
+        get('button').first().click()
+        get('#host').should(notExist())
+
+        get('button#inc').click()
+
+        // A brand new host appears: the original clone is rescued into it...
+        get('button').first().click()
+        get('#host span').should(haveText('2'))
+        get('#host i').should(haveText('kept'))
+    },
+)
+
+test('removing a dynamic teleport template releases the panel even while it is parked',
+    [html`
+        <div x-data="{ show: true }">
+            <button id="remove-host" @click="document.querySelector('#host').remove()">Remove Host</button>
+            <button id="remove-template" @click="show = false">Remove Template</button>
+
+            <template x-if="show">
+                <div>
+                    <template x-teleport.dynamic="'#host'">
+                        <h1>panel</h1>
+                    </template>
+                </div>
+            </template>
+        </div>
+
+        <section id="host"></section>
+    `],
+    ({ get }) => {
+        get('#host h1').should(exist())
+
+        // Park the panel by removing its host...
+        get('button#remove-host').click()
+        get('#host').should(notExist())
+
+        // Destroying the template releases the parked panel for good...
+        get('button#remove-template').click()
+        get('[data-teleport-target]').should(notExist())
+
+        // A target appearing afterwards does NOT resurrect the panel...
+        cy.get('#root').then(([el]) => {
+            el.insertAdjacentHTML('beforeend', '<section id="host"></section>')
+        })
+        cy.wait(100)
+        get('#host h1').should(notExist())
+        get('[data-teleport-target]').should(notExist())
+    },
+)
+
+test('nested teleports keep forwarding events to their own template scopes after moving',
+    [html`
+        <div x-data="{ wide: true, outer: 0 }">
+            <button @click="wide = ! wide">Toggle Layout</button>
+
+            <template x-teleport.dynamic="wide ? '#one' : '#two'" @bump-outer="outer++">
+                <div x-data="{ inner: 0 }">
+                    <span id="outer-count" x-text="outer" @click="$dispatch('bump-outer')"></span>
+
+                    <template x-teleport="#nested" @bump-inner="inner++">
+                        <em id="inner-count" x-text="inner" @click="$dispatch('bump-inner')"></em>
+                    </template>
+                </div>
+            </template>
+        </div>
+
+        <section id="one"></section>
+        <section id="two"></section>
+        <section id="nested"></section>
+    `],
+    ({ get }) => {
+        get('#one #outer-count').should(haveText('0'))
+        get('#nested #inner-count').should(haveText('0'))
+
+        // Events from each teleported clone reach their own template's scope...
+        get('#nested #inner-count').click()
+        get('#nested #inner-count').should(haveText('1'))
+        get('#one #outer-count').should(haveText('0'))
+
+        get('#one #outer-count').click()
+        get('#one #outer-count').should(haveText('1'))
+        get('#nested #inner-count').should(haveText('1'))
+
+        // After moving hosts, forwarding still targets the right scopes...
+        get('button').click()
+        get('#two #outer-count').should(haveText('1'))
+
+        get('#nested #inner-count').click()
+        get('#nested #inner-count').should(haveText('2'))
+        get('#two #outer-count').should(haveText('1'))
+    },
+)

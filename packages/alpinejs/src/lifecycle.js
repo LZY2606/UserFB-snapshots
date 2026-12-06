@@ -118,11 +118,34 @@ export function initTree(el, walker = walk, intercept = () => {}) {
 }
 
 export function destroyTree(root, walker = walk) {
-    walker(root, el => {
+    let rescued = []
+
+    walker(root, (el, skip) => {
+        // Teleported elements are owned by their <template x-teleport>, not by
+        // the element currently hosting them. If a host is destroyed with a
+        // teleported element inside, don't destroy it along with the host:
+        // hand it back to the teleport directive (which will park it until a
+        // new target appears) and leave its subtree alone. This only applies
+        // when the element is caught up in the removal of something else;
+        // destroying the element itself directly still works...
+        if (el !== root && el._x_teleportRescue) {
+            // Defer the actual rescue until after the walk so the DOM
+            // mutations it performs don't disrupt the traversal...
+            rescued.push(el)
+
+            skip()
+
+            return
+        }
+
         cleanupElement(el)
         cleanupAttributes(el)
         delete el._x_marker
     })
+
+    // The hook may have been disarmed by the template's own cleanup
+    // during the walk (nested teleports), so re-check before calling...
+    rescued.forEach(el => el._x_teleportRescue && el._x_teleportRescue())
 }
 
 function warnAboutMissingPlugins() {

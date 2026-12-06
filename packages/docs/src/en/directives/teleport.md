@@ -60,6 +60,28 @@ Here's a contrived modal example:
 
 Notice how when toggling the modal, the actual modal contents show up AFTER the "Some other content..." element? This is because when Alpine is initializing, it sees `x-teleport="body"` and appends and initializes that element to the provided element selector.
 
+<a name="dynamic-targets"></a>
+## Dynamic targets
+
+Normally, the `x-teleport` expression is used directly as a static CSS selector. By adding the `.dynamic` modifier, the expression is instead evaluated like any other Alpine expression and its *result* is used as the selector. Alpine re-evaluates it reactively and moves the teleported element whenever the result changes:
+
+```alpine
+<div x-data="{ wide: window.innerWidth >= 768 }" @resize.window="wide = window.innerWidth >= 768">
+    <template x-teleport.dynamic="wide ? '#sidebar' : '#footer'">
+        <div>
+            Helper panel...
+        </div>
+    </template>
+</div>
+
+<aside id="sidebar"></aside>
+<footer id="footer"></footer>
+```
+
+Because Alpine *moves* the teleported element instead of re-creating it, things like input values, event listeners, and local `x-data` state are all preserved across moves, and `x-init` is not re-run.
+
+If no element matches the current selector (for example, the target hasn't been added to the page yet or was temporarily removed), the teleported content is "parked" off-screen and moved into place as soon as a matching element appears. It is only destroyed when the `<template x-teleport>` itself is removed from the page.
+
 <a name="forwarding-events"></a>
 ## Forwarding events
 
