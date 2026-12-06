@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>笔压设置 · 手写应用</title>
+  <link rel="stylesheet" href="/css/app.css" />
+</head>
+<body>
+  <header>
+    <h1>笔压设置</h1>
+    <p class="subtitle">每支笔设备各自保存响应曲线与接触阈值；设置页新版本只影响下一笔。</p>
+  </header>
+
+  <main>
+    <!-- ============ 设备与配置版本 ============ -->
+    <section class="card" id="device-section">
+      <h2>设备</h2>
+      <div class="row">
+        <label>当前设备（显式 ID，不做硬件指纹推断）
+          <select id="device-select"></select>
+        </label>
+        <label>新增设备 ID
+          <input id="new-device" type="text" placeholder="例如 stylus-pro-1" />
+        </label>
+        <button id="add-device" type="button">添加设备</button>
+      </div>
+      <div class="row">
+        <span>已发布版本：<strong id="published-version">—</strong></span>
+        <span id="save-status" class="status" role="status"></span>
+      </div>
+    </section>
+
+    <!-- ============ 曲线编辑器（草稿） ============ -->
+    <section class="card" id="curve-section">
+      <h2>响应曲线编辑（草稿）</h2>
+      <p class="hint">拖动控制点编辑；输入严格递增、输出不减，两端固定 (0,0)/(1,1)。非法拖动保留为草稿，无法发布。</p>
+      <div class="editor-wrap">
+        <svg id="curve-svg" viewBox="0 0 300 300" aria-label="响应曲线编辑器"></svg>
+        <div class="editor-side">
+          <div class="row">
+            <button id="add-point" type="button">在中点添加控制点</button>
+            <button id="remove-point" type="button">删除选中点</button>
+            <button id="reset-draft" type="button">恢复为已发布版本</button>
+          </div>
+          <h3>控制点</h3>
+          <table class="points-table" id="points-table">
+            <thead><tr><th>#</th><th>输入 in</th><th>输出 out</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <h3>校验</h3>
+          <ul id="curve-errors" class="errors"></ul>
+          <p id="curve-ok" class="ok-msg hidden">曲线合法，可以发布。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 接触阈值 ============ -->
+    <section class="card" id="threshold-section">
+      <h2>接触阈值（分开的 press / release）</h2>
+      <p class="hint">原始压力 ≥ press 转为接触；已接触时原始压力 ≤ release 才断开；迟滞区间内保持原状态。press 必须严格大于 release。</p>
+      <div class="row">
+        <label>press
+          <input id="press-input" type="number" min="0" max="1" step="0.01" />
+        </label>
+        <label>release
+          <input id="release-input" type="number" min="0" max="1" step="0.01" />
+        </label>
+      </div>
+      <ul id="threshold-errors" class="errors"></ul>
+      <div class="row">
+        <button id="save-btn" type="button" disabled>发布新版本（仅影响下一笔）</button>
+      </div>
+    </section>
+
+    <!-- ============ 手写板：真实 Pointer Events ============ -->
+    <section class="card" id="pad-section">
+      <h2>手写板（Pointer Events）</h2>
+      <p class="hint">按下瞬间固定曲线与阈值版本；笔划进行中保存新设置或切换设备都不改变这笔。pointercancel 的笔划不计入历史。</p>
+      <div id="pad" tabindex="0" aria-label="手写板">
+        <svg id="pad-svg"></svg>
+        <span class="pad-placeholder">在此区域用笔（或鼠标）按下书写</span>
+      </div>
+      <div class="readouts">
+        <div><span class="label">原始压力</span><strong id="ro-raw">—</strong></div>
+        <div><span class="label">映射压力</span><strong id="ro-mapped">—</strong></div>
+        <div><span class="label">接触状态</span><strong id="ro-contact">false</strong></div>
+        <div><span class="label">配置版本</span><strong id="ro-version">—</strong></div>
+        <div><span class="label">当前指针</span><strong id="ro-pointer">—</strong></div>
+      </div>
+      <div class="row">
+        <button id="clear-pad" type="button">清空画板</button>
+      </div>
+    </section>
+
+    <!-- ============ 逐样本数值回放 ============ -->
+    <section class="card" id="replay-section">
+      <h2>逐样本数值回放</h2>
+      <p class="hint">对已发布配置逐样本回放原始压力，无平滑滤波、无图像处理。没有笔设备时也可用随包脚本 <code>tools/simulate-pen.mjs</code>。</p>
+      <div class="row">
+        <label>原始压力样本（逗号分隔，0–1）
+          <input id="replay-input" type="text" value="0.21,0.15,0.11,0.09" />
+        </label>
+        <button id="replay-btn" type="button">回放</button>
+      </div>
+      <table class="replay-table" id="replay-table">
+        <thead><tr><th>t</th><th>原始压力</th><th>映射压力</th><th>接触状态</th><th>配置版本</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+
+    <!-- ============ 完整笔历史 ============ -->
+    <section class="card" id="history-section">
+      <h2>完整笔历史（取消的笔划不计入）</h2>
+      <ul id="stroke-history"></ul>
+    </section>
+  </main>
+
+  <script type="module" src="/js/app.mjs"></script>
+</body>
+</html>

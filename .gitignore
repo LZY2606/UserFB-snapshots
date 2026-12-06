@@ -1,0 +1,5 @@
+# 运行与构建产物
+/data/
+*.test
+/penapp
+/penapp.exe
