@@ -152,6 +152,22 @@ typedef struct plutovg_state {
     struct plutovg_state* next;
 } plutovg_state_t;
 
+typedef struct plutovg_group {
+    bool isolated;
+    bool knockout;
+    float opacity;
+    int width;
+    int height;
+    float* color; /* 4 * width * height premultiplied RGBA, starts at backdrop */
+    float* backdrop; /* 4 * width * height premultiplied RGBA, NULL if isolated */
+    float* alpha; /* width * height contribution alpha */
+    float* shape; /* width * height accumulated shape */
+    plutovg_path_t* saved_path;
+    plutovg_state_t* base_state;
+    plutovg_state_t* parent_boundary;
+    struct plutovg_group* parent;
+} plutovg_group_t;
+
 struct plutovg_canvas {
     plutovg_ref_count_t ref_count;
     plutovg_surface_t* surface;
@@ -162,6 +178,9 @@ struct plutovg_canvas {
     plutovg_rect_t clip_rect;
     plutovg_span_buffer_t clip_spans;
     plutovg_span_buffer_t fill_spans;
+    plutovg_group_t* group;
+    plutovg_state_t* group_boundary;
+    plutovg_surface_t* group_temp;
 };
 
 void plutovg_span_buffer_init(plutovg_span_buffer_t* span_buffer);
@@ -175,6 +194,8 @@ void plutovg_span_buffer_intersect(plutovg_span_buffer_t* span_buffer, const plu
 
 void plutovg_rasterize(plutovg_span_buffer_t* span_buffer, const plutovg_path_t* path, const plutovg_matrix_t* matrix, const plutovg_rect_t* clip_rect, const plutovg_stroke_data_t* stroke_data, plutovg_fill_rule_t winding);
 void plutovg_blend(plutovg_canvas_t* canvas, const plutovg_span_buffer_t* span_buffer);
+void plutovg_blend_to_surface(plutovg_canvas_t* canvas, const plutovg_span_buffer_t* span_buffer);
+void plutovg_group_blend_object(plutovg_canvas_t* canvas, const plutovg_span_buffer_t* span_buffer);
 void plutovg_memfill32(unsigned int* dest, int length, unsigned int value);
 
 #endif // PLUTOVG_PRIVATE_H

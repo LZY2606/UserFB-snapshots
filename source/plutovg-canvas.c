@@ -91,6 +91,9 @@ plutovg_canvas_t* plutovg_canvas_create(plutovg_surface_t* surface)
     canvas->clip_rect = PLUTOVG_MAKE_RECT(0, 0, surface->width, surface->height);
     plutovg_span_buffer_init(&canvas->clip_spans);
     plutovg_span_buffer_init(&canvas->fill_spans);
+    canvas->group = NULL;
+    canvas->group_boundary = NULL;
+    canvas->group_temp = NULL;
     return canvas;
 }
 
@@ -116,6 +119,19 @@ void plutovg_canvas_destroy(plutovg_canvas_t* canvas)
         }
 
         plutovg_font_face_cache_destroy(canvas->face_cache);
+        while(canvas->group) {
+            plutovg_group_t* group = canvas->group;
+            canvas->group = group->parent;
+            free(group->color);
+            free(group->backdrop);
+            free(group->alpha);
+            free(group->shape);
+            plutovg_path_destroy(canvas->path);
+            canvas->path = group->saved_path;
+            free(group);
+        }
+
+        plutovg_surface_destroy(canvas->group_temp);
         plutovg_span_buffer_destroy(&canvas->fill_spans);
         plutovg_span_buffer_destroy(&canvas->clip_spans);
         plutovg_surface_destroy(canvas->surface);
@@ -148,7 +164,7 @@ void plutovg_canvas_save(plutovg_canvas_t* canvas)
 
 void plutovg_canvas_restore(plutovg_canvas_t* canvas)
 {
-    if(canvas->state->next == NULL)
+    if(canvas->state->next == NULL || canvas->state == canvas->group_boundary)
         return;
     plutovg_state_t* old_state = canvas->state;
     canvas->state = old_state->next;

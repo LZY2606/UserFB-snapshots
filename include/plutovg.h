@@ -1545,6 +1545,46 @@ PLUTOVG_API void plutovg_canvas_save(plutovg_canvas_t* canvas);
 PLUTOVG_API void plutovg_canvas_restore(plutovg_canvas_t* canvas);
 
 /**
+ * @brief Begins a nested compositing group.
+ *
+ * All drawing operations performed after this call are collected into an
+ * offscreen group instead of modifying the parent target. The group is
+ * composited as a single object when `plutovg_canvas_end_group` is called.
+ *
+ * The group inherits the full drawing state and the save/restore stack of the
+ * parent context, but the current path starts empty. `plutovg_canvas_restore`
+ * cannot pop states saved before the group was begun, and the parent target
+ * is not modified until the group ends.
+ *
+ * If `isolated` is `true`, the group backdrop is fully transparent; otherwise
+ * the backdrop is a snapshot of the direct parent target at this moment.
+ * If `knockout` is `true`, each new object replaces earlier sibling objects
+ * according to its shape coverage instead of compositing over them.
+ * The `opacity` is applied to the whole group when it is composited onto the
+ * parent target.
+ *
+ * @param canvas A pointer to a `plutovg_canvas_t` object.
+ * @param isolated Whether the group backdrop is transparent.
+ * @param knockout Whether objects knock out earlier siblings within the group.
+ * @param opacity The group opacity, must be a finite value in the range [0, 1].
+ * @return `true` on success, `false` if `opacity` is not finite or out of range.
+ */
+PLUTOVG_API bool plutovg_canvas_begin_group(plutovg_canvas_t* canvas, bool isolated, bool knockout, float opacity);
+
+/**
+ * @brief Ends the most recently begun compositing group.
+ *
+ * States saved inside the group that were not restored are discarded, and the
+ * parent path and drawing state are restored. The accumulated group content is
+ * then composited onto the parent target as a single object using the source
+ * over operator.
+ *
+ * @param canvas A pointer to a `plutovg_canvas_t` object.
+ * @return `true` on success, `false` if there is no active group.
+ */
+PLUTOVG_API bool plutovg_canvas_end_group(plutovg_canvas_t* canvas);
+
+/**
  * @brief Sets the current paint to a solid color.
  *
  * If not set, the default paint is opaque black color.

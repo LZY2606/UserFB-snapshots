@@ -1121,7 +1121,7 @@ static void plutovg_blend_texture(plutovg_canvas_t* canvas, const plutovg_textur
     }
 }
 
-void plutovg_blend(plutovg_canvas_t* canvas, const plutovg_span_buffer_t* span_buffer)
+void plutovg_blend_to_surface(plutovg_canvas_t* canvas, const plutovg_span_buffer_t* span_buffer)
 {
     if(span_buffer->spans.size == 0)
         return;
@@ -1141,4 +1141,16 @@ void plutovg_blend(plutovg_canvas_t* canvas, const plutovg_span_buffer_t* span_b
         plutovg_texture_paint_t* texture = (plutovg_texture_paint_t*)(paint);
         plutovg_blend_texture(canvas, texture, span_buffer);
     }
+}
+
+void plutovg_blend(plutovg_canvas_t* canvas, const plutovg_span_buffer_t* span_buffer)
+{
+    if(span_buffer->spans.size == 0)
+        return;
+    if(canvas->group) {
+        plutovg_group_blend_object(canvas, span_buffer);
+        return;
+    }
+
+    plutovg_blend_to_surface(canvas, span_buffer);
 }
