@@ -58,6 +58,8 @@
 
 #include "WindowFunctions.h"
 
+#include <memory>
+
 //=======================================================================
 /** Class for all performing all Gist audio analyses */
 template <class T>
@@ -167,7 +169,55 @@ public:
 
     /** Calculates the Mel-frequency Cepstral Coefficients */
     const std::vector<T>& getMelFrequencyCepstralCoefficients();
-    
+
+    //==================== TRANSIENT TIMELINE =====================
+
+    /** One analysed window on the streaming transient timeline.
+     *  The point keeps its complex spectral difference score whether or not
+     *  the transient marker conditions are satisfied. */
+    struct TransientPoint
+    {
+        long long sourceSample; /**< absolute source sample index of the window centre */
+        T score;                /**< complex spectral difference score of the window */
+        bool isTransient;       /**< true once the marker conditions have been confirmed */
+    };
+
+    /** Configure the streaming audio entry point. Must be called before
+     *  processAudioBlock(). Resets any streaming state and results.
+     * @param hopSize_ number of source samples between successive analysis windows
+     * @param transientThreshold_ score a window must exceed (strictly) to be a marker
+     */
+    void configureTransientTimeline (int hopSize_, T transientThreshold_);
+
+    /** Feed a block of PCM samples together with the absolute source sample
+     *  index of its first sample. Blocks that do not continue the previous
+     *  block sample-for-sample start a new segment: pending windows and any
+     *  unconfirmed transient candidate are discarded so that phase is never
+     *  compared across the recording gap. Analysis only advances here.
+     * @param blockStartSample absolute source sample index of the first sample
+     * @param samples the PCM samples in the block
+     */
+    void processAudioBlock (long long blockStartSample, const std::vector<T>& samples);
+
+    /** Feed a block of PCM samples from a raw array. @see processAudioBlock */
+    void processAudioBlock (long long blockStartSample, const T* samples, int numSamples);
+
+    /** @returns every window analysed so far, in source order, with scores and
+     *  marker flags. Reading it never advances the analysis. */
+    const std::vector<TransientPoint>& getTransientTimeline() const;
+
+    /** @returns the confirmed transient markers, in source order. A window is
+     *  only confirmed once the window to its right has been analysed, so a
+     *  candidate left at the end of a stream is never returned. */
+    std::vector<TransientPoint> getTransientMarkers() const;
+
+    /** @returns the number of contiguous segments seen since the last reset */
+    int getTransientSegmentCount() const;
+
+    /** Clear all streaming buffers, phase history and computed results. The
+     *  configured hop size and threshold are kept. */
+    void resetTransientTimeline();
+
 private:
     //=======================================================================
 
@@ -224,6 +274,18 @@ private:
 
     /** object to compute MFCCs and mel-frequency specta */
     MFCC<T> mfcc;
+
+    //=============== transient streaming timeline ===============
+
+    /** streaming analysis state, defined in TransientTimeline.cpp.
+     *  shared_ptr owns it through a type-erased deleter, so the frame-based
+     *  Gist code never needs the complete state type */
+    struct TransientTimelineState;
+    std::shared_ptr<TransientTimelineState> transientState = nullptr;
+
+    /** lazily create the streaming state the first time a streaming API
+     *  is used; defined in TransientTimeline.cpp */
+    TransientTimelineState& ensureTransientState();
 };
 
 #endif
