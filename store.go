@@ -69,6 +69,12 @@ func NewCookieStore(keyPairs ...[]byte) *CookieStore {
 type CookieStore struct {
 	Codecs  []securecookie.Codec
 	Options *Options // default configuration
+
+	// Sharding optionally enables explicit cookie sharding. It is nil by
+	// default, which keeps the historical single-cookie behavior. Enable the
+	// mode with EnableSharding; the returned *ShardingOptions is stored here
+	// and its MaxCookieBytes may be adjusted before serving requests.
+	Sharding *ShardingOptions
 }
 
 // Get returns a session for the given name after adding it to the registry.
@@ -92,6 +98,28 @@ func (s *CookieStore) New(r *http.Request, name string) (*Session, error) {
 	opts := *s.Options
 	session.Options = &opts
 	session.IsNew = true
+
+	// Sharding is opt-in. When the request carries fragment cookies they are
+	// the authoritative representation and are validated as one strict group;
+	// a malformed/incomplete/mixed group or a failed signature returns an
+	// error instead of downgrading to the legacy cookie. When no fragments
+	// are present, the ordinary single-cookie path below handles both
+	// pre-sharding cookies and compact sessions written by a sharding store.
+	if s.shardingConfig() != nil {
+		encoded, sharded, err := readShardGroup(r, name)
+		if sharded {
+			if err != nil {
+				return session, err
+			}
+			if err = securecookie.DecodeMulti(name, encoded, &session.Values,
+				s.Codecs...); err != nil {
+				return session, err
+			}
+			session.IsNew = false
+			return session, nil
+		}
+	}
+
 	var err error
 	if c, errCookie := r.Cookie(name); errCookie == nil {
 		err = securecookie.DecodeMulti(name, c.Value, &session.Values,
@@ -104,15 +132,40 @@ func (s *CookieStore) New(r *http.Request, name string) (*Session, error) {
 }
 
 // Save adds a single session to the response.
+//
+// With sharding disabled (the default) it writes the one signed cookie named
+// after the session. With sharding enabled via EnableSharding, sessions whose
+// encoded form fits the configured budget are still written as that single
+// cookie (and any fragment cookies left by an earlier larger save are
+// expired); larger encoded sessions are split into a validated fragment
+// group. Deleting a session (Options.MaxAge < 0) expires the canonical cookie
+// and every fragment known from the request.
 func (s *CookieStore) Save(r *http.Request, w http.ResponseWriter,
 	session *Session) error {
+	cfg := s.shardingConfig()
+
+	if cfg != nil && session.Options != nil && session.Options.MaxAge < 0 {
+		s.clearAllSessionCookies(r, w, session)
+		return nil
+	}
+
 	encoded, err := securecookie.EncodeMulti(session.Name(), session.Values,
 		s.Codecs...)
 	if err != nil {
 		return err
 	}
-	http.SetCookie(w, NewCookie(session.Name(), encoded, session.Options))
-	return nil
+
+	if cfg == nil || len(encoded) <= cfg.MaxCookieBytes {
+		http.SetCookie(w, NewCookie(session.Name(), encoded, session.Options))
+		if cfg != nil {
+			// The session shrank to a single cookie; expire the fragments of
+			// the previous, larger generation so they do not linger.
+			s.expireRequestShards(r, w, session)
+		}
+		return nil
+	}
+
+	return s.writeShardCookies(r, w, session, cfg.MaxCookieBytes, encoded)
 }
 
 // MaxAge sets the maximum age for the store and the underlying cookie

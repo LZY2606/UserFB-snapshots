@@ -203,5 +203,29 @@ at once: it's sessions.Save(). Here's an example:
 
 This is possible because when we call Get() from a session store, it adds the
 session to a common registry. Save() uses it to save all registered sessions.
+
+Cookie sharding is an explicitly enabled mode of CookieStore that splits an
+encoded session exceeding the per-cookie size limit into multiple fragment
+cookies. Sharding is off by default and is enabled with
+CookieStore.EnableSharding:
+
+	var store = sessions.NewCookieStore([]byte(os.Getenv("SESSION_KEY")))
+	store.EnableSharding(4000)
+
+The encoded session is split into chunks of at most the configured byte
+budget; each fragment cookie is named
+"<session>-gs-<generation>-<index>-<total>" with one random generation shared
+by the save. On read the complete group is validated strictly (same
+generation and total, unique contiguous indices, no missing fragments) and
+reassembled before the normal securecookie verification and key rotation.
+Missing, duplicated or mixed-generation fragments reject the whole group;
+the legacy single cookie named after the session remains readable, and when
+both representations are present the valid shard group takes precedence
+without any fallback that would skip validation. Shrinking a session expires
+the previous generation's extra fragments, and deleting the session expires
+the canonical cookie and all fragments; Path, Domain, SameSite and Secure
+are identical across fragments. The README section "Cookie sharding for
+large sessions" documents the capacity calculation (number of shards and
+per-cookie name/value budget).
 */
 package sessions

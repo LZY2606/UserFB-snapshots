@@ -64,6 +64,172 @@ And finally we call `session.Save()` to save the session in the response.
 
 More examples are available at [package documentation](https://pkg.go.dev/github.com/gorilla/sessions).
 
+## Cookie sharding for large sessions
+
+A `CookieStore` keeps the whole session in **one** signed cookie value.
+Browsers and proxies enforce a per-cookie size limit (the conservative
+rule of thumb is roughly 4096 bytes per cookie), and `securecookie` rejects
+encoded values longer than its default 4096-byte cap. Sessions that carry a
+large workspace layout can therefore fail to save once the encoded session
+grows past that size.
+
+`CookieStore` provides an **explicitly enabled sharding mode** that splits
+the *encoded session* into fixed-size fragment cookies. It is off by default:
+the historical single-cookie behavior is unchanged, and the call patterns
+`store.Get(r, name)`, `session.Save(r, w)` and the `Registry` API do not
+change. No server-side storage is introduced.
+
+### Enabling sharding
+
+```go
+	store := sessions.NewCookieStore([]byte(os.Getenv("SESSION_KEY")))
+
+	// Split the encoded session into fragment values of at most 4000 bytes.
+	// A non-positive budget selects sessions.DefaultShardMaxCookieBytes.
+	store.EnableSharding(4000)
+```
+
+`EnableSharding(maxCookieBytes)` stores a `*ShardingOptions` on the store and
+removes `securecookie`'s 4096-byte encoded-value cap on the store's codecs,
+because the complete encoded session must be produced (and later verified)
+before it is split. Configure the store before serving requests, just like
+`MaxAge`.
+
+Sessions whose encoded form still fits the budget are written as the ordinary
+single cookie named after the session; only larger sessions are sharded.
+
+### Fragment format and whole-group validation
+
+For one sharded save, let `E` be the exact `securecookie`-encoded session
+string (the value a non-sharded store would put in the single cookie) and `B`
+the configured value budget. `E` is split into `N = ceil(len(E) / B)`
+chunks, and each chunk is emitted as one cookie named:
+
+```
+<session-name>-gs-<generation>-<index>-<total>
+```
+
+- `<generation>` is 32 lowercase hex characters (16 random bytes), freshly
+  generated for every save and shared by **all** fragments of that save.
+- `<index>` is the zero-based shard position; `<total>` is `N`.
+- The cookie **value** is one raw chunk of `E` (base64url text, so byte-wise
+  slicing and concatenation preserve it exactly).
+
+On read, the store collects every cookie carrying the session's shard marker
+and validates the group strictly before touching the session:
+
+- every fragment must parse with the exact grammar;
+- all fragments must share the same generation and total;
+- indices must be unique, in `[0, total)`, and the group must contain exactly
+  `total` fragments covering `0..total-1`;
+- the chunks are concatenated back into `E` and only then passed to the normal
+  `securecookie.DecodeMulti`, so the single HMAC (and optional encryption)
+  over the whole encoded session still authenticates every fragment.
+
+Consequently a missing shard, a duplicate shard, an out-of-range index, an
+inconsistent total, a malformed fragment, a tampered chunk, or fragments
+mixed from two saves all reject the **whole group** — the store never accepts
+the first few assembled pieces. Key rotation keeps working because the
+reassembled string is decoded with the store's codecs in configured order.
+
+### Selection order with legacy cookies
+
+Cookies written before sharding was enabled are the canonical
+`<session-name>` single cookie and remain fully readable. The selection order
+on every request is explicit and fail-closed:
+
+1. **Fragment cookies present** → the request is handled as a sharded
+   request. The strict group validation and signature verification above must
+   succeed. If they fail, `Get`/`New` returns an error; the valid legacy
+   cookie is **not** tried as a fallback, because that would downgrade a
+   broken/partial/mixed shard group to older data and bypass the group checks.
+2. **No fragment cookies** → the canonical `<session-name>` cookie is decoded
+   through the ordinary `DecodeMulti` path (including key rotation).
+
+This also defines the behavior when a browser still holds an old single cookie
+and receives the new shard group in the same period (for example during
+rollout): a complete, valid shard group takes precedence and supplies the
+newer session; an invalid shard group is rejected even if the old single
+cookie would otherwise verify. When a sharded save is written, the store also
+expires the legacy canonical cookie seen on the request so jars converge.
+
+### Shrinking and deletion
+
+- When a re-saved session shrinks to fit one cookie, the canonical cookie is
+  written and `Max-Age=-1` deletion cookies are emitted for every fragment
+  name from the previous generation present in the request.
+- When it shrinks but still needs shards, a fresh generation group with the
+  smaller total is written and **all** fragments of the previous, larger
+  generation are expired by their exact cookie names.
+- Deleting a session (`session.Options.MaxAge = -1`) expires the canonical
+  cookie and every fragment known from the request.
+- Every cookie produced by a save — new fragments and deletion cookies alike
+  — is built from the same `Session.Options`, so `Path`, `Domain`,
+  `SameSite` and `Secure` (plus `HttpOnly`/`Partitioned`) are identical
+  across the whole group.
+
+The behavior is covered by `shard_test.go`, which drives the store with
+`net/http/cookiejar` together with `httptest.ResponseRecorder` /
+`httptest.NewRequest` to simulate large→small, logout, mixed-generation and
+legacy-plus-shards requests:
+
+```sh
+go test -race -run TestShard -v ./...
+```
+
+### Capacity calculation
+
+The budget `B` limits the **value** bytes of each fragment; the cookie name
+adds the session name, the `-gs-` marker, the 32-character generation and the
+decimal index/total. For session name `S` and `N` fragments:
+
+```
+N   = ceil(L / B)                       // L = len(E), the encoded session length
+n_i = |S| + len("-gs-") + 32 + 1 + d(i) + 1 + d(N)
+    = |S| + 38 + d(i) + d(N)            // d(x) = number of decimal digits of x
+```
+
+The per-cookie name+value footprint sent by the browser is
+`n_i + 1 + chunk_i` (the `1` is the `=` separator; `chunk_i ≤ B`). A
+conservative planning rule for the widely supported ~4096-byte per-cookie
+limit is therefore:
+
+```
+max_i(n_i) + 1 + B <= 4096
+```
+
+For typical session names (`|S| ≤ 32`) and fewer than 1000 shards
+(`d(i), d(N) ≤ 3`), `max_i(n_i) ≤ 32 + 38 + 3 + 3 = 76`, so
+`B ≤ 4096 - 1 - 76 = 4019`. `EnableSharding(3800)` is a safe default for
+most deployments; the exported `ShardingOptions.ShardCount(L)` computes `N`,
+and `TestShardCapacityMath` checks the formula against real encoded sizes.
+
+Measured on the package test suite (hash-authenticated, no encryption;
+encrypted sessions add a 16-byte AES IV, but `L` is always measured after the
+full securecookie encoding):
+
+| session value payload | encoded length `L` | budget `B` | fragments `N = ceil(L/B)` |
+|----------------------:|-------------------:|-----------:|--------------------------:|
+| 100 B                 | 320 B              | 4000       | 1 (written as the single cookie) |
+| 5,000 B               | 9,040 B            | 4000       | 3 |
+| 20,000 B              | 35,708 B           | 4000       | 9 |
+| 100,000 B             | 177,936 B          | 4000       | 45 |
+| 5,000 B               | 9,100 B            | 256        | 36 (largest fragment name 59 B for `S = "workspace-session"`) |
+
+Operational notes:
+
+- Shards count toward the browser's per-domain cookie count cap (RFC 6265
+  recommends at least 50 cookies per domain; browsers enforce larger but
+  finite limits) and aggregate into the `Cookie` request header, so make sure
+  reverse proxies and servers allow the resulting header size.
+- Choosing a larger `B` (up to the formula above) minimizes the number of
+  cookies; choosing a smaller `B` keeps each cookie far below the limit at
+  the cost of more fragments.
+- If sessions routinely exceed tens of kilobytes, a server-backed store such
+  as `FilesystemStore` or one of the third-party stores listed below is the
+  better fit; sharding keeps everything in the cookie and adds no server
+  storage.
+
 ## Store Implementations
 
 Other implementations of the `sessions.Store` interface:
