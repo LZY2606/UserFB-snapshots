@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<!-- resizes-visual（默认）：软键盘只压缩可视视口，布局视口尺寸不变；view-fit=cover 保留安全区 -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>视口锚定移动壳</title>
+<!-- 相对路径：Go 服务与 file:// 直开均可加载 -->
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<!-- 设备框：桌面端按预设逻辑像素尺寸展示；真实设备上铺满屏幕 -->
+<div id="device" data-mode="sim">
+  <div id="app">
+
+    <header id="toolbar">
+      <div class="toolbar-row">
+        <span class="brand">移动应用壳</span>
+        <nav class="tools">
+          <button type="button" data-act="toggle-panel">视口模型</button>
+          <button type="button" data-act="toggle-toolbar">收缩工具栏</button>
+        </nav>
+      </div>
+    </header>
+
+    <!-- 外层可滚容器：长内容区。内层能解决的位移不传到这里，以保留阅读锚点 -->
+    <div id="scroller" class="outer-scroll">
+      <article class="long-content">
+        <h1 id="anchor-h1">长内容区（阅读锚点）</h1>
+        <p id="anchor-p">外层容器承载长文。调整时先滚动内层表单，内层余量不足才滚动本层，
+          并尽量保留你已经选定的阅读位置。</p>
+        <div id="filler"></div>
+
+        <section class="card" id="card">
+          <h2>内层滚动表单</h2>
+          <p class="hint">表单自身可滚。聚焦任意输入框，触发一次合并调整，观察光标矩形与滚动增量。</p>
+          <!-- 最内层可滚容器 -->
+          <div id="form-scroll" class="inner-scroll">
+            <form id="the-form" autocomplete="off">
+              <!-- 输入项由 app-shell.mjs 注入，保证足够多以产生内层滚动 -->
+            </form>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>锚点恢复区</h2>
+          <p>键盘收起后，若回滚外层不会重新遮住光标，外层滚动位置会恢复到键盘弹出前的阅读锚点；
+            否则如实记录锚点漂移。</p>
+          <div id="filler2"></div>
+        </section>
+      </article>
+    </div>
+
+    <footer id="actionbar">
+      <span class="bar-status" id="bar-status">就绪</span>
+      <span class="bar-spacer"></span>
+      <button type="button" class="primary" data-act="submit">提交</button>
+    </footer>
+
+    <!-- 模拟软键盘遮罩：仅 sim 模式出现，复刻键盘从底部遮住布局区域 -->
+    <div id="keyboard-overlay" hidden><div class="kb-title">模拟软键盘</div></div>
+  </div>
+
+  <!-- 显式视口模型面板 -->
+  <aside id="panel" hidden>
+    <div class="panel-head">
+      <strong>视口模型面板</strong>
+      <button type="button" data-act="close-panel">×</button>
+    </div>
+
+    <div class="panel-mode">
+      观测来源：
+      <label><input type="radio" name="obs-source" value="sim" checked> 模拟观测 sim</label>
+      <label><input type="radio" name="obs-source" value="real"> 真实观测 real（visualViewport）</label>
+    </div>
+
+    <div class="panel-grid">
+      <button type="button" data-replay="keyboard-open">键盘弹出</button>
+      <button type="button" data-replay="keyboard-close">键盘收起</button>
+      <button type="button" data-replay="toolbar-collapse">工具栏收缩</button>
+      <button type="button" data-replay="toolbar-expand">工具栏展开</button>
+      <button type="button" data-replay="rotate">屏幕旋转</button>
+      <button type="button" data-replay="safe-change">安全区变化</button>
+      <button type="button" data-replay="combo" class="wide">组合重放（键盘+收缩+旋转+安全区）</button>
+      <button type="button" data-replay="reset" class="wide">重置模型</button>
+    </div>
+
+    <div class="panel-state" id="model-state"></div>
+
+    <div class="panel-log-head">
+      <strong>观测/调整日志</strong>
+      <button type="button" data-act="clear-log">清空</button>
+    </div>
+    <ol id="obs-log" class="obs-log"></ol>
+  </aside>
+</div>
+
+<script type="module" src="js/app-shell.mjs"></script>
+</body>
+</html>

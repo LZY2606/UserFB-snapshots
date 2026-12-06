@@ -1,0 +1,263 @@
+/* web/styles.css —— 纯原生 CSS，无布局框架 */
+
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --toolbar-h: 52px;
+  --bar-h: 56px;
+  --kb-h: 0px;
+  --brand: #2364d2;
+  --ink: #1c2330;
+  --muted: #6b7482;
+  --line: #d9dee7;
+  --bg: #eef1f6;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: #c9d2e0;
+  color: var(--ink);
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+        "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  /* 地址栏收起引起的整页跳动交给容器自身消化，不整页回弹 */
+  overscroll-behavior: none;
+}
+
+/* 设备框：真实设备铺满；模拟模式由 JS 设定宽高/圆角，模拟旋转就是互换宽高 */
+#device {
+  position: relative;
+  margin: 0 auto;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg);
+}
+#device[data-frame="phone"] {
+  height: min(844px, 96vh);
+  width: min(390px, 100%);
+  margin-top: 2vh;
+  border: 10px solid #10151f;
+  border-radius: 34px;
+  box-shadow: 0 18px 60px rgba(0,0,0,.35);
+}
+
+#app {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  /* 安全区以 padding 形式参与布局，JS 模型也会改写这四个变量 */
+  padding: var(--sat) var(--sar) var(--sab) var(--sal);
+}
+
+/* ---- 固定顶部工具栏（flex 不收缩项，不随内容滚动） ---- */
+#toolbar {
+  flex: 0 0 auto;
+  height: var(--toolbar-h);
+  background: var(--brand);
+  color: #fff;
+  transition: height .18s ease;
+}
+.toolbar-row {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+}
+.brand { font-weight: 700; }
+.tools { margin-left: auto; display: flex; gap: 8px; }
+.tools button, .panel-grid button, .panel-head button {
+  border: 1px solid rgba(255,255,255,.55);
+  background: rgba(255,255,255,.16);
+  color: inherit;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* ---- 外层可滚长内容区：唯一的外层滚动容器 ---- */
+.outer-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--bg);
+  scroll-behavior: auto;
+}
+.long-content { padding: 14px 14px 24px; }
+.long-content h1 { font-size: 20px; margin: 6px 0; }
+.long-content p { color: var(--muted); }
+.filler-item {
+  height: 54px;
+  margin: 8px 0;
+  border-radius: 10px;
+  background: linear-gradient(90deg,#e2e8f4,#f3f6fc);
+  border: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.card {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px;
+  margin: 14px 0;
+}
+.card h2 { margin: 0 0 6px; font-size: 16px; }
+.hint { margin: 0 0 10px; font-size: 13px; }
+
+/* ---- 最内层可滚容器：定高 + 原生滚动，位移优先在这里消费 ---- */
+.inner-scroll {
+  height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fafbfd;
+  /* 触底不链式滚动到外层；程序化的余量外传由引擎显式处理 */
+  overscroll-behavior: contain;
+}
+#the-form { padding: 10px; }
+.field { margin-bottom: 10px; }
+.field label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.field input, .field textarea {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+  font-size: 15px; /* >=16px 防止 iOS 聚焦自动放大 */
+  background: #fff;
+  color: var(--ink);
+}
+.field textarea { min-height: 64px; resize: vertical; }
+.field input:focus, .field textarea:focus {
+  outline: 2px solid var(--brand);
+  border-color: var(--brand);
+}
+
+/* ---- 固定底部操作条 ---- */
+#actionbar {
+  flex: 0 0 auto;
+  height: var(--bar-h);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  background: #fff;
+  border-top: 1px solid var(--line);
+}
+.bar-spacer { flex: 1; }
+.bar-status { font-size: 12px; color: var(--muted); max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.primary {
+  border: 0;
+  background: var(--brand);
+  color: #fff;
+  border-radius: 10px;
+  padding: 10px 22px;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* ---- 模拟键盘遮罩 ---- */
+#keyboard-overlay {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: var(--kb-h);
+  background: #c7ccd6;
+  border-top: 1px solid #9aa3b2;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 8px;
+  z-index: 5;
+}
+#keyboard-overlay[hidden] { display: none; }
+.kb-title { font-size: 12px; color: #55606f; }
+
+/* ---- 视口模型面板 ---- */
+#panel {
+  position: absolute;
+  top: 0; right: 0; bottom: 0;
+  width: min(360px, 88%);
+  background: #fff;
+  border-left: 1px solid var(--line);
+  box-shadow: -10px 0 30px rgba(0,0,0,.18);
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+}
+#panel[hidden] { display: none; }
+.panel-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px;
+  background: #1c2330; color: #fff;
+}
+.panel-head button { border-color: rgba(255,255,255,.4); }
+.panel-mode { padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; }
+.panel-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.panel-grid button {
+  border: 1px solid var(--line);
+  background: #f4f7fc;
+  color: var(--ink);
+}
+.panel-grid .wide { grid-column: 1 / -1; }
+.panel-state {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+  white-space: pre-wrap;
+  max-height: 26vh;
+  overflow: auto;
+}
+.panel-log-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 12px;
+}
+.panel-log-head button {
+  border: 1px solid var(--line); background: #f4f7fc; color: var(--ink);
+  border-radius: 6px; padding: 3px 8px; cursor: pointer;
+}
+.obs-log {
+  flex: 1;
+  margin: 0;
+  padding: 0 12px 12px 28px;
+  overflow: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.obs-log li { margin-bottom: 8px; }
+.obs-log .tag {
+  display: inline-block;
+  border-radius: 6px;
+  padding: 0 6px;
+  font-weight: 700;
+  color: #fff;
+}
+.obs-log .tag.sim { background: #b07a16; }
+.obs-log .tag.real { background: #1c7a3d; }
+.obs-log pre {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+  background: #f4f6fa;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px;
+}
