@@ -1,0 +1,98 @@
+:root {
+  --bg: #14181f;
+  --panel: #1d232d;
+  --row: #232a36;
+  --row-focus: #2c3646;
+  --text: #e6ebf2;
+  --muted: #8a97a8;
+  --accent: #4f9cff;
+  --ok: #3fb96b;
+  --warn: #e8a83c;
+  --danger: #e25c5c;
+  --unknown: #9a7dff;
+  --border: #313a48;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 20px;
+  background: var(--bg); color: var(--text);
+  font: 14px/1.5 -apple-system, "PingFang SC", "Segoe UI", sans-serif;
+}
+h1 { font-size: 18px; margin: 0 0 4px; }
+.hint { color: var(--muted); font-size: 12px; margin: 0 0 14px; }
+#app { display: flex; flex-direction: column; gap: 10px; }
+
+.toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.btn {
+  background: var(--row); color: var(--text); border: 1px solid var(--border);
+  border-radius: 6px; padding: 6px 12px; cursor: pointer; font-size: 13px;
+}
+.btn:hover { border-color: var(--accent); }
+.btn.active { border-color: var(--warn); color: var(--warn); }
+.legend { margin-left: auto; display: flex; gap: 10px; align-items: center; color: var(--muted); font-size: 12px; }
+
+.main { display: grid; grid-template-columns: minmax(420px, 1fr) 360px; gap: 12px; }
+@media (max-width: 980px) { .main { grid-template-columns: 1fr; } }
+
+.tree-scroll {
+  height: 62vh; overflow-y: auto; background: var(--panel);
+  border: 1px solid var(--border); border-radius: 8px; outline: none;
+}
+.tree-scroll:focus { border-color: var(--accent); }
+.vl-viewport { position: relative; }
+.tree-row {
+  display: flex; align-items: center; gap: 8px;
+  border-bottom: 1px solid rgba(255,255,255,0.03);
+  cursor: default; white-space: nowrap;
+}
+.tree-row:hover { background: var(--row-focus); }
+.tree-row[aria-selected="true"] { background: var(--row-focus); box-shadow: inset 2px 0 var(--accent); }
+.placeholder-row { color: var(--unknown); font-size: 12px; font-style: italic; }
+.twisty { width: 16px; color: var(--muted); cursor: pointer; user-select: none; }
+.label { display: flex; flex-direction: column; }
+.label b { font-weight: 600; }
+.label small { color: var(--muted); font-size: 11px; }
+.inherit {
+  margin-left: auto; margin-right: 10px; font-size: 11px; color: var(--muted);
+  border: 1px solid var(--border); border-radius: 10px; padding: 1px 8px; cursor: pointer;
+}
+.inherit:hover { color: var(--text); border-color: var(--accent); }
+
+/* 四态复选框（纯 CSS 绘制，无第三方组件） */
+.box {
+  width: 16px; height: 16px; border-radius: 4px; border: 1.5px solid var(--muted);
+  display: inline-block; position: relative; cursor: pointer; flex: none;
+}
+.box.checked { background: var(--ok); border-color: var(--ok); }
+.box.checked::after {
+  content: ""; position: absolute; left: 4px; top: 1px; width: 4px; height: 9px;
+  border: solid #0d1410; border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+.box.unchecked { background: transparent; }
+.box.partial { background: var(--warn); border-color: var(--warn); }
+.box.partial::after {
+  content: ""; position: absolute; left: 3px; top: 6.5px; width: 8px; height: 2px; background: #1a1305;
+}
+.box.unknown {
+  background: repeating-linear-gradient(45deg, var(--unknown) 0 4px, #6b54c4 4px 8px);
+  border-color: var(--unknown);
+}
+.box.unknown::after { content: "?"; position: absolute; inset: 0; text-align: center; font-size: 11px; color: #fff; line-height: 14px; }
+
+.side { display: flex; flex-direction: column; gap: 12px; }
+.side section {
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: 8px; padding: 10px 12px;
+}
+.side h3 { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
+.side label { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; font-size: 12px; color: var(--muted); }
+.side select {
+  background: var(--row); color: var(--text); border: 1px solid var(--border);
+  border-radius: 6px; padding: 5px; max-width: 100%;
+}
+.export {
+  max-height: 220px; overflow: auto; font-size: 11px; margin: 0;
+  background: #10141b; border-radius: 6px; padding: 8px; white-space: pre-wrap;
+}
+.log { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow: auto; font-size: 12px; }
+.log li { padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,0.04); color: var(--muted); }

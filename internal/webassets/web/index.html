@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>组件导航树 · 懒加载与选择意图</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <h1>应用开发工具 · 组件导航树</h1>
+  <p class="hint">
+    虚拟化渲染（仅渲染视口内行）· 复选框四态：全选 / 未选 / 部分选 / 未知范围（未加载）·
+    鼠标 Shift 点击或键盘 Shift+方向键扩选 · 方向键导航、空格切换、Enter 恢复继承。
+  </p>
+  <div id="app"></div>
+  <script type="module">
+    import { TreeApp } from './app.mjs';
+    const app = new TreeApp(document.getElementById('app'));
+    window.treeApp = app; // 便于浏览器控制台与手动演示检查
+    app.init();
+  </script>
+</body>
+</html>
