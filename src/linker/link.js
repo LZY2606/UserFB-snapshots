@@ -116,7 +116,8 @@ export const link = function (language, links, modules, exported) {
       const result = [];
       for (key of Array.from(module.symbols)) {
         const ext = module.externals[key];
-        if (isDangling(node, ext.name)) {
+        const port = ext.port || ext.name;
+        if (isDangling(node, port)) {
           externals[key] = ext;
           result.push(symbols.push(key));
         } else {

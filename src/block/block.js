@@ -11,6 +11,7 @@
 
 import * as Graph from "../graph";
 import { Program, Layout } from "../linker";
+import { resolveCallback, describeShape } from "../glsl/signature";
 
 const debug = false;
 
@@ -151,10 +152,11 @@ export class Block {
       const result = [];
       for (const key of Array.from(module.symbols)) {
         const ext = module.externals[key];
-        let outlet = this.node.get(ext.name);
+        const port = ext.port || ext.name;
+        let outlet = this.node.get(port);
         if (!outlet) {
           throw new OutletError(
-            `External not found on ${this._info(ext.name)}`
+            `External not found on ${this._info(port)}`
           );
         }
 
@@ -172,12 +174,23 @@ export class Block {
 
         block = Block.previous(outlet);
         if (!block) {
+          // Overloaded callbacks get a concrete signature error (missing vs.
+          // ambiguous) instead of the generic missing-connection message.
+          if (ext.overloaded) {
+            this._resolveOverload(ext, outlet);
+          }
           throw new OutletError(
-            `Missing connection on ${this._info(ext.name)}`
+            `Missing connection on ${this._info(port)}`
           );
         }
 
-        debug && console.log("callback -> ", this.toString(), ext.name, outlet);
+        // For overloaded callbacks, validate the connected provider against
+        // the full declaration shape and detect non-unique candidate pools.
+        if (ext.overloaded) {
+          this._resolveOverload(ext, outlet);
+        }
+
+        debug && console.log("callback -> ", this.toString(), port, outlet);
         block.callback(layout, depth + 1, key, ext, outlet.input);
         result.push(
           block != null ? block.export(layout, depth + 1) : undefined
@@ -185,6 +198,61 @@ export class Block {
       }
       return result;
     })();
+  }
+
+  // Collect every callback implementation offered in this graph scope (and
+  // enclosing parent graphs), along with its full shape, for shape-based
+  // (order independent) resolution when no provider is wired up.
+  _callbackCandidates() {
+    const candidates = [];
+    let graph = this.node.graph;
+    while (graph) {
+      for (const node of Array.from(graph.nodes)) {
+        for (const outlet of Array.from(node.outputs)) {
+          const shape =
+            outlet.meta && (outlet.meta.implShape || outlet.meta.shape);
+          if (!shape) continue;
+          const owner = node.owner;
+          candidates.push({
+            name: shape.name,
+            fragment: owner.snippet ? owner.snippet._name : owner.namespace,
+            shape,
+            outlet,
+          });
+        }
+      }
+      graph = graph.parent;
+    }
+    return candidates;
+  }
+
+  // Resolve an overloaded declaration against the graph's providers. Throws a
+  // concrete signature error for missing / mismatched / ambiguous candidates.
+  // A successfully wired provider is the unique, explicit choice; the candidate
+  // pool is only consulted when no provider is connected, which is precisely
+  // where "no candidate" versus "ambiguous candidates" has to be decided.
+  _resolveOverload(ext, declarationOutlet) {
+    const provider = declarationOutlet.input;
+    const where = ext.fragment ? ` in snippet \`${ext.fragment}\`` : "";
+
+    if (!provider) {
+      // resolveCallback throws a concrete no-match / ambiguity signature error.
+      resolveCallback(ext, this._callbackCandidates());
+      return;
+    }
+
+    const providerShape =
+      provider.meta && (provider.meta.implShape || provider.meta.shape);
+    if (!providerShape || providerShape.match !== ext.shape.match) {
+      const wanted = ext.shape.proto || describeShape(ext.shape, ext.name);
+      const got = providerShape
+        ? describeShape(providerShape, providerShape.name)
+        : "(untyped provider)";
+      throw new OutletError(
+        `Shape mismatch linking overloaded callback${where}: expected ${wanted}, ` +
+          `but the connected provider is ${got}.`
+      );
+    }
   }
 
   // Trace backwards to discover callbacks further up

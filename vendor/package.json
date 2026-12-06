@@ -1,0 +1,9 @@
+{
+  "name": "jsdeps",
+  "private": true,
+  "dependencies": {
+    "@sicmutils/glsl-parser": "2.0.1",
+    "glsl-tokenizer": "2.1.5",
+    "three": "0.128.0"
+  }
+}

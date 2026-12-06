@@ -114,6 +114,18 @@ export class Node {
 
     const typeHint = (outlet) => type + "/" + outlet.hint;
 
+    // Overloaded callbacks expose their full declaration shape. A provider
+    // (out) advertises implShape; a declaration (in) advertises shape. When
+    // both are present, require identical shape tokens so array lengths and
+    // directions decide the match instead of the abbreviated port type or the
+    // order of requires. Sides without shape info fall back to legacy behavior.
+    const shapeOK = (a, b) => {
+      const sa = a && a.meta ? a.meta.implShape || a.meta.shape : null;
+      const sb = b && b.meta ? b.meta.implShape || b.meta.shape : null;
+      if (!sa || !sb) return true;
+      return sa.match === sb.match;
+    };
+
     // Hash the types/hints of available target outlets.
     for (dest of Array.from(node.inputs)) {
       // Only autoconnect if not already connected
@@ -146,8 +158,8 @@ export class Node {
       hint = typeHint(source);
       dests = outlets[type];
 
-      // Connect if found
-      if ((dest = hints[hint])) {
+      // Connect if found and overload shapes are compatible
+      if ((dest = hints[hint]) && shapeOK(source, dest)) {
         source.connect(dest);
 
         // Remove from potential set
@@ -165,10 +177,14 @@ export class Node {
       ({ type } = source);
       dests = outlets[type];
 
-      // Match outlets by type and order
+      // Match outlets by type and order, preferring a destination whose full
+      // declaration shape matches this provider (array length / direction
+      // aware). Falls back to legacy ordering when shape info is absent.
       if (dests && dests.length) {
-        // Link up and remove from potential set
-        source.connect(dests.shift());
+        let idx = dests.findIndex((d) => shapeOK(source, d));
+        if (idx < 0) idx = 0;
+        dest = dests.splice(idx, 1)[0];
+        source.connect(dest);
       }
     }
 

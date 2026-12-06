@@ -139,9 +139,19 @@ export class Snippet {
       return (this.attributes[_a(def.name)] = def);
     };
     const e = (def) => {
-      const name = _e(def.name);
-      this.externals[name] = def;
-      return this.symbols.push(name);
+      // Overloaded callbacks share a GLSL name but have distinct shape ports.
+      // Key externals by the unique port so each overload survives binding;
+      // def.name keeps the real GLSL symbol for code generation.
+      const port = def.outlet || def.name;
+      const key = _e(port);
+      def.port = port;
+      // Namespaced real GLSL symbol; overloaded wrappers are emitted under
+      // this name so each shape forms a legal member of the overload group.
+      def.glslEntry = this.namespace + def.name;
+      // Originating snippet for link-time diagnostics.
+      def.fragment = this._name || "(inline code)";
+      this.externals[key] = def;
+      return this.symbols.push(key);
     };
 
     const redef = (def) => ({

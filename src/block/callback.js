@@ -7,6 +7,7 @@
  */
 import { Graph } from "../graph";
 import { Block } from "./block";
+import { shapeFromMain } from "../glsl/signature";
 
 /*
   Re-use a subgraph as a callback
@@ -73,6 +74,10 @@ export class Callback extends Block {
       meta: {
         callback: true,
         def: this.subroutine.main,
+        // Full declaration shape of the implementation this provider offers.
+        // Lets consumers match by shape rather than abbreviated port type or
+        // require ordering (important when array lengths collapse to `fv`).
+        implShape: shapeFromMain(this.subroutine.main),
       },
     });
 

@@ -11,6 +11,7 @@ import tokenize from "glsl-tokenizer/string";
 import parser from "@sicmutils/glsl-parser/direct";
 import { decl } from "./decl";
 import { SHADOW_ARG, RETURN_ARG } from "./constants";
+import { groupFunctions } from "./signature";
 
 let debug = false;
 
@@ -21,7 +22,7 @@ extract all global symbols and make type signatures
 // Parse a GLSL snippet
 export const parse = function (name, code) {
   const ast = parseGLSL(name, code);
-  return processAST(ast, code);
+  return processAST(ast, code, name);
 };
 
 // Parse GLSL language into AST
@@ -71,7 +72,7 @@ const parseGLSL = function (name, code) {
 };
 
 // Process AST for compilation
-const processAST = function (ast, code) {
+const processAST = function (ast, code, name) {
   let tock;
   if (debug) {
     tock = tick();
@@ -81,8 +82,11 @@ const processAST = function (ast, code) {
   const symbols = [];
   walk(mapSymbols, collect(symbols), ast, "");
 
-  // Sort symbols into bins
-  const [main, internals, externals] = Array.from(sortSymbols(symbols));
+  // Validate and merge function declarations into canonical overload shapes.
+  // Non-function globals (uniforms/attributes/varyings) keep legacy handling.
+  const [main, internals, externals] = Array.from(
+    sortSymbols(symbols, name)
+  );
 
   // Extract storage/type signatures of symbols
   const signatures = extractSignatures(main, internals, externals);
@@ -111,46 +115,87 @@ const collect = (out) =>
     }
   };
 
-// Identify internals, externals and main function
-const sortSymbols = function (symbols) {
+// Identify internals, externals and main function, treating each overload
+// shape independently. A function group that contains a body is an internal
+// definition and only its own shape's external prototype is consumed; other
+// shapes sharing the name remain externally satisfiable. Source order is
+// preserved across functions and globals.
+const sortSymbols = function (symbols, fragmentName) {
   let main = null;
   const internals = [];
-  let externals = [];
-  const maybe = {};
-  let found = false;
+  const externals = [];
 
-  for (const s of Array.from(symbols)) {
-    if (!s.body) {
-      // Unmarked globals are definitely internal
-      if (s.storage === "global") {
-        internals.push(s);
+  const functions = symbols.filter((s) => s.decl === "function");
 
-        // Possible external
+  // Validate return/direction conflicts and merge repeated same-shape decls.
+  const groups = groupFunctions(functions, fragmentName);
+
+  // Map each raw symbol back to its validated shape group.
+  const groupOf = new Map();
+  for (const group of groups) {
+    for (const s of group.symbols) groupOf.set(s, group);
+  }
+
+  // How many distinct shapes share each GLSL name (drives outlet naming).
+  const nameCounts = {};
+  for (const group of groups) {
+    nameCounts[group.name] = (nameCounts[group.name] || 0) + 1;
+  }
+
+  const usedOutlet = {};
+  const makeOutletName = (group) => {
+    if (nameCounts[group.name] === 1) {
+      return group.name;
+    }
+    const suffix = group.shape.params
+      .map((p) => (p.quant ? `${p.spec}_${p.count}` : p.spec))
+      .join("_");
+    let candidate = `${group.name}__${suffix || "void"}`;
+    let n = 2;
+    while (usedOutlet[candidate]) {
+      candidate = `${group.name}__${suffix || "void"}_${n++}`;
+    }
+    usedOutlet[candidate] = true;
+    return candidate;
+  };
+
+  // Legacy main selection: the function named `main`, else the last internal.
+  let namedMain = null;
+  let lastInternal = null;
+  const emitted = new Set();
+
+  // Walk the original symbol list so internals/externals keep source order.
+  for (const s of symbols) {
+    if (s.decl === "function") {
+      const group = groupOf.get(s);
+      // Repeated declarations of the same shape are represented once.
+      if (emitted.has(group.key)) continue;
+      emitted.add(group.key);
+
+      const rep = group.symbols.find((x) => x.body) || group.symbols[0];
+      rep.__shape = group.shape;
+      rep.__overloaded = nameCounts[group.name] > 1;
+      rep.__outlet = makeOutletName(group);
+      rep.__hasBody = group.bodies > 0;
+
+      if (group.bodies > 0) {
+        // Internal definition; its own forward prototype is satisfied here.
+        internals.push(rep);
+        lastInternal = rep;
+        if (rep.ident === "main") namedMain = rep;
       } else {
-        externals.push(s);
-        maybe[s.ident] = true;
+        // External callback declaration, one outlet per distinct shape.
+        externals.push(rep);
       }
-    } else {
-      // Remove earlier forward declaration
-      if (maybe[s.ident]) {
-        externals = Array.from(externals).filter((e) => e.ident !== s.ident);
-        delete maybe[s.ident];
-      }
-
-      // Internal function
+    } else if (!s.body && s.storage === "global") {
+      // Unmarked globals are definitely internal.
       internals.push(s);
-
-      // Last function is main
-      // unless there is a function called 'main'
-      if (s.ident === "main") {
-        main = s;
-        found = true;
-      } else if (!found) {
-        main = s;
-      }
+    } else {
+      externals.push(s);
     }
   }
 
+  main = namedMain || lastInternal;
   return [main, internals, externals];
 };
 
@@ -223,17 +268,31 @@ const extractSignatures = function (main, internals, externals) {
     })().join(",");
     const type = `(${inTypes})(${outTypes})`;
 
-    return {
+    const result = {
       name: symbol.ident,
       type,
       signature,
       inout,
       spec: symbol.type,
     };
+
+    // Overload shape bookkeeping. `name` stays the real GLSL symbol so all
+    // same-name call sites/prototypes namespace together; `outlet` is the
+    // unique graph-port name and `shape` the identity used for linking.
+    if (symbol.__shape) {
+      result.shape = symbol.__shape;
+      result.outlet = symbol.__outlet;
+      result.overloaded = !!symbol.__overloaded;
+      result.key = symbol.__shape.key;
+    }
+
+    return result;
   };
 
   // Main
-  sigs.main = func(main, decl.out);
+  if (main) {
+    sigs.main = func(main, decl.out);
+  }
 
   // Internals (for name replacement only)
   for (symbol of Array.from(internals)) {

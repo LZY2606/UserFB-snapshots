@@ -27,9 +27,26 @@ export class Call extends Block {
     const params = Array.from(main).map((outlet) =>
       this._outlet(outlet, { callback: false })
     );
-    const callbacks = Array.from(symbols).map((key) =>
-      this._outlet(externals[key], { callback: true })
-    );
+    // One outlet per callback shape. Overloaded declarations share a GLSL name
+    // but get distinct ports so they never collide on the node. The original
+    // signature object is kept in meta.def for code generation.
+    const callbacks = Array.from(symbols).map((key) => {
+      const def = externals[key];
+      const port = def.port || def.name;
+      const descriptor = {
+        inout: def.inout,
+        name: port,
+        hint: port,
+        type: def.type,
+      };
+      return this._outlet(descriptor, {
+        callback: true,
+        shape: def.shape,
+        def,
+        glslName: def.name,
+        port,
+      });
+    });
 
     return params.concat(callbacks);
   }

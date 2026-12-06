@@ -149,13 +149,19 @@ export const assemble = function (language, namespace, calls, requires) {
       const result = [];
       for (const key of Array.from(module.symbols)) {
         const ext = module.externals[key];
-        if (isDangling(node, ext.name)) {
+        const port = ext.port || ext.name;
+        if (isDangling(node, port)) {
           const copy = {};
           for (const k in ext) {
             const v = ext[k];
             copy[k] = v;
           }
-          copy.name = lookup(node, ext.name);
+          // The graph outlet id is the lookup key at every later stage.
+          // Keep both `name` and `port` pointing at it; `glslEntry` retains
+          // the real namespaced GLSL symbol used to emit overload wrappers.
+          const id = lookup(node, port);
+          copy.name = id;
+          copy.port = id;
           externals[key] = copy;
           result.push(symbols.push(key));
         } else {

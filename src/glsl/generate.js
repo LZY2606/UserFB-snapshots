@@ -256,6 +256,15 @@ export const link = (link, out) => {
   const { main } = module;
   const { entry } = module;
 
+  // Overloaded callbacks cannot use a #define on the shared name: that would
+  // alias every member of the overload group at once. Emit a real function per
+  // declaration shape, named with the actual (namespaced) GLSL symbol, so the
+  // generated functions form a legal overload group and each call resolves by
+  // its argument types.
+  if (external.overloaded) {
+    return overloadLink(link, out);
+  }
+
   // If signatures match, #define alias for the symbol
   if (same(main.signature, external.signature)) {
     return out.defs.push(define(name, entry));
@@ -306,6 +315,64 @@ export const link = (link, out) => {
   outer.calls = inner.calls;
   outer.entry = name;
 
+  out.bodies.push(build(inner).code.split(" {")[0]);
+  return out.bodies.push(build(outer).code);
+};
+
+/*
+ * Link an overloaded callback declaration to an implementation.
+ *
+ * Emits a real forwarding function named after the declaration's actual
+ * (namespaced) GLSL symbol, one per overload shape. Same-name shapes therefore
+ * become a legal GLSL overload group instead of a #define that would shadow the
+ * whole group. Return/out/inout adaptation reuses the same body/call machinery
+ * as the legacy single-callback mismatch path.
+ */
+const overloadLink = (link, out) => {
+  const { module, external } = link;
+  const { main } = module;
+  const { entry } = module;
+  const returnVar = [module.namespace, $.RETURN_ARG].join("");
+
+  // Map implementation argument names onto the declaration's argument names.
+  const ins = [];
+  const outs = [];
+  const map = {};
+  let list;
+  let arg;
+
+  for (arg of Array.from(external.signature)) {
+    list = arg.inout === Graph.IN ? ins : outs;
+    list.push(arg);
+  }
+  for (arg of Array.from(main.signature)) {
+    list = arg.inout === Graph.IN ? ins : outs;
+    const other = list.shift();
+    let _name = other.name;
+    if (_name === $.RETURN_ARG) {
+      _name = returnVar;
+    }
+    map[arg.name] = _name;
+  }
+
+  // Build the invocation against the implementation entry point.
+  const inner = body();
+  call((name) => map[name], () => true, entry, main.signature, inner);
+  inner.entry = entry;
+
+  // Build the externally visible wrapper under the real GLSL symbol.
+  const outer = body();
+  call(
+    (name) => (name === $.RETURN_ARG ? returnVar : name),
+    () => true,
+    entry,
+    external.signature,
+    outer
+  );
+  outer.calls = inner.calls;
+  outer.entry = external.glslEntry || external.name;
+
+  // Implementation prototype (header is not run through defuse), then wrapper.
   out.bodies.push(build(inner).code.split(" {")[0]);
   return out.bodies.push(build(outer).code);
 };

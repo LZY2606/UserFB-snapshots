@@ -8,7 +8,9 @@ if [[ $mode == target ]]; then
   test -s tests/overloaded_callbacks.mjs
   # Each process imports editable production modules; no checked-in build bundle is loaded.
   node --loader ./task_support/loader.mjs task_support/consumer.mjs
-  output_log=$(mktemp)
+  # Prefer an explicit template under the writable build dir; fall back to the
+  # default temp location when that is unavailable.
+  output_log=$(mktemp .task-build/run.XXXXXX 2>/dev/null || mktemp)
   trap 'rm -f "$output_log"' EXIT
   set +e
   node --loader ./task_support/loader.mjs task_support/run_tests.mjs tests/overloaded_callbacks.mjs >"$output_log" 2>&1

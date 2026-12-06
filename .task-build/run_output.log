@@ -1,0 +1,34 @@
+CASE signatures scalar-and-vector-overloads-keep-separate-shapes checks=6
+CASE signatures duplicate-same-shape-prototypes-merge checks=3
+CASE signatures omitted-direction-equals-in-and-param-names-ignored checks=2
+CASE signatures return-type-conflict-is-not-an-overload checks=4
+CASE signatures direction-conflict-is-not-an-overload checks=4
+CASE signatures array-length-is-part-of-the-type checks=4
+CASE signatures supported-scalar-vector-matrix-types-parse checks=4
+CASE signatures partial-internal-definition-keeps-other-overload-external checks=3
+GROUP signatures cases=8 checks=30 COMPLETE
+SHADER_CPU_VALUES_OK link_scalar_vector
+CASE linkage scalar-and-vector-overloads-link-and-execute checks=7
+SHADER_CPU_VALUES_OK link_inout_pair
+CASE linkage out-inout-overload-pair-executes-with-correct-binding checks=6
+SHADER_CPU_VALUES_OK link_array_p2_p3
+SHADER_CPU_VALUES_OK link_array_p3_p2
+CASE linkage array-length-overloads-match-by-shape-regardless-of-require-order checks=9
+SHADER_CPU_VALUES_OK link_two_layer_isolate
+CASE linkage two-layer-isolate-keeps-namespace-and-bindings checks=4
+SHADER_CPU_VALUES_OK link_reused_fragment
+CASE linkage reused-fragment-keeps-separate-namespaces-and-results checks=6
+CASE linkage missing-overload-implementation-fails-at-link-with-signature checks=4
+CASE linkage shape-mismatch-fails-at-link-with-both-signatures checks=4
+SHADER_CPU_VALUES_OK link_plain_overload
+CASE linkage plain-function-overloads-without-callbacks-execute checks=4
+GROUP linkage cases=8 checks=44 COMPLETE
+SHADER_CPU_VALUES_OK compat_single_define
+CASE compat single-callback-still-uses-define-alias-and-executes checks=5
+SHADER_CPU_VALUES_OK compat_out_adapt
+CASE compat single-callback-return-out-adaptation-is-preserved checks=5
+CASE compat uniform-attribute-varying-declarations-remain-available checks=4
+SHADER_CPU_VALUES_OK compat_cached_reuse
+CASE compat cached-snippet-reuse-clones-instead-of-sharing-state checks=5
+GROUP compat cases=4 checks=19 COMPLETE
+TARGET_COMPLETE cases=20

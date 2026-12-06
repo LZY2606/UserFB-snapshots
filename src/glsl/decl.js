@@ -196,11 +196,21 @@ decl.type = function (name, spec, quant, count, dir, storage) {
   storage = storages[storage];
 
   const param = decl.param(dir, storage, spec, quant, count);
-  return new Definition(name, type, spec, param, value, inout);
+  return new Definition(
+    name,
+    type,
+    spec,
+    param,
+    value,
+    inout,
+    undefined,
+    // Array shape is part of a parameter's type and must survive linking.
+    { quant: !!quant, count: quant ? String(count) : null }
+  );
 };
 
 class Definition {
-  constructor(name, type, spec, param, value, inout, meta) {
+  constructor(name, type, spec, param, value, inout, meta, shape) {
     this.name = name;
     this.type = type;
     this.spec = spec;
@@ -208,6 +218,13 @@ class Definition {
     this.value = value;
     this.inout = inout;
     this.meta = meta;
+    if (shape != null) {
+      this.quant = shape.quant;
+      this.count = shape.count;
+    } else {
+      this.quant = false;
+      this.count = null;
+    }
   }
 
   split() {
@@ -216,25 +233,34 @@ class Definition {
     const dir = isIn ? "in" : "out";
     const inout = isIn ? decl.in : decl.out;
     const param = this.param.split(dir);
-    return new Definition(
+    const def = new Definition(
       this.name,
       this.type,
       this.spec,
       param,
       this.value,
-      inout
+      inout,
+      undefined,
+      { quant: this.quant, count: this.count }
     );
+    def.quant = this.quant;
+    def.count = this.count;
+    return def;
   }
 
   copy(name, meta) {
-    return new Definition(
+    const def = new Definition(
       name != null ? name : this.name,
       this.type,
       this.spec,
       this.param,
       this.value,
       this.inout,
-      meta
+      meta,
+      { quant: this.quant, count: this.count }
     );
+    def.quant = this.quant;
+    def.count = this.count;
+    return def;
   }
 }
