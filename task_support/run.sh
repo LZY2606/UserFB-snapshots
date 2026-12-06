@@ -20,7 +20,7 @@ test -s .task-build/example.264
 test -s .task-build/example.tsv
 .task-build/api_consumer .task-build/example.264 .task-build/example.tsv
 .task-build/hrd_audit .task-build/example.264 .task-build/example.tsv
-  output_log=$(mktemp)
+  output_log=$(mktemp 2>/dev/null || mktemp "$PWD/.task-build/target-log.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1
