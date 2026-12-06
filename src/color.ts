@@ -1,5 +1,6 @@
 import { Hct } from "@material/material-color-utilities";
-import { RGBType, ths2 } from "../core/keyboard/color";
+import { ths2 } from "../core/keyboard/color";
+import type { RGBType } from "../core/keyboard/color";
 
 export type HCTType = {h: number, c: number, t: number, a: number | undefined};
 export type HSVType = {h: number, s: number, v: number, a: number | undefined};

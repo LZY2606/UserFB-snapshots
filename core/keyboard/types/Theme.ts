@@ -17,33 +17,33 @@ export type ThemeOptions = {
 	weightHints: number;
 }
 
-export interface ThemeAssets {
+export type ThemeAssets = {
 	font?: AssetString;
 	background: ThemeBackground;
 	icon: ThemeKeyIconAsset[];
 	key: ThemeKeyIconAsset[];
-}
+};
 
-export interface ThemeBackgroundCropping {
+export type ThemeBackgroundCropping = {
 	x: number;
 	y: number;
 	width: number;
 	height: number;
-}
+};
 
-export interface ThemeBackground {
+export type ThemeBackground = {
 	image?: AssetString;
 	opacity: number;
 	actionBarOpacity: number;
-}
+};
 
-export interface ThemeKeyIconAsset {
+export type ThemeKeyIconAsset = {
 	selector: FilterString;
 	asset: AssetString;
-}
+};
 
 
-export interface ThemeColors {
+export type ThemeColors = {
 	primary: ColorString;
 	onPrimary: ColorString;
 	primaryContainer: ColorString;
@@ -93,7 +93,7 @@ export interface ThemeColors {
 
 export type ThemeInternal = any;
 
-export interface Theme {
+export type Theme = {
 	name: string;
 	author: string;
 	id: string;
@@ -102,9 +102,9 @@ export interface Theme {
 
 	options: ThemeOptions;
 	assets: ThemeAssets;
-	colors: ThemeColors
+	colors: ThemeColors;
 	internal?: ThemeInternal;
-}
+};
 
 
 export const DEFAULT_THEME: Theme = {

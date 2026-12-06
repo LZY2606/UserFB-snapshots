@@ -1182,3 +1182,161 @@ a {
 a:visited {
 	color: rgb(231, 170, 255);
 }
+/* Editable token inheritance graph panel */
+.tp-toolbar-root {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 8px;
+	background: var(--bg-low);
+	border: 1px solid var(--border-high);
+	border-radius: 4px;
+	margin-bottom: 8px;
+}
+
+.tp-toolbar {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.tp-toolbar-line {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+
+.tp-toolbar-line label {
+	color: var(--fg-mid);
+	font-size: 12px;
+	min-width: 52px;
+}
+
+.tp-toolbar-line select,
+.tp-toolbar-line input {
+	background: var(--bg-mid);
+	color: var(--fg-high);
+	border: 1px solid var(--border-high);
+	border-radius: 3px;
+	padding: 3px 5px;
+	font-size: 12px;
+}
+
+.tp-rows {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	max-height: 52vh;
+	overflow-y: auto;
+}
+
+.tp-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 4px 6px;
+	background: var(--bg-low);
+	border: 1px solid transparent;
+	border-radius: 4px;
+}
+
+.tp-row:hover {
+	background: var(--bg-mid);
+}
+
+.tp-row .color-field {
+	padding-bottom: 0;
+	width: 48px;
+	flex: 0 0 auto;
+}
+
+.tp-row .color-field label {
+	display: none;
+}
+
+.tp-row-main {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.tp-row-head {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+}
+
+.tp-token-name {
+	color: var(--fg-highest);
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.tp-origin {
+	font-size: 11px;
+	color: var(--fg-low);
+}
+
+.tp-origin.local {
+	color: #8fd3ff;
+}
+
+.tp-row-edit {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+
+.tp-row-edit select,
+.tp-row-edit input {
+	background: var(--bg-mid);
+	color: var(--fg-high);
+	border: 1px solid var(--border-high);
+	border-radius: 3px;
+	padding: 3px 5px;
+	font-size: 12px;
+}
+
+.tp-hex {
+	width: 96px;
+}
+
+.tp-ref {
+	width: 120px;
+}
+
+.tp-clear {
+	background: var(--bg-high);
+	color: var(--fg-high);
+	border: 1px solid var(--border-highest);
+	border-radius: 3px;
+	padding: 3px 8px;
+	font-size: 11px;
+	cursor: pointer;
+}
+
+.tp-clear:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+
+.tp-diagnostics {
+	background: #3a1d1d;
+	border: 1px solid #8a4a4a;
+	color: #ffd6d6;
+	padding: 6px 8px;
+	border-radius: 4px;
+	margin-bottom: 8px;
+	font-size: 12px;
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+}
+
+.tp-theme-select,
+.tp-parent-select {
+	min-width: 140px;
+}

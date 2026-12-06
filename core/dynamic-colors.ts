@@ -1,5 +1,5 @@
-import { BackgroundAsset, IAssetStore } from "./assets";
-import { Theme } from "./keyboard/types/Theme";
+import type { BackgroundAsset, IAssetStore } from "./assets";
+import type { Theme } from "./keyboard/types/Theme";
 
 export const DynamicColorMap = {
 	"system_primary100": "#FFFFFF",

@@ -1,6 +1,6 @@
 import { createNinePatch, drawNinePatch, getEffectiveBackgroundTint, getEffectiveForegroundTint } from './ninepatch';
-import { Theme, ThemeKeyIconAsset, ThemeOptions } from './types/Theme';
-import { IAssetStore, OtherAsset, Rect } from '../assets.ts';
+import type { Theme, ThemeKeyIconAsset, ThemeOptions } from './types/Theme';
+import type { IAssetStore, OtherAsset, Rect } from '../assets.ts';
 import { forceAlpha, HEXtoRGB } from './color';
 import { matchesKey, parseQualifiers, suggestQualifiersForKey } from './qualifiers';
 import { dp, pxToDp } from './density';

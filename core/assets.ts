@@ -17,7 +17,7 @@ export type AssetType = "image" | "font";
 export type ColorKind = "constant" | "themed";
 export type ColorString = string;
 
-export interface IAssetStore {
+export type IAssetStore = {
 	store: { [key: string]: Asset },
 	//addAsset: (file: File, kind: AssetKind, name: string | undefined, overrides: any | undefined) => string,
 	//removeAsset: (assetName: string) => void,

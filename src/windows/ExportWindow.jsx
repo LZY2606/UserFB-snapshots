@@ -8,6 +8,7 @@ import Ui from "../ui"
 import { UZIP } from "../../core/vendor/UZIP";
 import { buildMetadataPanel } from "../panels/metadata";
 import { imageSizeLimits } from "../panels/assets";
+import { serializeTokenProject } from "../systems/token-project-package";
 
 function formatBytes(bytes, decimals = 1) {
 	if (bytes === 0) return '0 Bytes';
@@ -599,7 +600,11 @@ function exportWindowContents() {
 					}
 					const obj = {};
 					obj["theme.txt"] = (new TextEncoder()).encode(makeToml(clean, assets));
-					
+
+					if(State.tokenProject) {
+						obj["theme-project.json"] = serializeTokenProject(State.tokenProject);
+					}
+
 					if(importantWarnings.length > 0) {
 						obj["errors.txt"] = (new TextEncoder()).encode(importantWarnings.map((v) => v.message).join("\n"));
 					}

@@ -1,8 +1,10 @@
 // Exporting code is currently in ExportWindow (and doesn't use TOML library)
-import { DEFAULT_THEME, Theme } from "./keyboard/types/Theme";
+import { DEFAULT_THEME } from "./keyboard/types/Theme";
+import type { Theme } from "./keyboard/types/Theme";
 import { UZIP } from "./vendor/UZIP";
 import * as TOML from 'smol-toml';
-import { AssetMeta, BackgroundAsset, DefaultAssets, genUniqueName, getFileType, IconAsset, OtherAsset } from "./assets";
+import { DefaultAssets, genUniqueName, getFileType } from "./assets";
+import type { AssetMeta, BackgroundAsset, IconAsset, OtherAsset } from "./assets";
 
 export function importToml(file: ArrayBuffer, allowErrors: boolean) {
 	if(file === undefined) throw new Error("Undefined file!");

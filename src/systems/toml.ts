@@ -1,5 +1,5 @@
-import { BackgroundAsset } from "../../core/assets";
-import { importToml } from "../../core/toml";
+import type { BackgroundAsset } from "../../core/assets";
+import { importThemePackage } from "./token-project-package";
 import AssetStore from "./assets";
 
 export function openTomlImportPicker() {
@@ -16,7 +16,7 @@ export function openTomlImportPicker() {
 			const reader = new FileReader();
 			reader.onload = () => {
 				try {
-					const { newTheme, newStore } = importToml(reader.result as ArrayBuffer, true);
+					const { newTheme, newStore, tokenProject } = importThemePackage(reader.result as ArrayBuffer, true);
 
 					for(const v of Object.values(newStore)) {
 						if(v[0].kind === "background") {
@@ -32,9 +32,13 @@ export function openTomlImportPicker() {
 							throw new Error("Themes with dynamic colors aren't supported for editing yet");
 						}
 					}
-					
+
 					State.newProject("load", () => {
 						State.theme = newTheme;
+						if(tokenProject !== undefined) {
+							State.tokenProject = tokenProject;
+							State.activeThemeId = tokenProject.activeTheme;
+						}
 
 						for(const [k, v] of Object.entries(newStore)) {
 							AssetStore.loadSaved(k, v[0], v[1], v[2]);
@@ -45,7 +49,7 @@ export function openTomlImportPicker() {
 				}catch(e) {
 					alert("Import failed. " + e);
 				}
-			}
+			};
 			reader.readAsArrayBuffer(file);
 		}
 	};

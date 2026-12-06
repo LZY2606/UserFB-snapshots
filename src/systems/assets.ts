@@ -1,4 +1,5 @@
-import { DEFAULT_ICONS, mergeDicts, Asset, BackgroundAsset, IconAsset, OtherAsset, AssetMeta, genUniqueName, getFileType, DefaultAssets } from "../../core/assets";
+import { DEFAULT_ICONS, mergeDicts, genUniqueName, getFileType, DefaultAssets } from "../../core/assets";
+import type { Asset, BackgroundAsset, IconAsset, OtherAsset, AssetMeta } from "../../core/assets";
 
 const AssetStore = {
 	EV_FILE_ADDED: "fileAdded",

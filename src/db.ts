@@ -2,46 +2,53 @@ import { DEFAULT_THEME } from '../core/keyboard/types/Theme';
 import State from './state';
 import { openDB } from "idb";
 import AssetStore from './systems/assets';
-import { AssetMeta, BackgroundAsset, IconAsset, mergeDicts, OtherAsset } from '../core/assets';
+import { mergeDicts } from '../core/assets';
+import type { AssetMeta, BackgroundAsset, IconAsset, OtherAsset } from '../core/assets';
 
 const DB_NAME = 'asndajfs';
 const DB_VERSION = 1;
 
-const dbPromise = openDB(DB_NAME, DB_VERSION, {
-	upgrade(db, oldVersion, _newVersion, _ev) {
-		if(oldVersion === 0) {
-			const projectStore = db.createObjectStore("projects", {
-				keyPath: 'uid'
-			});
+let dbPromise: ReturnType<typeof openDB> | undefined;
+function getDB() {
+	if(dbPromise === undefined) {
+		dbPromise = openDB(DB_NAME, DB_VERSION, {
+			upgrade(db, oldVersion, _newVersion, _ev) {
+				if(oldVersion === 0) {
+					const projectStore = db.createObjectStore("projects", {
+						keyPath: 'uid'
+					});
 
-			projectStore.createIndex("by-modified", "modified", { unique: false });
-			projectStore.createIndex("by-name", "name", { unique: false });
+					projectStore.createIndex("by-modified", "modified", { unique: false });
+					projectStore.createIndex("by-name", "name", { unique: false });
 
-			const assetStore = db.createObjectStore("assets", {
-				keyPath: 'assetName'
-			});
+					const assetStore = db.createObjectStore("assets", {
+						keyPath: 'assetName'
+					});
 
-			assetStore.createIndex("by-project", "projectUid", { unique: false });
-			assetStore.createIndex("by-project-name", ["projectUid", "assetName"], { unique: true });
-		}
-	},
-	blocked(_currentVersion, _blockedVersion, _ev) {
-		alert("Blocked, close other tabs");
-	},
-	blocking(_currentVersion, _blockedVersion, _ev) {
-		alert("Blocking, refresh this tab");
-	},
-	terminated() {
-		alert("Terminated.");
+					assetStore.createIndex("by-project", "projectUid", { unique: false });
+					assetStore.createIndex("by-project-name", ["projectUid", "assetName"], { unique: true });
+				}
+			},
+			blocked(_currentVersion, _blockedVersion, _ev) {
+				alert("Blocked, close other tabs");
+			},
+			blocking(_currentVersion, _blockedVersion, _ev) {
+				alert("Blocking, refresh this tab");
+			},
+			terminated() {
+				alert("Terminated.");
+			}
+		});
 	}
-});
+	return dbPromise;
+}
 
 type SavedAsset = {assetName: string, meta: AssetMeta, data: BackgroundAsset | IconAsset | OtherAsset};
 
 async function saveProject() {
 	if(!State.isProjectLoaded) return;
 
-	const db = await dbPromise;
+	const db = await getDB();
 	const now = Date.now();
 
 	const uid = State.projectUid;
@@ -52,6 +59,8 @@ async function saveProject() {
 		name: State.theme.name,
 		modified: now,
 		theme: State.theme,
+		tokenProject: State.tokenProject,
+		activeThemeId: State.activeThemeId,
 		assets: [] as Array<SavedAsset>
 	};
 
@@ -93,7 +102,7 @@ async function saveProject() {
 }
 
 async function getLatestProjects(limit = 20) {
-	const db = await dbPromise;
+	const db = await getDB();
 	const index = db.transaction('projects').store.index('by-modified');
 	const projects = [];
 	let cursor = await index.openCursor(null, 'prev');
@@ -110,7 +119,7 @@ async function getLatestProjects(limit = 20) {
 
 
 async function loadProject(uid: string) {
-	const db = await dbPromise;
+	const db = await getDB();
 
 	const tx = db.transaction(["projects", "assets"], "readonly");
 	const projectStore = tx.objectStore("projects");
@@ -131,6 +140,10 @@ async function loadProject(uid: string) {
 	State.newProject("load", () => {
 		State.theme = newTheme;
 		(State as any).projectUid = uid;
+		if(project.tokenProject) {
+			State.tokenProject = project.tokenProject;
+			State.activeThemeId = project.activeThemeId ?? project.tokenProject.activeTheme;
+		}
 
 		for(const asset of (project.assets as Array<SavedAsset>)) {
 			const {assetName, meta, data} = asset;
