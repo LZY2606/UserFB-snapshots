@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>body-scroll-lock 双层抽屉触摸演示</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: #f2f4f8;
+    color: #1f2933;
+  }
+  .page { padding: 16px; max-width: 640px; margin: 0 auto; }
+  .page h1 { font-size: 18px; }
+  .tall-block { height: 140px; border-radius: 10px; background: #d9e2ec; margin-bottom: 12px; }
+  button {
+    border: 0; border-radius: 8px; padding: 10px 16px; font-size: 15px;
+    background: #2563eb; color: #fff; margin: 4px 8px 4px 0;
+  }
+  button.secondary { background: #475569; }
+  .hidden { display: none !important; }
+
+  .drawer {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    background: #fff; border-radius: 16px 16px 0 0;
+    box-shadow: 0 -8px 30px rgba(15, 23, 42, .25);
+    display: flex; flex-direction: column;
+  }
+  /* The outer drawer is itself the ancestor scroll area of the inner one. */
+  #outerDrawer { z-index: 10; height: 75%; padding: 14px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  #innerDrawer {
+    z-index: 20; position: fixed; left: 24px; right: 24px; bottom: 0;
+    height: 55%; padding: 12px; overflow: hidden;
+  }
+  .drawer h2 { margin: 0 0 8px; font-size: 16px; }
+  .drawer .actions { flex: none; margin-bottom: 8px; }
+  #innerScroll {
+    overflow-y: auto; -webkit-overflow-scrolling: touch;
+    border: 1px solid #cbd2d9; border-radius: 8px; padding: 8px;
+    background: #f8fafc; height: 170px;
+  }
+  .row { padding: 10px; border-bottom: 1px solid #e4e7eb; font-size: 14px; }
+  .row.allowed { background: #dcfce7; }
+  #result {
+    position: fixed; top: 8px; left: 8px; right: 8px; z-index: 30;
+    padding: 8px 12px; border-radius: 8px; font: 13px/1.4 monospace;
+    background: #111827; color: #d1fae5; white-space: pre-wrap;
+  }
+  #result.fail { background: #7f1d1d; color: #fee2e2; }
+</style>
+</head>
+<body>
+<div id="result">PENDING</div>
+<div class="page">
+  <h1>双层移动抽屉 · body-scroll-lock 手势演示</h1>
+  <p>外层抽屉与内层抽屉各持一把锁；内层列表是嵌套滚动区。手指先让内层滚动，到顶/到底后交给外层，两层都到边界时页面不会跟着走。</p>
+  <p>
+    <button id="openOuter">打开外层抽屉</button>
+    <button id="openInner" class="secondary">再打开内层抽屉</button>
+    <button id="closeAll" class="secondary">clearAllBodyScrollLocks</button>
+  </p>
+  <div class="tall-block"></div><div class="tall-block"></div><div class="tall-block"></div>
+  <div class="tall-block"></div><div class="tall-block"></div><div class="tall-block"></div>
+</div>
+
+<div id="outerDrawer" class="drawer hidden">
+  <h2>外层抽屉（锁 1，自身可滚动）</h2>
+  <div class="actions">
+    <button id="openInner2">打开内层抽屉</button>
+    <button id="closeOuter" class="secondary">关闭外层（enableBodyScroll）</button>
+  </div>
+  <div id="outerRows"></div>
+
+  <!-- The inner drawer is a real DOM descendant so the scroll-ancestor chain
+       runs innerScroll -> innerDrawer(hidden) -> outerDrawer. -->
+  <div id="innerDrawer" class="drawer hidden">
+    <h2>内层抽屉（锁 2，overflow:hidden）</h2>
+    <div class="actions">
+      <button id="closeInner" class="secondary">手势途中关闭内层抽屉</button>
+    </div>
+    <div id="innerScroll"></div>
+  </div>
+</div>
+
+<!-- Classic UMD build: works from file:// without module CORS restrictions and
+     exposes window.bodyScrollLock. -->
+<script src="../lib/bodyScrollLock.js"></script>
+<script>
+  const bsl = window.bodyScrollLock;
+
+  const outerDrawer = document.getElementById('outerDrawer');
+  const innerDrawer = document.getElementById('innerDrawer');
+  const outerRows = document.getElementById('outerRows');
+  const innerScroll = document.getElementById('innerScroll');
+
+  // Long content so both scroll areas really overflow.
+  for (let i = 1; i <= 30; i += 1) {
+    const row = document.createElement('div');
+    row.className = 'row' + (i === 5 ? ' allowed' : '');
+    row.dataset.allow = i === 5 ? 'yes' : 'no';
+    row.textContent = `内层滚动区 · 第 ${i} 行`;
+    innerScroll.appendChild(row);
+  }
+  for (let i = 1; i <= 25; i += 1) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.textContent = `外层滚动区 · 第 ${i} 行`;
+    outerRows.appendChild(row);
+  }
+  const allowedNode = innerScroll.querySelector('.row.allowed');
+  const normalNode = innerScroll.querySelectorAll('.row:not(.allowed)')[0];
+
+  const show = el => el.classList.remove('hidden');
+  const hide = el => el.classList.add('hidden');
+  const innerOptions = { allowTouchMove: el => !!el && el.dataset && el.dataset.allow === 'yes' };
+  document.getElementById('openOuter').onclick = () => { show(outerDrawer); bsl.disableBodyScroll(outerDrawer); };
+  document.getElementById('openInner').onclick =
+    document.getElementById('openInner2').onclick = () => { show(innerDrawer); bsl.disableBodyScroll(innerDrawer, innerOptions); };
+  document.getElementById('closeInner').onclick = () => { hide(innerDrawer); bsl.enableBodyScroll(innerDrawer); };
+  document.getElementById('closeOuter').onclick = () => { hide(outerDrawer); bsl.enableBodyScroll(outerDrawer); };
+  document.getElementById('closeAll').onclick = () => {
+    hide(innerDrawer); hide(outerDrawer); bsl.clearAllBodyScrollLocks();
+  };
+
+  // ---- Self-contained regression harness using real DOM + Touch events ----
+  let assertions = 0;
+  const check = (condition, message) => {
+    assertions += 1;
+    if (!condition) throw new Error(message || 'assertion failed');
+  };
+  let preventedDuringTouchMove = 0;
+  const originalPreventDefault = Event.prototype.preventDefault;
+  Event.prototype.preventDefault = function (...args) {
+    if (this.type === 'touchmove') preventedDuringTouchMove += 1;
+    return originalPreventDefault.apply(this, args);
+  };
+
+  const iosLike =
+    /iP(ad|hone|od)/.test(navigator.platform) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const bodyIsLocked = () =>
+    iosLike ? document.body.style.position === 'fixed' : document.body.style.overflow === 'hidden';
+  const bodyIsRestored = () =>
+    iosLike ? document.body.style.position === '' : document.body.style.overflow === '';
+
+  const t = (identifier, target, clientY) => new Touch({ identifier, target, clientX: 20, clientY });
+  const fire = (type, changed, live = changed) => {
+    const ev = new TouchEvent(type, { changedTouches: changed, touches: live, bubbles: true, cancelable: true });
+    document.dispatchEvent(ev);
+    return ev;
+  };
+  const gesture = id => bsl._internals.getGestures().get(id);
+
+  try {
+    // 1. Two stacked locks, one shared listener set, body locked.
+    bsl.disableBodyScroll(outerDrawer);
+    bsl.disableBodyScroll(innerDrawer, innerOptions);
+    check(bodyIsLocked(), 'body is locked while both drawers are open');
+    check(bsl._internals.getLocks().length === 2, 'two locks are registered');
+
+    // 2. Real scrollable-ancestor selection on laid-out elements.
+    check(bsl._internals.findScrollableAncestor(allowedNode) === innerScroll, 'nearest scrollable ancestor is innerScroll');
+    check(bsl._internals.findScrollableAncestor(innerDrawer) === outerDrawer, 'hidden-overflow inner drawer is skipped, outer drawer found');
+    check(bsl._internals.isScrollable(innerScroll) === true, 'inner scroll area is really scrollable');
+    check(bsl._internals.isScrollable(innerDrawer) === false, 'overflow:hidden drawer never consumes touch scroll');
+
+    // 3. Inner area consumes first; the outer drawer takes over at the edge.
+    innerScroll.scrollTop = innerScroll.scrollHeight / 2;
+    fire('touchstart', [t(1, normalNode, 300)]);
+    let ev = fire('touchmove', [t(1, normalNode, 280)]);
+    check(ev.defaultPrevented === false, 'inner area consumes the drag mid-content');
+    check(gesture(1).direction === -1, 'direction follows the displacement');
+
+    innerScroll.scrollTop = innerScroll.scrollHeight - innerScroll.clientHeight;
+    outerDrawer.scrollTop = outerDrawer.scrollHeight / 2 - outerDrawer.clientHeight / 2;
+    ev = fire('touchmove', [t(1, normalNode, 260)]);
+    check(ev.defaultPrevented === false, 'outer drawer keeps consuming past the inner bottom edge');
+
+    outerDrawer.scrollTop = outerDrawer.scrollHeight - outerDrawer.clientHeight;
+    ev = fire('touchmove', [t(1, normalNode, 240)]);
+    check(ev.defaultPrevented === true, 'page locked when every ancestor is at its bottom');
+    check(preventedDuringTouchMove === 1, 'exactly one preventDefault so far');
+
+    // 4. Reversing direction restores scrolling on the next move.
+    ev = fire('touchmove', [t(1, normalNode, 260)]);
+    check(ev.defaultPrevented === false, 'reversing the finger restores scrolling immediately');
+    check(gesture(1).direction === 1, 'direction flips at once');
+
+    innerScroll.scrollTop = 0;
+    outerDrawer.scrollTop = 0;
+    ev = fire('touchmove', [t(1, normalNode, 280)]);
+    check(ev.defaultPrevented === true, 'page locked at the combined top boundary');
+    fire('touchend', [t(1, normalNode, 280)], []);
+    check(bsl._internals.getGestures().size === 0, 'gesture state removed on touchend');
+
+    // 5. Pinch-to-zoom bypasses the single-finger lock; survivor is re-baselined.
+    innerScroll.scrollTop = 0;
+    outerDrawer.scrollTop = 0;
+    fire('touchstart', [t(2, normalNode, 300)]);
+    fire('touchstart', [t(3, normalNode, 200)]);
+    check(gesture(2).multi === true && gesture(3).multi === true, 'both fingers marked multi-touch');
+    ev = fire('touchmove', [t(2, normalNode, 310), t(3, normalNode, 190)], [t(2, normalNode, 310), t(3, normalNode, 190)]);
+    check(ev.defaultPrevented === false, 'pinch gesture is never blocked');
+    fire('touchend', [t(3, normalNode, 190)], [t(2, normalNode, 310)]);
+    check(gesture(2).startY === 310 && gesture(2).lastY === 310, 'survivor re-baselined at its live position');
+    check(gesture(2).multi === false && gesture(2).direction === 0, 'survivor returns to fresh single-finger state');
+    fire('touchend', [t(2, normalNode, 310)], []);
+
+    // 6. allowTouchMove exception is scoped to the matched node/gesture.
+    fire('touchstart', [t(4, allowedNode, 300)]);
+    ev = fire('touchmove', [t(4, allowedNode, 320)]);
+    check(ev.defaultPrevented === false, 'allowTouchMove node is exempt at the top boundary');
+    fire('touchend', [t(4, allowedNode, 320)], []);
+    fire('touchstart', [t(5, normalNode, 300)]);
+    ev = fire('touchmove', [t(5, normalNode, 320)]);
+    check(ev.defaultPrevented === true, 'the exception does not leak to other nodes');
+    fire('touchend', [t(5, normalNode, 320)], []);
+
+    // 7. Closing the inner drawer mid-gesture: the remaining lock still holds.
+    fire('touchstart', [t(6, normalNode, 300)]);
+    bsl.enableBodyScroll(innerDrawer);
+    check(bsl._internals.getLocks().length === 1, 'only the inner lock is released mid-gesture');
+    check(bodyIsLocked(), 'remaining lock keeps the body locked');
+    outerDrawer.scrollTop = 0;
+    ev = fire('touchmove', [t(6, normalNode, 320)]);
+    check(ev.defaultPrevented === true, 'outer lock still blocks the page after the inner drawer closes');
+    fire('touchend', [t(6, normalNode, 320)], []);
+
+    // 8. Repeated unlock is a no-op; clearAll restores everything.
+    bsl.enableBodyScroll(innerDrawer);
+    check(bsl._internals.getLocks().length === 1, 'repeated unlock of a released target changes nothing');
+    bsl.clearAllBodyScrollLocks();
+    check(bsl._internals.getLocks().length === 0, 'clearAll empties the locks');
+    check(bsl._internals.getGestures().size === 0, 'clearAll drops in-flight gestures');
+    check(bodyIsRestored(), 'original body styles restored by clearAll');
+
+    document.getElementById('result').textContent = `TOUCH_DEMO_OK:${assertions}`;
+  } catch (error) {
+    const el = document.getElementById('result');
+    el.className = 'fail';
+    el.textContent = `TOUCH_DEMO_FAIL:${assertions}:${error && error.message}`;
+    console.error(error);
+  }
+</script>
+</body>
+</html>

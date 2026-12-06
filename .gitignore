@@ -1,0 +1,6 @@
+# Runtime receipts from task_support/browser.mjs
+task_support/browser-last.json
+task_support/browser-last.stderr
+
+# Dependencies for the local build/test toolchain (installed outside the repo by default)
+node_modules/
