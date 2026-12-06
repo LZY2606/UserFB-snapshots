@@ -1,0 +1,12 @@
+# Runtime data (JSON persistence created on first run)
+/data/
+*.tmp
+
+# Built binaries
+/flowplayer
+/flowplayer-bin
+/flowcheck-*
+
+# OS / editor
+.DS_Store
+node_modules/
