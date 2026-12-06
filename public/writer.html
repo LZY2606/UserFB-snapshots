@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>写入标签 · IndexedDB 变化制造器</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div class="page">
+
+  <header class="topbar">
+    <div class="title-wrap">
+      <h1>✍️ 第二个写入标签（Writer Tab）</h1>
+      <div class="subtitle">在检查器生成预览之后，用本标签制造「新增 / 改值 / 删除 / 升级 / 持连接阻塞」等变化。</div>
+    </div>
+    <div class="badges">
+      <span class="badge badge-warn"><span class="dot"></span>写入标签</span>
+      <span class="badge badge-accent" id="tab-badge">writer · <code id="tab-id-text">—</code></span>
+      <a class="btn btn-sm btn-ghost" href="/" target="_blank" rel="noopener">回到检查器 ↗</a>
+      <a class="btn btn-sm btn-ghost" href="/REPLAY.md" target="_blank" rel="noopener">📖 回放步骤</a>
+    </div>
+  </header>
+
+  <div class="grid-2">
+    <div class="grid">
+
+      <!-- 数据播种 -->
+      <section class="card" data-testid="writer-card-seed">
+        <h2>1. 演示数据</h2>
+        <p class="card-desc">重置为固定种子（与检查器共用同一个同源演示库 <code>storage-inspector-demo</code>）。</p>
+        <div class="btn-row">
+          <button class="btn btn-primary" id="btn-w-seed" data-testid="btn-w-seed" type="button">
+            <span class="spinner"></span>初始化 / 重置演示数据
+          </button>
+          <button class="btn" id="btn-w-refresh-counts" data-testid="btn-w-refresh-counts" type="button">刷新各仓计数</button>
+          <span class="muted" id="w-counts" data-testid="w-counts"></span>
+        </div>
+      </section>
+
+      <!-- 制造变化 -->
+      <section class="card" data-testid="writer-card-mutate">
+        <h2>2. 在预览之后制造变化</h2>
+        <p class="card-desc">这些动作对应回放手册中的竞态分支：新增计划外键、修改待删值摘要、删除待删键、追加其它会话记录。</p>
+        <div class="btn-row">
+          <button class="btn" id="btn-w-add-late" data-testid="btn-w-add-late" type="button">
+            ＋ 新增 S1 迟到键 <code>session:s1:late</code>（同样匹配 S1 前缀条件）
+          </button>
+          <button class="btn btn-warn" id="btn-w-modify-a" data-testid="btn-w-modify-a" type="button">
+            修改 <code>kv.a</code>：<code>a:v1 → a:v2</code>
+          </button>
+          <button class="btn btn-danger" id="btn-w-delete-a" data-testid="btn-w-delete-a" type="button">删除 <code>kv.a</code></button>
+          <button class="btn" id="btn-w-add-s2" data-testid="btn-w-add-s2" type="button">追加 S2 记录 <code>session:s2:late</code></button>
+        </div>
+
+        <div class="notice mt-12">
+          自定义写入：选择对象仓并给出键与值（值按 JSON 解析；解析失败则按原始字符串存储）。
+        </div>
+        <div class="form-row mt-8">
+          <div class="field">
+            <label for="w-store">对象仓</label>
+            <select id="w-store" data-testid="w-store"></select>
+          </div>
+          <div class="field field-grow">
+            <label for="w-key">键</label>
+            <input type="text" id="w-key" data-testid="w-key" value="session:s1:custom">
+          </div>
+        </div>
+        <div class="field">
+          <label for="w-value">值（JSON）</label>
+          <textarea id="w-value" data-testid="w-value">{"sessionId":"s1","seq":99,"type":"custom","payload":"written by writer tab"}</textarea>
+        </div>
+        <div class="btn-row mt-8">
+          <button class="btn btn-primary" id="btn-w-put" data-testid="btn-w-put" type="button">写入 / 覆盖该键</button>
+          <button class="btn btn-danger" id="btn-w-delete-key" data-testid="btn-w-delete-key" type="button">删除该键</button>
+        </div>
+      </section>
+
+      <!-- 连接持有 / 阻塞源 -->
+      <section class="card" data-testid="writer-card-hold">
+        <h2>3. 持有连接，成为阻塞来源</h2>
+        <p class="card-desc">打开一个到演示库的普通连接并保持；当检查器发起升级或删库时，该连接会让请求进入 <code>blocked</code>。</p>
+        <div class="form-row">
+          <div class="field" style="flex:0 1 360px">
+            <label class="checkline">
+              <input type="checkbox" id="hold-toggle" data-testid="hold-toggle">
+              <span><strong>持有演示库连接</strong>（在 peer 登记表中公布）</span>
+            </label>
+            <span class="hint" id="hold-status" data-testid="hold-status">未持有连接</span>
+          </div>
+          <div class="field" style="flex:0 1 320px">
+            <label for="hold-policy">收到 versionchange（对方升级/删库）时</label>
+            <select id="hold-policy" data-testid="hold-policy">
+              <option value="hold" selected>保持阻塞，显示「放行」按钮（推荐用于阻塞回放）</option>
+              <option value="auto">自动关闭连接并放行</option>
+            </select>
+          </div>
+        </div>
+        <div id="w-remote-banner" class="notice warn hidden" data-testid="w-remote-banner"></div>
+      </section>
+
+      <!-- 升级 / 删库 -->
+      <section class="card" data-testid="writer-card-dbops">
+        <h2>4. 本标签发起升级 / 删除数据库</h2>
+        <p class="card-desc">用于从写入标签一侧观察 blocked 来源与取消等待；检查器若持有连接也会被登记为来源。</p>
+        <div class="btn-row">
+          <button class="btn btn-warn" id="btn-w-upgrade" data-testid="btn-w-upgrade" type="button">升级演示库版本（下一版）</button>
+          <button class="btn btn-danger" id="btn-w-delete-db" data-testid="btn-w-delete-db" type="button">删除整个演示数据库</button>
+        </div>
+        <div id="w-blocked-panel" class="blocked-panel hidden" data-testid="w-blocked-panel">
+          <h3>⚠️ 本标签的请求被阻塞（blocked）</h3>
+          <p class="blocked-sub" id="w-blocked-operation">—</p>
+          <div id="w-blocker-sources" data-testid="w-blocker-sources"></div>
+          <div class="blocked-actions">
+            <button class="btn btn-warn" id="btn-w-cancel-wait" data-testid="btn-w-cancel-wait" type="button">取消等待（不声称已完成）</button>
+            <button class="btn btn-sm" id="btn-w-refresh-blockers" data-testid="btn-w-refresh-blockers" type="button">刷新阻塞来源</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- 日志 -->
+      <section class="card">
+        <h2>写入标签日志</h2>
+        <div class="log-console" id="w-log-list" data-testid="w-log-list"></div>
+      </section>
+    </div>
+
+    <aside class="grid">
+      <section class="card">
+        <h2>同源标签 / 连接</h2>
+        <ul class="peer-list" id="w-peer-list" data-testid="w-peer-list"><li class="peer-empty">正在登记…</li></ul>
+      </section>
+      <section class="card">
+        <h2>回放提示</h2>
+        <ul class="safe-list mt-8">
+          <li><span class="tick">1</span><span>在检查器对 <code>session:s1:</code> 生成预览后，点「新增 S1 迟到键」，再回检查器确认：计划内键被删，<code>session:s1:late</code> 存活。</span></li>
+          <li><span class="tick">2</span><span>对 <code>kv.a</code> 生成精确键预览后点「修改 a」，检查器确认会被摘要闸门拦下。</span></li>
+          <li><span class="tick">3</span><span>检查器选精确键 <code>a,b</code> 并开启故障注入（失败键 b），确认后两键均保留。</span></li>
+          <li><span class="tick">4</span><span>本页勾选「持有连接」且策略为保持阻塞；回检查器点「删除整个演示数据库」，即可看到阻塞来源与取消等待。</span></li>
+        </ul>
+        <div class="btn-row mt-12">
+          <a class="btn btn-sm" href="/REPLAY.md" target="_blank" rel="noopener">完整可重放步骤（含自动化脚本）</a>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <footer>写入标签只通过原生 IndexedDB 修改同源演示库 · 无后端数据接口</footer>
+</div>
+<div class="toast-host" id="w-toast-host" data-testid="w-toast-host"></div>
+<script type="module" src="./writer.js"></script>
+</body>
+</html>

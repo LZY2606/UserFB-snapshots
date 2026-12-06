@@ -1,0 +1,18 @@
+{
+  "name": "idb-session-clear-inspector",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "原生浏览器 IndexedDB 存储检查器：冻结清除计划、确认前重验摘要、单事务原子删除、多标签阻塞可见可取消",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "serve": "node server.js",
+    "check:inputs": "node task_support/check-inputs.mjs",
+    "check": "node task_support/run-checks.mjs",
+    "replay:chrome": "node scripts/replay-cdp.mjs"
+  },
+  "license": "MIT"
+}

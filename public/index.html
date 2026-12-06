@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>IndexedDB 存储检查器 · 测试会话清除计划</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div class="page">
+
+  <header class="topbar">
+    <div class="title-wrap">
+      <h1>🗂️ 原生 IndexedDB 存储检查器</h1>
+      <div class="subtitle">只管理本同源演示库 <code>storage-inspector-demo</code>；Node 仅提供静态页面，浏览器数据不经后端删除。</div>
+    </div>
+    <div class="badges">
+      <span class="badge badge-ok" id="origin-badge"><span class="dot"></span><span id="origin-text">origin</span></span>
+      <span class="badge badge-accent" id="tab-badge">检查器标签 · <code id="tab-id-text">—</code></span>
+      <span class="badge" id="server-badge">页面由本地 Node 提供</span>
+      <a class="btn btn-sm btn-ghost" href="/REPLAY.md" target="_blank" rel="noopener">📖 可重放步骤</a>
+      <a class="btn btn-sm btn-ghost" href="./writer.html" target="_blank" rel="noopener">写入标签页 ↗</a>
+    </div>
+  </header>
+
+  <div class="grid-2">
+    <!-- ============ 左列：主流程 ============ -->
+    <div class="grid">
+
+      <!-- 0. 环境与演示数据 -->
+      <section class="card section-anchor" id="card-env" data-testid="card-env">
+        <h2><span class="step-num">0</span>演示环境与第二个标签</h2>
+        <p class="card-desc">先播种一组可识别的测试会话数据，再打开独立的写入标签制造「预览之后的变化」。所有数据都在当前源的 IndexedDB 中。</p>
+        <div class="btn-row">
+          <button class="btn btn-primary" id="btn-seed" data-testid="btn-seed" type="button">
+            <span class="spinner"></span>初始化 / 重置演示数据
+          </button>
+          <button class="btn" id="btn-open-writer" data-testid="btn-open-writer" type="button">打开第二个写入标签</button>
+          <button class="btn btn-ghost" id="btn-refresh-dbs" data-testid="btn-refresh-dbs" type="button">刷新库列表</button>
+          <span class="muted" id="seed-status" data-testid="seed-status"></span>
+        </div>
+        <div class="notice">
+          安全边界：本页面与 <code>server.js</code> 之间只有静态资源请求（可在服务器日志核对）；
+          不存在任何「删除浏览器数据」的后端接口。清除动作全部由本页的原生 IndexedDB 事务在本地完成。
+        </div>
+      </section>
+
+      <!-- 1. 选择库 -->
+      <section class="card section-anchor" id="card-db" data-testid="card-db">
+        <h2><span class="step-num">1</span>选择数据库</h2>
+        <p class="card-desc">列出当前同源下的 IndexedDB（<code>indexedDB.databases()</code>，不支持时至少包含内置演示库）。</p>
+        <div class="form-row">
+          <div class="field field-grow">
+            <label for="db-select">数据库</label>
+            <select id="db-select" data-testid="db-select"></select>
+            <span class="hint" id="db-version-hint"></span>
+          </div>
+          <div class="field">
+            <label>当前连接版本</label>
+            <div class="meta-chip" style="margin-top:2px">v<strong id="db-current-version">—</strong></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. 选择对象仓 -->
+      <section class="card section-anchor" id="card-store" data-testid="card-store">
+        <h2><span class="step-num">2</span>选择对象仓（Object Store）</h2>
+        <p class="card-desc">删除严格限定在选中的同一个对象仓内，按一个事务提交。</p>
+        <div class="form-row">
+          <div class="field field-grow">
+            <label for="store-select">对象仓</label>
+            <select id="store-select" data-testid="store-select"></select>
+          </div>
+          <div class="field">
+            <label>仓内键数量</label>
+            <div class="meta-chip" style="margin-top:2px"><strong id="store-key-count">—</strong> 个键</div>
+          </div>
+        </div>
+        <details class="replay-mini" open>
+          <summary>当前仓键一览（选择条件时参考）</summary>
+          <div class="table-wrap table-max mt-8">
+            <table class="data" id="overview-table" data-testid="overview-table">
+              <thead><tr><th style="width:42%">键</th><th>值摘要</th><th style="width:110px">摘要前 12 位</th></tr></thead>
+              <tbody><tr><td colspan="3" class="empty-note">尚未读取</td></tr></tbody>
+            </table>
+          </div>
+        </details>
+      </section>
+
+      <!-- 3. 键条件 -->
+      <section class="card section-anchor" id="card-condition" data-testid="card-condition">
+        <h2><span class="step-num">3</span>设置键条件并生成清除预览</h2>
+        <p class="card-desc">条件只在这一步执行一次。预览会冻结当时的<strong>数据库版本、精确键集合和每个值的 SHA-256 摘要</strong>；之后确认删除只认这份计划。</p>
+
+        <div class="form-row">
+          <div class="field">
+            <label for="condition-type">键条件类型</label>
+            <select id="condition-type" data-testid="condition-type">
+              <option value="all">全部键</option>
+              <option value="prefix" selected>键前缀（如 session:s1:）</option>
+              <option value="session">测试会话（session:&lt;id&gt;）</option>
+              <option value="exact">精确键列表（逗号分隔）</option>
+              <option value="range">键范围（字符串字典序）</option>
+            </select>
+          </div>
+          <div class="field field-grow" id="field-prefix">
+            <label for="condition-prefix">前缀</label>
+            <input type="text" id="condition-prefix" data-testid="condition-prefix" value="session:s1:" placeholder="例如 session:s1:">
+          </div>
+          <div class="field field-grow hidden" id="field-session">
+            <label for="condition-session">测试会话 id</label>
+            <select id="condition-session" data-testid="condition-session"></select>
+          </div>
+          <div class="field field-grow hidden" id="field-exact">
+            <label for="condition-exact">精确键（逗号/换行分隔）</label>
+            <input type="text" id="condition-exact" data-testid="condition-exact" placeholder="例如 a,b 或 session:s1:e1, session:s1:e2">
+          </div>
+        </div>
+        <div class="form-row hidden" id="field-range-row">
+          <div class="field">
+            <label for="condition-lower">下界（含）</label>
+            <input type="text" id="condition-lower" data-testid="condition-lower" value="session:s1:">
+          </div>
+          <div class="field">
+            <label for="condition-upper">上界（不含/含由复选决定）</label>
+            <input type="text" id="condition-upper" data-testid="condition-upper" value="session:s2:">
+          </div>
+          <div class="field" style="flex:0 0 auto; justify-content:flex-end">
+            <label>&nbsp;</label>
+            <label class="checkline"><input type="checkbox" id="range-upper-inclusive" data-testid="range-upper-inclusive">上界包含</label>
+          </div>
+        </div>
+
+        <div class="btn-row mt-8">
+          <button class="btn btn-primary" id="btn-preview" data-testid="btn-preview" type="button">
+            <span class="spinner"></span>生成清除预览（冻结计划）
+          </button>
+          <span class="muted" id="preview-hint">建议先用「测试会话 S1」前缀，再到写入标签制造变化。</span>
+        </div>
+      </section>
+
+      <!-- 4. 预览计划 -->
+      <section class="card section-anchor" id="card-plan" data-testid="card-plan">
+        <h2><span class="step-num">4</span>清除预览（已冻结）</h2>
+        <p class="card-desc">这是确认时唯一允许删除的键集合。任何重验失败都会让本计划作废，必须重新预览。</p>
+        <div id="plan-empty" class="empty-note" data-testid="plan-empty">尚未生成预览。</div>
+        <div id="plan-body" class="hidden" data-testid="plan-body">
+          <div class="kv-meta">
+            <span class="meta-chip">计划号 <strong id="plan-id" data-testid="plan-id">—</strong></span>
+            <span class="meta-chip">库 <strong id="plan-db" data-testid="plan-db">—</strong></span>
+            <span class="meta-chip">预览时版本 <strong id="plan-version" data-testid="plan-version">—</strong></span>
+            <span class="meta-chip">对象仓 <strong id="plan-store" data-testid="plan-store">—</strong></span>
+            <span class="meta-chip">键数 <strong id="plan-count" data-testid="plan-count">0</strong></span>
+            <span class="meta-chip" id="plan-status-chip-wrap"><span class="badge badge-ok" id="plan-status-chip" data-testid="plan-status-chip">计划有效</span></span>
+          </div>
+          <div class="notice" id="plan-condition-desc"></div>
+          <div class="table-wrap table-max">
+            <table class="data" id="plan-table" data-testid="plan-table">
+              <thead><tr><th style="width:34%">冻结键（精确）</th><th style="width:30%">预览时值</th><th>SHA-256 摘要</th></tr></thead>
+              <tbody id="plan-tbody" data-testid="plan-tbody"></tbody>
+            </table>
+          </div>
+
+          <div class="mt-12" style="border-top:1px dashed var(--border); padding-top:12px;">
+            <div class="form-row" style="margin-bottom:8px">
+              <div class="field" style="flex:0 1 auto; min-width:220px">
+                <label class="checkline"><input type="checkbox" id="fault-toggle" data-testid="fault-toggle">
+                  <span><strong>故障注入</strong>（仅回放用）：删除到指定键时强制 abort 事务</span>
+                </label>
+              </div>
+              <div class="field" style="flex:0 1 200px; min-width:160px">
+                <label for="fault-key">在哪个计划键处注入失败</label>
+                <select id="fault-key" data-testid="fault-key" disabled></select>
+              </div>
+            </div>
+            <div class="btn-row">
+              <button class="btn btn-danger" id="btn-confirm-delete" data-testid="btn-confirm-delete" type="button">
+                <span class="spinner"></span>确认：重新读取比对并删除冻结键
+              </button>
+              <button class="btn" id="btn-regenerate" data-testid="btn-regenerate" type="button">重新生成预览</button>
+              <button class="btn btn-ghost" id="btn-retry-delete" data-testid="btn-retry-delete" type="button" disabled>重新校验并清除（重试）</button>
+            </div>
+            <p class="hint muted mt-8" id="confirm-hint">确认时会再次读取每个键并比对摘要；版本变化或任一键值变化都会中止，不会执行删除。</p>
+          </div>
+
+          <!-- 结果区 -->
+          <div id="result-panel" class="result hidden" data-testid="result-panel" data-state="idle" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <!-- 5. 多标签阻塞演练 -->
+      <section class="card section-anchor" id="card-blocking" data-testid="card-blocking">
+        <h2><span class="step-num">5</span>多标签阻塞演练：升级 / 删除数据库</h2>
+        <p class="card-desc">当写入标签正持有该库连接时，升级版本或删除整个数据库会触发 <code>blocked</code>。面板会根据同源标签心跳登记显示推断的阻塞来源，并允许取消等待——取消绝不计为已清除。</p>
+        <div class="form-row">
+          <div class="field" style="flex:0 1 320px">
+            <label for="block-policy">本检查器连接收到其它标签的 versionchange 时</label>
+            <select id="block-policy" data-testid="block-policy">
+              <option value="release" selected>自动关闭连接并放行（同时作废旧计划）</option>
+              <option value="hold">保持阻塞，显示放行按钮（演练）</option>
+            </select>
+          </div>
+          <div class="field" style="flex:0 0 auto; justify-content:flex-end">
+            <label>&nbsp;</label>
+            <div class="btn-row">
+              <button class="btn btn-warn" id="btn-upgrade-db" data-testid="btn-upgrade-db" type="button">升级演示库版本</button>
+              <button class="btn btn-danger" id="btn-delete-db" data-testid="btn-delete-db" type="button">删除整个演示数据库</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="blocked-panel" class="blocked-panel hidden" data-testid="blocked-panel">
+          <h3>⚠️ 操作被另一个标签阻塞（blocked）</h3>
+          <p class="blocked-sub" id="blocked-operation">—</p>
+          <div id="blocker-sources" data-testid="blocker-sources"></div>
+          <div class="blocked-actions">
+            <button class="btn btn-warn" id="btn-cancel-wait" data-testid="btn-cancel-wait" type="button">取消等待（不声称已清除）</button>
+            <button class="btn btn-sm" id="btn-refresh-blockers" data-testid="btn-refresh-blockers" type="button">刷新阻塞来源</button>
+          </div>
+        </div>
+        <div id="drill-banner" class="notice warn hidden" data-testid="drill-banner"></div>
+      </section>
+
+      <!-- 6. 日志 -->
+      <section class="card section-anchor" id="card-log" data-testid="card-log">
+        <h2>操作日志 / 事务事件</h2>
+        <p class="card-desc">所有计划、重验、事务排队/提交/回滚、阻塞与取消事件都在此留痕。</p>
+        <div class="log-console" id="log-list" data-testid="log-list" aria-live="polite"></div>
+      </section>
+    </div>
+
+    <!-- ============ 右列：peer + 安全说明 ============ -->
+    <aside class="grid">
+      <section class="card" data-testid="peer-card">
+        <h2>同源标签与连接</h2>
+        <p class="card-desc">通过 localStorage 心跳 + BroadcastChannel 登记，用于定位阻塞来源。</p>
+        <ul class="peer-list" id="peer-list" data-testid="peer-list"><li class="peer-empty">正在登记…</li></ul>
+      </section>
+
+      <section class="card">
+        <h2>为什么不会误删</h2>
+        <ul class="safe-list mt-8">
+          <li><span class="tick">✓</span><span>预览冻结 <strong>版本 + 精确键集合 + 值摘要</strong>；确认前重读重验，任一不符即停下要求重新预览。</span></li>
+          <li><span class="tick">✓</span><span>删除只遍历计划中的精确键，<strong>不重新执行条件</strong>；预览后新增、不在计划内的键（即使同前缀）原样保留。</span></li>
+          <li><span class="tick">✓</span><span>同一对象仓、<strong>单个 readwrite 事务</strong>删除；失败 abort 由 IndexedDB 原子回滚，无半删。</span></li>
+          <li><span class="tick">✓</span><span>阻塞时显示来源标签并可取消等待；请求迟到的完成只进后台日志，<strong>绝不假报已清除</strong>。</span></li>
+          <li><span class="tick">✓</span><span>前端不调用任何后端删除接口；可运行 <code>npm run check</code> 执行三组真实实现断言，<code>npm run replay:chrome</code> 跑真实浏览器回放。</span></li>
+        </ul>
+        <div class="btn-row mt-12">
+          <a class="btn btn-sm" href="/REPLAY.md" target="_blank" rel="noopener">查看多标签竞态 / 事务失败可重放步骤</a>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <footer>
+    原生 IndexedDB · Node 静态服务 · 零运行时依赖 · 所有数据仅存于当前浏览器同源配置
+  </footer>
+</div>
+
+<div class="toast-host" id="toast-host" data-testid="toast-host"></div>
+
+<script type="module" src="./inspector.js"></script>
+</body>
+</html>
