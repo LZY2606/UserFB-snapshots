@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>投影、字素与高亮演示 · 手册查找</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <article class="manual-body">
+    <h1>投影、字素与高亮演示</h1>
+    <p>本册集中演示三条硬规则：<strong>行内标签不打断匹配</strong>、<strong>忽略重音但选中完整原字</strong>、<strong><code>display:none</code> 子树不搜索</strong>。所有演示都由同一份原生 JS 核心驱动，不使用搜索库，也不向正文插入 mark 标签。</p>
+
+    <h2>1. 材料用例：<code>&lt;p&gt;ca&lt;strong&gt;fe&amp;#769;&lt;/strong&gt;&lt;/p&gt;</code> + 查询 <code>CAFE</code></h2>
+    <p>下面这一行就是任务材料 <code>cases.json</code> 的 normal 用例：strong 内是 <code>f</code>、<code>e</code> 加组合尖重音 <code>U+0301</code>（HTML 实体 <code>&amp;#769;</code>）的分解写法——正是“e 加组合重音必须一起高亮”的情形：</p>
+
+    <div class="demo-card">
+      <p class="demo-title">实时夹具（分解重音，e + U+0301 同一字素簇）</p>
+      <p class="demo-live-cafe">ca<strong>fe&#769;</strong></p>
+      <p>
+        <button type="button" class="demo-term" data-material-case="normal">运行材料 normal 用例（隔离夹具 + CAFE，应恰好 1 条）</button>
+        <button type="button" class="demo-term" data-search-term="cafe">在全册搜索 cafe（含预组合与分解两种写法）</button>
+      </p>
+      <p class="result-empty" style="padding:4px 0">映射结果：投影 <code>cafe</code> 对应 4 个字素簇，原文区间从文本节点 “ca” 覆盖到 strong 内的 “fe + U+0301”；复制得到 <code>cafe</code> 后接组合重音，末簇是不可拆分的完整字素。</p>
+    </div>
+
+    <h2>2. 组合重音必须与基字一起高亮</h2>
+    <p>同一单词的<strong>分解写法</strong>是 <code>c</code> + <code>a</code> + <code>f</code> + <code>e</code> + 组合尖重音 <code>U+0301</code>（下面由字符实体 <code>&amp;#769;</code> 产生）。浏览器 <code>Intl.Segmenter</code> 会把 <code>e</code> 与 <code>U+0301</code> 判为同一个字素簇，映回原文时二者必须同时被高亮：</p>
+
+    <div class="demo-card">
+      <p class="demo-title">预组合 vs 分解（e + 组合重音）</p>
+      <p style="font-size:1.12em;line-height:2.1">
+        预组合：<span class="cluster-chip">café</span>（U+00E9）&nbsp;&nbsp;
+        分解：<span class="cluster-chip">cafe&#769;</span>（e + U+0301）&nbsp;&nbsp;
+        句子：他在巴黎的 <strong>café</strong> 里喝了咖啡，菜单上写着 <strong>cafe&#769;</strong>（分解形式）。
+      </p>
+      <p>
+        <button type="button" class="demo-term" data-search-term="cafe">搜索 cafe（两种写法都应命中）</button>
+        <button type="button" class="demo-term" data-search-term="résumé">搜索 résumé</button>
+        <button type="button" class="demo-term" data-search-term="naïve">搜索 naïve</button>
+        <button type="button" class="demo-term" data-search-term="ZÜRICH">搜索 ZÜRICH</button>
+      </p>
+      <p class="result-empty" style="padding:4px 0">在侧栏“搜索投影诊断”里可以看到分解形式那条结果的 <code>clusters=[c|a|f|e&#769;]</code>——末簇原文长度为 2 个 UTF-16 码元，Range 结束偏移落在组合符之后。</p>
+    </div>
+
+    <h3>更多重音与大小写</h3>
+    <p>下列词语都可被“去重音 + ASCII 小写”的投影检索到，而高亮与复制始终保留原字形：</p>
+    <ul>
+      <li><strong>résumé</strong>（简历）——查询 <code>resume</code> 应命中；</li>
+      <li><strong>naïve</strong>（朴素）——查询 <code>naive</code> 应命中；</li>
+      <li><strong>Zürich</strong> / <strong>ZÜRICH</strong>（苏黎世）——查询 <code>zurich</code> 命中两种大小写；</li>
+      <li><strong>Ångström</strong>（埃斯特朗）——查询 <code>angstrom</code> 应命中（Å 经 NFD 分解为 A + U+030A）；</li>
+      <li><strong>Über</strong>——查询 <code>uber</code> 应命中；注意希腊字母 <strong>Ω</strong> 不属于 ASCII A-Z，不会被小写化。</li>
+    </ul>
+
+    <h2>3. 行内标签不打断匹配</h2>
+    <p>遍历正文时，只有块边界会插入换行；<code>&lt;strong&gt;</code>、<code>&lt;em&gt;</code>、<code>&lt;code&gt;</code>、<code>&lt;span&gt;</code> 等行内标签的文本节点会先拼接成同一文本流，再统一分字素簇。</p>
+
+    <div class="demo-card">
+      <p class="demo-title">跨节点命中样本</p>
+      <p style="font-size:1.06em">The <strong>quick brown</strong> fox jumps over the <em>lazy</em> dog. 关键词 <strong>brown fox</strong> 跨过 strong 边界；<strong>Hello</strong> <strong>World</strong> 是两个相邻 strong，中间仅有一个空格文本节点。</p>
+      <p>
+        <button type="button" class="demo-term" data-search-term="brown fox">搜索 brown fox（跨 strong → 文本）</button>
+        <button type="button" class="demo-term" data-search-term="Hello World">搜索 Hello World（跨两个 strong）</button>
+        <button type="button" class="demo-term" data-search-term="lazy dog">搜索 lazy dog（跨 em → 文本）</button>
+      </p>
+    </div>
+
+    <h2>4. 动态隐藏段落：display:none 不搜索</h2>
+    <p>下面的“高级提示”段落默认可见。点击按钮后它会加上 <code>hidden</code> 属性（等价于 <code>display:none</code>），索引立即重建；此时搜索段落内的专属关键词应当<strong>零结果</strong>，再显示后恢复。</p>
+
+    <div class="demo-card">
+      <p class="demo-title">动态显隐演示</p>
+      <button type="button" class="demo-toggle" data-demo-toggle="demo-hidden-tip"
+              data-text-hide="隐藏“动态提示”段落" data-text-show="显示“动态提示”段落"
+              aria-expanded="true" aria-controls="demo-hidden-tip">隐藏“动态提示”段落</button>
+      <p id="demo-hidden-tip" class="demo-hidden-tip">
+        这是一段只在可见时参与搜索的高级提示，专属暗号是 <strong>玄鹤</strong>（HiddenGem）。
+        当本段被 <code>display:none</code> 隐藏后，遍历器会在元素处剪枝，<code>玄鹤</code> 与 <code>HiddenGem</code> 都不会进入文本流；
+        重新显示后，搜索 <code>玄鹤</code> 应再次得到 1 个结果，且高亮覆盖“玄鹤”两个完整汉字字素簇。
+      </p>
+      <p>
+        <button type="button" class="demo-term" data-search-term="玄鹤">搜索隐藏段专属中文词（可见时命中、隐藏后该段无结果）</button>
+        <button type="button" class="demo-term" data-search-term="HiddenGem">搜索隐藏段英文暗号</button>
+      </p>
+    </div>
+
+    <h2>5. 选区保持与原文复制</h2>
+    <p id="selection-demo">请先用鼠标在本段拖选“选区保持不变”这几个字，然后到左侧搜索框输入 <code>玄鹤</code> 或 <code>cafe</code> 触发高亮更新：你会发现选区仍然存在、没有被清除。这是因为高亮走 CSS Custom Highlight API，只登记真实 Range，不拆分文本节点、不插入 mark。</p>
+    <p>每条结果的“复制原字”按钮复制的是 <code>Range.toString()</code>，即 DOM 范围内的原始字符——重音、组合符、大小写都与正文一致；侧栏摘要里的 mark 只是结果列表自己的展示元素，与正文无关。</p>
+
+    <h2>6. 块边界换行对照（counterexample）</h2>
+    <p>两个相邻段落 <code>&lt;p&gt;ab&lt;/p&gt;&lt;p&gt;cd&lt;/p&gt;</code> 在文本流中是 <code>ab\n\ncd</code>（块边界插入换行），所以查询 <code>abcd</code> 必须<strong>无结果</strong>，而不是把块边界删掉后拼成 <code>abcd</code>。本手册的每个段落之间同样有换行，跨段落的连续字母不会误命中。</p>
+    <div class="demo-card">
+      <p class="demo-title">材料 counterexample 用例</p>
+      <p>
+        <button type="button" class="demo-term" data-material-case="counterexample">运行材料 counterexample 用例（隔离夹具 + abcd，应 0 条）</button>
+      </p>
+    </div>
+
+    <hr>
+    <p><a href="/">← 返回查找应用首页</a> · 下一册：<a href="/manuals/03-troubleshooting.html">故障排除与异步竞态</a></p>
+  </article>
+</body>
+</html>

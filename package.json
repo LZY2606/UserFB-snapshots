@@ -1,0 +1,18 @@
+{
+  "name": "manual-search-sidebar",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "手册阅读应用：Go 提供本地 HTML 手册，原生 JS 实现跨标签、忽略重音、完整字素映射的查找侧栏",
+  "scripts": {
+    "serve": "go run .",
+    "build": "go build -o manual-search .",
+    "check:inputs": "node task_support/check-inputs.mjs",
+    "check": "node task_support/run-checks.mjs",
+    "test:go": "go test ./...",
+    "demo:browser": "node scripts/browser-demo.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

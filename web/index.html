@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>手册查找侧栏 · 跨标签 / 忽略重音 / 原文映射</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar" aria-label="查找侧栏">
+      <header class="brand">
+        <svg class="brand-mark" viewBox="0 0 24 24" width="28" height="28" aria-hidden="true">
+          <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5v-15Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+          <path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v3H6.5A2.5 2.5 0 0 1 4 18.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+          <circle cx="16.5" cy="10.5" r="2.6" fill="none" stroke="currentColor" stroke-width="1.7"/>
+          <path d="m18.4 12.4 2.1 2.1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        </svg>
+        <div class="brand-text">
+          <h1>手册查找</h1>
+          <p>跨行内标签 · 忽略重音 · 完整字素映射</p>
+        </div>
+      </header>
+
+      <div class="search-box">
+        <label class="sr-only" for="search-input">搜索手册正文</label>
+        <span class="search-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="17" height="17"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="m20 20-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </span>
+        <input
+          id="search-input"
+          data-testid="search-input"
+          type="search"
+          placeholder="如 CAFE、Ctrl+K、玄鹤"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          enterkeyhint="search">
+        <button id="search-clear" data-testid="search-clear" type="button" class="search-clear" aria-label="清空搜索" hidden>&times;</button>
+      </div>
+
+      <div class="search-meta">
+        <span id="result-count" data-testid="result-count" class="result-count" aria-live="polite">待搜索</span>
+        <span id="results-summary" class="results-summary"></span>
+        <div class="match-nav">
+          <button id="prev-match" data-testid="prev-match" type="button" class="btn btn-small" disabled>↑ 上一个</button>
+          <button id="next-match" data-testid="next-match" type="button" class="btn btn-small" disabled>下一个 ↓</button>
+        </div>
+      </div>
+
+      <nav class="doc-nav" aria-label="本地手册列表">
+        <h2 class="section-title">本地手册 <span class="muted">Go 提供</span></h2>
+        <ul id="doc-list" data-testid="doc-list" class="doc-list"></ul>
+      </nav>
+
+      <section class="results-pane" aria-label="搜索结果列表">
+        <h2 class="section-title">查找结果</h2>
+        <ol id="result-list" data-testid="result-list" class="result-list"></ol>
+        <p id="result-empty" data-testid="result-empty" class="result-empty">正在加载…</p>
+      </section>
+
+      <details class="diagnostics">
+        <summary>搜索投影诊断</summary>
+        <pre id="diag-output" data-testid="diag-output" class="diag-output"></pre>
+      </details>
+    </aside>
+
+    <main class="main">
+      <header class="main-topbar">
+        <div class="doc-heading">
+          <h2 id="doc-title" data-testid="doc-title">加载中…</h2>
+          <p id="doc-subtitle" class="doc-subtitle"></p>
+        </div>
+        <div class="main-actions">
+          <button id="edit-toggle" data-testid="edit-toggle" type="button" class="btn" aria-pressed="false">编辑正文</button>
+          <button id="reload-doc" data-testid="reload-doc" type="button" class="btn btn-ghost">重新载入</button>
+        </div>
+        <div id="loading-bar" class="loading-bar" aria-hidden="true"></div>
+      </header>
+
+      <div id="manual-scroll" data-testid="manual-scroll" class="manual-scroll">
+        <article id="manual-view" data-testid="manual-view" class="manual-body" aria-busy="true">
+          <p class="loading-note">正在从 Go 服务加载本地手册…</p>
+        </article>
+      </div>
+
+      <footer class="statusbar" id="statusbar" data-testid="statusbar" role="status">就绪</footer>
+    </main>
+  </div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

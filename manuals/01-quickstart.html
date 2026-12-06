@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>快速上手 · 手册查找</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <article class="manual-body">
+    <h1>手册查找侧栏 · 快速上手</h1>
+    <p>这是由 Go 服务本地提供的三份 HTML 手册之一。左侧栏是查找面板：输入关键词后，正文里的每个命中都会以真实 DOM 范围高亮，结果列表可点击跳转，复制得到的是<strong>未经标准化的原字</strong>。</p>
+
+    <h2>一分钟试用</h2>
+    <ol>
+      <li>在左侧搜索框输入 <kbd>CAFE</kbd>，第二册《投影、字素与高亮演示》里的 <strong>café</strong> 会被命中（先点左侧“投影、字素与高亮演示”切换过去）。</li>
+      <li>点击结果列表中的任意一条，正文会滚动到对应的<strong>真实 DOM 范围</strong>，橙色为当前选中项。</li>
+      <li>点击结果右侧的“复制原字”，剪贴板里是 <code>café</code> 或带组合重音的 <code>cafe&#769;</code>，而不是投影后的 <code>cafe</code>。</li>
+    </ol>
+
+    <h2>演示：匹配跨越多个行内标签</h2>
+    <p>行内标签不会打断文本流。下面这句话里的快捷键被拆在多个 <code>&lt;strong&gt;</code> 与普通文本节点中，搜索完整快捷键仍应一次命中：</p>
+
+    <div class="demo-card">
+      <p class="demo-title">跨 strong 节点的实时句子</p>
+      <p style="font-size:1.08em">按下 <strong>Ctrl</strong>+<strong>K</strong> 打开命令面板；再按 <strong>Ctrl</strong>+<strong>Shift</strong>+<strong>P</strong> 可以浏览全部命令。</p>
+      <p>
+        <button type="button" class="demo-term" data-search-term="Ctrl+K">试试搜索 Ctrl+K</button>
+        <button type="button" class="demo-term" data-search-term="Ctrl+Shift+P">试试搜索 Ctrl+Shift+P</button>
+        <button type="button" class="demo-term" data-search-term="命令面板">试试搜索 命令面板</button>
+      </p>
+      <p class="result-empty" style="padding:4px 0">预期：<code>Ctrl+K</code> 的范围从第一个 <strong>Ctrl</strong> 文本节点开始，跨过中间的 “+” 文本节点，结束于第二个 <strong>K</strong> 节点；高亮覆盖完整原文 <strong>Ctrl+K</strong>。</p>
+    </div>
+
+    <p>再比如这句：<strong>搜索结果</strong>可以跨越<strong>多个行内标签</strong>，而标签本身不会被当作分隔符。查询 <code>多个行内标签</code> 时，命中区间完全位于第二个 strong 内；查询 <code>跨越多个</code> 则从普通文本跨入 strong。</p>
+
+    <h2>键盘操作</h2>
+    <table>
+      <thead>
+        <tr><th>按键</th><th>作用</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><kbd>Enter</kbd></td><td>执行搜索；查询不变时跳到下一个结果</td></tr>
+        <tr><td><kbd>Shift</kbd>+<kbd>Enter</kbd></td><td>跳到上一个结果</td></tr>
+        <tr><td><kbd>↓</kbd> / <kbd>↑</kbd></td><td>在结果之间移动当前项并滚动定位</td></tr>
+        <tr><td><kbd>Esc</kbd></td><td>清空搜索与高亮</td></tr>
+      </tbody>
+    </table>
+
+    <h2>搜索投影做了什么</h2>
+    <p>每个字素簇先做 <strong>NFD</strong> 分解，去掉 Unicode 属性 <code>M</code> 的结合标记，再只把 ASCII 大写 <code>A-Z</code> 改成小写。因此 <code>CAFÉ</code> 的投影是 <code>cafe</code>，但高亮映回原文时覆盖<strong>完整字素簇</strong>——例如 <code>e</code> 加组合重音 <code>U+0301</code> 必须一起高亮。完整说明与演示见第二册。</p>
+
+    <h2>切换手册与编辑正文</h2>
+    <p>左侧“本地手册”列表通过 Go 接口获取清单、异步加载 HTML。切换手册时旧页面的迟到响应会被代际守卫丢弃；点击右上角“编辑正文”可直接修改当前手册，停止输入后索引自动重建，旧结果立即失效。细节见第三册《故障排除与异步竞态》。</p>
+
+    <blockquote>提示：在正文里先用鼠标选中一段文字，再到侧栏输入关键词——高亮更新不会清掉你已有的文本选区，因为高亮由 CSS Custom Highlight 绘制，不改动正文 DOM。</blockquote>
+
+    <hr>
+    <p><a href="/">← 返回查找应用首页</a>（直接打开本文件时，此链接回到应用外壳）</p>
+  </article>
+</body>
+</html>

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>故障排除与异步竞态 · 手册查找</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <article class="manual-body">
+    <h1>故障排除与异步竞态</h1>
+    <p>本册说明查找侧栏在<strong>异步换文档</strong>与<strong>正文编辑</strong>两类并发场景下如何保证旧结果不污染新页面，以及常见问题的排查方式。</p>
+
+    <h2>1. 异步换文档：迟到的 v1 响应不会画到 v2</h2>
+    <p>点击左侧手册列表时，应用会为本次加载开启一个新的<strong>文档代际（generation）</strong>，并中止上一个在途请求。假设先请求 <strong>v1</strong>（第二册），网络较慢；用户随即切到 <strong>v2</strong>（本册）：</p>
+    <ol>
+      <li>v2 的响应先返回，DOM 被替换为 v2，索引与搜索都基于 v2；</li>
+      <li>v1 的响应迟到，渲染前检查代际 token，发现 <code>stale</code>，整页丢弃；</li>
+      <li>搜索回调同样带搜索代际与模型身份校验，迟到搜索无法覆盖新页。</li>
+    </ol>
+    <div class="demo-card">
+      <p class="demo-title">手工复现竞态</p>
+      <p>快速依次点击左侧的《投影、字素与高亮演示》和本册《故障排除与异步竞态》，反复切换几次。无论网络顺序如何，顶栏标题、正文内容与结果列表始终属于当前选中的手册；控制台不会出现旧文档的高亮残留。</p>
+      <p>
+        <button type="button" class="demo-term" data-search-term="代际守卫">搜索 代际守卫</button>
+        <button type="button" class="demo-term" data-search-term="迟到">搜索 迟到</button>
+        <button type="button" class="demo-term" data-search-term="v1">搜索 v1</button>
+      </p>
+    </div>
+
+    <h2>2. 正文编辑后旧结果立即失效</h2>
+    <p>点击右上角“<strong>编辑正文</strong>”，当前手册主体变为 <code>contentEditable</code>。在下方演示句中直接修改文字：每次输入停顿约 220ms 后，索引会基于最新 DOM 重建并重跑当前查询；重建瞬间旧高亮与旧结果列表被清空，旧 Range 不再被引用。</p>
+
+    <div class="demo-card">
+      <p class="demo-title">编辑重建演示句（可直接编辑）</p>
+      <p>编辑前的锚点词是 <span class="cluster-chip" id="edit-anchor">AlphaOld 旧锚点</span>。你可以把它改成 <span class="cluster-chip">BetaNew 新锚点</span>，然后分别搜索 <code>AlphaOld</code>（应变为 0）与 <code>BetaNew</code>（应命中）。</p>
+      <p>
+        <button type="button" class="demo-term" data-search-term="AlphaOld">搜索 AlphaOld</button>
+        <button type="button" class="demo-term" data-search-term="BetaNew">搜索 BetaNew（需先手动改字）</button>
+      </p>
+    </div>
+
+    <p>编辑期间，高亮更新依然不触碰正文 DOM，所以你正在输入的光标位置与已有文本选区不会被搜索刷新打断。点击“完成编辑”会再做一次完整重建。</p>
+
+    <h2>3. 复制的是原字，不是投影</h2>
+    <p>搜索与匹配只发生在投影串上；每个命中都保存映射回原文的 <strong>真实 Range</strong>。侧栏“复制原字”调用 <code>Range.toString()</code>，因此：</p>
+    <ul>
+      <li>搜 <code>CAFE</code> 命中 <strong>café</strong>，复制得到 <code>café</code>（保留 é）；</li>
+      <li>搜 <code>cafe</code> 命中分解形式 <strong>cafe&#769;</strong>，复制得到 <code>cafe</code> + <code>U+0301</code>（组合符在）；</li>
+      <li>直接用鼠标拖选正文高亮处复制，得到的同样是原始文本。</li>
+    </ul>
+
+    <h2>4. 搜索范围与跳过规则</h2>
+    <table>
+      <thead><tr><th>内容</th><th>是否搜索</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>手册主体文本与行内标签</td><td>是</td><td>跨 strong/em/code/span 拼接同一文本流</td></tr>
+        <tr><td>块级元素边界</td><td>插入换行</td><td>防止相邻段落被拼成一个词</td></tr>
+        <tr><td><code>display:none</code> 子树</td><td>否</td><td>含 hidden 属性、内联/样式表隐藏</td></tr>
+        <tr><td>script / style / template / noscript</td><td>否</td><td>不搜索脚本与样式</td></tr>
+        <tr><td>input / textarea / select 等表单值</td><td>否</td><td>只处理受控手册主体</td></tr>
+      </tbody>
+    </table>
+
+    <h2>5. 常见问题</h2>
+    <h3>为什么搜不到带重音的词？</h3>
+    <p>确认查询经过相同投影：NFD 后去 <code>\p{M}</code> 并仅把 ASCII 大写转小写。可展开侧栏底部“搜索投影诊断”查看当前查询的投影串与每条结果的字素簇明细。</p>
+    <h3>为什么隐藏段落里的词搜不到？</h3>
+    <p>这是预期行为。用段落上的紫色按钮重新显示后会自动重建索引并恢复结果。</p>
+    <h3>高亮为什么不是 mark 标签？</h3>
+    <p>应用使用 CSS Custom Highlight API（<code>CSS.highlights</code> + <code>::highlight()</code>）把 Range 绘制为高亮，正文 DOM 保持原样，因此不会因包裹/拆分文本节点而破坏选区或编辑状态。需要较新的 Chromium / Safari 17.2+ / Firefox 140+。</p>
+
+    <hr>
+    <p><a href="/">← 返回查找应用首页</a> · <a href="/manuals/02-projection.html">回到投影演示册</a></p>
+  </article>
+</body>
+</html>

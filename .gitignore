@@ -1,0 +1,12 @@
+# 构建产物
+/manual-search
+/manual-search-server
+*.exe
+
+# 本地验证/临时目录
+.verify/
+node_modules/
+package-lock.json
+
+# 系统
+.DS_Store

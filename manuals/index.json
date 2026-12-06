@@ -1,0 +1,20 @@
+[
+  {
+    "id": "quickstart",
+    "file": "01-quickstart.html",
+    "title": "快速上手",
+    "subtitle": "查找侧栏、跨标签匹配与键盘操作"
+  },
+  {
+    "id": "projection",
+    "file": "02-projection.html",
+    "title": "投影、字素与高亮演示",
+    "subtitle": "跨 strong 节点 · 重音与组合符 · 动态隐藏段落"
+  },
+  {
+    "id": "troubleshooting",
+    "file": "03-troubleshooting.html",
+    "title": "故障排除与异步竞态",
+    "subtitle": "换文档失效、正文编辑重建、复制原文"
+  }
+]
