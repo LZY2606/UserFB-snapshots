@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-log=$(mktemp)
+# Use a TMPDIR-resident template: the zero-argument form of macOS mktemp uses
+# the Darwin per-user temp directory, which may be unwritable in sandboxes.
+log=$(mktemp "${TMPDIR:-/tmp}/task-review-log.XXXXXX")
 trap 'rm -f "$log"' EXIT
 export TASK_REVIEW_TARGET='tests/projective_mtsdf.cpp'
 export TASK_REVIEW_ROOT="$PWD"
