@@ -1,0 +1,14 @@
+{
+  "name": "host-dialog-proxy",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Host dialog proxy with per-window FIFO, explicit nesting, cross-window wait edges and deterministic event arbitration.",
+  "scripts": {
+    "start": "node server.mjs",
+    "check": "node task_support/run-checks.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

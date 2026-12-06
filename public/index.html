@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>宿主对话框代理</title>
+<link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">◈</span>
+    <div>
+      <h1>宿主对话框代理</h1>
+      <p class="sub">同一窗口 FIFO · 显式子框嵌套 · 跨窗等待边 · 单序号仲裁</p>
+    </div>
+  </div>
+  <div class="topactions">
+    <span class="seqbadge">服务端事件序号 <strong id="seq">0</strong></span>
+    <button id="btn-reset" class="ghost" title="清空全部状态">重置</button>
+  </div>
+</header>
+
+<section class="demos" id="demos">
+  <div class="demos-head">
+    <h2>可控演示</h2>
+    <div class="demo-controls">
+      <label class="speed">节奏
+        <select id="speed">
+          <option value="0">手动逐步</option>
+          <option value="650" selected>每步 650ms</option>
+          <option value="1400">每步 1400ms</option>
+        </select>
+      </label>
+      <button id="btn-stop" class="ghost" disabled>停止回放</button>
+    </div>
+  </div>
+  <div class="demo-buttons" id="demo-buttons"></div>
+  <div class="demo-desc" id="demo-desc">选择一个演示后，按“回放”或逐步执行。</div>
+  <div class="demo-actions">
+    <button id="btn-step" class="ghost" disabled>下一步</button>
+    <button id="btn-run" class="ghost" disabled>回放剩余</button>
+    <span id="demo-progress" class="progress"></span>
+  </div>
+</section>
+
+<main class="layout">
+  <section class="windows" id="windows"></div>
+  <aside class="side">
+    <section class="panel">
+      <h2>等待关系</h2>
+      <div id="graph" class="graph"></div>
+      <div id="cycle" class="cycle"></div>
+    </section>
+    <section class="panel">
+      <h2>服务端事件流 <span class="muted">（只读，按 seq 排序）</span></h2>
+      <ol id="events" class="events"></ol>
+    </section>
+    <section class="panel">
+      <h2>手动检查 <span class="muted">（针对当前回放状态）</span></h2>
+      <div class="inspect">
+        <label>请求 ID <input id="inspect-id" placeholder="例如 c" /></label>
+        <button id="btn-inspect" class="ghost">查看</button>
+      </div>
+      <pre id="inspect-out" class="inspect-out">—</pre>
+    </section>
+  </aside>
+</main>
+
+<footer class="footer">
+  <span>界面完全由浏览器原生 DOM 绘制，不使用系统原生弹窗。</span>
+  <span id="status" class="status">连接中…</span>
+</footer>
+<script type="module" src="/ui.js"></script>
+</body>
+</html>
