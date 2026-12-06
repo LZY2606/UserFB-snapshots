@@ -327,6 +327,76 @@ select.search{max-width:170px;cursor:pointer;appearance:none;padding-right:26px;
 #toc a.here{opacity:1;border-left-color:var(--brass);font-weight:600}
 #reader[data-theme="night"] #toc a:hover{background:rgba(255,255,255,.05)}
 
+/* — chapter organizer panel — */
+#editor{
+  position:absolute;right:0;top:0;bottom:0;width:min(400px,94%);z-index:24;
+  background:var(--vellum);border-left:1px solid rgba(120,110,95,.3);
+  transform:translateX(102%);transition:transform .3s cubic-bezier(.2,.7,.3,1);
+  display:flex;flex-direction:column;
+  box-shadow:-0 0 44px -10px rgba(0,0,0,.4);
+}
+#editor.on{transform:none}
+#reader[data-theme="night"] #editor{border-color:#2c313a}
+#editor .ed-head-bar{
+  display:flex;align-items:center;gap:10px;padding:20px 22px 12px;
+  border-bottom:1px solid rgba(120,110,95,.25);flex:none;
+}
+#editor h3{font-size:9.5px;letter-spacing:.2em;text-transform:uppercase;opacity:.5;
+  margin:0;font-weight:600;flex:1}
+#editor .ed-note{font-size:11.5px;line-height:1.5;opacity:.55;padding:10px 22px 0;margin:0}
+#editorList{flex:1;overflow-y:auto;padding:12px 16px 24px}
+.ed-row{
+  border:1px solid rgba(120,110,95,.3);border-radius:var(--radius);
+  padding:12px 12px 10px;margin-bottom:12px;background:rgba(255,255,255,.28);
+}
+#reader[data-theme="night"] .ed-row{background:rgba(255,255,255,.04);border-color:#333a45}
+.ed-row.current{border-color:var(--brass);box-shadow:0 0 0 1px var(--brass) inset}
+.ed-row .ed-title{
+  font-family:var(--serif);font-size:14.5px;line-height:1.3;color:var(--vellum-ink);
+  word-break:break-word;
+}
+.ed-row .ed-meta{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;
+  opacity:.5;margin:3px 0 8px}
+.ed-blocks{list-style:none;margin:0 0 10px;padding:0;max-height:118px;overflow-y:auto;
+  border-top:1px dashed rgba(120,110,95,.3);padding-top:6px}
+.ed-blocks li{
+  font-size:11px;line-height:1.4;opacity:.62;padding:2px 0;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums;
+}
+.ed-blocks li b{font-weight:600;opacity:.8}
+.ed-controls{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.ed-controls button{
+  border:1px solid rgba(120,110,95,.4);border-radius:var(--radius);
+  padding:5px 9px;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;font-weight:600;
+  color:var(--vellum-ink);opacity:.78;transition:all .15s;
+}
+.ed-controls button:hover:not(:disabled){opacity:1;border-color:var(--brass);color:var(--brass)}
+.ed-controls button:disabled{opacity:.32;cursor:default}
+.ed-controls input[type=number],.ed-controls input[type=text]{
+  background:transparent;border:1px solid rgba(120,110,95,.4);border-radius:var(--radius);
+  color:var(--vellum-ink);font:inherit;font-size:11.5px;padding:5px 7px;min-width:0;
+}
+.ed-controls input[type=number]{width:52px}
+.ed-controls input[type=text]{flex:1;min-width:110px}
+.ed-error{
+  margin:10px 16px 0;padding:9px 12px;font-size:12px;line-height:1.45;
+  color:#8a2f24;background:rgba(180,87,74,.14);border:1px solid rgba(180,87,74,.5);
+  border-radius:var(--radius);flex:none;
+}
+#reader[data-theme="night"] .ed-error{color:#e08a7d;background:rgba(180,87,74,.16)}
+.ed-status{padding:0 22px 14px;font-size:11.5px;opacity:.6;flex:none}
+
+/* — transient target notice — */
+#readerNotice{
+  position:absolute;top:64px;left:50%;transform:translateX(-50%) translateY(-8px);
+  z-index:30;max-width:min(520px,86vw);
+  background:var(--ink-raised);color:var(--text);border:1px solid #b4574a;
+  border-radius:var(--radius);padding:10px 16px;font-size:13px;line-height:1.45;
+  box-shadow:0 14px 34px -12px rgba(0,0,0,.7);
+  opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;
+}
+#readerNotice.on{opacity:1;transform:translateX(-50%) translateY(0)}
+
 @media (max-width:640px){
   .masthead{padding:20px 18px 14px}
   .toolbar{padding:12px 18px}
@@ -380,6 +450,7 @@ select.search{max-width:170px;cursor:pointer;appearance:none;padding-right:26px;
   <div class="rbar top">
     <button class="rbtn" id="backBtn">← Library</button>
     <button class="rbtn" id="tocBtn">Contents</button>
+    <button class="rbtn" id="editBtn">Organize</button>
     <span class="chap" id="chapName"></span>
     <button class="rbtn" id="prefsBtn">Aa</button>
   </div>
@@ -424,6 +495,19 @@ select.search{max-width:170px;cursor:pointer;appearance:none;padding-right:26px;
   </div>
 
   <nav id="toc"><h3>Contents</h3><div id="tocList"></div></nav>
+
+  <div id="readerNotice" role="status" aria-live="polite"></div>
+
+  <section id="editor" role="dialog" aria-label="Chapter organizer" aria-hidden="true">
+    <div class="ed-head-bar">
+      <h3>Organize chapters</h3>
+      <button class="rbtn" id="editorClose" aria-label="Close organizer">✕</button>
+    </div>
+    <p class="ed-note">Blocks are the top-level pieces of each original page and keep their original identity. Links and images always resolve against the file the block came from.</p>
+    <div class="ed-error" id="editorError" hidden></div>
+    <div id="editorList"></div>
+    <div class="ed-status" id="editorStatus"></div>
+  </section>
 </div>
 
 <!-- ══════════════ DETAIL SHEET ══════════════ -->
@@ -624,9 +708,14 @@ async function parseEpub(zip){
         .find(n => (n.getAttribute("epub:type") || n.getAttribute("type") || "").includes("toc"))
         || doc.querySelector("nav");
       if(nav) for(const a of nav.querySelectorAll("a")){
-        const href = joinPath(dirOf(navItem.href), a.getAttribute("href") || "");
+        const rawHref = a.getAttribute("href") || "";
+        const hashAt = rawHref.indexOf("#");
+        const pathPart = hashAt >= 0 ? rawHref.slice(0, hashAt) : rawHref;
+        let frag = hashAt >= 0 ? rawHref.slice(hashAt + 1) : "";
+        try{ frag = decodeURIComponent(frag); }catch(_){}
+        const href = joinPath(dirOf(navItem.href), pathPart);
         const label = a.textContent.trim();
-        if(href && label) toc.push({href, label});
+        if(href && label) toc.push({href, label, frag: frag || null});
       }
     }
   }
@@ -639,9 +728,14 @@ async function parseEpub(zip){
         for(const p of pick(doc, "navPoint")){
           const c = pick(p, "content")[0], l = pick(p, "text")[0];
           if(!c || !l) continue;
-          const href = joinPath(dirOf(ncx.href), c.getAttribute("src") || "");
+          const rawSrc = c.getAttribute("src") || "";
+          const hashAt = rawSrc.indexOf("#");
+          const pathPart = hashAt >= 0 ? rawSrc.slice(0, hashAt) : rawSrc;
+          let frag = hashAt >= 0 ? rawSrc.slice(hashAt + 1) : "";
+          try{ frag = decodeURIComponent(frag); }catch(_){}
+          const href = joinPath(dirOf(ncx.href), pathPart);
           const label = l.textContent.trim();
-          if(href && label) toc.push({href, label});
+          if(href && label) toc.push({href, label, frag: frag || null});
         }
       }
     }
@@ -949,11 +1043,351 @@ function openSheet(id){
 function closeSheet(){ $("#sheet").classList.remove("on"); sheetId = null; }
 
 /* ═══════════════════════════════════════════════════════════
+   6b. CHAPTER PLAN  —  block identity, atomic edits, working copy
+
+   The unit of organization is a top-level child of an original XHTML
+   <body>: an element is one block (never split inside), a non-whitespace
+   text node is one block, pure-whitespace text is not a block. A block's
+   stable key is "<original ZIP path>::<zero-based block ordinal>"; moving
+   blocks between chapters never changes the key.
+   ═══════════════════════════════════════════════════════════ */
+const BLOCK_SEP = "::";
+const blockKeyOf = (file, ordinal) => file + BLOCK_SEP + ordinal;
+function parseBlockKey(key){
+  const i = String(key).lastIndexOf(BLOCK_SEP);
+  return {file: String(key).slice(0, i), ordinal: Number(String(key).slice(i + BLOCK_SEP.length))};
+}
+function shortFile(path){ const p = String(path || ""); const i = p.lastIndexOf("/"); return i < 0 ? p : p.slice(i + 1); }
+
+class ChapterEditError extends Error {
+  constructor(opIndex, message){
+    super(`Chapter edit op #${opIndex} invalid: ${message}`);
+    this.name = "ChapterEditError";
+    this.opIndex = opIndex;     // zero-based index of the failing op in the batch
+  }
+}
+
+function clonePlan(plan){
+  return plan.map(c => ({id: c.id, title: c.title, blocks: c.blocks.slice()}));
+}
+function planSignature(plan){
+  return JSON.stringify(plan.map(c => [c.id, c.title, c.blocks]));
+}
+
+/* Resolve an href found INSIDE a block whose original file is `file`.
+   The base is always that block's own file directory — never the chapter
+   id or the chapter the block currently lives in. Fragments are kept. */
+function resolveRef(file, href){
+  const raw = String(href == null ? "" : href);
+  const hashAt = raw.indexOf("#");
+  const pathPart = hashAt >= 0 ? raw.slice(0, hashAt) : raw;
+  let frag = hashAt >= 0 ? raw.slice(hashAt + 1) : "";
+  try{ frag = decodeURIComponent(frag); }catch(_){ /* keep raw */ }
+  let p = pathPart ? joinPath(dirOf(file), pathPart) : "";
+  if(!p) p = file;                 // bare "#fragment" stays in its own file
+  return {file: p, frag: frag || null};
+}
+
+/* Apply one op to the candidate layout. Mutates only `plan` (a clone);
+   every failure is reported with the caller's op index. */
+function reduceChapterOp(plan, op, i){
+  if(!op || typeof op !== "object") throw new ChapterEditError(i, "op is not an object");
+  const indexOfChapter = id => plan.findIndex(c => c.id === id);
+
+  if(op.op === "split"){
+    const ci = indexOfChapter(op.chapter);
+    if(ci < 0) throw new ChapterEditError(i, `split chapter ${JSON.stringify(op.chapter)} does not exist`);
+    const ch = plan[ci];
+    let at;
+    if(typeof op.at === "number" && Number.isInteger(op.at)){
+      at = op.at;
+    }else if(typeof op.at === "string"){
+      at = ch.blocks.indexOf(op.at);
+      if(at < 0) throw new ChapterEditError(i, `split block ${JSON.stringify(op.at)} is missing from chapter ${ch.id}`);
+    }else{
+      throw new ChapterEditError(i, "split requires an integer block position or a block key in `at`");
+    }
+    if(at < 1 || at >= ch.blocks.length){
+      throw new ChapterEditError(i,
+        `split at=${at} would leave ${at < 1 ? "the original chapter empty" : "the new chapter empty"} ` +
+        `(chapter has ${ch.blocks.length} blocks; valid positions are 1..${ch.blocks.length - 1})`);
+    }
+    const newId = op.newId == null ? "" : String(op.newId);
+    if(!newId) throw new ChapterEditError(i, "split requires a non-empty `newId`");
+    if(plan.some(c => c.id === newId)) throw new ChapterEditError(i, `newId ${JSON.stringify(newId)} already exists`);
+    const title = op.title == null || op.title === "" ? newId : String(op.title);
+    const moved = ch.blocks.splice(at);          // from `at` on, into the new chapter
+    plan.splice(ci + 1, 0, {id: newId, title, blocks: moved});
+    return;
+  }
+
+  if(op.op === "merge"){
+    const li = indexOfChapter(op.left);
+    const ri = indexOfChapter(op.right);
+    if(li < 0) throw new ChapterEditError(i, `merge left chapter ${JSON.stringify(op.left)} does not exist`);
+    if(ri < 0) throw new ChapterEditError(i, `merge right chapter ${JSON.stringify(op.right)} does not exist`);
+    if(ri !== li + 1)
+      throw new ChapterEditError(i, `merge ${JSON.stringify(op.left)} with ${JSON.stringify(op.right)} is not adjacent in the current layout`);
+    const left = plan[li], right = plan[ri];
+    left.blocks.push(...right.blocks);          // keep left's id and title
+    plan.splice(ri, 1);
+    return;
+  }
+
+  if(op.op === "move"){
+    const ci = indexOfChapter(op.chapter);
+    if(ci < 0) throw new ChapterEditError(i, `move chapter ${JSON.stringify(op.chapter)} does not exist`);
+    if(op.before == null){
+      const [ch] = plan.splice(ci, 1);
+      plan.push(ch);                            // null before = book end
+      return;
+    }
+    if(op.before === op.chapter)
+      throw new ChapterEditError(i, "a chapter cannot be moved before itself");
+    const bi = indexOfChapter(op.before);
+    if(bi < 0) throw new ChapterEditError(i, `move target ${JSON.stringify(op.before)} does not exist`);
+    const [ch] = plan.splice(ci, 1);
+    const bi2 = plan.findIndex(c => c.id === op.before);
+    plan.splice(bi2, 0, ch);
+    return;
+  }
+
+  throw new ChapterEditError(i, `unknown op ${JSON.stringify(op.op)}`);
+}
+
+/* Check and reduce the whole batch against successive candidates. The
+   returned plan is only persisted after every op passes. */
+function buildCandidatePlan(current, ops){
+  if(!Array.isArray(ops)) throw new ChapterEditError(-1, "applyChapterEdits expects an array of ops");
+  const candidate = clonePlan(current);
+  ops.forEach((op, i) => reduceChapterOp(candidate, op, i));
+  return candidate;
+}
+
+function parseXhtmlDocument(html){
+  const doc = new DOMParser().parseFromString(html, "application/xhtml+xml");
+  if(!doc.querySelector("parsererror")) return doc;
+  return new DOMParser().parseFromString(html, "text/html");   // lenient fallback
+}
+
+/* Parse one original spine file into its stable block model. Resource
+   rewriting (stylesheets, images, links) happens against this file's own
+   base here, once; later chapter composition only concatenates blocks. */
+async function buildFileModel(path){
+  const model = {path, base: dirOf(path), css: "", blocks: [], idBlock: new Map(), doc: null, missing: false};
+  const html = await R.zip.text(path);
+  if(html === null){ model.missing = true; return model; }
+  const dom = parseXhtmlDocument(html);
+
+  dom.querySelectorAll("script").forEach(n => n.remove());
+  dom.querySelectorAll("*").forEach(n => {
+    for(const a of [...n.attributes]) if(/^on/i.test(a.name)) n.removeAttribute(a.name);
+  });
+
+  let bookCSS = "";
+  dom.querySelectorAll("style").forEach(s => { bookCSS += s.textContent + "\n"; });
+  for(const link of [...dom.querySelectorAll('link[rel~="stylesheet"]')]){
+    const p = joinPath(model.base, link.getAttribute("href") || "");
+    if(p){ const css = await R.zip.text(p); if(css) bookCSS += css + "\n"; }
+    link.remove();
+  }
+  model.css = bookCSS;
+
+  // Images to data URLs using THIS file's base — a moved block keeps it.
+  const imgs = [...dom.querySelectorAll("img,image")];
+  await Promise.all(imgs.map(async img => {
+    const attr = img.hasAttribute("src") ? "src" : "xlink:href";
+    const val = img.getAttribute("src") || img.getAttribute("xlink:href")
+      || img.getAttributeNS("http://www.w3.org/1999/xlink", "href");
+    const p = joinPath(model.base, val || "");
+    if(!p) return;
+    const url = await dataURL(p);
+    if(!url) return;
+    if(attr === "src") img.setAttribute("src", url);
+    else img.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", url);
+  }));
+
+  // Route every internal link by the containing block's original file.
+  for(const a of [...dom.querySelectorAll("a[href]")]){
+    const href = a.getAttribute("href");
+    if(/^[a-z][a-z0-9+.-]*:/i.test(href)){
+      a.setAttribute("target", "_blank");
+      a.setAttribute("rel", "noopener");
+      continue;
+    }
+    const ref = resolveRef(path, href);
+    a.setAttribute("data-jump-file", ref.file);
+    a.setAttribute("data-jump-frag", ref.frag || "");
+    a.setAttribute("data-jump", ref.file);
+    a.setAttribute("href", "javascript:void 0");
+  }
+
+  // Find the real <body> robustly: an application/xhtml+xml document is an
+  // XML document and document.body is not always populated the same way, so
+  // fall back to a tag search before the document element.
+  const body = dom.body || dom.getElementsByTagName("body")[0]
+    || (dom.querySelector && dom.querySelector("body")) || dom.documentElement;
+  let ordinal = 0;
+  for(const node of [...body.childNodes]){
+    if(node.nodeType === Node.ELEMENT_NODE){
+      const key = blockKeyOf(path, ordinal++);
+      const block = {key, file: path, ordinal: ordinal - 1, kind: "element", node};
+      model.blocks.push(block);
+      for(const el of [node, ...node.querySelectorAll("*")]){
+        const id = el.getAttribute && el.getAttribute("id");
+        if(id) model.idBlock.set(path + "#" + id, key);
+      }
+    }else if(node.nodeType === Node.TEXT_NODE){
+      if(node.nodeValue && node.nodeValue.trim() !== ""){
+        const key = blockKeyOf(path, ordinal++);
+        model.blocks.push({key, file: path, ordinal: ordinal - 1, kind: "text", text: node.nodeValue});
+      }
+    }
+  }
+  model.doc = dom;
+  return model;
+}
+
+async function buildBookModel(){
+  const files = new Map();
+  const blockMap = new Map();
+  for(const item of R.book.spine){
+    const fm = await buildFileModel(item.href);
+    files.set(item.href, fm);
+    for(const b of fm.blocks) blockMap.set(b.key, b);
+  }
+  R.model = {files};
+  R.blockMap = blockMap;
+}
+
+function initialPlan(){
+  return R.book.spine.map((item, i) => {
+    const hit = R.book.toc.find(t => t.href === item.href && !t.frag);
+    const fm = R.model.files.get(item.href);
+    return {
+      id: item.href,                          // initial chapter id = spine path
+      title: (hit && hit.label) || (fm && fm.blocks.length ? `Section ${i + 1}` : `Section ${i + 1}`),
+      blocks: fm ? fm.blocks.map(b => b.key) : []
+    };
+  }).filter(c => c.blocks.length > 0);
+}
+
+function loadPlanFromRecord(rec){
+  const p = rec && rec.plan;
+  const known = R.blockMap ? new Set(R.blockMap.keys()) : new Set();
+  const shapeOk = Array.isArray(p) && p.length > 0 && p.every(c =>
+    c && typeof c.id === "string" && typeof c.title === "string" &&
+    Array.isArray(c.blocks) && c.blocks.length > 0 &&
+    c.blocks.every(k => typeof k === "string" && known.has(k)));
+  if(shapeOk){
+    const seen = new Set();
+    let unique = true;
+    for(const c of p) for(const k of c.blocks){ if(seen.has(k)) unique = false; seen.add(k); }
+    if(unique && seen.size === known.size) return clonePlan(p);
+  }
+  return initialPlan();
+}
+
+/* Rendered ids are namespaced by block key so two original files that both
+   define id="warn" never collide inside one merged chapter frame. */
+function renderedIdFor(key, origId){
+  return "cr_" + key.replace(/[^A-Za-z0-9]+/g, "_") + "_" + String(origId).replace(/[^A-Za-z0-9_-]+/g, "_");
+}
+
+/* Compose one plan chapter's blocks into frame HTML + per-render id map.
+   Shared by the visible reader and the background page counter. */
+function composeChapter(ch){
+  const idMap = new Map();          // "originalFile#origId" -> unique rendered id
+  const parts = [];
+  const cssFiles = new Set();
+
+  for(const key of ch.blocks){
+    const parsed = parseBlockKey(key);
+    const fm = R.model.files.get(parsed.file);
+    const block = R.blockMap.get(key);
+    if(!fm || !block){
+      parts.push(`<div data-block-key="${esc(key)}"><p>This block is missing from the file.</p></div>`);
+      continue;
+    }
+    cssFiles.add(parsed.file);
+
+    let clone;
+    if(block.kind === "element"){
+      clone = block.node.cloneNode(true);
+    }else{
+      clone = document.createElement("span");
+      clone.textContent = block.text;
+    }
+    clone.setAttribute("data-block-key", key);
+    clone.setAttribute("data-src-file", parsed.file);
+
+    const idEls = [clone, ...clone.querySelectorAll("[id]")].filter(n => n.getAttribute && n.getAttribute("id") != null);
+    for(const el of idEls){
+      const orig = el.getAttribute("id");
+      const rid = renderedIdFor(key, orig);
+      el.setAttribute("id", rid);
+      idMap.set(parsed.file + "#" + orig, rid);
+    }
+    parts.push(clone.outerHTML);
+  }
+
+  let bookCSS = "";
+  for(const f of cssFiles) bookCSS += (R.model.files.get(f)?.css || "") + "\n";
+  return {html: parts.join("\n"), css: bookCSS + "\n" + readerCSS(), idMap};
+}
+
+function targetBlockKey(file, frag){
+  const fm = R.model && R.model.files.get(file);
+  if(!fm) return null;
+  if(frag) return fm.idBlock.get(file + "#" + frag) || null;
+  return fm.blocks.length ? blockKeyOf(file, 0) : null;   // file link -> first block
+}
+function chapterIndexForBlockKey(key){
+  return R.plan ? R.plan.findIndex(c => c.blocks.includes(key)) : -1;
+}
+
+/* Public API ---------------------------------------------------------- */
+
+function getChapterPlan(){
+  if(!R.plan) throw new Error("getChapterPlan: no book is open");
+  return clonePlan(R.plan);
+}
+
+/* Validate the whole batch, write the book record exactly once, then move
+   the committed layout into memory. A validation failure or an IndexedDB
+   write rejection leaves R.plan and the screen exactly as before. */
+async function applyChapterEdits(ops){
+  if(!R.id || !R.plan) throw new ChapterEditError(-1, "no book is open");
+  const candidate = buildCandidatePlan(R.plan, ops);     // all checks on a clone
+
+  const rec = await DB.get(R.id);
+  if(!rec) throw new ChapterEditError(-1, "book record is missing from IndexedDB");
+  await DB.put({...rec, plan: candidate});               // the single write
+
+  R.plan = candidate;
+  R.chapterTitles = candidate.map(c => c.title);
+  R.pageCounts = null; R.pagesTotal = 0; R.density = [];
+
+  if($("#reader").classList.contains("on")){
+    await refreshReaderAfterPlanEdit();
+  }
+  renderEditor();
+  return getChapterPlan();
+}
+
+/* ═══════════════════════════════════════════════════════════
    7. READER  —  multi-column pagination inside an iframe
    ═══════════════════════════════════════════════════════════ */
 const R = {
   id: null, zip: null, book: null,
-  spineIndex: 0, page: 0, pages: 1,
+  plan: null,            // committed chapter layout: [{id,title,blocks:[blockKey]}]
+  planIndex: 0,          // index into R.plan — every reader path uses this
+  spineIndex: 0,         // mirrored alias of planIndex for older probes
+  model: null,           // per-original-file parsed block model
+  blockMap: null,        // blockKey -> block
+  lastIdMap: new Map(),  // "originalFile#origId" -> unique rendered id (current frame)
+  currentBlockKey: null, // block the reader is on (survives chapter moves)
+  page: 0, pages: 1,
   step: 1, padX: 0,
   lengths: [], before: [], totalChars: 1,
   pageCounts: null, pagesTotal: 0, density: [],
@@ -985,11 +1419,17 @@ async function openBook(id){
   }
   R.id = id;
 
-  // Map spine entries to chapter titles from the TOC.
-  R.chapterTitles = R.book.spine.map(item => {
-    const hit = R.book.toc.find(t => t.href === item.href);
-    return hit ? hit.label : "";
-  });
+  // Block identity comes from the original package; the plan is the book's
+  // editable working copy stored on the same record (the Blob is untouched).
+  await buildBookModel();
+  R.plan = loadPlanFromRecord(rec);
+  R.planIndex = 0; R.spineIndex = 0;
+  R.currentBlockKey = null;
+  R.lastIdMap = new Map();
+
+  // Map initial chapter titles from the TOC (fragment entries don't name a
+  // whole chapter, so only the no-fragment match is used).
+  R.chapterTitles = R.plan.map(c => c.title);
 
   say("Measuring…", 0);
   await measureBook();
@@ -997,6 +1437,7 @@ async function openBook(id){
   R.pagesTotal = 0;
   R.density = [];
 
+  rec.plan = R.plan;
   rec.lastOpened = Date.now();
   await DB.put(rec);
 
@@ -1007,9 +1448,36 @@ async function openBook(id){
   $("#reader").dataset.theme = R.prefs.theme;
   syncPrefUI();
   buildToc();
-  await gotoSpine(start.spine || 0, start.frac || 0);
+  renderEditor();
+  await restoreProgress(start);
   immerse();
   paginateBook();          // runs in the background; the estimate shows meanwhile
+}
+
+/* Restore the saved place. New records store a chapter id + block key; old
+   records only have a spine index + fraction, and the initial plan is
+   one-to-one with the spine so they resume at the same chapter. */
+async function restoreProgress(start){
+  if(start && start.v === 2 && start.chapterId){
+    let ci = R.plan.findIndex(c => c.id === start.chapterId);
+    let key = start.blockKey || null;
+    if(ci < 0 && key) ci = chapterIndexForBlockKey(key);
+    if(ci < 0) ci = Math.min(start.spine || 0, R.plan.length - 1);
+    R.planIndex = ci; R.spineIndex = ci;
+    R.currentBlockKey = key && R.plan[ci].blocks.includes(key) ? key : (R.plan[ci].blocks[0] || null);
+    await renderChapter();
+    if(start.frac > 0 && R.pages > 1) R.page = Math.round(start.frac * (R.pages - 1));
+    if(R.currentBlockKey){
+      const bp = pageForBlockKey(R.currentBlockKey);
+      R.page = Math.max(R.page, Math.min(bp, R.pages - 1));
+    }
+    R.page = Math.min(R.page, R.pages - 1);
+    paint();
+    saveProgress();
+    return;
+  }
+  const si = Math.max(0, Math.min((start && start.spine) || 0, R.plan.length - 1));
+  await gotoPlan(si, {frac: (start && start.frac) || 0});
 }
 
 function closeBook(){
@@ -1017,7 +1485,11 @@ function closeBook(){
   $("#library").classList.remove("hidden");
   $("#toc").classList.remove("on");
   $("#prefs").classList.remove("on");
+  closeEditor();
+  hideNotice();
   R.id = null; R.zip = null; R.book = null;
+  R.plan = null; R.model = null; R.blockMap = null; R.lastIdMap = new Map();
+  R.currentBlockKey = null; R.planIndex = 0; R.spineIndex = 0;
   R.pageCounts = null; R.pagesTotal = 0; R.density = [];
   refresh();
 }
@@ -1043,12 +1515,14 @@ async function measureBook(){
   R.lengths = [];
   R.before = [];
   let running = 0;
-  for(const item of R.book.spine){
+  for(const ch of R.plan){
     let n = 0;
-    try{
-      const t = await R.zip.text(item.href);
-      if(t) n = textLength(t);
-    }catch(_){ n = 0; }
+    for(const key of ch.blocks){
+      const b = R.blockMap && R.blockMap.get(key);
+      if(!b) continue;
+      const text = b.kind === "text" ? b.text : (b.node ? b.node.textContent : "");
+      n += textLength(text || "");
+    }
     R.before.push(running);
     R.lengths.push(n);
     running += n;
@@ -1129,70 +1603,105 @@ function readerCSS(){
   `;
 }
 
-/* Builds the CSS + markup for one spine entry. Shared by the visible reader and
-   the offscreen page counter, so both paginate identically. */
+/* Builds the CSS + markup for one PLAN chapter. Blocks already carry their
+   original-file resource rewrites and unique rendered ids; the visible reader
+   and the offscreen page counter call the same composeChapter(). */
 async function buildChapter(index){
-  const item = R.book.spine[index];
-  const html = await R.zip.text(item.href);
-  const base = dirOf(item.href);
+  const ch = R.plan && R.plan[index];
+  if(!ch) return {css: readerCSS(), html: `<p>This chapter is missing.</p>`, idMap: new Map()};
+  return composeChapter(ch);
+}
 
-  if(html === null)
-    return {css: readerCSS(), html: `<p>This chapter is missing from the file.</p>`};
+function frameDoc(){ return $("#page").contentDocument; }
 
-  const doc = new DOMParser().parseFromString(html, "application/xhtml+xml");
-  const broken = doc.querySelector("parsererror");
-  const dom = broken
-    ? new DOMParser().parseFromString(html, "text/html")   // fall back to lenient HTML parsing
-    : doc;
+/* Which column/page an element's left edge lands on, using the same geometry
+   as countPages(). */
+function pageForElement(el){
+  const d = frameDoc();
+  const flow = d && d.getElementById("__flow");
+  if(!flow || !R.step || !el) return Math.max(0, R.page || 0);
+  const dx = el.getBoundingClientRect().left - flow.getBoundingClientRect().left - R.padX;
+  return Math.max(0, Math.min(R.pages - 1, Math.floor(dx / R.step + 0.002)));
+}
+function selectorForBlock(key){
+  return `[data-block-key="${String(key).replace(/\\/g,"\\\\").replace(/"/g,"\\\"")}"]`;
+}
+function pageForBlockKey(key){
+  const d = frameDoc();
+  const marker = d && d.querySelector(selectorForBlock(key));
+  return marker ? pageForElement(marker) : 0;
+}
 
-  // Books ship scripts and inline handlers. Strip them — nothing needs to run.
-  dom.querySelectorAll("script").forEach(n => n.remove());
-  dom.querySelectorAll("*").forEach(n => {
-    for(const a of [...n.attributes]) if(/^on/i.test(a.name)) n.removeAttribute(a.name);
-  });
-
-  // Inline the book's own stylesheets so its typography survives.
-  let bookCSS = "";
-  for(const link of [...dom.querySelectorAll('link[rel~="stylesheet"]')]){
-    const p = joinPath(base, link.getAttribute("href") || "");
-    if(p){ const css = await R.zip.text(p); if(css) bookCSS += css + "\n"; }
-    link.remove();
+/* After a layout/paint, record the block whose column currently shows. */
+function updateCurrentBlockFromPage(){
+  const d = frameDoc();
+  const flow = d && d.getElementById("__flow");
+  if(!flow) return;
+  const markers = [...flow.querySelectorAll("[data-block-key]")];
+  let best = R.currentBlockKey;
+  let bestStart = -1;
+  for(const m of markers){
+    const p = pageForElement(m);
+    if(p <= R.page && p >= bestStart){ bestStart = p; best = m.getAttribute("data-block-key"); }
   }
+  if(best) R.currentBlockKey = best;
+}
 
-  // Rewrite images to data URLs — works from file:// as well as a server.
-  const imgs = [...dom.querySelectorAll("img,image")];
-  await Promise.all(imgs.map(async img => {
-    const attr = img.hasAttribute("src") ? "src" : "xlink:href";
-    const val = img.getAttribute("src") || img.getAttribute("xlink:href")
-      || img.getAttributeNS("http://www.w3.org/1999/xlink", "href");
-    const p = joinPath(base, val || "");
-    if(!p) return;
-    const url = await dataURL(p);
-    if(!url) return;
-    if(attr === "src") img.setAttribute("src", url);
-    else img.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", url);
-  }));
+let noticeTimer;
+function notifyNotice(msg, hold = 4800){
+  const n = $("#readerNotice");
+  if(!n){ say(msg); return; }
+  n.textContent = msg;
+  n.classList.add("on");
+  clearTimeout(noticeTimer);
+  if(hold) noticeTimer = setTimeout(() => n.classList.remove("on"), hold);
+}
+function hideNotice(){ clearTimeout(noticeTimer); const n = $("#readerNotice"); if(n) n.classList.remove("on"); }
 
-  // Tag internal links so clicks can be routed to the right spine entry.
-  for(const a of [...dom.querySelectorAll("a[href]")]){
-    const href = a.getAttribute("href");
-    if(/^[a-z][a-z0-9+.-]*:/i.test(href)){ a.setAttribute("target", "_blank"); a.setAttribute("rel","noopener"); continue; }
-    const p = joinPath(base, href);
-    if(p){ a.setAttribute("data-jump", p); a.setAttribute("href", "javascript:void 0"); }
+/* Route a link by the TARGET's original file + fragment, then map that
+   original element/block into the current plan. A missing target only shows
+   a notice and leaves the reader exactly where it was. */
+async function navigateToTarget(file, frag){
+  if(!R.model || !R.model.files.has(file)){
+    notifyNotice(`找不到目标文件：${file}`);
+    return false;
   }
+  const fm = R.model.files.get(file);
+  let blockKey = null;
+  if(frag){
+    blockKey = fm.idBlock.get(file + "#" + frag) || null;
+    if(!blockKey){
+      notifyNotice(`找不到锚点 “${frag}”（${shortFile(file)}），已停留在当前位置`);
+      return false;
+    }
+  }else{
+    blockKey = targetBlockKey(file, null);   // no fragment -> first block of the file
+    if(!blockKey){ notifyNotice(`文件 ${shortFile(file)} 没有可阅读的内容`); return false; }
+  }
+  const ci = chapterIndexForBlockKey(blockKey);
+  if(ci < 0){ notifyNotice("目标块不在当前章节布局中"); return false; }
 
-  const body = dom.body || dom.documentElement;
-  return {css: bookCSS + "\n" + readerCSS(), html: body.innerHTML};
+  R.currentBlockKey = blockKey;
+  await gotoPlan(ci, {blockKey});
+  if(frag){
+    const rid = R.lastIdMap.get(file + "#" + frag);
+    const d = frameDoc();
+    const el = rid && d && d.getElementById(rid);
+    if(el){ R.page = pageForElement(el); paint(); }
+  }
+  saveProgress();
+  return true;
 }
 
 async function renderChapter(){
-  const {css, html} = await buildChapter(R.spineIndex);
+  const {css, html, idMap} = await buildChapter(R.planIndex);
+  R.lastIdMap = idMap || new Map();
   writeFrame($("#page"), css, html);
-  await settle($("#page").contentDocument, 2000);
+  await settle(frameDoc(), 2000);
   layout();
   wireFrame();
   // Sample how much text fits a page, to size the estimate before exact counts land.
-  const chars = R.lengths[R.spineIndex] || 0;
+  const chars = R.lengths[R.planIndex] || 0;
   if(chars > 1500 && R.pages > 0){
     R.density.push(chars / R.pages);
     if(R.density.length > 12) R.density.shift();
@@ -1271,17 +1780,17 @@ function layout(){
 /* Where we are in the whole book. Exact once the background count finishes;
    until then, estimated from how much text has actually been fitting on a page. */
 function bookPosition(){
-  if(R.pageCounts && R.pageCounts.length === R.book.spine.length){
+  if(R.pageCounts && R.pageCounts.length === R.plan.length){
     let n = 0;
-    for(let i = 0; i < R.spineIndex; i++) n += R.pageCounts[i];
+    for(let i = 0; i < R.planIndex; i++) n += R.pageCounts[i];
     return {page: n + R.page + 1, total: R.pagesTotal, exact: true};
   }
   const perPage = R.density.length
     ? R.density.reduce((a, b) => a + b, 0) / R.density.length
     : 1800;
   const total = Math.max(1, Math.round(R.totalChars / perPage));
-  const chars = R.lengths[R.spineIndex] || 0;
-  const soFar = R.before[R.spineIndex] + (R.pages > 1 ? R.page / R.pages : 0) * chars;
+  const chars = R.lengths[R.planIndex] || 0;
+  const soFar = R.before[R.planIndex] + (R.pages > 1 ? R.page / R.pages : 0) * chars;
   const page  = Math.max(1, Math.min(total, Math.round(soFar / perPage) + 1));
   return {page, total, exact: false};
 }
@@ -1293,22 +1802,22 @@ function paint(){
   flow.style.transform = `translate3d(${-R.page * R.step}px,0,0)`;
 
   const pos = bookPosition();
-  $("#chapName").textContent = R.chapterTitles[R.spineIndex] || "";
+  $("#chapName").textContent = (R.plan[R.planIndex] && R.plan[R.planIndex].title) || "";
   $("#loc").textContent = `Page ${pos.page.toLocaleString()} of ${pos.total.toLocaleString()}`;
   $("#loc").classList.toggle("est", !pos.exact);
   $("#locSub").textContent =
     (pos.exact ? "" : "estimated · ") +
     `${R.page + 1} of ${R.pages} in this chapter · ${Math.round(overall() * 100)}% read`;
   markToc();
+  markEditorCurrent();
 }
 
-/* Progress weighted by how much text each file actually holds. Weighting by
-   spine index instead counts the cover, title page and copyright notice as
-   full chapters, which is what pushed the percentage far ahead of the reader. */
+/* Progress weighted by how much text each chapter holds. Weighting by chapter
+   index instead counts cover/title/copyright as full chapters. */
 function overall(){
   if(!R.lengths || !R.lengths.length) return 0;
   const within = R.pages > 1 ? R.page / (R.pages - 1) : 1;
-  const pos = R.before[R.spineIndex] + within * R.lengths[R.spineIndex];
+  const pos = R.before[R.planIndex] + within * R.lengths[R.planIndex];
   return Math.max(0, Math.min(1, pos / R.totalChars));
 }
 
@@ -1332,12 +1841,13 @@ async function paginateBook(){
 }
 
 async function paginateRun(){
-  if(!R.book || !R.id) return;
+  if(!R.book || !R.id || !R.plan) return;
   const sig = layoutSig();
+  const psig = planSignature(R.plan);
   const key = "__pages__" + R.id;
 
   const cached = await DB.get(key);
-  if(cached && cached.sig === sig && cached.counts.length === R.book.spine.length){
+  if(cached && cached.sig === sig && cached.planSig === psig && cached.counts.length === R.plan.length){
     R.pageCounts = cached.counts;
     R.pagesTotal = cached.counts.reduce((a, b) => a + b, 0);
     paint();
@@ -1349,8 +1859,8 @@ async function paginateRun(){
   const counts = [];
   const deadline = Date.now() + 45000;      // give up rather than grind forever
 
-  for(let i = 0; i < R.book.spine.length; i++){
-    if(!R.book || !R.id) return;
+  for(let i = 0; i < R.plan.length; i++){
+    if(!R.book || !R.id || !R.plan) return;
     if(layoutSig() !== sig){ R.rerun = true; return; }
     if(Date.now() > deadline) return;        // keep the estimate; no exact count
     try{
@@ -1364,10 +1874,10 @@ async function paginateRun(){
     await new Promise(r => setTimeout(r, 0));   // yield so page turns stay responsive
   }
 
-  if(!R.book || layoutSig() !== sig) return;
+  if(!R.book || layoutSig() !== sig || !R.plan) return;
   R.pageCounts = counts;
   R.pagesTotal = counts.reduce((a, b) => a + b, 0);
-  try{ await DB.put({id: key, sig, counts}); }catch(_){}
+  try{ await DB.put({id: key, sig, planSig: psig, counts}); }catch(_){}
   try{ writeFrame(ghost, "", ""); }catch(_){}   // release the chapter's images
   paint();
 }
@@ -1375,13 +1885,17 @@ async function paginateRun(){
 function wireFrame(){
   const d = $("#page").contentDocument;
   if(!d) return;
+  // The frame document persists across document.write() renders; wire once so
+  // a click cannot trigger several stale handlers.
+  if(d.__carrelWired) return;
+  d.__carrelWired = true;
   d.addEventListener("click", e => {
-    const a = e.target.closest && e.target.closest("a[data-jump]");
+    const a = e.target.closest && e.target.closest("a[data-jump-file]");
     if(a){
       e.preventDefault();
-      const target = a.getAttribute("data-jump");
-      const idx = R.book.spine.findIndex(s => s.href === target);
-      if(idx >= 0) gotoSpine(idx, 0);
+      const file = a.getAttribute("data-jump-file");
+      const frag = a.getAttribute("data-jump-frag") || null;
+      navigateToTarget(file, frag);
       return;
     }
     reveal();
@@ -1390,19 +1904,56 @@ function wireFrame(){
   d.addEventListener("mousemove", reveal);
 }
 
-async function gotoSpine(i, frac = 0){
-  R.spineIndex = Math.max(0, Math.min(R.book.spine.length - 1, i));
+/* Navigate to a plan chapter. opts.frac restores a page fraction;
+   opts.blockKey positions on that block; opts.toEnd lands on the last page. */
+async function gotoPlan(i, opts = {}){
+  R.planIndex = Math.max(0, Math.min(R.plan.length - 1, i));
+  R.spineIndex = R.planIndex;
   R.page = 0;
   await renderChapter();
-  if(frac > 0) R.page = Math.round(frac * (R.pages - 1));
+  if(opts.toEnd && R.pages > 1) R.page = R.pages - 1;
+  else if(opts.frac > 0 && R.pages > 1) R.page = Math.round(opts.frac * (R.pages - 1));
+  if(opts.blockKey){
+    const bp = pageForBlockKey(opts.blockKey);
+    R.page = Math.max(R.page, Math.min(bp, R.pages - 1));
+  }
+  R.page = Math.min(Math.max(0, R.page), R.pages - 1);
+  // An explicit block navigation pins identity; plain chapter entry infers
+  // the block at the current column.
+  R.currentBlockKey = opts.blockKey || R.currentBlockKey || R.plan[R.planIndex].blocks[0];
+  if(!opts.blockKey) updateCurrentBlockFromPage();
   paint();
   saveProgress();
+}
+
+/* After a committed edit, re-open the chapter that contains the block the
+   reader was on — block identity survives splits/merges/moves. */
+async function refreshReaderAfterPlanEdit(){
+  let key = R.currentBlockKey;
+  let ci = key ? R.plan.findIndex(c => c.blocks.includes(key)) : -1;
+  if(ci < 0){
+    ci = Math.min(R.planIndex, R.plan.length - 1);
+    key = (R.plan[ci] && R.plan[ci].blocks[0]) || null;
+  }
+  R.planIndex = ci; R.spineIndex = ci;
+  R.currentBlockKey = key;
+  R.page = 0;
+  await renderChapter();
+  if(key){
+    const bp = pageForBlockKey(key);
+    R.page = Math.min(bp, R.pages - 1);
+  }
+  paint();
+  buildToc();
+  saveProgress();
+  paginateBook();
 }
 
 async function turn(dir){
   const next = R.page + dir;
   if(next >= 0 && next < R.pages){
     R.page = next;
+    updateCurrentBlockFromPage();
     paint();
     saveProgress();
     return;
@@ -1412,15 +1963,10 @@ async function turn(dir){
   if(R.busy) return;
   R.busy = true;
   try{
-    if(dir > 0 && R.spineIndex < R.book.spine.length - 1){
-      await gotoSpine(R.spineIndex + 1, 0);
-    }else if(dir < 0 && R.spineIndex > 0){
-      R.spineIndex--;
-      R.page = 0;
-      await renderChapter();
-      R.page = R.pages - 1;         // land on the last page of the previous chapter
-      paint();
-      saveProgress();
+    if(dir > 0 && R.planIndex < R.plan.length - 1){
+      await gotoPlan(R.planIndex + 1, 0);
+    }else if(dir < 0 && R.planIndex > 0){
+      await gotoPlan(R.planIndex - 1, {toEnd: true});   // last page of previous chapter
     }
   }finally{ R.busy = false; }
 }
@@ -1430,42 +1976,197 @@ function saveProgress(){
   if(!R.id) return;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
-    const rec = await DB.get(R.id);
-    if(!rec) return;
-    rec.progress = {
-      spine: R.spineIndex,
-      frac: R.pages > 1 ? R.page / (R.pages - 1) : 0,
-      overall: overall()
-    };
-    rec.lastOpened = Date.now();
-    await DB.put(rec);
+    try{
+      const rec = await DB.get(R.id);
+      if(!rec) return;
+      const ch = R.plan && R.plan[R.planIndex];
+      rec.progress = {
+        v: 2,
+        chapterId: ch ? ch.id : null,
+        blockKey: R.currentBlockKey || null,
+        spine: R.planIndex,                 // convenience mirror for old readers
+        frac: R.pages > 1 ? R.page / (R.pages - 1) : 0,
+        overall: overall()
+      };
+      rec.lastOpened = Date.now();
+      await DB.put(rec);
+    }catch(_){ /* persistence is best-effort during reading; edits report their own errors */ }
   }, 350);
 }
 
-/* — contents — */
+/* — contents: the book's own TOC, but every entry is routed through the
+   current plan (file + fragment -> block -> chapter). When the package has
+   no TOC, fall back to the organized chapters themselves. — */
 function buildToc(){
   const list = $("#tocList");
   list.innerHTML = "";
-  const entries = R.book.toc.length
-    ? R.book.toc
-    : R.book.spine.map((s, i) => ({href: s.href, label: `Section ${i + 1}`}));
-  for(const t of entries){
-    const idx = R.book.spine.findIndex(s => s.href === t.href);
-    if(idx < 0) continue;
-    const a = el("a");
-    a.textContent = t.label;
-    a.dataset.spine = idx;
-    a.addEventListener("click", () => {
-      gotoSpine(idx, 0);
-      $("#toc").classList.remove("on");
+  if(R.book.toc.length){
+    R.book.toc.forEach((t, i) => {
+      const a = el("a");
+      a.textContent = t.label;
+      a.dataset.toc = String(i);
+      a.addEventListener("click", () => {
+        navigateToTarget(t.href, t.frag || null);
+        $("#toc").classList.remove("on");
+      });
+      list.appendChild(a);
     });
-    list.appendChild(a);
+  }else{
+    R.plan.forEach((c, i) => {
+      const a = el("a");
+      a.textContent = c.title;
+      a.dataset.plan = String(i);
+      a.addEventListener("click", () => {
+        gotoPlan(i, {blockKey: c.blocks[0]});
+        $("#toc").classList.remove("on");
+      });
+      list.appendChild(a);
+    });
   }
   markToc();
 }
+function tocEntryChapter(a){
+  if(a.dataset.toc != null && R.book.toc.length){
+    const t = R.book.toc[+a.dataset.toc];
+    const key = targetBlockKey(t.href, t.frag || null);
+    return key ? chapterIndexForBlockKey(key) : -1;
+  }
+  if(a.dataset.plan != null) return +a.dataset.plan;
+  return -1;
+}
 function markToc(){
   for(const a of $("#tocList").children)
-    a.classList.toggle("here", +a.dataset.spine === R.spineIndex);
+    a.classList.toggle("here", tocEntryChapter(a) === R.planIndex);
+}
+
+/* — chapter organizer panel — */
+function openEditor(){
+  renderEditor();
+  $("#editorError").hidden = true;
+  $("#editor").classList.add("on");
+  $("#editor").setAttribute("aria-hidden", "false");
+  $("#toc").classList.remove("on");
+  $("#prefs").classList.remove("on");
+  reveal();
+}
+function closeEditor(){
+  const ed = $("#editor");
+  if(ed){ ed.classList.remove("on"); ed.setAttribute("aria-hidden", "true"); }
+}
+function toggleEditor(){ $("#editor").classList.contains("on") ? closeEditor() : openEditor(); }
+
+function markEditorCurrent(){
+  const curId = R.plan && R.plan[R.planIndex] && R.plan[R.planIndex].id;
+  for(const row of $("#editorList").children)
+    row.classList.toggle("current", row.dataset.chapterId === curId);
+}
+
+function renderEditor(){
+  const list = $("#editorList");
+  if(!list || !R.plan) return;
+  const plan = getChapterPlan();
+  list.innerHTML = "";
+  plan.forEach((ch, i) => {
+    const n = ch.blocks.length;
+    const maxAt = Math.max(1, n - 1);
+    const row = el("div", "ed-row");
+    row.dataset.chapterId = ch.id;
+
+    const title = el("div", "ed-title");
+    title.textContent = ch.title;
+    row.appendChild(title);
+
+    const meta = el("div", "ed-meta");
+    meta.textContent = `Chapter ${i + 1} · ${n} block${n === 1 ? "" : "s"} · ${ch.id}`;
+    row.appendChild(meta);
+
+    const ol = el("ol", "ed-blocks");
+    for(const key of ch.blocks){
+      const p = parseBlockKey(key);
+      const li = document.createElement("li");
+      li.title = key;
+      const num = document.createElement("b");
+      num.textContent = `${p.ordinal}. `;
+      li.appendChild(num);
+      li.appendChild(document.createTextNode(`${shortFile(p.file)} · block ${p.ordinal}`));
+      ol.appendChild(li);
+    }
+    row.appendChild(ol);
+
+    const controls = el("div", "ed-controls");
+
+    const atInput = document.createElement("input");
+    atInput.type = "number";
+    atInput.className = "ed-at";
+    atInput.min = "1"; atInput.max = String(maxAt);
+    atInput.value = String(Math.min(Math.max(1, Math.floor(n / 2)), maxAt));
+    atInput.setAttribute("aria-label", `Block position where the new chapter starts (${ch.title})`);
+    controls.appendChild(atInput);
+
+    const titleInput = document.createElement("input");
+    titleInput.type = "text";
+    titleInput.className = "ed-newtitle";
+    titleInput.placeholder = "New chapter title";
+    titleInput.setAttribute("aria-label", "Title for the new chapter");
+    controls.appendChild(titleInput);
+
+    const mkBtn = (act, label, disabled) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.dataset.act = act;
+      b.textContent = label;
+      if(disabled) b.disabled = true;
+      controls.appendChild(b);
+      return b;
+    };
+    mkBtn("split", "Split here", n < 2);
+    mkBtn("merge", "Merge next", i === plan.length - 1);
+    mkBtn("up", "↑ Up", i === 0);
+    mkBtn("down", "↓ Down", i === plan.length - 1);
+
+    row.appendChild(controls);
+    list.appendChild(row);
+  });
+  const total = plan.reduce((a, c) => a + c.blocks.length, 0);
+  $("#editorStatus").textContent = `${plan.length} chapters · ${total} blocks · saved as this book’s working copy`;
+  markEditorCurrent();
+}
+
+/* Panel controls build the same ops the public API accepts and go through
+   applyChapterEdits — validation, atomic write and rollback are shared. */
+async function editorAction(btn){
+  const row = btn.closest(".ed-row");
+  if(!row) return;
+  const chapter = row.dataset.chapterId;
+  const plan = getChapterPlan();
+  const i = plan.findIndex(c => c.id === chapter);
+  const errBox = $("#editorError");
+  errBox.hidden = true;
+  try{
+    if(btn.dataset.act === "split"){
+      const at = Number(row.querySelector(".ed-at").value);
+      const title = row.querySelector(".ed-newtitle").value.trim() || `Split ${i + 1}`;
+      const base = chapter + "~split";
+      const ids = new Set(plan.map(c => c.id));
+      let newId = base, k = 2;
+      while(ids.has(newId)){ newId = `${base}-${k++}`; }
+      await applyChapterEdits([{op: "split", chapter, at, newId, title}]);
+    }else if(btn.dataset.act === "merge"){
+      const right = plan[i + 1];
+      if(!right) return;
+      await applyChapterEdits([{op: "merge", left: chapter, right: right.id}]);
+    }else if(btn.dataset.act === "up"){
+      if(i <= 0) return;
+      await applyChapterEdits([{op: "move", chapter, before: plan[i - 1].id}]);
+    }else if(btn.dataset.act === "down"){
+      if(i >= plan.length - 1) return;
+      const before = plan[i + 2] ? plan[i + 2].id : null;
+      await applyChapterEdits([{op: "move", chapter, before}]);
+    }
+  }catch(err){
+    errBox.textContent = err instanceof ChapterEditError ? err.message : `Edit failed: ${err.message}`;
+    errBox.hidden = false;
+  }
 }
 
 /* — chrome fade — */
@@ -1505,16 +2206,27 @@ async function applyPrefs(){
    8. EVENTS
    ═══════════════════════════════════════════════════════════ */
 function onKey(e){
+  const t = e.target;
+  const typing = t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" ||
+    t.tagName === "SELECT" || t.isContentEditable);
   if($("#reader").classList.contains("on")){
+    // Let panel/preferences form fields receive their own keystrokes; Escape
+    // still closes the organizer.
+    if(typing){
+      if(e.key === "Escape") closeEditor();
+      return;
+    }
     if(e.key === "ArrowRight" || e.key === "PageDown"){ e.preventDefault(); turn(1); reveal(); }
     else if(e.key === "ArrowLeft" || e.key === "PageUp"){ e.preventDefault(); turn(-1); reveal(); }
     else if(e.key === " "){ e.preventDefault(); turn(e.shiftKey ? -1 : 1); reveal(); }
     else if(e.key === "Escape"){
-      if($("#toc").classList.contains("on")) $("#toc").classList.remove("on");
+      if($("#editor").classList.contains("on")) closeEditor();
+      else if($("#toc").classList.contains("on")) $("#toc").classList.remove("on");
       else if($("#prefs").classList.contains("on")) $("#prefs").classList.remove("on");
       else closeBook();
     }
     else if(e.key.toLowerCase() === "t"){ $("#toc").classList.toggle("on"); reveal(); }
+    else if(e.key.toLowerCase() === "e"){ toggleEditor(); reveal(); }
   }else if($("#sheet").classList.contains("on") && e.key === "Escape"){
     closeSheet();
   }
@@ -1532,8 +2244,14 @@ $("#sheet").addEventListener("click", e => { if(e.target.hasAttribute("data-clos
 $("#backBtn").addEventListener("click", closeBook);
 $("#prevBtn").addEventListener("click", () => { turn(-1); reveal(); });
 $("#nextBtn").addEventListener("click", () => { turn(1); reveal(); });
-$("#tocBtn").addEventListener("click", () => { $("#toc").classList.toggle("on"); $("#prefs").classList.remove("on"); reveal(); });
-$("#prefsBtn").addEventListener("click", () => { $("#prefs").classList.toggle("on"); $("#toc").classList.remove("on"); reveal(); });
+$("#tocBtn").addEventListener("click", () => { $("#toc").classList.toggle("on"); $("#prefs").classList.remove("on"); closeEditor(); reveal(); });
+$("#prefsBtn").addEventListener("click", () => { $("#prefs").classList.toggle("on"); $("#toc").classList.remove("on"); closeEditor(); reveal(); });
+$("#editBtn").addEventListener("click", toggleEditor);
+$("#editorClose").addEventListener("click", closeEditor);
+$("#editorList").addEventListener("click", e => {
+  const btn = e.target.closest && e.target.closest("button[data-act]");
+  if(btn && !btn.disabled) editorAction(btn);
+});
 $("#stage").addEventListener("mousemove", reveal);
 
 $("#fsize").addEventListener("change", e => { R.prefs.size = +e.target.value; applyPrefs(); });
