@@ -6,6 +6,26 @@ All notable user-facing changes to DSPark are documented here.
 
 ### Added
 
+- `OfflineAlignment<T>` (`Analysis/OfflineAlignment.h`): the offline segmented
+  companion to `DelayEstimator`. Complete reference windows reuse the GCC-PHAT
+  cross-spectrum, parabola and phase-slope sub-sample refinement, keeping at
+  most three confidence-gated, spacing-separated candidates in peak-check
+  order (strongest absolute peak first, then smaller absolute coarse delay, then
+  signed coarse delay). A deterministic path planner partitions the window grid
+  into segments under a per-anchor drift cap (doubled across one empty window
+  with a linear midpoint inferred anchor; longer blanks split), strict
+  delivery-coordinate increase and maximum-confidence path selection with
+  lexicographic absolute-delay and generation-order tie-breaks. The reference
+  length output maps anchors by linear fractional coordinates and samples the
+  delivery with the four-point Catmull-Rom stencil `i-1..i+2` around the
+  floor-rounded position; gaps, outside-segment samples and out-of-bounds
+  stencils are zeroed and flagged invalid, and polarity is reported only.
+  Chunk feeding (`prepare`/`push`/`align`) retains a whole-span
+  `DelayEstimator` result alongside the segmented map. The task_support
+  registration suite covers candidate rules, the three-window `0/{0,10}/10`
+  drift split, gap bridging, tie-breaks, a generated repeat-hit/silence/drift
+  PCM regression against the known map and waveform, and the resampling
+  boundary contract.
 - `Compressor`: three stages between the ballistics and the gain, all off by
   default. `setReleaseLanding(ms)` makes the last decibels of a release come
   back slowly: the gain that is heard takes every deeper reduction at once

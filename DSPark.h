@@ -417,6 +417,7 @@
  * | `PitchFollower<T>`       | Analysis/PitchFollower.h  | Gated, octave-safe, glide-smoothed pitch tracking source; offline track decoded over the whole signal |
  * | `PhaseCorrelation<T>`    | Analysis/PhaseCorrelation.h | Stereo correlation/balance meter + goniometer feed |
  * | `DelayEstimator<T>`      | Analysis/DelayEstimator.h | Delay between two recordings: GCC-PHAT, sub-sample, confidence |
+ * | `OfflineAlignment<T>`    | Analysis/OfflineAlignment.h | Segmented window delay map, candidate path anchors and reference-length Catmull-Rom correction |
  * | `EnvelopeFollower<T>`    | Analysis/EnvelopeFollower.h | Peak/RMS envelope source with per-channel readouts |
  * | `TransientFollower<T>`   | Analysis/EnvelopeFollower.h | How sudden the signal is, 0..1, whatever its level (a modulation source) |
  * | `OnsetDetector<T>`       | Analysis/OnsetDetector.h  | Causal SuperFlux onset detection (Boeck-2012 picker, shared beat front-end) |
@@ -827,6 +828,7 @@
 #include "Analysis/PitchFollower.h"
 #include "Analysis/PhaseCorrelation.h"
 #include "Analysis/DelayEstimator.h"
+#include "Analysis/OfflineAlignment.h"
 #include "Analysis/EnvelopeFollower.h"
 #include "Analysis/OnsetDetector.h"
 #include "Analysis/BeatTracker.h"
