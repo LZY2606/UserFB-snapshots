@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>层级布尔模块编辑器 · HierBoole</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark">∧⊕</span>
+    <div>
+      <h1>层级布尔模块编辑器</h1>
+      <p class="brand-sub">AND · OR · NOT · XOR ｜ 层级实例 ｜ 版本绑定 ｜ 穷举等价比较（无外部求解器）</p>
+    </div>
+  </div>
+  <div class="top-actions">
+    <span id="saveState" class="save-state">加载中…</span>
+    <button id="btnSave" class="btn" type="button">保存项目</button>
+    <button id="btnReset" class="btn btn-ghost" type="button">重置内置示例</button>
+  </div>
+</header>
+
+<main class="layout">
+  <aside class="sidebar" id="sidebar">
+    <section class="panel">
+      <h2>模块库</h2>
+      <div id="moduleList" class="module-list"></div>
+      <p class="hint">点击模块进入画布编辑其草稿；已提交版本不可变，实例按 <code>模块@版本</code> 绑定。</p>
+    </section>
+    <section class="panel guide">
+      <h2>课程示例导览</h2>
+      <ol class="guide-list">
+        <li>当前 <b>Top</b> 画布中 <b>U_old</b> 绑定 <code>Shared@v1(AND)</code>，<b>U_new</b> 绑定 <code>Shared@v2(XOR)</code>，节点排列不同但语义确定。</li>
+        <li>打开「比较」页，选 <code>Top v1</code> / <code>Top v2</code>：得到最小反例 <code>0001</code>，首个差异输出 <code>out_new</code>，可展开层级路径。</li>
+        <li>选中 <b>U_old</b>，在「属性」里选 <code>Shared v3（删除 sp_b）</code> 并原子换版：整次提交被拒绝，旧实例与连线保留。</li>
+        <li>模块 <b>Eq</b> 的 v1/v2 是德摩根等价对：比较应报告已检查 <b>4</b> 组。</li>
+      </ol>
+      <p class="hint">自动化检查：<code>node task_support/run-checks.mjs</code>（test/checks.mjs 调用同一 Go 引擎）。</p>
+    </section>
+  </aside>
+
+  <section class="workspace">
+    <div class="toolbar" id="toolbar">
+      <div class="tool-group">
+        <span class="tool-label">添加端口</span>
+        <button class="btn btn-sm" data-act="addPort" data-dir="in" type="button">+ 输入</button>
+        <button class="btn btn-sm" data-act="addPort" data-dir="out" type="button">+ 输出</button>
+      </div>
+      <div class="tool-group">
+        <span class="tool-label">添加门</span>
+        <button class="btn btn-sm gate-btn" data-act="addGate" data-kind="AND" type="button">AND</button>
+        <button class="btn btn-sm gate-btn" data-act="addGate" data-kind="OR" type="button">OR</button>
+        <button class="btn btn-sm gate-btn" data-act="addGate" data-kind="NOT" type="button">NOT</button>
+        <button class="btn btn-sm gate-btn" data-act="addGate" data-kind="XOR" type="button">XOR</button>
+      </div>
+      <div class="tool-group">
+        <span class="tool-label">添加实例</span>
+        <select id="addModuleSelect" class="select"></select>
+        <button class="btn btn-sm btn-primary" data-act="addInstance" type="button">放置实例</button>
+      </div>
+      <div class="tool-group tool-spacer">
+        <button class="btn btn-sm" data-act="validate" type="button">全局校验</button>
+        <button class="btn btn-sm btn-danger-ghost" data-act="deleteSelected" type="button">删除选中</button>
+      </div>
+    </div>
+    <div id="issueBanner" class="issue-banner hidden"></div>
+    <div class="canvas-wrap" id="canvasWrap">
+      <svg id="canvas" xmlns="http://www.w3.org/2000/svg"></svg>
+      <div class="canvas-hint" id="canvasHint">从一个引脚圆点拖到另一个引脚圆点连线（绿点=驱动端，红点=输入端）；拖动节点可排列；点击连线后按 Delete 删除。</div>
+    </div>
+  </section>
+
+  <aside class="rightpanel" id="rightPanel">
+    <nav class="tabs" id="tabs">
+      <button class="tab active" data-tab="props" type="button">属性</button>
+      <button class="tab" data-tab="versions" type="button">版本</button>
+      <button class="tab" data-tab="compare" type="button">比较</button>
+      <button class="tab" data-tab="sim" type="button">仿真</button>
+      <button class="tab" data-tab="check" type="button">检查</button>
+    </nav>
+    <div class="tab-body" id="tabBody"></div>
+  </aside>
+</main>
+
+<div id="toast" class="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>

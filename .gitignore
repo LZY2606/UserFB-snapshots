@@ -1,0 +1,6 @@
+.gocache/
+.gopath/
+.cache/
+data/
+*.tmp
+*.out
