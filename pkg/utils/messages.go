@@ -18,6 +18,10 @@ type Response[T any] struct {
 	Call  string `json:"call"`
 	Value T      `json:"value"`
 	Err   string `json:"err"`
+
+	// Sentinel lets the receiver reconstruct a recognizable error with
+	// errors.Is instead of an opaque, string-only error.
+	Sentinel string `json:"sentinel,omitempty"`
 }
 
 func (r *Response[T]) Marshal(marshal func(v any) (T, error)) (T, error) {

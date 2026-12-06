@@ -3,6 +3,7 @@ package rpc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -67,6 +68,15 @@ type Registry[R, T any] struct {
 	remotesLock *sync.Mutex
 
 	hooks *RegistryHooks
+
+	// Long-lived callback groups. The maps are keyed by group and per-function
+	// IDs; the pointer lock is shared with value-receiver copies of Registry.
+	callbackRegistryID string
+	callbackGroupsLock *sync.Mutex
+	callbackGroups     map[string]*CallbackGroup
+	callbackFunctions  map[string]callbackFuncEntry
+	callbackLinks      map[string]struct{}
+	callbackSessions   map[string]*callbackLinkSession[T]
 }
 
 // NewRegistry creates a new registry
@@ -85,7 +95,14 @@ func NewRegistry[R, T any]( // Type of remote RPCs to implement, type of nested 
 			closuresLock: sync.Mutex{},
 			closures:     map[string]func(args ...interface{}) (interface{}, error){},
 		},
-	}, *new(R), map[string]R{}, &sync.Mutex{}, hooks}
+	}, *new(R), map[string]R{}, &sync.Mutex{}, hooks,
+		uuid.NewString(),
+		&sync.Mutex{},
+		map[string]*CallbackGroup{},
+		map[string]callbackFuncEntry{},
+		map[string]struct{}{},
+		map[string]*callbackLinkSession[T]{},
+	}
 }
 
 func (r Registry[R, T]) makeRPC(
@@ -93,6 +110,7 @@ func (r Registry[R, T]) makeRPC(
 	// want to be able to cancel all in-flight RPCs if the context passed to a `Link*()` function is cancelled
 	linkCtx context.Context,
 
+	linkID string,
 	name string,
 	functionType reflect.Type,
 	setErr func(err error),
@@ -113,7 +131,11 @@ func (r Registry[R, T]) makeRPC(
 					err = utils.ErrPanickedWithNonErrorValue
 				}
 
-				setErr(err)
+				// Callback reference problems are returned to the caller;
+				// they never tear down the serving connection.
+				if !isCallbackRequestError(err) {
+					setErr(err)
+				}
 			}
 
 			// If we tried to return with an invalid results count, set them so that the call doesn't panic
@@ -240,6 +262,7 @@ func (r Registry[R, T]) makeRPC(
 func (r Registry[R, T]) implementRemoteStructRecursively(
 	ctx context.Context,
 
+	linkID string,
 	namePrefix string,
 
 	remote reflect.Value,
@@ -265,6 +288,7 @@ func (r Registry[R, T]) implementRemoteStructRecursively(
 			if err := r.implementRemoteStructRecursively(
 				ctx,
 
+				linkID,
 				namePrefix+prefix+functionField.Name,
 
 				remote.FieldByName(functionField.Name),
@@ -308,6 +332,7 @@ func (r Registry[R, T]) implementRemoteStructRecursively(
 			Set(r.makeRPC(
 				ctx,
 
+				linkID,
 				namePrefix+prefix+functionField.Name,
 				functionType,
 				setErr,
@@ -326,6 +351,7 @@ func (r Registry[R, T]) implementRemoteStructRecursively(
 func (r Registry[R, T]) findLocalFunctionToCallRecursively(
 	ctx context.Context,
 
+	linkID string,
 	req utils.Request[T],
 
 	setErr func(err error),
@@ -405,6 +431,7 @@ func (r Registry[R, T]) findLocalFunctionToCallRecursively(
 				rpc := r.makeRPC(
 					ctx,
 
+					linkID,
 					"CallClosure",
 					reflect.TypeOf(callClosureType(nil)),
 					setErr,
@@ -560,6 +587,21 @@ func (r Registry[R, T]) LinkMessage(
 		hooks = &LinkHooks{}
 	}
 
+	// Every link gets a stable ID; long-lived callback groups bind to it on
+	// their first successful send and reject every other link.
+	linkID := uuid.NewString()
+	callbackSession := newCallbackLinkSession[R, T](linkID, writeRequest, marshal)
+
+	r.bindCallbackLink(linkID)
+	r.callbackGroupsLock.Lock()
+	r.callbackSessions[linkID] = callbackSession
+	r.callbackGroupsLock.Unlock()
+
+	// The wrapped codecs keep the user-provided marshalling untouched for
+	// regular values and only special-case CallbackRef traffic.
+	marshal = callbackMarshal(r, linkID, marshal)
+	unmarshal = callbackUnmarshal(r, linkID, unmarshal)
+
 	writeRequestCtx := func(b T) error {
 		select {
 		case <-ctx.Done():
@@ -632,10 +674,29 @@ func (r Registry[R, T]) LinkMessage(
 		setErr(ctx.Err())
 	}()
 
+	// Tracks the detached link goroutine so LinkMessage only returns once its
+	// teardown (group sealing in particular) has actually run.
+	var linkGoroutine sync.WaitGroup
+	linkGoroutine.Add(1)
+
 	go func() {
+		// On any exit path, seal the groups bound to this link. Local
+		// functions that already entered keep running until they return.
+		defer func() {
+			cause := ctx.Err()
+			if cause == nil {
+				cause = ErrCallbackGroupClosed
+			}
+
+			r.teardownCallbackLink(linkID, cause)
+
+			linkGoroutine.Done()
+		}()
+
 		if err := r.implementRemoteStructRecursively(
 			ctx,
 
+			linkID,
 			"",
 
 			remote,
@@ -687,6 +748,16 @@ func (r Registry[R, T]) LinkMessage(
 					return
 				}
 
+				// Callback traffic rides on the request channel but is not a
+				// regular RPC; dispatch it without touching the remote table.
+				if isCallbackFrame(b, unmarshal) {
+					if err := r.handleCallbackFrame(ctx, b, callbackSession, marshal); err != nil {
+						setErr(err)
+					}
+
+					continue
+				}
+
 				var req utils.Request[T]
 				if err := req.Unmarshal(b, unmarshal); err != nil {
 					setErr(err)
@@ -698,6 +769,7 @@ func (r Registry[R, T]) LinkMessage(
 					function, args, err := r.findLocalFunctionToCallRecursively(
 						ctx,
 
+						linkID,
 						req,
 
 						setErr,
@@ -711,6 +783,14 @@ func (r Registry[R, T]) LinkMessage(
 						remoteID,
 					)
 					if err != nil {
+						// Callback reference problems invalidate only this
+						// request; the connection stays alive.
+						if isCallbackRequestError(err) {
+							r.writeRequestErrorResponse(req.Call, err, marshal, writeResponseCtx)
+
+							return
+						}
+
 						setErr(err)
 
 						return
@@ -764,6 +844,8 @@ func (r Registry[R, T]) LinkMessage(
 									Call:  req.Call,
 									Value: v,
 									Err:   res[0].Interface().(error).Error(),
+
+									Sentinel: sentinelName(res[0].Interface().(error)),
 								}
 
 								b, err := res.Marshal(marshal)
@@ -837,6 +919,8 @@ func (r Registry[R, T]) LinkMessage(
 									Call:  req.Call,
 									Value: v,
 									Err:   res[1].Interface().(error).Error(),
+
+									Sentinel: sentinelName(res[1].Interface().(error)),
 								}
 
 								b, err := marshal(res)
@@ -878,7 +962,11 @@ func (r Registry[R, T]) LinkMessage(
 				}
 
 				if strings.TrimSpace(res.Err) != "" {
-					err = errors.New(res.Err)
+					if sentinel := resolveSentinel(res.Sentinel); sentinel != nil {
+						err = fmt.Errorf("%w: %s", sentinel, res.Err)
+					} else {
+						err = errors.New(res.Err)
+					}
 				}
 
 				go responseResolver.Publish(res.Call, callResponse[T]{res.Value, err, false})
@@ -896,6 +984,10 @@ func (r Registry[R, T]) LinkMessage(
 		err = fatalErr
 	}
 	fatalErrLock.L.Unlock()
+
+	// Do not return until the link goroutine has run its teardown, so callers
+	// observing LinkMessage's return know every bound group is already sealed.
+	linkGoroutine.Wait()
 
 	return err
 }
