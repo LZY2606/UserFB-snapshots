@@ -95,6 +95,12 @@ type Scope struct {
 
 	// clockSrc stores the source of time. Defaults to system clock.
 	clockSrc digclock.Clock
+
+	// lazyRT holds the serial evaluation state used to detect cycles that
+	// only appear when a lazy dependency handle is evaluated during an
+	// in-progress construction. It is owned by the root scope so that every
+	// scope in the tree shares one construction stack. Lazily initialized.
+	lazyRT *lazyRuntime
 }
 
 func newScope() *Scope {
@@ -302,6 +308,12 @@ func (s *Scope) cycleDetectedError(cycle []int) error {
 	return errCycleDetected{Path: path, scope: s}
 }
 
+// Name returns the name of this Scope, as supplied to Container.Scope or
+// Scope.Scope. The root Container's scope has an empty name.
+func (s *Scope) Name() string {
+	return s.name
+}
+
 // Returns the root Scope that can be reached from this Scope.
 func (s *Scope) rootScope() *Scope {
 	curr := s
@@ -309,6 +321,17 @@ func (s *Scope) rootScope() *Scope {
 		curr = curr.parentScope
 	}
 	return curr
+}
+
+// lazyState returns the shared lazy-cycle tracking state for the scope tree
+// this Scope belongs to. Dig's resolution is serial, so the state needs no
+// synchronization.
+func (s *Scope) lazyState() *lazyRuntime {
+	root := s.rootScope()
+	if root.lazyRT == nil {
+		root.lazyRT = newLazyRuntime(root)
+	}
+	return root.lazyRT
 }
 
 // String representation of the entire Scope

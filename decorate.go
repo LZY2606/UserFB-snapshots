@@ -110,6 +110,14 @@ func (n *decoratorNode) Call(s containerStore) (err error) {
 
 	n.state = decoratorOnStack
 
+	// Track this decorator identity for dynamic lazy-cycle detection and
+	// make sure the marker is reset on failure or a recovered panic.
+	rt := lazyRuntimeFromStore(s)
+	if cycleErr := rt.enterNode(n, scopeFromStore(s)); cycleErr != nil {
+		return cycleErr
+	}
+	defer rt.exitNode()
+
 	if err := shallowCheckDependencies(s, n.params); err != nil {
 		return errMissingDependencies{
 			Func:   n.location,
@@ -280,6 +288,7 @@ func (s *Scope) Decorate(decorator interface{}, opts ...DecorateOption) error {
 				optional: param.Optional,
 				name:     param.Name,
 				group:    param.Group,
+				Lazy:     param.Lazy,
 			}
 		}
 		for i, res := range results {

@@ -57,6 +57,12 @@ type digSentinel struct{}
 //	group       Name of the Value Group from which this field will be filled.
 //	            The field must be a slice type. See Value Groups in the
 //	            package documentation for more information.
+//	lazy        If set to true, the field must be a zero-argument function
+//	            returning (T, error) (or ([]T, error) when combined with
+//	            group). Dig injects a handle without constructing T; the
+//	            target is resolved through the normal cache, decorator and
+//	            scope lookup every time the handle is called. Lazy edges are
+//	            weak for static cycle detection.
 type In struct{ _ digSentinel }
 
 // Out is an embeddable type that signals to dig that the returned
@@ -172,4 +178,23 @@ func isFieldOptional(f reflect.StructField) (bool, error) {
 	}
 
 	return optional, err
+}
+
+// isFieldLazy reports whether the `lazy` tag on an In field is explicitly
+// set to true. A missing tag means the field is an ordinary dependency;
+// `lazy:"false"` explicitly disables lazy handling (the field then follows
+// the normal rules for its type, including function-typed dependency keys).
+func isFieldLazy(f reflect.StructField) (bool, error) {
+	tag := f.Tag.Get(_lazyTag)
+	if tag == "" {
+		return false, nil
+	}
+
+	lazy, err := strconv.ParseBool(tag)
+	if err != nil {
+		err = newErrInvalidInput(
+			fmt.Sprintf("invalid value %q for %q tag on field %v", tag, _lazyTag, f.Name), err)
+	}
+
+	return lazy, err
 }

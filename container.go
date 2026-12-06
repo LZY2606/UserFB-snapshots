@@ -32,6 +32,7 @@ import (
 const (
 	_optionalTag         = "optional"
 	_nameTag             = "name"
+	_lazyTag             = "lazy"
 	_ignoreUnexportedTag = "ignore-unexported"
 )
 

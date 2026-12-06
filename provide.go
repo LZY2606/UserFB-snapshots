@@ -158,11 +158,20 @@ type Input struct {
 	t           reflect.Type
 	optional    bool
 	name, group string
+
+	// Lazy is true when the input is a lazy dependency handle declared with
+	// the `lazy:"true"` tag on a dig.In field. In that case t is the target
+	// type T (or the group element type for lazy groups), not the
+	// func() (T, error) handle type.
+	Lazy bool
 }
 
 func (i *Input) String() string {
-	toks := make([]string, 0, 3)
+	toks := make([]string, 0, 4)
 	t := i.t.String()
+	if i.Lazy {
+		toks = append(toks, "lazy")
+	}
 	if i.optional {
 		toks = append(toks, "optional")
 	}
@@ -533,6 +542,7 @@ func (s *Scope) provide(ctor interface{}, opts provideOptions) (err error) {
 				optional: param.Optional,
 				name:     param.Name,
 				group:    param.Group,
+				Lazy:     param.Lazy,
 			}
 		}
 

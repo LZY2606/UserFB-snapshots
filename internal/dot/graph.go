@@ -45,7 +45,7 @@ type Ctor struct {
 	Line        int
 	ID          CtorID
 	Params      []*Param
-	GroupParams []*Group
+	GroupParams []*GroupParam
 	Results     []*Result
 	ErrorType   ErrorType
 }
@@ -84,6 +84,21 @@ type Param struct {
 	*Node
 
 	Optional bool
+
+	// Lazy is true when this parameter is a lazy dependency handle
+	// (a func() (T, error) field tagged lazy:"true"). The edge is weak:
+	// it is not part of the static construction cycle graph and is
+	// rendered as a dashed edge.
+	Lazy bool
+}
+
+// GroupParam pairs a value group node with the edge style used by the
+// consuming constructor. Lazy group consumers draw a dashed edge.
+type GroupParam struct {
+	Group *Group
+
+	// Lazy is true for a lazy group handle field.
+	Lazy bool
 }
 
 // Result is a result node in the graph. Results are the output of constructors.
@@ -179,7 +194,7 @@ func NewGroup(k nodeKey) *Group {
 func (dg *Graph) AddCtor(c *Ctor, paramList []*Param, resultList []*Result) {
 	var (
 		params      []*Param
-		groupParams []*Group
+		groupParams []*GroupParam
 	)
 
 	// Loop through the paramList to separate them into regular params and
@@ -194,7 +209,7 @@ func (dg *Graph) AddCtor(c *Ctor, paramList []*Param, resultList []*Result) {
 
 		k := nodeKey{t: param.Type.Elem(), group: param.Group}
 		group := dg.getGroup(k)
-		groupParams = append(groupParams, group)
+		groupParams = append(groupParams, &GroupParam{Group: group, Lazy: param.Lazy})
 	}
 
 	for _, result := range resultList {
@@ -371,9 +386,9 @@ func (dg *Graph) pruneCtorParams(c *Ctor, consumers map[nodeKey][]*Ctor) {
 // constructors that consume those results.
 func (dg *Graph) pruneCtorGroupParams(groups map[nodeKey]*Group) {
 	for _, c := range dg.Ctors {
-		var pruned []*Group
+		var pruned []*GroupParam
 		for _, gp := range c.GroupParams {
-			k := gp.nodeKey()
+			k := gp.Group.nodeKey()
 			if _, ok := groups[k]; ok {
 				pruned = append(pruned, gp)
 			}

@@ -153,6 +153,7 @@ func (s *Scope) Invoke(function interface{}, opts ...InvokeOption) (err error) {
 				optional: p.Optional,
 				name:     p.Name,
 				group:    p.Group,
+				Lazy:     p.Lazy,
 			}
 		}
 
@@ -206,6 +207,10 @@ func findMissingDependencies(c containerStore, params ...param) []paramSingle {
 			for _, f := range p.Fields {
 				missingDeps = append(missingDeps, findMissingDependencies(c, f.Param)...)
 			}
+		case paramLazy:
+			// Lazy handles are always injectable; the target is only
+			// resolved (and may be reported missing) when the handle is
+			// called.
 		}
 	}
 	return missingDeps

@@ -247,6 +247,21 @@ func (ps paramSingle) buildWithDecorators(c containerStore) (v reflect.Value, fo
 }
 
 func (ps paramSingle) Build(c containerStore) (reflect.Value, error) {
+	// Record this strong resolution step for dynamic lazy-cycle reporting.
+	// The trail is only consumed when a lazy handle evaluation closes a
+	// cycle; push/pop itself has no effect on resolution.
+	rt := lazyRuntimeFromStore(c)
+	pop := rt.pushStep(key{t: ps.Type, name: ps.Name}, scopeFromStore(c), false)
+	defer pop()
+
+	return ps.build(c)
+}
+
+// build contains the ordinary paramSingle resolution logic without the
+// evaluation-trail instrumentation. Lazy handles invoke this directly after
+// pushing their own lazy edge step so that the lazy edge is not recorded
+// twice.
+func (ps paramSingle) build(c containerStore) (reflect.Value, error) {
 	v, found, err := ps.buildWithDecorators(c)
 	if found {
 		return v, err
@@ -347,6 +362,10 @@ func getParamOrder(gh *graphHolder, param param) []int {
 		// value group parameters have nodes of their own.
 		// We can directly return that here.
 		orders = append(orders, p.orders[gh.s])
+	case paramLazy:
+		// Lazy edges are weak: they must not participate in static cycle
+		// detection. The dynamic cycle is reported when the handle is called.
+		return nil
 	case paramObject:
 		for _, pf := range p.Fields {
 			orders = append(orders, getParamOrder(gh, pf.Param)...)
@@ -444,21 +463,34 @@ func newParamObjectField(idx int, f reflect.StructField, c containerStore) (para
 		FieldIndex: idx,
 	}
 
-	var p param
-	switch {
-	case f.PkgPath != "":
+	if f.PkgPath != "" {
 		return pof, newErrInvalidInput(
 			fmt.Sprintf("unexported fields not allowed in dig.In, did you mean to export %q (%v)?", f.Name, f.Type), nil)
+	}
+
+	lazy, err := isFieldLazy(f)
+	if err != nil {
+		return pof, err
+	}
+
+	var p param
+	switch {
+	case lazy:
+		// Explicit lazy handle: the field type must be func() (T, error)
+		// (or func() ([]T, error) with a group tag). Only a handle is
+		// injected; T is resolved when the handle is called.
+		p, err = newParamLazyField(f)
+		if err != nil {
+			return pof, err
+		}
 
 	case f.Tag.Get(_groupTag) != "":
-		var err error
 		p, err = newParamGroupedSlice(f, c)
 		if err != nil {
 			return pof, err
 		}
 
 	default:
-		var err error
 		p, err = newParam(f.Type, c)
 		if err != nil {
 			return pof, err
@@ -620,6 +652,19 @@ func (pt paramGroupedSlice) callGroupProviders(c containerStore) (int, error) {
 }
 
 func (pt paramGroupedSlice) Build(c containerStore) (reflect.Value, error) {
+	// Record this strong group resolution step for dynamic lazy-cycle
+	// reporting (see paramSingle.Build).
+	rt := lazyRuntimeFromStore(c)
+	pop := rt.pushStep(key{t: pt.Type.Elem(), group: pt.Group}, scopeFromStore(c), false)
+	defer pop()
+
+	return pt.build(c)
+}
+
+// build contains the ordinary value-group resolution logic without the
+// evaluation-trail instrumentation. Lazy group handles invoke this directly
+// after pushing their own lazy edge step.
+func (pt paramGroupedSlice) build(c containerStore) (reflect.Value, error) {
 	// do not call this if we are already inside a decorator since
 	// it will result in an infinite recursion. (i.e. decorate -> params.BuildList() -> Decorate -> params.BuildList...)
 	// this is safe since a value can be decorated at most once in a given scope.

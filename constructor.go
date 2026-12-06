@@ -150,6 +150,15 @@ func (n *constructorNode) Call(c containerStore) (err error) {
 		return nil
 	}
 
+	// Track this construction identity for dynamic lazy-cycle detection.
+	// The frame is removed by defer on every exit path, including errors
+	// and panics recovered by the RecoverFromPanics option.
+	rt := lazyRuntimeFromStore(c)
+	if cycleErr := rt.enterNode(n, scopeFromStore(c)); cycleErr != nil {
+		return cycleErr
+	}
+	defer rt.exitNode()
+
 	if err := shallowCheckDependencies(c, n.paramList); err != nil {
 		return errMissingDependencies{
 			Func:   n.location,

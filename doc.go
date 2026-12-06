@@ -345,4 +345,43 @@
 //	  Handler []int `group:"server"`         // [][]int from dig.In
 //	  Handler []int `group:"server,flatten"` // []int from dig.In
 //	}
+//
+// # Lazy Dependencies
+//
+// Some dependencies are only needed while a request is being handled rather
+// than at startup. A field of a dig.In struct can opt into lazy injection by
+// adding the `lazy:"true"` tag. The field type must be a zero-argument
+// function returning (T, error):
+//
+//	type HandlerParams struct {
+//	  dig.In
+//
+//	  // DB is only constructed when the returned handle is called.
+//	  DB func() (*sql.DB, error) `lazy:"true"`
+//	}
+//
+// Dig injects the handle without constructing T. Each call of the handle
+// re-runs the normal resolution against the scope captured when the parameter
+// was built (the constructor's original scope), including cache, decorator,
+// name and value-group lookup, so successfully constructed instances are
+// reused and later Provided targets become visible on the next call. The
+// handle can be retried after a failure; Dig never remembers a failure with
+// sync.Once.
+//
+// The `name` and `optional` tags behave as for ordinary fields: a named lazy
+// handle resolves the named T, and an optional lazy handle returns the zero
+// T with a nil error when the target is absent. With a `group` tag the field
+// must be func() ([]T, error); the `soft` modifier keeps its usual
+// observe-only semantics. A function-typed field without the lazy tag remains
+// an ordinary dependency key.
+//
+// Lazy edges are weak for static cycle detection: a constructor may hold a
+// lazy dependency that (directly or transitively) strongly depends back on
+// the constructor, and the graph still registers and constructs the owner.
+// If the handle is called early, while the owner is still being constructed,
+// the evaluation closes a dynamic cycle and the handle returns a
+// *LazyCycleError describing the evaluation Path; IsCycleDetected reports it
+// together with static cycles. After such a failure (or a panic converted by
+// RecoverFromPanics), the internal construction stack is reset so a later
+// valid call does not report a stale cycle.
 package dig // import "go.uber.org/dig"
