@@ -257,6 +257,44 @@ extern int th_decode_headerin(th_info *_info,th_comment *_tc,
  * \retval NULL If the decoding parameters were invalid.*/
 extern th_dec_ctx *th_decode_alloc(const th_info *_info,
  const th_setup_info *_setup);
+/**Forks a decoder instance into an independent decoding branch.
+ *
+ * The returned context starts from exactly the same decoder state as
+ *  \a _src at the moment of the call: the parsed stream configuration
+ *  (including quantization and Huffman tables), the granule/frame clock,
+ *  and all reference frames already decoded are inherited without requiring
+ *  the caller to re-feed the headers or any earlier packets.
+ *
+ * Reference picture pixels are not copied: the branches share the existing
+ *  reference frame storage read-only.  Before any branch reuses a reference
+ *  slot that another branch may still depend on, that slot is given a
+ *  private copy-on-write backing buffer.  Small per-context parsing and
+ *  reconstruction workspaces (fragment maps state, token buffers, Huffman
+ *  trees, pipeline state, etc.) are allocated independently for the new
+ *  context.  Compressed packet history is not retained, and the
+ *  <tt>ogg_packet</tt> memory borrowed by an earlier th_decode_packetin()
+ *  call is never referenced by the fork.
+ *
+ * The call must be made only after a complete th_decode_packetin() has
+ *  returned.  It is also valid before the first video data packet has been
+ *  submitted (i.e., immediately after th_decode_alloc()).  The returned
+ *  handle is used with the ordinary th_decode_packetin(),
+ *  th_decode_ycbcr_out(), th_decode_ctl() and th_decode_free() entry points.
+ *  Each branch advances independently from the packets it receives; freeing
+ *  the source, a sibling, or an ancestor does not affect the remaining
+ *  contexts, and the last holder of the shared reference storage releases
+ *  it.
+ *
+ * Forking is supported only for a decoder running with post-processing
+ *  disabled (the default) and without a striped decode callback installed.
+ *  If \a _src has a non-zero post-processing level or a non-\c NULL stripe
+ *  callback, or if \a _src is \c NULL, this returns \c NULL and leaves
+ *  \a _src fully usable.
+ *
+ * \param _src A fully initialized decoder context to fork.
+ * \return A new independent decoder context, or \c NULL on failure or if
+ *          the source configuration cannot be forked.*/
+extern th_dec_ctx *th_decode_fork(const th_dec_ctx *_src);
 /**Releases all storage used for the decoder setup information.
  * This should be called after you no longer want to create any decoders for
  *  a stream whose headers you have parsed with th_decode_headerin().

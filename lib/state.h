@@ -41,6 +41,7 @@ typedef struct oc_base_opt_vtable       oc_base_opt_vtable;
 typedef struct oc_base_opt_data         oc_base_opt_data;
 typedef struct oc_state_dispatch_vtable oc_state_dispatch_vtable;
 typedef struct oc_theora_state          oc_theora_state;
+typedef struct oc_ref_block             oc_ref_block;
 
 
 
@@ -375,6 +376,32 @@ struct oc_base_opt_data{
   const unsigned char *dct_fzig_zag;
 };
 
+/*A refcounted storage block backing reference-frame pixels or the shared
+   fragment offset table.
+  Decoder contexts created by th_decode_fork() alias the source context's
+   reference storage through these blocks instead of copying pixels.
+  A block is freed when its reference count reaches zero; the last holder
+   is responsible for the release, regardless of the order in which the
+   contexts that share it are freed.*/
+struct oc_ref_block{
+  /*Number of context/slot views currently referencing this block.*/
+  int            refcount;
+  /*The base pointer to free.*/
+  unsigned char *mem;
+  /*Whether \a mem was allocated with oc_aligned_malloc() (non-zero) or
+     _ogg_malloc() (zero).*/
+  int            aligned;
+};
+
+oc_ref_block *oc_ref_block_create(unsigned char *_mem,int _aligned);
+void          oc_ref_block_hold(oc_ref_block *_block);
+void          oc_ref_block_release(oc_ref_block *_block);
+/*Ensures reference slot _rfi is safe to overwrite in _state.
+  If the slot's storage is still shared with another context/slot view, it is
+   replaced by a fresh private block with identical plane layout (the slot
+   is about to be fully rewritten, so its old pixels are not copied).
+  Returns 0 on success, or TH_EFAULT on allocation failure.*/
+int           oc_state_ref_slot_prepare_write(oc_theora_state *_state,int _rfi);
 
 /*State information common to both the encoder and decoder.*/
 struct oc_theora_state{
@@ -435,8 +462,20 @@ struct oc_theora_state{
     This is just ref_frame_bufs[ref_frame_idx[i]][0].data, but is cached here
      for faster look-up.*/
   unsigned char      *ref_frame_data[6];
-  /*The handle used to allocate the reference frame buffers.*/
+  /*The handle used to allocate the reference frame buffers.
+    For an unforked context this is freed directly by oc_state_clear().
+    Once the context has been involved in a fork, ownership moves to the
+     ref_slot[] blocks below and this pointer is not freed directly.*/
   unsigned char      *ref_frame_handle;
+  /*Refcounted owner of the shared frag_buf_offs table.
+    NULL for an unforked context, which owns frag_buf_offs outright.*/
+  oc_ref_block       *ref_offs;
+  /*Refcounted owner of the pixel storage behind ref_frame_bufs[rfi].
+    NULL for a slot whose storage is still the private, unforked
+     ref_frame_handle block.  After a fork all decoder slots alias the
+     source's blocks; oc_state_ref_slot_prepare_write() replaces a shared
+     slot with a private block before it is overwritten.*/
+  oc_ref_block       *ref_slot[6];
   /*The strides for each plane in the reference frames.*/
   int                 ref_ystride[3];
   /*The number of unique border patterns.*/

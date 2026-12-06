@@ -1977,6 +1977,173 @@ void th_decode_free(th_dec_ctx *_dec){
   }
 }
 
+/*Initializes a fresh decoder context as an independent copy of _src's
+   parsed configuration and playback clock.
+  Unlike oc_dec_init(), this does not take a th_setup_info: all of the
+   configuration the decoder actually needs (Huffman trees, dequantization
+   tables, post-processing scales and loop-filter limits) is copied from the
+   source context's own private copies, so forking works after the original
+   th_setup_info has been freed.
+  The reference frame pixels are NOT shared here; th_decode_fork() replaces
+   the freshly allocated reference storage with the source's shared blocks.*/
+static int oc_dec_fork_init(oc_dec_ctx *_dec,const oc_dec_ctx *_src){
+  th_info info;
+  int     qi;
+  int     pli;
+  int     qti;
+  int     ret;
+  /*oc_state_init() inverts pic_y back to Theora's bottom-up coordinate
+    system.  The info stored in the source state is already inverted once,
+    so undo that inversion before re-initializing to reproduce the same
+    border maps.*/
+  info=_src->state.info;
+  info.pic_y=_src->state.info.frame_height-_src->state.info.pic_height-
+   _src->state.info.pic_y;
+  ret=oc_state_init(&_dec->state,&info,3);
+  if(ret<0)return ret;
+  ret=oc_huff_trees_copy(_dec->huff_tables,
+   (const ogg_int16_t *const *)_src->huff_tables);
+  if(ret<0){
+    oc_state_clear(&_dec->state);
+    return ret;
+  }
+  /*Same token/extra-bits workspace sizing as oc_dec_init().*/
+  _dec->dct_tokens=(unsigned char *)_ogg_malloc((64+64+1)*
+   _dec->state.nfrags*sizeof(_dec->dct_tokens[0]));
+  if(_dec->dct_tokens==NULL){
+    oc_huff_trees_clear(_dec->huff_tables);
+    oc_state_clear(&_dec->state);
+    return TH_EFAULT;
+  }
+  for(qi=0;qi<64;qi++)for(pli=0;pli<3;pli++)for(qti=0;qti<2;qti++){
+    _dec->state.dequant_tables[qi][pli][qti]=
+     _dec->state.dequant_table_data[qi][pli][qti];
+  }
+  /*Copy the fully resolved quantization state; the source's th_quant_info
+     (and thus the original th_setup_info) may already have been freed.*/
+  memcpy(_dec->state.dequant_table_data,_src->state.dequant_table_data,
+   sizeof(_dec->state.dequant_table_data));
+  memcpy(_dec->pp_dc_scale,_src->pp_dc_scale,sizeof(_dec->pp_dc_scale));
+  memcpy(_dec->pp_sharp_mod,_src->pp_sharp_mod,sizeof(_dec->pp_sharp_mod));
+  memcpy(_dec->state.loop_filter_limits,_src->state.loop_filter_limits,
+   sizeof(_dec->state.loop_filter_limits));
+  oc_dec_accel_init(_dec);
+  /*A fork always starts with plain (post-processing disabled) output and no
+    callback, even if the source had (or could have had) other state; the
+    source itself is only forkable when both are at their defaults.*/
+  _dec->packet_state=0;
+  _dec->pp_level=OC_PP_LEVEL_DISABLED;
+  _dec->pp_frame_state=0;
+  _dec->dc_qis=NULL;
+  _dec->variances=NULL;
+  _dec->pp_frame_data=NULL;
+  _dec->stripe_cb.ctx=NULL;
+  _dec->stripe_cb.stripe_decoded=NULL;
+#if defined(HAVE_CAIRO)
+  _dec->telemetry_bits=0;
+  _dec->telemetry_qi=0;
+  _dec->telemetry_mbmode=0;
+  _dec->telemetry_mv=0;
+  _dec->telemetry_frame_data=NULL;
+#endif
+  /*Carry the playback clock and frame counters so the next packet's granule
+    position is identical to a decoder that processed the same prefix.*/
+  _dec->state.keyframe_num=_src->state.keyframe_num;
+  _dec->state.curframe_num=_src->state.curframe_num;
+  _dec->state.granpos=_src->state.granpos;
+  _dec->state.granpos_bias=_src->state.granpos_bias;
+  /*Mirror the source's current output plane descriptors so an immediate
+    th_decode_ycbcr_out() returns the same plane addresses and picture.
+    Copy from the current SELF reference slot (whose storage is shared via
+    the refcounted blocks adopted below) rather than the source's
+    pp_frame_buf cache, which may alias source-private post-processing
+    storage.  For the supported post-processing-disabled context the two
+    are identical, since pipeline init copies the SELF slot into
+    pp_frame_buf.  When the source has not produced a frame yet, the zeroed
+    descriptors (dec was memset to 0) are left in place.*/
+  if(_src->state.ref_frame_idx[OC_FRAME_SELF]>=0){
+    memcpy(_dec->pp_frame_buf,
+     _src->state.ref_frame_bufs[_src->state.ref_frame_idx[OC_FRAME_SELF]],
+     sizeof(_dec->pp_frame_buf));
+  }
+  /*Note: _dec->opb is deliberately left uninitialized/unused until the next
+    th_decode_packetin(); it must never alias the source's last borrowed
+    ogg_packet memory and no compressed-packet history is copied.*/
+  return 0;
+}
+
+th_dec_ctx *th_decode_fork(const th_dec_ctx *_src){
+  th_dec_ctx *src=(th_dec_ctx *)_src;
+  th_dec_ctx *dec;
+  oc_ref_block *offs_block;
+  oc_ref_block *pix_block;
+  int           rfi;
+  if(src==NULL)return NULL;
+  /*Only the ordinary post-processing-disabled context without a striped
+    decode callback supports forking.  The source is left untouched on every
+    rejection path.*/
+  if(src->pp_level!=OC_PP_LEVEL_DISABLED)return NULL;
+  if(src->stripe_cb.stripe_decoded!=NULL)return NULL;
+  dec=(oc_dec_ctx *)oc_aligned_malloc(sizeof(*dec),16);
+  if(dec==NULL)return NULL;
+  memset(dec,0,sizeof(*dec));
+  if(oc_dec_fork_init(dec,src)<0){
+    oc_aligned_free(dec);
+    return NULL;
+  }
+  /*Promote the source's reference storage to refcounted blocks the fork can
+    share.  This is done once per source context; forks of an already-shared
+    context simply take additional references below.*/
+  if(src->state.ref_offs==NULL){
+    offs_block=oc_ref_block_create(
+     (unsigned char *)src->state.frag_buf_offs,0);
+    /*All three decoder reference slots live in one contiguous aligned
+      allocation, so the same pixel block backs all three slot views.*/
+    pix_block=oc_ref_block_create(src->state.ref_frame_handle,1);
+    if(offs_block==NULL||pix_block==NULL){
+      _ogg_free(offs_block);
+      _ogg_free(pix_block);
+      th_decode_free(dec);
+      return NULL;
+    }
+    /*Each stored pointer owns one reference.  ref_offs has one holder (the
+      source state); the pixel block is stored in all three ref_slot[]
+      entries, so take two extra references for slots 1 and 2.*/
+    src->state.ref_offs=offs_block;
+    src->state.ref_slot[0]=pix_block;
+    for(rfi=1;rfi<3;rfi++){
+      oc_ref_block_hold(pix_block);
+      src->state.ref_slot[rfi]=pix_block;
+    }
+  }
+  /*The new context shares the source's current offset table and slot storage
+    views, taking one reference per context/table and per slot.*/
+  dec->state.ref_offs=src->state.ref_offs;
+  oc_ref_block_hold(dec->state.ref_offs);
+  for(rfi=0;rfi<6;rfi++){
+    if(src->state.ref_slot[rfi]!=NULL){
+      dec->state.ref_slot[rfi]=src->state.ref_slot[rfi];
+      oc_ref_block_hold(dec->state.ref_slot[rfi]);
+    }
+  }
+  /*Release the private reference storage oc_state_init() allocated for the
+    fork; its descriptors are about to be replaced by the shared source
+    view.*/
+  _ogg_free(dec->state.frag_buf_offs);
+  oc_aligned_free(dec->state.ref_frame_handle);
+  dec->state.frag_buf_offs=(ptrdiff_t *)dec->state.ref_offs->mem;
+  dec->state.ref_frame_handle=NULL;
+  /*Adopt the source's current slot plane descriptors, slot indices and cached
+    frame-class data pointers.  No reference pixels are copied.*/
+  memcpy(dec->state.ref_frame_bufs,src->state.ref_frame_bufs,
+   sizeof(dec->state.ref_frame_bufs));
+  memcpy(dec->state.ref_frame_idx,src->state.ref_frame_idx,
+   sizeof(dec->state.ref_frame_idx));
+  memcpy(dec->state.ref_frame_data,src->state.ref_frame_data,
+   sizeof(dec->state.ref_frame_data));
+  return dec;
+}
+
 int th_decode_ctl(th_dec_ctx *_dec,int _req,void *_buf,
  size_t _buf_sz){
   switch(_req){
@@ -2050,7 +2217,7 @@ int th_decode_ctl(th_dec_ctx *_dec,int _req,void *_buf,
 /*We're decoding an INTER frame, but have no initialized reference
    buffers (i.e., decoding did not start on a key frame).
   We initialize them to a solid gray here.*/
-static void oc_dec_init_dummy_frame(th_dec_ctx *_dec){
+static int oc_dec_init_dummy_frame(th_dec_ctx *_dec){
   th_info   *info;
   size_t     yplane_sz;
   size_t     cplane_sz;
@@ -2059,6 +2226,9 @@ static void oc_dec_init_dummy_frame(th_dec_ctx *_dec){
   int        yheight;
   int        chstride;
   int        cheight;
+  /*If slot 0 backs storage shared with another fork, give this context a
+    private slot before painting the dummy frame.*/
+  if(oc_state_ref_slot_prepare_write(&_dec->state,0)<0)return TH_EFAULT;
   _dec->state.ref_frame_idx[OC_FRAME_GOLD]=0;
   _dec->state.ref_frame_idx[OC_FRAME_PREV]=0;
   _dec->state.ref_frame_idx[OC_FRAME_SELF]=0;
@@ -2077,6 +2247,7 @@ static void oc_dec_init_dummy_frame(th_dec_ctx *_dec){
   cplane_sz=chstride*(size_t)cheight;
   yoffset=yhstride*(ptrdiff_t)(yheight-OC_UMV_PADDING-1)+OC_UMV_PADDING;
   memset(_dec->state.ref_frame_data[0]-yoffset,0x80,yplane_sz+2*cplane_sz);
+  return 0;
 }
 
 #if defined(HAVE_CAIRO)
@@ -2758,7 +2929,7 @@ int th_decode_packetin(th_dec_ctx *_dec,const ogg_packet *_op,
   if(_dec->state.frame_type!=OC_INTRA_FRAME&&
    (_dec->state.ref_frame_idx[OC_FRAME_GOLD]<0||
    _dec->state.ref_frame_idx[OC_FRAME_PREV]<0)){
-    oc_dec_init_dummy_frame(_dec);
+    if(oc_dec_init_dummy_frame(_dec)<0)return TH_EFAULT;
   }
   /*If this was an inter frame with no coded blocks...*/
   if(_dec->state.ntotal_coded_fragis<=0){
@@ -2789,6 +2960,9 @@ int th_decode_packetin(th_dec_ctx *_dec,const ogg_packet *_op,
     /*Select a free buffer to use for the reconstructed version of this frame.*/
     for(refi=0;refi==_dec->state.ref_frame_idx[OC_FRAME_GOLD]||
      refi==_dec->state.ref_frame_idx[OC_FRAME_PREV];refi++);
+    /*Before writing the selected slot, make sure its storage is not still
+      shared with another fork that depends on the image it contains.*/
+    if(oc_state_ref_slot_prepare_write(&_dec->state,refi)<0)return TH_EFAULT;
     _dec->state.ref_frame_idx[OC_FRAME_SELF]=refi;
     _dec->state.ref_frame_data[OC_FRAME_SELF]=
      _dec->state.ref_frame_bufs[refi][0].data;

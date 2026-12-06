@@ -56,3 +56,6 @@ EXPORTS
 	th_comment_query @ 40
 	th_comment_query_count @ 41
 	th_comment_clear @ 42
+
+; Decoder context fork (branching decode paths)
+	th_decode_fork @ 43

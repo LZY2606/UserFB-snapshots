@@ -671,8 +671,158 @@ static int oc_state_ref_bufs_init(oc_theora_state *_state,int _nrefs){
 }
 
 static void oc_state_ref_bufs_clear(oc_theora_state *_state){
-  _ogg_free(_state->frag_buf_offs);
-  oc_aligned_free(_state->ref_frame_handle);
+  int rfi;
+  /*The fragment offset table is shared by all forks of the same decoder;
+    release its refcounted owner instead of freeing it here.*/
+  if(_state->ref_offs!=NULL){
+    oc_ref_block_release(_state->ref_offs);
+    _state->ref_offs=NULL;
+  }
+  else{
+    _ogg_free(_state->frag_buf_offs);
+  }
+  /*If the reference slots were promoted to refcounted blocks by a fork,
+    release each slot view.  Otherwise this context still owns the single
+    contiguous reference frame allocation directly.*/
+  if(_state->ref_slot[0]!=NULL||_state->ref_slot[1]!=NULL||
+   _state->ref_slot[2]!=NULL){
+    for(rfi=0;rfi<6;rfi++){
+      if(_state->ref_slot[rfi]!=NULL){
+        oc_ref_block_release(_state->ref_slot[rfi]);
+        _state->ref_slot[rfi]=NULL;
+      }
+    }
+  }
+  else{
+    oc_aligned_free(_state->ref_frame_handle);
+  }
+  _state->frag_buf_offs=NULL;
+  _state->ref_frame_handle=NULL;
+}
+
+
+oc_ref_block *oc_ref_block_create(unsigned char *_mem,int _aligned){
+  oc_ref_block *block;
+  block=(oc_ref_block *)_ogg_calloc(1,sizeof(*block));
+  if(block==NULL)return NULL;
+  block->mem=_mem;
+  block->aligned=_aligned;
+  /*The returned pointer itself owns the first reference.*/
+  block->refcount=1;
+  return block;
+}
+
+void oc_ref_block_hold(oc_ref_block *_block){
+  if(_block!=NULL)_block->refcount++;
+}
+
+void oc_ref_block_release(oc_ref_block *_block){
+  if(_block==NULL)return;
+  if(--_block->refcount<=0){
+    if(_block->aligned)oc_aligned_free(_block->mem);
+    else _ogg_free(_block->mem);
+    _ogg_free(_block);
+  }
+}
+
+/*Computes the per-plane geometry and data layout of one reference slot and
+   installs the (bottom-up, negative-stride) descriptors used by the decoder.
+  The layout must match oc_state_ref_bufs_init() exactly, because the shared
+   frag_buf_offs table contains offsets relative to a slot's flipped Y data
+   pointer.*/
+static void oc_state_ref_slot_layout(oc_theora_state *_state,int _rfi,
+ unsigned char *_block){
+  th_info       *info;
+  th_img_plane  *buf;
+  size_t         yplane_sz;
+  size_t         cplane_sz;
+  int            yhstride;
+  int            yheight;
+  int            chstride;
+  int            cheight;
+  ptrdiff_t      yoffset;
+  ptrdiff_t      coffset;
+  ptrdiff_t      align;
+  unsigned char *cur;
+  int            hdec;
+  int            vdec;
+  info=&_state->info;
+  hdec=!(info->pixel_fmt&1);
+  vdec=!(info->pixel_fmt&2);
+  yhstride=info->frame_width+2*OC_UMV_PADDING;
+  yheight=info->frame_height+2*OC_UMV_PADDING;
+  chstride=((yhstride>>hdec)+15)&~15;
+  cheight=yheight>>vdec;
+  yplane_sz=(size_t)yhstride*(size_t)yheight;
+  cplane_sz=(size_t)chstride*(size_t)cheight;
+  yoffset=OC_UMV_PADDING+(ptrdiff_t)OC_UMV_PADDING*yhstride;
+  coffset=(OC_UMV_PADDING>>hdec)+
+   (ptrdiff_t)(OC_UMV_PADDING>>vdec)*chstride;
+  align=-coffset&15;
+  cur=_block;
+  buf=_state->ref_frame_bufs[_rfi];
+  buf[0].width=info->frame_width;
+  buf[0].height=info->frame_height;
+  buf[0].stride=yhstride;
+  buf[0].data=cur+yoffset;
+  cur+=yplane_sz+align;
+  buf[1].width=info->frame_width>>hdec;
+  buf[1].height=info->frame_height>>vdec;
+  buf[1].stride=chstride;
+  buf[1].data=cur+coffset;
+  cur+=cplane_sz;
+  buf[2].width=info->frame_width>>hdec;
+  buf[2].height=info->frame_height>>vdec;
+  buf[2].stride=chstride;
+  buf[2].data=cur+coffset;
+  /*Flip the buffer upside down, matching the initial slot setup.*/
+  oc_ycbcr_buffer_flip(buf,buf);
+}
+
+int oc_state_ref_slot_prepare_write(oc_theora_state *_state,int _rfi){
+  oc_ref_block *old;
+  oc_ref_block *fresh;
+  unsigned char *block;
+  size_t         yplane_sz;
+  size_t         cplane_sz;
+  int            yhstride;
+  int            yheight;
+  int            chstride;
+  int            cheight;
+  int            hdec;
+  int            vdec;
+  /*An unforked context owns its slot storage outright.*/
+  if(_state->ref_slot[_rfi]==NULL)return 0;
+  /*This context is the only view of this slot's storage; it may overwrite
+     it in place.*/
+  if(_state->ref_slot[_rfi]->refcount<=1)return 0;
+  /*The slot is shared with another branch (or another slot view of the same
+     contiguous allocation).  Allocate a private replacement.
+    The selected slot is completely rewritten while decoding the new frame
+     (every fragment is reconstructed or copied from the previous reference,
+     and the padding borders are refilled), so the old pixels do not need to
+     be copied.*/
+  hdec=!(_state->info.pixel_fmt&1);
+  vdec=!(_state->info.pixel_fmt&2);
+  yhstride=_state->info.frame_width+2*OC_UMV_PADDING;
+  yheight=_state->info.frame_height+2*OC_UMV_PADDING;
+  chstride=((yhstride>>hdec)+15)&~15;
+  cheight=yheight>>vdec;
+  yplane_sz=(size_t)yhstride*(size_t)yheight;
+  cplane_sz=(size_t)chstride*(size_t)cheight;
+  block=(unsigned char *)oc_aligned_malloc(
+   yplane_sz+2*cplane_sz+16,16);
+  if(block==NULL)return TH_EFAULT;
+  fresh=oc_ref_block_create(block,1);
+  if(fresh==NULL){
+    oc_aligned_free(block);
+    return TH_EFAULT;
+  }
+  oc_state_ref_slot_layout(_state,_rfi,block);
+  old=_state->ref_slot[_rfi];
+  _state->ref_slot[_rfi]=fresh;
+  oc_ref_block_release(old);
+  return 0;
 }
 
 

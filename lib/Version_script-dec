@@ -14,6 +14,7 @@ libtheoradec_1.0
 
 		th_decode_headerin;
 		th_decode_alloc;
+		th_decode_fork;
 		th_setup_free;
 		th_decode_ctl;
 		th_decode_packetin;
