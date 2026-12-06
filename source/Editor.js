@@ -75,6 +75,22 @@ function Squire ( root, config ) {
         this.addEventListener( 'keyup', this._keyUpDetectChange );
     }
 
+    // IME composition support: while a composition session is active,
+    // plain B/I toolbar commands only stage intents; the session tracks
+    // the candidate DOM and applies the combined intent once the tail
+    // events have settled. These are raw native listeners (the editor's
+    // own 'input' event is mutation-driven and cannot distinguish
+    // composing candidates), and are removed in destroy().
+    this._composition = null;
+    this._compHandlers = {
+        start: this._onCompositionStart.bind( this ),
+        end: this._onCompositionEnd.bind( this ),
+        input: this._onCompositionInput.bind( this )
+    };
+    root.addEventListener( 'compositionstart', this._compHandlers.start, true );
+    root.addEventListener( 'compositionend', this._compHandlers.end, true );
+    root.addEventListener( 'input', this._compHandlers.input, true );
+
     // On blur, restore focus except if the user taps or clicks to focus a
     // specific point. Can't actually use click event because focus happens
     // before click, so use mousedown/touchstart
@@ -305,6 +321,19 @@ proto.fireEvent = function ( type, event ) {
 proto.destroy = function () {
     var events = this._events;
     var type;
+
+    // Void any pending composition settlement so late IME events can never
+    // format content belonging to a destroyed instance.
+    this._discardComposition();
+    if ( this._compHandlers ) {
+        this._root.removeEventListener( 'compositionstart',
+            this._compHandlers.start, true );
+        this._root.removeEventListener( 'compositionend',
+            this._compHandlers.end, true );
+        this._root.removeEventListener( 'input',
+            this._compHandlers.input, true );
+        this._compHandlers = null;
+    }
 
     for ( type in events ) {
         this.removeEventListener( type );
@@ -894,6 +923,25 @@ proto.hasFormat = function ( tag, attributes, range ) {
     // 1. Normalise the arguments and get selection
     tag = tag.toUpperCase();
     if ( !attributes ) { attributes = {}; }
+
+    // While a composition session is active, a toolbar button may already
+    // have staged an add/remove intent for a plain B/I format. Overlay that
+    // intent on top of the current (still unformatted candidate) DOM so the
+    // button state tracks the pending choice and repeated toggles work.
+    // Explicit ranges and attribute-bearing queries always read the DOM.
+    var compSession = this._composition;
+    if ( !range && compSession && !compSession.settled &&
+            !compSession.dead && ( tag === 'B' || tag === 'I' ) &&
+            !compositionHasAttributes( attributes ) ) {
+        var compIntent = compSession.intents[ tag ];
+        if ( compIntent === 'add' ) {
+            return true;
+        }
+        if ( compIntent === 'remove' ) {
+            return false;
+        }
+    }
+
     if ( !range && !( range = this.getSelection() ) ) {
         return false;
     }
@@ -1210,6 +1258,30 @@ proto._removeFormat = function ( tag, attributes, range, partial ) {
 };
 
 proto.changeFormat = function ( add, remove, range, partial ) {
+    // During an active IME composition the candidate DOM and selection are
+    // owned by the browser. The no-range plain B/I commands used by the
+    // Bold/Italic toolbar buttons only stage the last intent per format;
+    // they must not save bookmarks, mutate the candidate DOM or move the
+    // selection. Any other format (including attribute-bearing B/I) or
+    // any explicit range is rejected before a single state change occurs.
+    var compSession = this._composition;
+    if ( compSession && !compSession.settled && !compSession.dead ) {
+        if ( !range ) {
+            var stagedIntents = compositionIntentsFromArgs( add, remove );
+            if ( stagedIntents ) {
+                if ( stagedIntents.B ) {
+                    compSession.intents.B = stagedIntents.B;
+                }
+                if ( stagedIntents.I ) {
+                    compSession.intents.I = stagedIntents.I;
+                }
+                return this;
+            }
+        }
+        throw new Error( 'Squire: format changes other than plain B/I ' +
+            'without an explicit range are not allowed during composition' );
+    }
+
     // Normalise the arguments and get selection
     if ( !range && !( range = this.getSelection() ) ) {
         return this;
@@ -1236,6 +1308,502 @@ proto.changeFormat = function ( add, remove, range, partial ) {
     }
 
     return this;
+};
+
+// --- Composition-deferred B/I intents ---
+//
+// When an IME is composing, the browser repeatedly replaces the candidate
+// text and may split or merge text nodes while doing so. Toolbar clicks
+// (whose pointerdown default the application prevents so the editor keeps
+// focus) must still toggle Bold/Italic: instead of formatting the live
+// candidate DOM, the no-range bold/italic/removeBold/removeItalic and
+// changeFormat calls record the last add/remove intent for plain B/I on the
+// session. hasFormat without a range overlays those intents so buttons can
+// toggle consecutively. When composition ends (compositionend and/or the
+// final non-composing input, in either order), the session waits for the
+// last DOM rewrite and MutationObserver drain, relocates the exact final
+// committed word range, and applies all pending intents as a single undoable
+// format operation. One 'compositionformat' event ({ applied: boolean })
+// is fired afterwards, exactly once per session.
+
+var compositionSerial = 0;
+
+function compositionHasAttributes ( attributes ) {
+    var key;
+    for ( key in attributes ) {
+        if ( Object.prototype.hasOwnProperty.call( attributes, key ) ) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Maps a changeFormat add/remove descriptor pair to per-tag intents.
+// Returns null if the call touches anything other than attribute-free B/I.
+function compositionIntentsFromArgs ( add, remove ) {
+    var intents = { B: null, I: null };
+    var supported = true;
+
+    function record ( descriptor, action ) {
+        if ( !descriptor ) {
+            return;
+        }
+        var tag = String( descriptor.tag || '' ).toUpperCase();
+        if ( ( tag !== 'B' && tag !== 'I' ) ||
+                compositionHasAttributes( descriptor.attributes ) ) {
+            supported = false;
+            return;
+        }
+        // changeFormat performs removal before addition; resolving in the
+        // same order means a pair on one tag ends with the add intent.
+        intents[ tag ] = action;
+    }
+
+    record( remove, 'remove' );
+    record( add, 'add' );
+    return supported ? intents : null;
+}
+
+function compositionCommonPrefix ( a, b ) {
+    var max = Math.min( a.length, b.length ), i = 0;
+    while ( i < max && a.charAt( i ) === b.charAt( i ) ) {
+        i += 1;
+    }
+    return i;
+}
+
+function compositionCommonSuffix ( a, b ) {
+    var max = Math.min( a.length, b.length ), i = 0;
+    while ( i < max &&
+            a.charAt( a.length - 1 - i ) ===
+            b.charAt( b.length - 1 - i ) ) {
+        i += 1;
+    }
+    return i;
+}
+
+// Order two segment nodes in document order; returns -1 when a precedes b.
+function compositionCompareSegments ( a, b ) {
+    var position = a.node.compareDocumentPosition( b.node );
+    if ( position & DOCUMENT_POSITION_FOLLOWING ) {
+        return -1;
+    }
+    if ( position & DOCUMENT_POSITION_PRECEDING ) {
+        return 1;
+    }
+    return 0;
+}
+
+proto._compositionBlockForRange = function ( range ) {
+    var block = getStartBlockOfRange( range, this._root );
+    if ( !block || !isOrContains( this._root, block ) ) {
+        block = this._root;
+    }
+    return block;
+};
+
+proto._onCompositionStart = function () {
+    // A fresh composition supersedes any existing session, including one
+    // whose settlement has applied but whose notification is still queued.
+    if ( this._composition ) {
+        this._discardComposition();
+    }
+
+    var range = this.getSelection();
+    if ( !range ) {
+        return;
+    }
+
+    var session = {
+        id: ++compositionSerial,
+        settled: false,
+        dead: false,
+        timer: null,
+        notifyTimer: null,
+        range: range.cloneRange ? range.cloneRange() : range,
+        block: this._compositionBlockForRange( range ),
+        intents: { B: null, I: null },
+        endData: null,
+        inputData: '',
+        gotEnd: false,
+        gotFinalInput: false,
+        records: [],
+        observer: null,
+        // Text node identity -> data at compositionstart, used to diff the
+        // net rewritten span when a candidate node survives the session.
+        startTextData: canWeakMap ? new WeakMap() : null
+    };
+
+    if ( session.startTextData ) {
+        var snapshotWalker = new TreeWalker(
+            session.block, SHOW_TEXT, always );
+        var snapshotNode;
+        while ( snapshotNode = snapshotWalker.nextNode() ) {
+            session.startTextData.set( snapshotNode, snapshotNode.data );
+        }
+    }
+
+    if ( canObserveMutations ) {
+        var self = this;
+        session.observer = new MutationObserver( function ( records ) {
+            for ( var i = 0; i < records.length; i += 1 ) {
+                session.records.push( records[i] );
+            }
+        } );
+        session.observer.observe( this._root, {
+            childList: true,
+            characterData: true,
+            subtree: true
+        } );
+    }
+
+    this._composition = session;
+};
+
+proto._onCompositionEnd = function ( event ) {
+    var session = this._composition;
+    if ( !session || session.dead || session.settled ) {
+        return;
+    }
+    session.gotEnd = true;
+    session.endData = event && typeof event.data === 'string' ?
+        event.data : '';
+    this._scheduleCompositionSettle( session );
+};
+
+proto._onCompositionInput = function ( event ) {
+    var session = this._composition;
+    if ( !session || session.dead || session.settled ) {
+        return;
+    }
+    // Inputs fired while isComposing are candidate updates; Squire's
+    // mutation observer already forwards those as the normal 'input'
+    // notifications. Only a final non-composing input can close the session.
+    if ( event && event.isComposing ) {
+        return;
+    }
+    session.gotFinalInput = true;
+    if ( event && typeof event.data === 'string' && event.data ) {
+        session.inputData = event.data;
+    }
+    this._scheduleCompositionSettle( session );
+};
+
+proto._scheduleCompositionSettle = function ( session ) {
+    if ( session.timer !== null ) {
+        return;
+    }
+    var self = this;
+    // A macrotask lets the MutationObserver microtask queue (and Squire's
+    // own change notification) drain after the last candidate rewrite.
+    session.timer = this._win.setTimeout( function () {
+        session.timer = null;
+        self._settleComposition( session );
+    }, 0 );
+};
+
+// Drops a session without applying anything (setHTML/destroy/superseding
+// composition). Late events holding the old session reference no-op.
+proto._discardComposition = function () {
+    var session = this._composition;
+    if ( !session ) {
+        return;
+    }
+    session.dead = true;
+    if ( session.timer !== null ) {
+        this._win.clearTimeout( session.timer );
+        session.timer = null;
+    }
+    if ( session.notifyTimer !== null && session.notifyTimer !== undefined ) {
+        this._win.clearTimeout( session.notifyTimer );
+        session.notifyTimer = null;
+    }
+    if ( session.observer ) {
+        session.observer.disconnect();
+        session.observer = null;
+    }
+    this._composition = null;
+};
+
+proto._settleComposition = function ( session ) {
+    if ( session.dead || session.settled ) {
+        return;
+    }
+    session.settled = true;
+    session.notifyTimer = null;
+
+    if ( session.observer ) {
+        try {
+            var pendingRecords = session.observer.takeRecords();
+            for ( var i = 0; i < pendingRecords.length; i += 1 ) {
+                session.records.push( pendingRecords[i] );
+            }
+        } catch ( error ) {}
+        session.observer.disconnect();
+        session.observer = null;
+    }
+
+    var applied = false;
+    try {
+        var commitText = session.gotEnd ? session.endData : session.inputData;
+        if ( session.gotEnd && session.endData === '' ) {
+            // Empty compositionend is a cancellation: the browser has
+            // restored the pre-composition structure; discard intents.
+            applied = false;
+        } else {
+            var range = this._resolveCompositionRange( session, commitText );
+            var plan = this._buildCompositionPlan( range, session );
+            if ( range && plan.length ) {
+                applied = this._applyCompositionPlan( range, plan );
+            }
+        }
+    } catch ( error ) {
+        this.didError( error );
+        applied = false;
+    }
+
+    // Wait one more macrotask so the editor's own MutationObserver drains
+    // the format mutations and the deferred undo checkpoint is finalised
+    // before the notification. A normal command issued synchronously from
+    // the compositionformat handler then records its own later history
+    // step instead of replacing the deferred checkpoint.
+    var self = this;
+    session.notifyTimer = this._win.setTimeout( function () {
+        session.notifyTimer = null;
+        if ( session.dead ) {
+            return;
+        }
+        if ( self._composition === session ) {
+            self._composition = null;
+        }
+        self.fireEvent( 'compositionformat', { applied: applied } );
+    }, 0 );
+};
+
+// Locates the exact range occupied by the final committed word in the
+// post-composition DOM. Mutation records identify the text nodes the
+// composition rewrote; nodes that survived from compositionstart are
+// narrowed by diffing their original data against their current data so
+// adjacent original characters are never included. New nodes (candidate
+// replacements / splits) contribute their full extent. The result is
+// validated against the committed data and refined with a text search when
+// the rewritten span and the commit string disagree.
+proto._resolveCompositionRange = function ( session, commitText ) {
+    var doc = this._doc;
+    var root = this._root;
+    var block = session.block;
+    if ( !block || !isOrContains( root, block ) ) {
+        block = getStartBlockOfRange( session.range, root ) || root;
+    }
+
+    var touched = [];
+    var seen = [];
+    var addTouched = function ( node ) {
+        if ( !node || node.nodeType !== TEXT_NODE ||
+                !isOrContains( root, node ) ) {
+            return;
+        }
+        for ( var i = 0; i < seen.length; i += 1 ) {
+            if ( seen[i] === node ) {
+                return;
+            }
+        }
+        seen.push( node );
+        touched.push( node );
+    };
+
+    var records = session.records;
+    for ( var r = 0; r < records.length; r += 1 ) {
+        var record = records[r];
+        if ( record.type === 'characterData' ) {
+            addTouched( record.target );
+        } else if ( record.type === 'childList' ) {
+            var addedNodes = record.addedNodes;
+            for ( var a = 0; a < addedNodes.length; a += 1 ) {
+                var addedNode = addedNodes[a];
+                if ( addedNode.nodeType === TEXT_NODE ) {
+                    addTouched( addedNode );
+                } else if ( addedNode.nodeType === ELEMENT_NODE ) {
+                    var addedWalker = new TreeWalker(
+                        addedNode, SHOW_TEXT, always );
+                    var addedText;
+                    while ( addedText = addedWalker.nextNode() ) {
+                        addTouched( addedText );
+                    }
+                }
+            }
+        }
+    }
+
+    var segments = [];
+    var startTextData = session.startTextData;
+    for ( var t = 0; t < touched.length; t += 1 ) {
+        var node = touched[t];
+        var segStart = 0;
+        var segEnd = node.data.length;
+        var originalData = startTextData ?
+            startTextData.get( node ) : undefined;
+        if ( typeof originalData === 'string' ) {
+            var prefix = compositionCommonPrefix( originalData, node.data );
+            var suffix = compositionCommonSuffix( originalData, node.data );
+            if ( prefix + suffix > node.data.length ) {
+                suffix = node.data.length - prefix;
+            }
+            segStart = prefix;
+            segEnd = node.data.length - suffix;
+            if ( segEnd <= segStart ) {
+                continue; // net structure/data restored for this node
+            }
+        }
+        if ( segEnd > segStart ) {
+            segments.push( { node: node, start: segStart, end: segEnd } );
+        }
+    }
+
+    var range = null;
+    if ( segments.length ) {
+        segments.sort( compositionCompareSegments );
+        var first = segments[0];
+        var last = segments[segments.length - 1];
+        range = doc.createRange();
+        range.setStart( first.node, first.start );
+        range.setEnd( last.node, last.end );
+    }
+
+    if ( !range ) {
+        range = this._findCompositionTextRange( block, commitText,
+            session.range );
+    } else if ( commitText && range.toString() !== commitText ) {
+        var refined = this._findCompositionTextRange( block, commitText,
+            range );
+        if ( refined ) {
+            range = refined;
+        }
+    }
+    return range;
+};
+
+// Finds a Range covering `text` inside block, preferring occurrences nearest
+// to hintRange. Handles text contained in a single text node (the normal
+// commit shape).
+proto._findCompositionTextRange = function ( block, text, hintRange ) {
+    if ( !text ) {
+        return null;
+    }
+    var doc = this._doc;
+    var textNodes = [];
+    var walker = new TreeWalker( block, SHOW_TEXT, always );
+    var textNode;
+    while ( textNode = walker.nextNode() ) {
+        textNodes.push( textNode );
+    }
+
+    var best = null;
+    var bestScore = -Infinity;
+    for ( var i = 0; i < textNodes.length; i += 1 ) {
+        var node = textNodes[i];
+        var index = node.data.indexOf( text );
+        while ( index !== -1 ) {
+            var candidate = doc.createRange();
+            candidate.setStart( node, index );
+            candidate.setEnd( node, index + text.length );
+            var score = this._compositionRangeScore( hintRange, candidate );
+            if ( score > bestScore ) {
+                bestScore = score;
+                best = candidate;
+            }
+            index = node.data.indexOf( text, index + 1 );
+        }
+    }
+    return best;
+};
+
+// Higher is better: exact boundary alignment wins, then overlap, then
+// document-order proximity to the hint range.
+proto._compositionRangeScore = function ( hint, candidate ) {
+    if ( !hint ) {
+        return 0;
+    }
+    var score = 0;
+    if ( hint.startContainer === candidate.startContainer &&
+            hint.startOffset === candidate.startOffset ) {
+        score += 1000;
+    }
+    try {
+        var hintStartBeforeCandEnd =
+            hint.compareBoundaryPoints( START_TO_END, candidate ) === -1;
+        var candStartBeforeHintEnd =
+            candidate.compareBoundaryPoints( START_TO_END, hint ) === -1;
+        if ( hintStartBeforeCandEnd && candStartBeforeHintEnd ) {
+            score += 100;
+        }
+        if ( hint.compareBoundaryPoints( START_TO_START, candidate ) === 0 ) {
+            score += 50;
+        }
+    } catch ( error ) {}
+    return score;
+};
+
+proto._rangeHasInlineTag = function ( range, tag ) {
+    var elements = this._root.getElementsByTagName( tag );
+    for ( var i = 0; i < elements.length; i += 1 ) {
+        var el = elements[i];
+        if ( hasTagAttributes( el, tag, {} ) &&
+                isNodeContainedInRange( range, el, true ) ) {
+            return true;
+        }
+    }
+    return false;
+};
+
+// Turns the staged intents into concrete operations, skipping intents that
+// would be no-ops against the committed DOM (so toggling back to the
+// inherited state adds neither a history step nor an event applied=true).
+proto._buildCompositionPlan = function ( range, session ) {
+    var plan = [];
+    var tags = [ 'B', 'I' ];
+    for ( var i = 0; i < tags.length; i += 1 ) {
+        var tag = tags[i];
+        var intent = session.intents[ tag ];
+        if ( intent === 'add' ) {
+            if ( !this.hasFormat( tag, {}, range.cloneRange() ) ) {
+                plan.push( { tag: tag, action: 'add' } );
+            }
+        } else if ( intent === 'remove' ) {
+            if ( this._rangeHasInlineTag( range, tag ) ) {
+                plan.push( { tag: tag, action: 'remove' } );
+            }
+        }
+    }
+    return plan;
+};
+
+// Applies every pending intent as ONE history operation: a single undo
+// checkpoint is recorded before any removal/addition; the existing
+// _removeFormat/_addFormat engines do the precise splitting/wrapping and
+// preserve unrelated nodes, listeners and attributes.
+proto._applyCompositionPlan = function ( range, plan ) {
+    this.saveUndoState( range );
+
+    var current = range;
+    var i;
+    var op;
+    for ( i = 0; i < plan.length; i += 1 ) {
+        op = plan[i];
+        if ( op.action === 'remove' ) {
+            current = this._removeFormat( op.tag, {}, current, false );
+        }
+    }
+    for ( i = 0; i < plan.length; i += 1 ) {
+        op = plan[i];
+        if ( op.action === 'add' ) {
+            current = this._addFormat( op.tag, {}, current );
+        }
+    }
+
+    this.setSelection( current );
+    this._updatePath( current, true );
+    return true;
 };
 
 // --- Block formatting ---
@@ -1678,6 +2246,11 @@ proto.setHTML = function ( html ) {
             config.sanitizeToDOMFragment : null;
     var root = this._root;
     var div, frag, child;
+
+    // Replacing the whole document invalidates any in-flight composition
+    // session: staged intents are dropped and late composition events from
+    // the old DOM must not touch the new content.
+    this._discardComposition();
 
     // Parse HTML into DOM tree
     if ( typeof sanitizeToDOMFragment === 'function' ) {

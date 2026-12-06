@@ -106,6 +106,7 @@ Attach an event listener to the editor. The handler can be either a function or 
 * **cursor**: The user cleared their selection or moved the cursor to a
   different position.
 * **undoStateChange**: The availability of undo and/or redo has changed. The event object has two boolean properties, `canUndo` and `canRedo` to let you know the new state.
+* **compositionformat**: Fired exactly once after an IME composition session (see "Composition-time Bold/Italic intents" below). The event object has an `applied` boolean: `true` when the staged B/I intents produced at least one real format change that was applied as one history step, `false` when the session was cancelled (empty `compositionend`), when no B/I command was issued, or when the toggled intents net to the inherited state (so no history step is added).
 * **willPaste**: The user is pasting content into the document. The content that will be inserted is available as either the `fragment` property on the event object, or the `text` property for plain text being inserted into a `<pre>`. You can modify this text/fragment in your event handler to change what will be pasted. You can also call the `preventDefault` on the event object to cancel the paste operation.
 
 The method takes two arguments:
@@ -499,5 +500,50 @@ This is useful when the document needs to be changed programmatically, but those
 ### linkRegExp
 
 This is the regular expression used to automatically mark up links when inserting HTML or after pressing space. You can change it if you want to use a custom regular expression for detecting links, or set to `null` to turn off link detection.
+
+Composition-time Bold/Italic intents (IME friendly toolbar)
+----------------------------------------------------------
+
+When a Chinese/Japanese/Korean IME is composing, the browser repeatedly rewrites the candidate text and may split or merge text nodes. Toolbar buttons must still toggle **Bold** and **Italic** while the candidate window is open. Squire supports this natively for the two attribute-free inline formats `B` and `I`:
+
+* While a composition session is active (from `compositionstart` until settlement), the existing `editor.bold()`, `editor.italic()`, `editor.removeBold()`, `editor.removeItalic()`, and `editor.changeFormat(add, remove)` calls **without a range** do not touch the DOM, insert bookmarks, or move the selection. They only stage the last add/remove intent for `B`/`I` (the last command per format wins; formats never commanded keep their inherited state).
+* `editor.hasFormat('B')` / `editor.hasFormat('I')` called **without a range** overlay the staged intent (`add` → `true`, `remove` → `false`, no intent → the real DOM state), so a toolbar toggle driven by `hasFormat` keeps flipping correctly across consecutive clicks.
+* During composition, any `changeFormat` call targeting another format (e.g. `U`, `S`, `SPAN`, `A`), an attribute-bearing `B`/`I`, or any call with an explicit `range` throws before any state is changed. Normal formatting is fully available again once the session settles.
+* Settlement waits for the final `compositionend` and the final non-composing `input` (in either order), then for the MutationObserver queue to drain. The exact range of the final committed word is relocated from the mutation records (surviving text nodes are diffed against their `compositionstart` data, so adjacent original characters are never included; split/merged candidate nodes are reunited), and all pending intents are applied to that range with the ordinary `_removeFormat`/`_addFormat` engines as **one** undoable history operation.
+* After the deferred format history checkpoint is sealed and the observer has drained, Squire fires one `compositionformat` event: `editor.addEventListener('compositionformat', e => …)` with `e.applied` boolean. It never fires twice for one session. `applied` is `false` for a cancelled composition (empty `compositionend` with the start structure restored), for a session with no B/I command, or when the toggled intents net to the inherited formatting (toggling back to the original state adds no history step).
+* A normal format command issued synchronously inside a `compositionformat` handler is a separate, later history step.
+* `setHTML()` and `destroy()` void any pending session; late composition events can never format the new content or a destroyed editor. Each Squire instance keeps its own session and intents.
+* The composition's own candidate `input` notifications and undo semantics are unchanged; the whole IME input is not compressed into one history step — only the deferred B/I adjustment is a single step.
+
+Example flow from `<div>甲<b>旧</b>乙</div>` with the selection on `旧`, composing `zh` → `中文`, and clicking **removeBold** then **italic** during composition:
+
+1. Commit yields `<div>甲<i>中文</i>乙</div>` — only italic; the original `<b>` does not pass bold to the new word; `甲`/`乙` and out-of-range elements (identity, listeners, link attributes) are preserved.
+2. First `editor.undo()` restores the inherited bold without italic: `<div>甲<b>中文</b>乙</div>` (text stays `中文`).
+3. `editor.redo()` restores the italic-only result.
+
+The toolbar integration should prevent the default action of `pointerdown` (and `mousedown` for older engines) on the buttons so the editor keeps focus; see `demo/app.js` for the reference wiring.
+
+Demo
+----
+
+`demo/composition-format.html` is a self-contained manual trial page (toolbar, notification log, HTML/selection readout, undo/redo, and a scripted IME simulation that drives the real composition events and node rewrites for environments without a Chinese IME). It loads the concatenated Squire bundle `demo/squire.js` plus `demo/app.js` as classic scripts, so the page works either from a static server or by opening the file directly.
+
+If you change `source/*.js`, regenerate the bundle with:
+
+```
+node demo/build-bundle.cjs
+```
+
+Running the contract and baseline checks
+---------------------------------------
+
+The task contract lives in `test/task-contract.cjs` (real Squire source evaluated in the bundled jsdom, real nodes/events/selection/history; 13 cases covering the mandated example, collapsed insertion, cross `b`/`i`/`a` replacement, node split/merge, both tail-event orders, same-text commit, cancellation, consecutive toggles, reentrancy inside `compositionformat`, guard errors, `setHTML`/`destroy` invalidation and two instances):
+
+```
+node task_support/install.cjs     # unpacks the bundled jsdom runtime (offline)
+node task_support/target.cjs      # runs test/task-contract.cjs, then the formatting baseline
+```
+
+`task_support/baseline.cjs` is the original formatting/undo baseline (with an optional `--witness` flag that demonstrates the pre-fix immediate-mutation gap during composition).
 
 
