@@ -458,6 +458,12 @@ struct mesh_t {
                                                   // ID(0 = off. positive value
                                                   // = group id)
   std::vector<tag_t> tags;                        // SubD tag
+
+  // Zero-based id of the original OBJ `f` record (within this shape) that
+  // produced each output face. When a polygon is triangulated, every triangle
+  // derived from the same n-gon shares one id. The counter keeps advancing
+  // across internal flushes triggered by `usemtl`/`g`/`o`.
+  std::vector<unsigned int> source_face_ids;
 };
 
 // struct path_t {
@@ -6299,7 +6305,11 @@ struct face_t {
   int pad_;
   std::vector<vertex_index_t> vertex_indices;  // face vertex indices.
 
-  face_t() : smoothing_group_id(0), pad_(0) {}
+  // Zero-based ordinal of the source OBJ `f` line inside its shape, assigned
+  // at parse time so triangulation can propagate it to every output face.
+  unsigned int source_face_id;
+
+  face_t() : smoothing_group_id(0), pad_(0), source_face_id(0) {}
 };
 
 // Internal data structure for line representation
@@ -7783,6 +7793,10 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
           shape->mesh.material_ids.push_back(material_id);
           shape->mesh.material_ids.push_back(material_id);
 
+          // Both triangles originate from the same `f` record.
+          shape->mesh.source_face_ids.push_back(face.source_face_id);
+          shape->mesh.source_face_ids.push_back(face.source_face_id);
+
           shape->mesh.smoothing_group_ids.push_back(face.smoothing_group_id);
           shape->mesh.smoothing_group_ids.push_back(face.smoothing_group_id);
 
@@ -7922,6 +7936,7 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
 
               shape->mesh.num_face_vertices.push_back(3);
               shape->mesh.material_ids.push_back(material_id);
+              shape->mesh.source_face_ids.push_back(face.source_face_id);
               shape->mesh.smoothing_group_ids.push_back(
                   face.smoothing_group_id);
             }
@@ -8108,6 +8123,7 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
 
               shape->mesh.num_face_vertices.push_back(3);
               shape->mesh.material_ids.push_back(material_id);
+              shape->mesh.source_face_ids.push_back(face.source_face_id);
               shape->mesh.smoothing_group_ids.push_back(
                   face.smoothing_group_id);
             }
@@ -8146,6 +8162,7 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
 
               shape->mesh.num_face_vertices.push_back(3);
               shape->mesh.material_ids.push_back(material_id);
+              shape->mesh.source_face_ids.push_back(face.source_face_id);
               shape->mesh.smoothing_group_ids.push_back(
                   face.smoothing_group_id);
             }
@@ -8164,6 +8181,7 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
         shape->mesh.num_face_vertices.push_back(
             static_cast<unsigned int>(npolys));
         shape->mesh.material_ids.push_back(material_id);  // per face
+        shape->mesh.source_face_ids.push_back(face.source_face_id);
         shape->mesh.smoothing_group_ids.push_back(
             face.smoothing_group_id);  // per face
       }
@@ -8879,6 +8897,11 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
 
   shape_t shape;
 
+  // Zero-based ordinal of `f` records within the current shape. It survives
+  // material-triggered appends (same shape) but restarts at every `g`/`o`
+  // boundary (new shape).
+  unsigned int source_face_counter = 0;
+
   bool found_all_colors = true;
 
   // Handle BOM
@@ -9074,6 +9097,7 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
       face_t face;
 
       face.smoothing_group_id = current_smoothing_id;
+      face.source_face_id = source_face_counter++;
       face.vertex_indices.reserve(3);
 
       size_t f_loop_max = sr.remaining() + 1;
@@ -9206,6 +9230,7 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
       }
 
       shape = shape_t();
+      source_face_counter = 0;
 
       // material = -1;
       prim_group.clear();
@@ -9262,6 +9287,7 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
       // material = -1;
       prim_group.clear();
       shape = shape_t();
+      source_face_counter = 0;
 
       sr.advance(2);
       std::string rest = sr.read_line();
