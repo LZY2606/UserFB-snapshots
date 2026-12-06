@@ -2232,6 +2232,36 @@ typedef struct ufbx_geometry_cache {
 	ufbx_string_list extra_info;
 } ufbx_geometry_cache;
 
+// Shutter transmittance control point for `ufbx_cache_shutter_moments_vec3()`.
+typedef struct ufbx_cache_shutter_point {
+
+	// Time of the control point in seconds.
+	// The times of a shutter curve must be strictly increasing, the first and
+	// last control points define the shutter interval.
+	double time;
+
+	// Non-negative shutter transmittance, linearly interpolated between
+	// adjacent control points.
+	ufbx_real weight;
+
+} ufbx_cache_shutter_point;
+
+UFBX_LIST_TYPE(ufbx_cache_shutter_point_list, ufbx_cache_shutter_point);
+
+// Per-vertex shutter exposure moments, see `ufbx_cache_shutter_moments_vec3()`.
+typedef struct ufbx_cache_shutter_moments {
+
+	// Transmittance-weighted mean of the world-space position over the shutter interval.
+	ufbx_vec3 center;
+
+	// Symmetric 3x3 motion covariance of the world-space position around `center`,
+	// stored in row-major order: (xx, xy, xz, yx, yy, yz, zx, zy, zz).
+	ufbx_real covariance[9];
+
+} ufbx_cache_shutter_moments;
+
+UFBX_LIST_TYPE(ufbx_cache_shutter_moments_list, ufbx_cache_shutter_moments);
+
 struct ufbx_cache_deformer {
 	union { ufbx_element element; struct {
 		ufbx_string name;
@@ -5726,6 +5756,31 @@ ufbx_abi size_t ufbx_read_geometry_cache_vec3(const ufbx_cache_frame *frame, ufb
 // Sample the a geometry cache channel, linearly blending between adjacent frames.
 ufbx_abi size_t ufbx_sample_geometry_cache_real(const ufbx_cache_channel *channel, double time, ufbx_real *data, size_t num_data, const ufbx_geometry_cache_data_opts *opts);
 ufbx_abi size_t ufbx_sample_geometry_cache_vec3(const ufbx_cache_channel *channel, double time, ufbx_vec3 *data, size_t num_data, const ufbx_geometry_cache_data_opts *opts);
+
+// Compute shutter exposure moments for a vertex position cache channel.
+//
+// Integrates the world-space vertex positions over a shutter interval, weighted
+// by a piecewise linear transmittance curve. Vertex positions follow the usual
+// geometry cache sampling rules: linear interpolation between adjacent frames by
+// actual time, clamped to the endpoint frames outside the frame range. The
+// shutter interval is defined by the first and last control points of
+// `shutter`, transmittance is linearly interpolated between the control points
+// and the total transmittance weight over the interval must be non-zero.
+//
+// `local_to_world` is a fixed affine transform applied to the cached positions
+// (after the cache mirror/scale handled by the frame read). Only position
+// channels (`UFBX_CACHE_INTERPRETATION_VERTEX_POSITION` or
+// `UFBX_CACHE_INTERPRETATION_POINTS`) whose frames all share the same vertex
+// count are supported.
+//
+// `moments` must have room for at least the channel vertex count, ie.
+// `num_moments >= channel->frames.data[0].data_count`.
+//
+// Returns the number of vertices written to `moments`. Returns 0 on failure
+// (missing/inconsistent frames, invalid shutter curve or transform,
+// insufficient output space, or unreadable frame data), in which case
+// `moments` is left completely untouched.
+ufbx_abi size_t ufbx_cache_shutter_moments_vec3(const ufbx_cache_channel *channel, const ufbx_matrix *local_to_world, const ufbx_cache_shutter_point *shutter, size_t num_shutter_points, ufbx_cache_shutter_moments *moments, size_t num_moments, const ufbx_geometry_cache_data_opts *opts);
 
 // DOM
 
