@@ -26,6 +26,9 @@ interface JQueryStatic {
 
 	/* $.templates(...) or $.templates.templateName: Compile/get template */
 	templates: JsViews.Templates;
+
+	/* CSP-safe offline compile / runtime (no eval, no Function, no script injection) */
+	csp: JsViews.CspApi;
 }
 
 interface JQuery {
@@ -213,6 +216,48 @@ interface TemplateRender {
 	 */
 	(data?: any, helpersOrContext?: Hash<any>, noIteration?: boolean): string;
 	(data?: any, noIteration?: boolean): string;
+}
+
+/* CSP-safe precompiled artifact: versioned, JSON-round-trippable declarative data */
+interface CspArtifact {
+	v: number;
+	name: string;
+	markup: string;
+	nodes: any[];
+	templates: Hash<CspArtifact>;
+}
+
+interface CspCompileOptions {
+	tmplName?: string;
+	name?: string;
+	/* Named sub-templates (markup strings) embedded in the artifact */
+	templates?: Hash<string>;
+}
+
+interface CspLoadOptions {
+	tags?: Hash<TagSetter>;
+	helpers?: Hash<any>;
+	converters?: Hash<Converter>;
+}
+
+/* CSP-safe offline compile / runtime surface (no eval, no Function constructor) */
+interface CspApi {
+	/* Artifact format version */
+	readonly version: number;
+
+	/* Offline entry: compile markup to a versioned, JSON-round-trippable artifact */
+	compile(markup: string, options?: CspCompileOptions): CspArtifact;
+
+	/* Runtime entry: validate and load an artifact (object or JSON text) into a renderable template */
+	loadTemplate(artifact: CspArtifact | string, options?: CspLoadOptions): Template;
+
+	/* Expression compiler/evaluator and artifact validator (advanced use) */
+	compileProgram(expression: string, baseLine?: number): any[];
+	runProgram(program: any[], data: any, view: any): any;
+	validateArtifact(artifact: any): void;
+
+	/* Numeric opcode map used by the declarative expression programs */
+	readonly OP: Hash<number>;
 }
 
 // ViewModels

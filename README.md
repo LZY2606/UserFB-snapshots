@@ -407,6 +407,42 @@ or
 {{/if}}
 ```
 
+### _CSP-safe precompilation (no `eval` / `Function`)_
+
+Pages served with a Content Security Policy that disallows `unsafe-eval` cannot
+use the standard `$.templates(markup)` path, because it builds render functions
+with the `Function` constructor. JsRender therefore provides a parallel,
+CSP-safe entry on `jsrender.csp` (identical surface in the browser and Node
+builds).
+
+The offline step produces a **versioned, JSON-round-trippable artifact** that
+contains declarative opcodes only — no function source is hidden in the JSON:
+
+```js
+// Build time (may use Node, where unsafe-eval is allowed):
+const artifact = jsrender.csp.compile(markup, { tmplName: "myTmpl" });
+const json = JSON.stringify(artifact); // ship this pure data to the page
+```
+
+The page restores and loads the artifact without any dynamic code generation:
+
+```js
+const template = jsrender.csp.loadTemplate(JSON.parse(json));
+const html = template.render(data);
+```
+
+Load always validates the artifact version, opcodes and operands, and runs an
+origin check so a tampered artifact cannot make the engine call functions on
+arbitrary data objects — only registered helpers/tags/converters are reachable.
+
+The supported expression scope is: property paths, string/number/boolean/`null`
+literals, parentheses, arithmetic and comparison, logical short-circuit,
+ternaries, and registered helper calls (`~name(...)`). Assignments,
+increment/decrement, constructors (`new`), arbitrary object methods and dynamic
+evaluation are rejected at the offline step with the template line/column.
+The legacy `$.templates(...)` compile path is unchanged and remains available
+where `unsafe-eval` is permitted.
+
 ### _Documentation and APIs_
 
 See the [www.jsviews.com](http://www.jsviews.com) site, including the *[JsRender Quickstart](http://www.jsviews.com/#jsr-quickstart)* and [JsRender APIs](http://www.jsviews.com/#jsrapi) topics.
