@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>原生菜单 · MenuSim</title>
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+  <div class="desktop">
+    <!-- 模拟的 macOS 原生菜单栏 -->
+    <div class="menubar" id="menubar">
+      <span class="apple">◈</span>
+      <span class="app-name">MenuSim 编辑器</span>
+      <span id="menu-titles" style="display:flex;align-items:stretch;gap:2px"></span>
+      <span class="right-status">
+        <span class="pill" style="background:rgba(255,255,255,.5)"><span class="dot" id="dot-sse" style="background:#1c2230"></span><span id="sse-text" style="color:#3a4358">SSE 连接中…</span></span>
+        <span id="clock">--:--</span>
+      </span>
+    </div>
+
+    <!-- 弹出菜单（JS 按所点标题定位） -->
+    <div id="menu-popup" class="menu-popup" style="display:none"></div>
+
+    <!-- 模拟器 HUD（不属于“原生菜单”，用于观察同步状态机） -->
+    <div class="menu-hud">
+      <div class="hud-grid">
+        <span class="hud-item">文档 <b id="hud-doc">-</b></span>
+        <span class="hud-item">已应用结构版本 <b id="hud-version">v0</b></span>
+        <span class="hud-item">菜单状态 <b id="hud-freeze">未打开</b></span>
+        <span class="hud-item">冻结基准 <b id="hud-frozen-ver">-</b></span>
+        <span class="hud-item">单选不变量 <b id="hud-radio">-</b></span>
+        <span class="hud-item">收包/应用/缺口/快照 <b id="hud-stats">0/0/0/0</b></span>
+        <span class="spacer"></span>
+        <a class="btn sm" href="/control.html">🎛️ 控制台</a>
+        <a class="btn sm" href="/document.html">📄 文档界面</a>
+      </div>
+      <div class="freeze-banner" id="freeze-banner">
+        🔒 菜单打开期间结构已冻结于 <b id="freeze-ver">v?</b>：增删/顺序/标签/勾选变化不会改变本菜单，直到关闭；
+        但<b>可用状态</b>（灰色项）实时更新。点击仍按稳定动作 ID 绑定，并由文档当前状态再次复验。
+      </div>
+    </div>
+
+    <main class="container" style="max-width:1100px">
+      <div class="grid grid-2">
+        <div class="card" style="background:rgba(15,18,24,.72);border-color:rgba(255,255,255,.12)">
+          <h2 style="color:#e8ebf2">同步决策日志</h2>
+          <p class="desc" style="color:#9aa3b8">缺口检测、快照请求/应用、原子 delta、冻结与点击复验结果。</p>
+          <div class="log tall" id="log" style="height:300px"></div>
+        </div>
+        <div class="card" style="background:rgba(15,18,24,.72);border-color:rgba(255,255,255,.12)">
+          <h2 style="color:#e8ebf2">操作提示</h2>
+          <ul style="color:#c6cde0;font-size:13px;line-height:1.9;padding-left:18px;margin:0">
+            <li>点击菜单栏标题打开菜单；点击菜单项触发动作并关闭菜单；<code class="k">Esc</code> 或点击空白处关闭。</li>
+            <li>在控制台运行 <b>③ 打开期间删除动作</b>：菜单保持打开时删掉“关闭文档”，该项仍可见可点，随后会收到文档的 <code class="k">action_removed</code> 拒绝。</li>
+            <li>运行 <b>④ 切文档</b> 后，控制台注入的旧菜单点击会被 <code class="k">doc_mismatch</code> 拒绝。</li>
+            <li>灰色项表示当前不可用；可用状态补丁会在菜单打开时实时改变灰显。</li>
+            <li>本页所有点击都用行上的 <code class="k">data-action-id</code> 解析，绝不使用数组下标。</li>
+          </ul>
+          <div class="mt12">
+            <button class="btn sm" id="btn-close-menu">关闭当前菜单</button>
+            <button class="btn sm" id="btn-clear-log">清空日志</button>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div class="toast-stack" id="toasts"></div>
+
+  <script type="module" src="/assets/menu.js"></script>
+</body>
+</html>

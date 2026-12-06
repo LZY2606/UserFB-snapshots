@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MenuSim · 双面菜单同步模拟器</title>
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">◈</span> MenuSim 双面菜单同步模拟器</div>
+    <span class="subtitle">网页文档界面 ⇄ Go 乱序增量中继 ⇄ 原生菜单</span>
+    <div class="spacer"></div>
+    <div class="role-pills">
+      <span class="pill"><span class="dot" id="dot-server"></span>Go 中继 127.0.0.1:8787</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <h1>把网页里的菜单状态，可靠同步到原生菜单</h1>
+      <p>
+        一个浏览器标签代表<b>文档界面</b>（权威菜单状态与点击复验），另一个标签代表<b>原生菜单</b>
+        （冻结结构、按稳定 ID 绑定）；中间的 Go 服务传递带基准版本的增量包，
+        并提供可人为<b>断包 / 乱序 / 丢弃 / 重放</b>的释放队列。全部本地运行，无外部服务。
+      </p>
+      <div class="topo">
+        <a class="node" href="/document.html">
+          <span class="ico">📄</span>
+          <b>① 文档界面</b>
+          <span>两个文档标签、版本化菜单树、结构/可用状态变更、点击最终复验与事件日志。</span>
+        </a>
+        <div class="arrow">→</div>
+        <a class="node" href="/control.html">
+          <span class="ico">🎛️</span>
+          <b>② Go 中继 + 故障控制台</b>
+          <span>数据包队列、逐包放行/丢弃/乱序、一键剧本（断包·重排·删除·切文档）、点击注入。</span>
+        </a>
+        <div class="arrow">→</div>
+        <a class="node" href="/menu.html">
+          <span class="ico">🍎</span>
+          <b>③ 原生菜单模拟</b>
+          <span>macOS 风格菜单栏/弹窗；缺口请求快照、打开冻结、可用状态实时、ID 绑定、拒绝提示。</span>
+        </a>
+      </div>
+
+      <div class="flow-list card mt16">
+        <h2 style="margin-top:0">推荐演示顺序</h2>
+        <ol>
+          <li>终端启动：<code class="k">go run .</code>（或 <code class="k">make run</code>），浏览器打开 <code class="k">http://127.0.0.1:8787/</code>。</li>
+          <li>分别打开 <b>文档界面</b> 与 <b>原生菜单</b> 两个标签（控制台可同时打开）。</li>
+          <li>在<b>控制台</b>依次运行剧本：<code class="k">① 模拟断包</code>、<code class="k">② 增量重排</code>、<code class="k">③ 打开期间删除动作</code>、<code class="k">④ 切文档后迟到点击</code>、<code class="k">⑤ 单选原子性</code>。</li>
+          <li>手动流程与每步预期见 <code class="k">README.md</code> 的“浏览器演示流程”和 <code class="k">docs/flows.md</code>。</li>
+          <li>自动化检查：<code class="k">node task_support/run-checks.mjs</code>（三组真实实现断言）；<code class="k">go test ./...</code>。</li>
+        </ol>
+      </div>
+
+      <div class="grid grid-3 mt16">
+        <div class="card">
+          <h2>协议要点</h2>
+          <p class="desc">结构包 <code class="k">delta{v, baseVersion, ops}</code> / <code class="k">snapshot{v, items}</code>；可用状态走 <code class="k">availability</code>。</p>
+          <p class="muted" style="font-size:12.5px">base 对不上当前版本 → 不硬套，发 <code class="k">snapshot-request</code>；动作只按 <code class="k">id</code> 查 Map。</p>
+        </div>
+        <div class="card">
+          <h2>安全边界</h2>
+          <p class="desc">点击帧携带 docId / openId / actionId / renderVersion。</p>
+          <p class="muted" style="font-size:12.5px">文档侧依次拒绝：doc_mismatch → session_stale → action_removed → action_disabled。</p>
+        </div>
+        <div class="card">
+          <h2>不变量</h2>
+          <p class="desc">每个已发布版本与每次原子提交后，单选组恰好一个勾选。</p>
+          <p class="muted" style="font-size:12.5px">整批 ops 在草稿校验通过后一次性提交，渲染层无中间态；控制台有实时不变量徽章。</p>
+        </div>
+      </div>
+    </section>
+    <p class="footer-note">MenuSim · 标准库 Go + 原生 ES Modules · 数据不出本机 · <code class="k">node task_support/run-checks.mjs</code> 验证三组公开案例</p>
+  </main>
+</body>
+</html>

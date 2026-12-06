@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>文档界面 · MenuSim</title>
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">📄</span> 文档界面 <span class="subtitle">Document Side · 菜单状态权威源</span></div>
+    <div class="spacer"></div>
+    <div class="role-pills">
+      <span class="pill"><span class="dot" id="dot-sse"></span>SSE 已连接</span>
+      <span class="pill" id="pill-active-doc">活动文档：-</span>
+      <a class="btn sm" href="/control.html">🎛️ 控制台</a>
+      <a class="btn sm" href="/menu.html">🍎 原生菜单</a>
+    </div>
+  </header>
+
+  <nav class="doc-tabs" id="doc-tabs"></nav>
+
+  <main class="container">
+    <div class="grid" style="grid-template-columns: minmax(0,1.25fr) minmax(340px,.75fr);">
+      <!-- 左：文档 + 手工结构操作 -->
+      <section class="grid">
+        <div class="card">
+          <h2>文档内容（模拟编辑器）</h2>
+          <p class="desc">菜单动作会作用到这里的状态；“模拟编辑”会产生撤销历史并实时刷新“撤销/重做”可用状态。</p>
+          <div class="editor-toolbar">
+            <button class="btn primary" id="btn-edit-tick">✏️ 模拟一次编辑（产生历史）</button>
+            <button class="btn" id="btn-refresh-metrics">刷新状态</button>
+            <span class="badge gray" id="doc-status">就绪</span>
+          </div>
+          <div class="editor-pane" id="editor-pane"></div>
+          <dl class="kv mt12" id="doc-kv"></dl>
+        </div>
+
+        <div class="card">
+          <h2>菜单结构操作（产生版本化增量包）</h2>
+          <p class="desc">这些操作等价于文档应用里菜单贡献的变化；每个结构事务生成带 <code class="k">baseVersion</code> 的 delta，单选改组在一个事务内原子完成。</p>
+          <div class="struct-op-grid">
+            <div class="op-box">
+              <h4>选择动作</h4>
+              <select id="op-action" style="width:100%"></select>
+              <div class="btn-row">
+                <button class="btn err sm" id="btn-delete">删除动作</button>
+                <button class="btn ok sm" id="btn-restore">恢复已删</button>
+              </div>
+            </div>
+            <div class="op-box">
+              <h4>顺序 / 标签</h4>
+              <div class="btn-row">
+                <button class="btn sm" id="btn-move-up">上移</button>
+                <button class="btn sm" id="btn-move-down">下移</button>
+              </div>
+              <div class="flex">
+                <input type="text" id="op-label" placeholder="新标签" style="flex:1" />
+                <button class="btn sm" id="btn-rename">重命名</button>
+              </div>
+            </div>
+            <div class="op-box">
+              <h4>可用状态（实时通道）</h4>
+              <div class="btn-row">
+                <button class="btn ok sm" id="btn-enable">设为可用</button>
+                <button class="btn warn sm" id="btn-disable">设为不可用</button>
+              </div>
+              <span class="muted" style="font-size:12px">availability 补丁不经结构版本，菜单打开时也实时生效。</span>
+            </div>
+            <div class="op-box">
+              <h4>单选组批量改组（原子）</h4>
+              <select id="radio-group" style="width:100%"></select>
+              <select id="radio-option" style="width:100%"></select>
+              <button class="btn primary sm" id="btn-radio">切换勾选项（单事务）</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 右：权威状态 + 日志 -->
+      <section class="grid">
+        <div class="card">
+          <h2>权威菜单状态 <span class="badge blue" id="badge-version">v-</span></h2>
+          <p class="desc">本页是菜单状态的唯一权威源；所有点击最终都在这里按当前树 + 稳定 ID 复验。</p>
+          <div class="kv" id="authority-kv"></div>
+          <h3>当前菜单树（按层级）</h3>
+          <div class="table-scroll" style="max-height:260px">
+            <table class="data">
+              <thead><tr><th>稳定 ID</th><th>标签</th><th>父项</th><th>序</th><th>勾选组</th><th>可用</th></tr></thead>
+              <tbody id="tree-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="card">
+          <h2>事件日志 <span class="badge gray" id="log-count">0</span></h2>
+          <p class="desc">发送的同步包、收到的点击与复验结论。</p>
+          <div class="log" id="log"></div>
+          <div class="btn-row mt8">
+            <button class="btn sm" id="btn-clear-log">清空日志</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script type="module" src="/assets/document.js"></script>
+</body>
+</html>

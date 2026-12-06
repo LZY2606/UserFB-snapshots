@@ -1,0 +1,15 @@
+{
+  "name": "menu-sync-simulator",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "双面菜单同步模拟器：文档界面 / 原生菜单 / Go 乱序增量中继",
+  "scripts": {
+    "check": "node task_support/run-checks.mjs",
+    "inputs": "node task_support/check-inputs.mjs",
+    "e2e": "node test/e2e.mjs",
+    "sim": "node test/scenario-sim.mjs",
+    "jscheck": "node --check web/assets/menu-sync.js && node --check web/assets/document-model.js && node --check web/assets/commands.js && node --check web/assets/scenarios.js && node --check web/assets/actors.js && node --check web/assets/api.js && node --check web/assets/document.js && node --check web/assets/menu.js && node --check web/assets/control.js && node --check test/checks.mjs && node --check test/e2e.mjs && node --check test/scenario-sim.mjs",
+    "gotest": "go test ./..."
+  }
+}

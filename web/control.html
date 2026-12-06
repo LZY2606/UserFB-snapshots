@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>故障控制台 · MenuSim</title>
+  <link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="logo">🎛️</span> 故障控制台 <span class="subtitle">Chaos Queue · 剧本 · 点击注入</span></div>
+    <div class="spacer"></div>
+    <div class="role-pills" id="presence-pills">
+      <span class="pill" id="pill-document"><span class="dot off"></span>文档 0</span>
+      <span class="pill" id="pill-menu"><span class="dot off"></span>菜单 0</span>
+      <span class="pill" id="pill-control"><span class="dot live"></span>控制台 0</span>
+    </div>
+    <button class="btn warn" id="btn-reset">↺ 重置全部会话</button>
+  </header>
+
+  <main class="container">
+    <!-- 队列控制 -->
+    <section class="card">
+      <h2>📦 增量包释放队列（Go 中继）</h2>
+      <p class="desc">文档发出的结构包（delta/snapshot）先进入此队列。自动放行开启时即时投递；关闭后所有结构包挂起，可逐包放行/丢弃，或按任意顺序批量放行。availability 可用状态包始终直通。</p>
+      <div class="queue-toolbar">
+        <label class="switch">
+          <input type="checkbox" id="auto-struct" checked />
+          <span class="track"></span>
+          <span>结构包自动放行</span>
+        </label>
+        <span class="badge gray" id="queue-summary">加载中…</span>
+        <span class="spacer"></span>
+        <button class="btn ok sm" id="btn-release-arrival">按序放行 pending</button>
+        <button class="btn warn sm" id="btn-release-reverse">逆序放行</button>
+        <button class="btn primary sm" id="btn-release-shuffle">随机乱序放行</button>
+        <button class="btn sm" id="btn-refresh-queue">刷新</button>
+      </div>
+      <div class="table-scroll" style="max-height:380px">
+        <table class="data">
+          <thead>
+            <tr>
+              <th>QID</th><th>类型</th><th>文档</th><th>版本 ← 基准</th><th>摘要</th>
+              <th>状态</th><th>到达</th><th>放行序</th><th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="queue-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 剧本 -->
+    <section class="mt16">
+      <h2 style="font-size:16px;margin:0 0 10px">🎬 一键流程剧本（驱动真实页面 + 真实队列 + 真实断言）</h2>
+      <div class="grid grid-3" id="scenario-cards"></div>
+      <div class="card mt12">
+        <h2>剧本转录 <span class="badge gray" id="transcript-status">空闲</span></h2>
+        <div class="log transcript" id="transcript"></div>
+        <div class="btn-row mt8">
+          <button class="btn sm" id="btn-clear-transcript">清空转录</button>
+          <span class="muted" style="font-size:12px">剧本通过 SSE 镜像观察三侧帧并调用本页队列 API；请先在另外两个标签打开文档界面与原生菜单。</span>
+        </div>
+      </div>
+    </section>
+
+    <div class="grid grid-2 mt16">
+      <!-- 点击注入 -->
+      <section class="card">
+        <h2>🖱️ 点击注入器（模拟迟到 / 过期点击）</h2>
+        <p class="desc">构造与菜单页真实点击同构的 click 帧，直接发给文档侧复验。用于验证 doc_mismatch / session_stale / action_removed / action_disabled。</p>
+        <div class="inject-grid">
+          <label class="field">文档 docId
+            <select id="inj-doc">
+              <option value="doc-a">doc-a（季度报告.md）</option>
+              <option value="doc-b">doc-b（随手记.txt）</option>
+            </select>
+          </label>
+          <label class="field">会话 openId
+            <input type="text" id="inj-open" value="old-open-1" />
+          </label>
+          <label class="field">动作 actionId（稳定 ID）
+            <input type="text" id="inj-action" list="action-list" value="file.save" />
+            <datalist id="action-list"></datalist>
+          </label>
+          <label class="field">渲染版本 renderVersion
+            <input type="number" id="inj-version" value="1" min="0" />
+          </label>
+          <button class="btn primary" id="btn-inject-click">发送点击</button>
+        </div>
+        <div class="btn-row mt12">
+          <button class="btn err sm" data-inject='{"docId":"doc-a","openId":"old-open-1","actionId":"file.save","renderVersion":1}'>旧文档 d1/save 式迟到点击</button>
+          <button class="btn warn sm" data-inject='{"docId":"doc-a","openId":"open-current","actionId":"file.close","renderVersion":1}'>点击已删除动作 file.close</button>
+          <button class="btn warn sm" data-inject='{"docId":"doc-a","openId":"open-current","actionId":"edit.redo","renderVersion":1}'>点击禁用动作 edit.redo</button>
+          <button class="btn ok sm" data-inject='{"docId":"doc-b","openId":"open-current","actionId":"file.save","renderVersion":1}'>doc-b 合法 save（需有效会话）</button>
+        </div>
+        <h3>最近 click-result</h3>
+        <div class="log" id="result-log" style="height:170px"></div>
+      </section>
+
+      <!-- 帧镜像 -->
+      <section class="card">
+        <h2>📡 全量帧镜像 <span class="badge gray" id="frame-count">0</span></h2>
+        <p class="desc">中继经过的每一帧（含三侧），最新在上。</p>
+        <div class="log" id="frame-log" style="height:430px"></div>
+      </section>
+    </div>
+
+    <p class="footer-note">MenuSim 控制台 · 所有操作只作用于本机模拟器 · 检查入口 <code class="k">node task_support/run-checks.mjs</code></p>
+  </main>
+
+  <script type="module" src="/assets/control.js"></script>
+</body>
+</html>
