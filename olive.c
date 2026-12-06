@@ -462,9 +462,96 @@ OLIVECDEF bool olivec_normalize_rect(int x, int y, int w, int h,
                                      size_t canvas_width, size_t canvas_height,
                                      Olivec_Normalized_Rect *nr);
 
+// ---------------------------------------------------------------------------
+// Palette quantization session
+//
+// The quantizer turns an RGBA canvas into 8-bit palette indices.  Source
+// pixels are first composited onto a fixed opaque background, then mapped to
+// the nearest palette entry by squared distance over the 8-bit RGB channels
+// (equal distances keep the lower index).  Floyd-Steinberg error diffusion
+// redistributes the quantization error, which makes the output visually
+// smoother than nearest-color mapping alone.
+//
+// A session keeps the error vectors that cross row boundaries so subsequent
+// updates can restart at the first dirty row instead of re-rendering the whole
+// image.  The result is bit-for-bit identical to running the whole image from
+// scratch.
+//
+// Rows alternate scan direction (left-to-right on even rows, right-to-left on
+// odd rows).  The 7/16, 3/16, 5/16 and 1/16 weights follow the scan direction,
+// and diffusion outside the row is dropped.  Errors are kept as signed 1/16
+// channel units, so every weight is an exact integer multiplication; each
+// weighted share is converted back with round-to-nearest, exact halves
+// rounding away from zero, before it is added to its target.
+// ---------------------------------------------------------------------------
+
+typedef struct {
+    // Rectangle in the canvas' own (possibly subcanvas) coordinate space.
+    int x, y, w, h;
+} Olivec_Quant_Rect;
+
+typedef struct {
+    // Inclusive row range.  y2 < y1 means that no row changed.
+    int y1, y2;
+} Olivec_Quant_Range;
+
+#define OLIVEC_QUANT_RANGE_EMPTY ((Olivec_Quant_Range){0, -1})
+
+typedef struct {
+    // Opaque background the source pixels are composited onto.
+    uint32_t background;
+    // Palette colors as RGBA values; only the RGB channels are used.
+    const uint32_t *palette;
+    size_t palette_count;
+} Olivec_Quant_Config;
+
+typedef struct Olivec_Quantizer Olivec_Quantizer;
+
+// Allocates a session and copies the palette.  Returns NULL on failure.
+OLIVECDEF Olivec_Quantizer *olivec_quantizer_create(const Olivec_Quant_Config *config);
+OLIVECDEF void olivec_quantizer_destroy(Olivec_Quantizer *quantizer);
+
+// Changing either of these discards all saved propagation state, so the next
+// update recomputes the whole canvas.  A canvas size change does the same.
+OLIVECDEF bool olivec_quantizer_set_palette(Olivec_Quantizer *quantizer,
+                                            const uint32_t *palette,
+                                            size_t palette_count);
+OLIVECDEF bool olivec_quantizer_set_background(Olivec_Quantizer *quantizer,
+                                               uint32_t background);
+// Forces the next update to be a full recomputation (for example after the
+// canvas contents were replaced by something other than a dirty rectangle).
+OLIVECDEF void olivec_quantizer_invalidate(Olivec_Quantizer *quantizer);
+
+// Quantizes the canvas into `indices` (one byte per pixel, row stride
+// `index_stride`, which must be at least the canvas width; the padding bytes
+// are not touched).  `dirty` describes the pixels changed since the previous
+// update, in the canvas' own (possibly subcanvas) coordinate space; it is
+// clipped to the canvas with the same rules as olivec_normalize_rect (negative
+// width/height swap the edges).  The first update, and any update after
+// invalidation, ignores `dirty` and renders the whole canvas.  Later updates
+// start at the first clipped dirty row and diffuse downwards, stopping as soon
+// as the error handed to the next row equals the saved one after the last
+// dirty row has been passed.  The returned range lists the rows whose indices
+// actually changed; y2 < y1 means nothing changed.  The canvas is never
+// modified.
+OLIVECDEF Olivec_Quant_Range olivec_quantizer_update(Olivec_Quantizer *quantizer,
+                                                     Olivec_Canvas canvas,
+                                                     uint8_t *indices,
+                                                     size_t index_stride,
+                                                     Olivec_Quant_Rect dirty);
+// Same as olivec_quantizer_update() but unconditionally refreshes the whole
+// canvas and reports every row as changed.
+OLIVECDEF Olivec_Quant_Range olivec_quantizer_update_full(Olivec_Quantizer *quantizer,
+                                                          Olivec_Canvas canvas,
+                                                          uint8_t *indices,
+                                                          size_t index_stride);
+
 #endif // OLIVE_C_
 
 #ifdef OLIVEC_IMPLEMENTATION
+
+#include <stdlib.h>
+#include <string.h>
 
 OLIVECDEF Olivec_Canvas olivec_canvas(uint32_t *pixels, size_t width, size_t height, size_t stride)
 {
@@ -1010,6 +1097,447 @@ OLIVECDEF void olivec_sprite_copy_bilinear(Olivec_Canvas oc, int x, int y, int w
             OLIVEC_PIXEL(oc, x, y) = olivec_pixel_bilinear(sprite, nx, ny, w, h);
         }
     }
+}
+// ---------------------------------------------------------------------------
+// Palette quantization implementation
+// ---------------------------------------------------------------------------
+
+// Errors are accumulated in 1/16 channel units, which makes the 7/16, 3/16,
+// 5/16 and 1/16 weights exact integer multiplications.  A pixel is quantized
+// from source*16 + accumulated_error, so all arithmetic stays integral.
+#define OLIVEC_QUANT_SCALE 16
+
+// Rounds value/divisor to the nearest integer.  Exact halves round away from
+// zero (8 -> 1 and -8 -> -1).  C99 integer division truncates towards zero,
+// so this rule works for both signs without relying on the implementation-
+// defined behaviour of shifting negatives.
+OLIVECDEF int olivec_quant_round_div(int value, int divisor)
+{
+    if (value >= 0) return (value + divisor/2)/divisor;
+    return -((-value + divisor/2)/divisor);
+}
+
+OLIVECDEF int olivec_quant_round16(int value)
+{
+    return olivec_quant_round_div(value, OLIVEC_QUANT_SCALE);
+}
+
+struct Olivec_Quantizer {
+    uint32_t background;
+    uint32_t *palette;
+    size_t palette_count;
+
+    size_t width, height;
+
+    // Error entering each row of the last computed image.  boundary[y] holds
+    // width*3 signed fixed-point values.  Row 0 always receives zeros; the
+    // error handed below the last row is discarded.
+    int *boundary;
+    // Scratch vectors, width*3 fixed-point values each.
+    int *incoming;
+    int *accumulator;
+    int *outgoing;
+    // Palette indices produced by the last update, width*height bytes.
+    uint8_t *mirror;
+    // One row of palette indices, width bytes.
+    uint8_t *row_indices;
+
+    int state_valid;
+    int output_valid;
+};
+
+OLIVECDEF bool olivec_quant_state_reserve(Olivec_Quantizer *q, size_t width, size_t height)
+{
+    size_t channels, pixels;
+
+    if (q->boundary != NULL && q->width == width && q->height == height) return true;
+
+    free(q->boundary);
+    free(q->incoming);
+    free(q->accumulator);
+    free(q->outgoing);
+    free(q->mirror);
+    free(q->row_indices);
+    q->boundary = NULL;
+    q->incoming = NULL;
+    q->accumulator = NULL;
+    q->outgoing = NULL;
+    q->mirror = NULL;
+    q->row_indices = NULL;
+    q->state_valid = 0;
+    q->output_valid = 0;
+    q->width = 0;
+    q->height = 0;
+
+    if (width == 0 || height == 0) return true;
+
+    if (width > (size_t) -1/3) return false;
+    channels = width*3;
+    if (height > (size_t) -1/channels) return false;
+    pixels = width*height;
+
+    q->boundary = (int *) malloc(pixels*3*sizeof(*q->boundary));
+    q->incoming = (int *) malloc(channels*sizeof(*q->incoming));
+    q->accumulator = (int *) malloc(channels*sizeof(*q->accumulator));
+    q->outgoing = (int *) malloc(channels*sizeof(*q->outgoing));
+    q->mirror = (uint8_t *) malloc(pixels);
+    q->row_indices = (uint8_t *) malloc(width);
+
+    if (q->boundary == NULL || q->incoming == NULL || q->accumulator == NULL ||
+        q->outgoing == NULL || q->mirror == NULL || q->row_indices == NULL) {
+        free(q->boundary);
+        free(q->incoming);
+        free(q->accumulator);
+        free(q->outgoing);
+        free(q->mirror);
+        free(q->row_indices);
+        q->boundary = NULL;
+        q->incoming = NULL;
+        q->accumulator = NULL;
+        q->outgoing = NULL;
+        q->mirror = NULL;
+        q->row_indices = NULL;
+        return false;
+    }
+
+    q->width = width;
+    q->height = height;
+    return true;
+}
+
+OLIVECDEF Olivec_Quantizer *olivec_quantizer_create(const Olivec_Quant_Config *config)
+{
+    Olivec_Quantizer *q;
+    uint32_t *palette;
+
+    if (config == NULL || config->palette == NULL || config->palette_count == 0) return NULL;
+
+    q = (Olivec_Quantizer *) calloc(1, sizeof(*q));
+    if (q == NULL) return NULL;
+
+    palette = (uint32_t *) malloc(config->palette_count*sizeof(*palette));
+    if (palette == NULL) {
+        free(q);
+        return NULL;
+    }
+    memcpy(palette, config->palette, config->palette_count*sizeof(*palette));
+
+    q->background = config->background;
+    q->palette = palette;
+    q->palette_count = config->palette_count;
+    return q;
+}
+
+OLIVECDEF void olivec_quantizer_destroy(Olivec_Quantizer *q)
+{
+    if (q == NULL) return;
+    free(q->palette);
+    free(q->boundary);
+    free(q->incoming);
+    free(q->accumulator);
+    free(q->outgoing);
+    free(q->mirror);
+    free(q->row_indices);
+    free(q);
+}
+
+OLIVECDEF void olivec_quantizer_invalidate(Olivec_Quantizer *q)
+{
+    if (q == NULL) return;
+    q->state_valid = 0;
+    q->output_valid = 0;
+}
+
+OLIVECDEF bool olivec_quantizer_set_palette(Olivec_Quantizer *q,
+                                            const uint32_t *palette,
+                                            size_t palette_count)
+{
+    uint32_t *copy;
+
+    if (q == NULL || palette == NULL || palette_count == 0) return false;
+
+    copy = (uint32_t *) malloc(palette_count*sizeof(*copy));
+    if (copy == NULL) return false;
+    memcpy(copy, palette, palette_count*sizeof(*copy));
+
+    free(q->palette);
+    q->palette = copy;
+    q->palette_count = palette_count;
+    olivec_quantizer_invalidate(q);
+    return true;
+}
+
+OLIVECDEF bool olivec_quantizer_set_background(Olivec_Quantizer *q, uint32_t background)
+{
+    if (q == NULL) return false;
+    q->background = background;
+    olivec_quantizer_invalidate(q);
+    return true;
+}
+
+// Reads one source pixel, composites it onto the fixed background and adds
+// the propagated fixed-point error for that pixel.  Returns the 8-bit
+// channels used for palette lookup in `pixel`, and the signed fixed-point
+// value used for error calculation in `fixed`.  The adjusted value can be
+// pushed below 0 or above 255*16 by the accumulated error; it is rounded with
+// the same round-half-away-from-zero rule either way and only then clamped for
+// palette lookup, so negative values never use a different rounding rule.
+OLIVECDEF void olivec_quant_read_pixel(const Olivec_Quantizer *q,
+                                       Olivec_Canvas canvas, int x, int y,
+                                       const int *errors,
+                                       int pixel[3], int fixed[3])
+{
+    uint32_t color = OLIVEC_PIXEL(canvas, x, y);
+    uint32_t r = OLIVEC_RED(color);
+    uint32_t g = OLIVEC_GREEN(color);
+    uint32_t b = OLIVEC_BLUE(color);
+    uint32_t a = OLIVEC_ALPHA(color);
+    uint32_t br = OLIVEC_RED(q->background);
+    uint32_t bg = OLIVEC_GREEN(q->background);
+    uint32_t bb = OLIVEC_BLUE(q->background);
+    int channel;
+
+    // Same integer blend as olivec_blend_color (background first).
+    r = (r*a + br*(255 - a))/255;
+    g = (g*a + bg*(255 - a))/255;
+    b = (b*a + bb*(255 - a))/255;
+
+    fixed[0] = (int) r*OLIVEC_QUANT_SCALE + errors[0];
+    fixed[1] = (int) g*OLIVEC_QUANT_SCALE + errors[1];
+    fixed[2] = (int) b*OLIVEC_QUANT_SCALE + errors[2];
+
+    for (channel = 0; channel < 3; ++channel) {
+        pixel[channel] = olivec_quant_round16(fixed[channel]);
+        if (pixel[channel] < 0) pixel[channel] = 0;
+        if (pixel[channel] > 255) pixel[channel] = 255;
+    }
+}
+
+// Nearest palette entry by squared distance over 8-bit RGB, preferring the
+// lower index when two entries are equally distant.
+OLIVECDEF size_t olivec_quant_nearest(const Olivec_Quantizer *q, const int pixel[3])
+{
+    size_t best = 0;
+    int best_distance = -1;
+    size_t i;
+
+    for (i = 0; i < q->palette_count; ++i) {
+        uint32_t color = q->palette[i];
+        int dr = pixel[0] - (int) OLIVEC_RED(color);
+        int dg = pixel[1] - (int) OLIVEC_GREEN(color);
+        int db = pixel[2] - (int) OLIVEC_BLUE(color);
+        int distance = dr*dr + dg*dg + db*db;
+        // Strictly smaller only: equal distances keep the lower index.
+        if (best_distance < 0 || distance < best_distance) {
+            best_distance = distance;
+            best = i;
+        }
+    }
+
+    return best;
+}
+
+OLIVECDEF void olivec_quant_add(int *errors, int index, int width,
+                                int channel, int value)
+{
+    if (index < 0 || index >= width) return; // Errors beyond the row are dropped.
+    errors[(size_t) index*3 + (size_t) channel] += value;
+}
+
+// Diffuses the quantization error of one pixel with the Floyd-Steinberg
+// weights.  The diagonal neighbours are mirrored on odd (right-to-left) rows.
+// `accumulator` belongs to the current row, `outgoing` to the row below.
+//
+// `fixed` and the accumulated errors are in 1/16 channel units, so each
+// contribution is rounded back down with round-half-away-from-zero; that is
+// the documented rule for the signed fixed point representation.
+OLIVECDEF void olivec_quant_diffuse(const Olivec_Quantizer *q, int y, int x,
+                                    const int fixed[3], size_t index,
+                                    int *accumulator, int *outgoing)
+{
+    int width = (int) q->width;
+    int direction = (y & 1) ? -1 : 1;
+    int channel;
+
+    for (channel = 0; channel < 3; ++channel) {
+        int palette_value = (int) ((q->palette[index] >> (8*(size_t) channel)) & 0xFF);
+        int error = fixed[channel] - palette_value*OLIVEC_QUANT_SCALE;
+
+        olivec_quant_add(accumulator, x + direction, width, channel,
+                         olivec_quant_round_div(error*7, 16));
+        olivec_quant_add(outgoing, x - direction, width, channel,
+                         olivec_quant_round_div(error*3, 16));
+        olivec_quant_add(outgoing, x, width, channel,
+                         olivec_quant_round_div(error*5, 16));
+        olivec_quant_add(outgoing, x + direction, width, channel,
+                         olivec_quant_round_div(error*1, 16));
+    }
+}
+
+// Renders one row.  `incoming` holds the fixed-point error from the row above,
+// `accumulator` is scratch for errors diffused inside this row, and `outgoing`
+// receives the error handed to the row below.  `row_indices` receives the
+// palette indices for the row.
+OLIVECDEF void olivec_quant_render_row(const Olivec_Quantizer *q,
+                                       Olivec_Canvas canvas, int y,
+                                       const int *incoming,
+                                       int *accumulator,
+                                       uint8_t *row_indices,
+                                       int *outgoing)
+{
+    int width = (int) q->width;
+    int direction = (y & 1) ? -1 : 1;
+    int start = direction > 0 ? 0 : width - 1;
+    int i;
+
+    memcpy(accumulator, incoming, (size_t) width*3*sizeof(*accumulator));
+    memset(outgoing, 0, (size_t) width*3*sizeof(*outgoing));
+
+    for (i = 0; i < width; ++i) {
+        int x = start + i*direction;
+        int pixel[3];
+        int fixed[3];
+        size_t index;
+
+        olivec_quant_read_pixel(q, canvas, x, y, accumulator + (size_t) x*3, pixel, fixed);
+        index = olivec_quant_nearest(q, pixel);
+        row_indices[x] = (uint8_t) index;
+        olivec_quant_diffuse(q, y, x, fixed, index, accumulator, outgoing);
+    }
+}
+
+OLIVECDEF void olivec_quant_write_output(const Olivec_Quantizer *q,
+                                         uint8_t *indices, size_t index_stride)
+{
+    size_t y;
+    for (y = 0; y < q->height; ++y) {
+        memcpy(indices + y*index_stride, q->mirror + y*q->width, q->width);
+    }
+}
+
+OLIVECDEF Olivec_Quant_Range olivec_quantizer_update_full(Olivec_Quantizer *q,
+                                                          Olivec_Canvas canvas,
+                                                          uint8_t *indices,
+                                                          size_t index_stride)
+{
+    Olivec_Quant_Range range = OLIVEC_QUANT_RANGE_EMPTY;
+    int y;
+
+    if (q == NULL || indices == NULL) return range;
+    if (index_stride < canvas.width) return range;
+    if (!olivec_quant_state_reserve(q, canvas.width, canvas.height)) return range;
+
+    q->state_valid = 0;
+    q->output_valid = 0;
+    if (q->width == 0 || q->height == 0) return range;
+
+    // Row 0 always starts with a zero error vector.
+    memset(q->boundary, 0, q->width*3*sizeof(*q->boundary));
+
+    for (y = 0; y < (int) q->height; ++y) {
+        int *incoming = q->boundary + (size_t) y*q->width*3;
+
+        olivec_quant_render_row(q, canvas, y, incoming, q->accumulator,
+                                q->row_indices, q->outgoing);
+        memcpy(q->mirror + (size_t) y*q->width, q->row_indices, q->width);
+
+        // Remember what was handed to the next row so a later update can
+        // compare against it and stop early.
+        if (y + 1 < (int) q->height) {
+            memcpy(q->boundary + (size_t) (y + 1)*q->width*3, q->outgoing,
+                   q->width*3*sizeof(*q->outgoing));
+        }
+    }
+
+    q->state_valid = 1;
+    q->output_valid = 1;
+    olivec_quant_write_output(q, indices, index_stride);
+
+    range.y1 = 0;
+    range.y2 = (int) q->height - 1;
+    return range;
+}
+
+OLIVECDEF Olivec_Quant_Range olivec_quantizer_update(Olivec_Quantizer *q,
+                                                     Olivec_Canvas canvas,
+                                                     uint8_t *indices,
+                                                     size_t index_stride,
+                                                     Olivec_Quant_Rect dirty)
+{
+    Olivec_Quant_Range range = OLIVEC_QUANT_RANGE_EMPTY;
+    Olivec_Normalized_Rect nr = {0};
+    int first, y;
+    int changed_first = (int) canvas.height, changed_last = -1;
+
+    if (q == NULL || indices == NULL) return range;
+    if (index_stride < canvas.width) return range;
+    if (!olivec_quant_state_reserve(q, canvas.width, canvas.height)) return range;
+
+    // First use, or state discarded after a palette/background/size change:
+    // recompute the whole image.
+    if (!q->state_valid || !q->output_valid) {
+        return olivec_quantizer_update_full(q, canvas, indices, index_stride);
+    }
+
+    if (q->width == 0 || q->height == 0) return range;
+
+    // Nothing was painted: the previous output is still valid.
+    if (!olivec_normalize_rect(dirty.x, dirty.y, dirty.w, dirty.h,
+                               canvas.width, canvas.height, &nr)) {
+        olivec_quant_write_output(q, indices, index_stride);
+        return range;
+    }
+
+    first = nr.y1;
+
+    // Rows above the first dirty row are unchanged, so the error they handed
+    // down is still the saved one.
+    memcpy(q->incoming, q->boundary + (size_t) first*q->width*3,
+           q->width*3*sizeof(*q->incoming));
+
+    for (y = first; y < (int) q->height; ++y) {
+        int row_changed = 0;
+        size_t x;
+
+        olivec_quant_render_row(q, canvas, y, q->incoming, q->accumulator,
+                                q->row_indices, q->outgoing);
+
+        for (x = 0; x < q->width; ++x) {
+            if (q->row_indices[x] != q->mirror[(size_t) y*q->width + x]) {
+                row_changed = 1;
+                break;
+            }
+        }
+        memcpy(q->mirror + (size_t) y*q->width, q->row_indices, q->width);
+        if (row_changed) {
+            if (y < changed_first) changed_first = y;
+            if (y > changed_last) changed_last = y;
+        }
+
+        if (y + 1 >= (int) q->height) break;
+
+        // Until every dirty row has been processed the saved error cannot be
+        // trusted, because the pixels of the remaining dirty rows changed.
+        // Once past the last dirty row, an identical error vector means the
+        // rows below produce exactly what they produced before: stop.
+        if (y >= nr.y2 &&
+            memcmp(q->outgoing, q->boundary + (size_t) (y + 1)*q->width*3,
+                   q->width*3*sizeof(*q->outgoing)) == 0) {
+            break;
+        }
+
+        memcpy(q->boundary + (size_t) (y + 1)*q->width*3, q->outgoing,
+               q->width*3*sizeof(*q->outgoing));
+        memcpy(q->incoming, q->outgoing, q->width*3*sizeof(*q->incoming));
+    }
+
+    olivec_quant_write_output(q, indices, index_stride);
+
+    if (changed_last >= 0) {
+        range.y1 = changed_first;
+        range.y2 = changed_last;
+    }
+    return range;
 }
 
 #endif // OLIVEC_IMPLEMENTATION
