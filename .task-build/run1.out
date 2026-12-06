@@ -1,0 +1,2 @@
+FAIL /Users/lzy/pro/UserFB/workspace/RE20261207BRE20261129GZ1694/attempts/20261206T160648541927Z/repo/tests/deblock_contract.c:318 cm >= 2
+CONTRACT_OK case=strength_intra_grid samples=1536 changed_input=222 guards_ok=1

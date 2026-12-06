@@ -1,0 +1,26 @@
+FAIL /Users/lzy/pro/UserFB/workspace/RE20261207BRE20261129GZ1694/attempts/20261206T160648541927Z/repo/tests/deblock_contract.c:326 dc_h_run(&h, "strength_intra_grid") == 0
+FIRST_DIFF case=strength_intra_grid plane=0 x=16 y=4 ref=144 prod=145 total_diff=45 changed_input=1052 guards_ok=1
+  DIFF p0 (16,4) ref=144 prod=145 in=147
+  DIFF p0 (16,8) ref=160 prod=161 in=163
+  DIFF p0 (16,12) ref=176 prod=177 in=179
+  DIFF p0 (3,15) ref=142 prod=141 in=138
+  DIFF p0 (4,15) ref=144 prod=145 in=146
+  DIFF p0 (7,15) ref=156 prod=155 in=152
+  DIFF p0 (8,15) ref=158 prod=159 in=160
+  DIFF p0 (11,15) ref=170 prod=169 in=166
+  DIFF p0 (12,15) ref=172 prod=173 in=174
+  DIFF p0 (19,15) ref=198 prod=197 in=194
+  DIFF p0 (20,15) ref=200 prod=201 in=202
+  DIFF p0 (23,15) ref=212 prod=211 in=208
+  DIFF p0 (24,15) ref=214 prod=215 in=216
+  DIFF p0 (27,15) ref=226 prod=225 in=222
+  DIFF p0 (28,15) ref=228 prod=229 in=230
+  DIFF p0 (6,16) ref=157 prod=156 in=157
+  DIFF p0 (10,16) ref=171 prod=170 in=171
+  DIFF p0 (22,16) ref=213 prod=212 in=213
+  DIFF p0 (26,16) ref=227 prod=226 in=227
+  DIFF p0 (26,19) ref=239 prod=238 in=236
+  DIFF p0 (27,19) ref=243 prod=242 in=238
+  DIFF p0 (16,20) ref=208 prod=209 in=211
+  DIFF p0 (26,20) ref=242 prod=243 in=243
+  DIFF p0 (28,20) ref=248 prod=249 in=253

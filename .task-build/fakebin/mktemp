@@ -1,0 +1,9 @@
+#!/bin/sh
+# Local sandbox shim: the platform /usr/bin/mktemp insists on
+# /var/folders which this Seatbelt sandbox denies.  Create the log
+# under the repo build dir instead.  Not part of the deliverable.
+d="${DC_MKTEMP_DIR:-./.task-build/tmp}"
+mkdir -p "$d" || exit 1
+f="$d/targetlog.$$.$(date +%s).$RANDOM"
+: > "$f" || exit 1
+printf '%s\n' "$f"

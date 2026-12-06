@@ -1,0 +1,23 @@
+FAIL /Users/lzy/pro/UserFB/workspace/RE20261207BRE20261129GZ1694/attempts/20261206T160648541927Z/repo/tests/deblock_contract.c:798 dc_h_run(&h, "threshold_chroma_top_gate") == 0
+CONTRACT_OK case=strength_intra_grid samples=1536 changed_input=1047 guards_ok=1
+CASE strength intra_cross_and_inner checks=6
+CONTRACT_OK case=strength_partitions samples=1536 changed_input=346 guards_ok=1
+CASE strength partition_quick_branches checks=3
+CONTRACT_OK case=strength_outer_identity samples=1152 changed_input=287 guards_ok=1
+CASE strength outer_ref_mv_residual_rules checks=9
+CONTRACT_OK case=strength_slice_gate samples=3072 changed_input=107 guards_ok=1
+CASE strength slice_idc_gating checks=115
+GROUP strength cases=4 checks=133 COMPLETE
+CONTRACT_OK case=threshold_luma_tc samples=768 changed_input=40 guards_ok=1
+CASE threshold luma_qp_offsets_tc_clip checks=7
+CONTRACT_OK case=threshold_chroma_map samples=1536 changed_input=75 guards_ok=1
+CASE threshold chroma_map_per_side_average checks=6
+FIRST_DIFF case=threshold_chroma_top_gate plane=1 x=0 y=7 ref=122 prod=120 total_diff=8 changed_input=39 guards_ok=1
+  DIFF p1 (0,7) ref=122 prod=120 in=120
+  DIFF p1 (1,7) ref=122 prod=120 in=120
+  DIFF p1 (0,8) ref=141 prod=143 in=143
+  DIFF p1 (1,8) ref=141 prod=143 in=143
+  DIFF p2 (0,7) ref=122 prod=120 in=120
+  DIFF p2 (1,7) ref=122 prod=120 in=120
+  DIFF p2 (0,8) ref=141 prod=143 in=143
+  DIFF p2 (1,8) ref=141 prod=143 in=143

@@ -1,0 +1,5 @@
+---
+triple:          'arm64-apple-darwin'
+binary-path:     '/Users/lzy/pro/UserFB/workspace/RE20261207BRE20261129GZ1694/attempts/20261206T160648541927Z/repo/.task-build/target_asan'
+relocations:     []
+...

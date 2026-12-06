@@ -1,0 +1,5 @@
+FAIL /Users/lzy/pro/UserFB/workspace/RE20261207BRE20261129GZ1694/attempts/20261206T160648541927Z/repo/tests/deblock_contract.c:373 dc_h_run(&h, "strength_partitions") == 0
+CONTRACT_OK case=strength_intra_grid samples=1536 changed_input=1047 guards_ok=1
+S1 plane_changed Y=767 CbCr=280
+CASE strength intra_cross_and_inner checks=6
+FIRST_DIFF case=strength_partitions plane=1 x=27 y=2 ref=196 prod=195 total_diff=8 changed_input=340 guards_ok=1
