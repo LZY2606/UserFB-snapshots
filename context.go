@@ -19,6 +19,11 @@ type Context struct {
 	index    int                    // the index of the currently executing handler in handlers
 	handlers []Handler              // the handlers associated with the current route
 	writer   DataWriter
+
+	// tracker observes the response write path and tracks the first commit.
+	tracker *commitTracker
+	// scope holds the per-request lazily constructed scoped resources.
+	scope *requestScope
 }
 
 // NewContext creates a new Context object with the given response, request, and the handlers.
@@ -70,6 +75,35 @@ func (c *Context) Set(name string, value interface{}) {
 		c.data = make(map[string]interface{})
 	}
 	c.data[name] = value
+}
+
+// Resolve returns the request-scoped resource registered under name by
+// Router.RegisterScoped. The factory is executed at most once per name within
+// the current request: repeated Resolve calls return the same instance.
+//
+// It returns an error wrapping ErrDependencyMissing when no factory is
+// registered for the name, ErrDependencyCycle when the resolution chain contains
+// a cycle, and ErrDependencyClosed when the resource has already been released
+// during request shutdown. Factory failures are returned as-is and are not
+// cached, so a later Resolve retries the factory.
+//
+// Resolution is only intended for synchronous calls within the request
+// goroutine.
+func (c *Context) Resolve(name string) (interface{}, error) {
+	if c.scope == nil {
+		// Contexts created directly with NewContext (e.g. handler unit tests)
+		// still get a fresh, empty scope instead of sharing any state.
+		c.scope = newRequestScope(c.router, c)
+	}
+	return c.scope.resolve(name)
+}
+
+// ResponseCommitted reports whether the first final response has been
+// submitted through Write, WriteWithStatus or a direct Response.Write /
+// Response.WriteHeader call. Once committed, the status code, headers and
+// body can no longer be changed by error handling.
+func (c *Context) ResponseCommitted() bool {
+	return c.tracker != nil && c.tracker.Committed()
 }
 
 // Query returns the first value for the named component of the URL query parameters.
@@ -189,9 +223,11 @@ func (c *Context) SetDataWriter(writer DataWriter) {
 
 // init sets the request and response of the context and resets all other properties.
 func (c *Context) init(response http.ResponseWriter, request *http.Request) {
-	c.Response = response
+	c.tracker = &commitTracker{ResponseWriter: response}
+	c.Response = c.tracker
 	c.Request = request
 	c.data = nil
+	c.scope = nil
 	c.index = -1
 	c.writer = DefaultDataWriter
 }

@@ -22,13 +22,20 @@ type (
 		RouteGroup
 		IgnoreTrailingSlash bool // whether to ignore trailing slashes in the end of the request URL
 		UseEscapedPath      bool // whether to use encoded URL instead of decoded URL to match routes
-		pool                sync.Pool
-		routes              []*Route
-		namedRoutes         map[string]*Route
-		stores              map[string]routeStore
-		maxParams           int
-		notFound            []Handler
-		notFoundHandlers    []Handler
+		// ScopeErrorHandler, when set, handles the error returned by the handler
+		// chain and every error returned by a scoped resource release function.
+		// It is invoked in the order the errors are produced. Returning nil means
+		// the error was handled; returning a non-nil error falls back to the
+		// router's default error response for that returned error.
+		ScopeErrorHandler func(*Context, error) error
+		pool              sync.Pool
+		routes            []*Route
+		namedRoutes       map[string]*Route
+		stores            map[string]routeStore
+		scopeFactories    map[string]ScopeFactory
+		maxParams         int
+		notFound          []Handler
+		notFoundHandlers  []Handler
 	}
 
 	// routeStore stores route paths and the corresponding handlers.
@@ -55,8 +62,9 @@ var Methods = []string{
 // New creates a new Router object.
 func New() *Router {
 	r := &Router{
-		namedRoutes: make(map[string]*Route),
-		stores:      make(map[string]routeStore),
+		namedRoutes:    make(map[string]*Route),
+		stores:         make(map[string]routeStore),
+		scopeFactories: make(map[string]ScopeFactory),
 	}
 	r.RouteGroup = *newRouteGroup("", r, make([]Handler, 0))
 	r.NotFound(MethodNotAllowedHandler, NotFoundHandler)
@@ -74,6 +82,7 @@ func New() *Router {
 func (r *Router) ServeHTTP(res http.ResponseWriter, req *http.Request) {
 	c := r.pool.Get().(*Context)
 	c.init(res, req)
+	c.scope = newRequestScope(r, c)
 	if r.UseEscapedPath {
 		c.handlers, c.pnames = r.find(req.Method, r.normalizeRequestPath(req.URL.EscapedPath()), c.pvalues)
 		for i, v := range c.pvalues {
@@ -82,9 +91,11 @@ func (r *Router) ServeHTTP(res http.ResponseWriter, req *http.Request) {
 	} else {
 		c.handlers, c.pnames = r.find(req.Method, r.normalizeRequestPath(req.URL.Path), c.pvalues)
 	}
-	if err := c.Next(); err != nil {
-		r.handleError(c, err)
-	}
+	// The scope lives until this outermost ServeHTTP call returns: nested
+	// middleware may still use resolved instances after their own Next call,
+	// and Abort / 404 / 405 / handler errors all go through the same shutdown.
+	chainErr := c.Next()
+	r.finishRequest(c, chainErr)
 	r.pool.Put(c)
 }
 
