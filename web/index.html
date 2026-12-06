@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>布局实验室 · 死键组合机</title>
+<link rel="stylesheet" href="./editor.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <h1>布局实验室</h1>
+    <p class="tagline">浏览器内的死键与组合序列编辑器 · 不修改系统键盘</p>
+  </div>
+  <div class="layout-picker">
+    <label for="demoSelect">内置布局</label>
+    <select id="demoSelect"></select>
+    <button id="loadDemo" type="button">载入</button>
+    <span class="divider">|</span>
+    <label for="savedSelect">已保存</label>
+    <select id="savedSelect"><option value="">（无）</option></select>
+    <button id="openSaved" type="button">打开</button>
+  </div>
+</header>
+
+<main class="workspace">
+  <!-- Left: the simulated keyboard and the typing surface ------------------>
+  <section class="pane keyboard-pane" aria-labelledby="kbTitle">
+    <div class="pane-head">
+      <h2 id="kbTitle">模拟键盘</h2>
+      <div class="layer-toggle" role="group" aria-label="布局层">
+        <button type="button" data-layer="base" class="layer-btn active">Base</button>
+        <button type="button" data-layer="shift" class="layer-btn">Shift</button>
+      </div>
+    </div>
+
+    <div class="typing-surface">
+      <div class="field-label">已提交正文</div>
+      <div id="bodyOut" class="body-out" aria-live="off" data-testid="body-out"></div>
+      <div class="preview-line">
+        <span class="field-label">候选预览</span>
+        <span id="pendingOut" class="pending-out" data-testid="pending-out"></span>
+      </div>
+      <div class="fallback-line">
+        <span class="field-label">回退文本</span>
+        <span id="fallbackOut" class="fallback-out" data-testid="fallback-out"></span>
+      </div>
+      <div id="candidatesOut" class="fallback-out" data-testid="candidates-out"></div>
+      <div id="statusLine" class="status-line" role="status"></div>
+    </div>
+
+    <div id="keyboard" class="keyboard" data-testid="keyboard"></div>
+    <div class="controls">
+      <button type="button" id="btnBackspace" class="ctl">⌫ Backspace</button>
+      <button type="button" id="btnEscape" class="ctl">Esc 丢弃前缀</button>
+      <button type="button" id="btnReset" class="ctl">清空</button>
+    </div>
+    <p class="hint">按键：字母/空格在邮箱式键盘上；Backspace 回退一级前缀；Escape 丢弃前缀。切换层会取消前缀且不输出回退。</p>
+  </section>
+
+  <!-- Right: the finite-state table editor ------------------------------->
+  <section class="pane editor-pane" aria-labelledby="edTitle">
+    <div class="pane-head">
+      <h2 id="edTitle">有限状态表</h2>
+      <div class="editor-actions">
+        <span id="saveState" class="save-state" data-testid="save-state">未保存</span>
+        <button type="button" id="btnAddState">＋ 前缀状态</button>
+        <button type="button" id="btnValidate">校验</button>
+        <button type="button" id="btnSave" class="primary">保存到本地服务</button>
+      </div>
+    </div>
+
+    <div class="meta-row">
+      <label>布局 id <input id="layoutId" type="text" pattern="[a-z0-9-]+" spellcheck="false"></label>
+      <label>名称 <input id="layoutName" type="text" spellcheck="false"></label>
+    </div>
+
+    <div id="validationPanel" class="validation-panel" data-testid="validation-panel"></div>
+
+    <div class="states-wrap">
+      <table class="states-table" data-testid="states-table">
+        <thead>
+          <tr>
+            <th>状态</th><th>类型</th><th>回退文本</th><th>出边</th><th></th>
+          </tr>
+        </thead>
+        <tbody id="statesBody"></tbody>
+      </table>
+    </div>
+
+    <div class="legend">
+      出边写作 <code>键@层 → 目标 = 文本</code>。目标为 <code>root</code> 或前缀状态；
+      文本为空表示「继续前缀」；文本非空表示提交该字符串。
+      <code>base</code> 与 <code>shift</code> 是两条独立输入，因此同键不同层不算重复边。
+    </div>
+
+    <div class="editorial-help">
+      <h3>编辑规则</h3>
+      <ul>
+        <li>同一状态、同一按键、同一层只能有一条出边；重复则拒绝保存。</li>
+        <li>不可达状态报错；没有任何提交出口的前缀环报错。</li>
+        <li>保存即校验：任何错误都会阻止写入，并显示原因。</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<template id="stateRowTemplate">
+  <tr class="state-row">
+    <td class="cell-id"><span class="state-id"></span><span class="pinned" title="状态身份固定">●</span></td>
+    <td class="cell-kind"><select class="kind-select"><option value="prefix">prefix</option><option value="root">root</option></select></td>
+    <td class="cell-fallback"><input class="fallback-input" type="text" spellcheck="false" placeholder="未匹配普通键先输出此文本"></td>
+    <td class="cell-edges">
+      <ul class="edges-list"></ul>
+      <form class="edge-form">
+        <select class="edge-key"></select>
+        <select class="edge-layer"><option value="base">base</option><option value="shift">shift</option></select>
+        <span class="arrow">→</span>
+        <select class="edge-to"></select>
+        <input class="edge-output" type="text" placeholder="输出文本（空=继续前缀）" spellcheck="false">
+        <button type="submit" class="edge-add">＋</button>
+      </form>
+    </td>
+    <td class="cell-del"><button type="button" class="row-del" title="删除状态">✕</button></td>
+  </tr>
+</template>
+
+<script src="./app.js" type="module"></script>
+</body>
+</html>

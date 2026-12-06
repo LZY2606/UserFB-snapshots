@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>浏览器演示步骤 · 布局实验室</title>
+<link rel="stylesheet" href="./editor.css">
+<style>
+  .demo-wrap { max-width: 980px; margin: 0 auto; padding: 22px; }
+  .step { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 16px 18px; margin: 14px 0; }
+  .step h3 { font-size: 15px; margin-bottom: 6px; }
+  .step .how { color: var(--muted); font-size: 13px; margin: 4px 0 10px; }
+  .step .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .step .result { font-family: var(--mono); font-size: 12.5px; white-space: pre-wrap; padding: 8px 10px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line); }
+  .step .pass { color: var(--ok); }
+  .step .fail { color: var(--err); }
+  .navbar { display: flex; gap: 12px; align-items: center; padding: 14px 22px; border-bottom: 1px solid var(--line); background: var(--panel); }
+  .navbar a { color: var(--accent); text-decoration: none; font-size: 13px; }
+</style>
+</head>
+<body>
+<nav class="navbar">
+  <strong>布局实验室 · 浏览器演示</strong>
+  <a href="./index.html">← 返回编辑器</a>
+  <span id="svcBadge" class="save-state"></span>
+</nav>
+
+<main class="demo-wrap">
+  <p class="how">这些步骤直接调用编辑器里真实的 <code>web/fsm.js</code> 有限状态机，和在键盘上点击一致。每一步显示期望值、实际值与结论。加载页面后点击「运行全部」即可。</p>
+
+  <div class="step" data-step="normal">
+    <h3>1 · 正常回退（normal）</h3>
+    <div class="how">用重音布局：点击死键 <code>´</code>（acute），再点击普通键 <code>x</code>。期望：先输出回退文本 <code>´</code>，再输出 <code>x</code>，随后回到根状态。</div>
+    <div class="actions"><button type="button" class="run-one">运行此步</button></div>
+    <div class="result"></div>
+  </div>
+
+  <div class="step" data-step="counterexample">
+    <h3>2 · 反例：Backspace 回退一级（counterexample）</h3>
+    <div class="how">用双前缀布局：连按两次 <code>´</code> 进入 <code>root → acute → double</code>，再按 Backspace。期望：回到 <code>acute</code>，已提交正文不变（仍为空）。</div>
+    <div class="actions"><button type="button" class="run-one">运行此步</button></div>
+    <div class="result"></div>
+  </div>
+
+  <div class="step" data-step="recovery">
+    <h3>3 · 恢复：切换层取消前缀（recovery）</h3>
+    <div class="how">用重音布局：按 <code>´</code> 进入前缀，再切换到 Shift 层。期望：前缀取消，且不输出任何回退文本 <code>´</code>。</div>
+    <div class="actions"><button type="button" class="run-one">运行此步</button></div>
+    <div class="result"></div>
+  </div>
+
+  <div class="step" data-step="editor">
+    <h3>4 · 编辑器拒绝重复边</h3>
+    <div class="how">给根状态添加第二条同键同层出边（<code>x@base → root = xx</code>），调用页面校验器。期望：返回 <code>edge-duplicate</code> 并禁止保存。</div>
+    <div class="actions"><button type="button" class="run-one">运行此步</button></div>
+    <div class="result"></div>
+  </div>
+
+  <div class="step" data-step="identity">
+    <h3>5 · 保存重开不改变状态身份</h3>
+    <div class="how">载入双前缀布局，记录状态 id。若本地服务在线：保存后重新打开，比较 id 集合。否则展示页面内序列化前后的 id 集合。</div>
+    <div class="actions"><button type="button" class="run-one">运行此步</button></div>
+    <div class="result"></div>
+  </div>
+
+  <div class="actions"><button type="button" id="runAll" class="primary">运行全部</button></div>
+</main>
+
+<script type="module">
+import { BUILTIN_DEMOS } from "./demos.js";
+import { apply, newSession, validate, runOps } from "./fsm.js";
+
+const results = new Map();
+
+function report(stepName, lines, pass) {
+  const el = document.querySelector(`[data-step="${stepName}"] .result`);
+  el.textContent = lines.join("\n");
+  el.className = "result " + (pass ? "pass" : "fail");
+  results.set(stepName, pass);
+}
+
+function pressOps(layout, ops) {
+  return runOps(layout, ops);
+}
+
+const runners = {
+  normal: async () => {
+    const l = BUILTIN_DEMOS["demo-accents"];
+    const r = pressOps(l, [{ op: "press", key: "acute" }, { op: "press", key: "x" }]);
+    const pass = r.session.body === "´x" && r.session.stack.length === 0 && r.steps[0].pending === "´";
+    report("normal", [
+      "期望：body = ´x，状态 = root，前缀已清空",
+      `实际：body = ${JSON.stringify(r.session.body)}，前缀深度 = ${r.session.stack.length}`,
+      `前缀阶段预览：${JSON.stringify(r.steps[0].pending)}（正文仍为空：${JSON.stringify(r.steps[0].body)}）`,
+      pass ? "结论：通过" : "结论：失败",
+    ], pass);
+  },
+  counterexample: async () => {
+    const l = BUILTIN_DEMOS["demo-double"];
+    const r = pressOps(l, [
+      { op: "press", key: "acute" },
+      { op: "press", key: "acute" },
+      { op: "backspace" },
+    ]);
+    const pass = r.session.stack.length === 1 && r.session.stack[0].state === "acute" && r.session.body === "";
+    report("counterexample", [
+      "期望：Backspace 后状态 = acute，正文不变（空）",
+      `实际：状态 = ${r.session.stack[0]?.state || "(root)"}，正文 = ${JSON.stringify(r.session.body)}，前缀深度 = ${r.session.stack.length}`,
+      pass ? "结论：通过" : "结论：失败",
+    ], pass);
+  },
+  recovery: async () => {
+    const l = BUILTIN_DEMOS["demo-accents"];
+    const r = pressOps(l, [{ op: "press", key: "acute" }, { op: "switch-layer", layer: "shift" }]);
+    const pass = r.session.stack.length === 0 && r.session.body === "";
+    report("recovery", [
+      "期望：切换层后前缀取消，无 ´ 回退输出",
+      `实际：前缀深度 = ${r.session.stack.length}，正文 = ${JSON.stringify(r.session.body)}，层 = ${r.session.layer}`,
+      pass ? "结论：通过" : "结论：失败",
+    ], pass);
+  },
+  editor: async () => {
+    const l = JSON.parse(JSON.stringify(BUILTIN_DEMOS["demo-accents"]));
+    l.states.find((s) => s.id === "root").edges.push({ key: "x", layer: "base", to: "root", output: "xx" });
+    const v = validate(l);
+    const dup = v.problems.filter((p) => p.code === "edge-duplicate");
+    const pass = !v.ok && dup.length === 1;
+    report("editor", [
+      "期望：校验失败，问题码 edge-duplicate",
+      `实际：ok = ${v.ok}，问题 = ${v.problems.map((p) => p.code).join(", ")}`,
+      pass ? "结论：通过（保存按钮将被禁用）" : "结论：失败",
+    ], pass);
+  },
+  identity: async () => {
+    const l = BUILTIN_DEMOS["demo-double"];
+    const ids = l.states.map((s) => s.id).sort().join(",");
+    const roundTrip = JSON.parse(JSON.stringify(l));
+    const reopened = roundTrip.states.map((s) => s.id).sort().join(",");
+    const pass = ids === reopened;
+
+    let serviceNote = "本地服务离线：使用页面内 JSON 往返比较。";
+    try {
+      const res = await fetch("/api/health");
+      if (res.ok) {
+        serviceNote = "本地服务在线。";
+        const save = await fetch("/api/layouts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ layout: { ...roundTrip, id: "demo-identity-check" } }),
+        });
+        const saved = await save.json();
+        if (save.status === 201) {
+          const loaded = await (await fetch("/api/layouts/demo-identity-check")).json();
+          const after = (loaded.stateIds || []).sort().join(",");
+          report("identity", [
+            "期望：保存重开前后状态 id 集合一致",
+            `实际：保存前 = ${ids}`,
+            `      重开后 = ${after}`,
+            serviceNote,
+            ids === after ? "结论：通过" : "结论：失败",
+          ], ids === after);
+          return;
+        }
+        serviceNote += ` 保存返回 ${save.status}：${saved.error || ""}`;
+      }
+    } catch (err) {
+      serviceNote = "本地服务离线：" + err.message;
+    }
+    report("identity", [
+      "期望：序列化前后状态 id 集合一致",
+      `实际：载入 = ${ids}`,
+      `      重开 = ${reopened}`,
+      serviceNote,
+      pass ? "结论：通过" : "结论：失败",
+    ], pass);
+  },
+};
+
+async function runAll() {
+  for (const name of Object.keys(runners)) await runners[name]();
+  const ok = [...results.values()].every(Boolean);
+  document.getElementById("runAll").textContent = ok ? "全部通过 ✓" : "存在失败 ✗";
+}
+
+for (const btn of document.querySelectorAll(".run-one")) {
+  btn.addEventListener("click", () => {
+    const step = btn.closest(".step").dataset.step;
+    runners[step]();
+  });
+}
+document.getElementById("runAll").addEventListener("click", runAll);
+runAll();
+</script>
+</body>
+</html>
