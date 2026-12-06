@@ -126,6 +126,7 @@ class SPSParser {
 
         let sar_width = 1, sar_height = 1;
         let fps = 0, fps_fixed = true, fps_num = 0, fps_den = 0;
+        let colorDescription = {videoSignalPresent: false};
 
         let vui_parameters_present_flag = gb.readBool();
         if (vui_parameters_present_flag) {
@@ -147,10 +148,39 @@ class SPSParser {
                 gb.readBool();  // overscan_appropriate_flag
             }
             if (gb.readBool()) {  // video_signal_type_present_flag
-                gb.readBits(4);  // video_format & video_full_range_flag
-                if (gb.readBool()) {  // colour_description_present_flag
-                    gb.readBits(24);  // colour_primaries & transfer_characteristics & matrix_coefficients
+                // u(3) video_format followed by u(1) video_full_range_flag;
+                // readBits() returns the 4 bits MSB-first, so the range flag
+                // is the least significant bit.
+                let videoSignalType = gb.readBits(4);
+                let videoFormat = videoSignalType >>> 1;
+                let videoFullRangeFlag = (videoSignalType & 0x01) === 1;
+
+                let colourDescriptionPresent = gb.readBool();  // colour_description_present_flag
+                let colourPrimaries = null;
+                let transferCharacteristics = null;
+                let matrixCoefficients = null;
+                if (colourDescriptionPresent) {
+                    colourPrimaries = gb.readByte();       // colour_primaries
+                    transferCharacteristics = gb.readByte();  // transfer_characteristics
+                    matrixCoefficients = gb.readByte();   // matrix_coefficients
                 }
+
+                colorDescription = {
+                    videoSignalPresent: true,
+                    videoFormat: videoFormat,
+                    fullRange: videoFullRangeFlag,
+                    colourDescriptionPresent: colourDescriptionPresent,
+                    // null when colour_description_present_flag == 0; the
+                    // aggregation layer normalizes missing fields to 2
+                    // (unspecified) for comparison and the nclx box.
+                    primaries: colourPrimaries,
+                    transfer: transferCharacteristics,
+                    matrix: matrixCoefficients
+                };
+            } else {
+                // Video signal type is not declared at all. Do not infer colour
+                // from resolution or any other SPS field.
+                colorDescription = {videoSignalPresent: false};
             }
             if (gb.readBool()) {  // chroma_loc_info_present_flag
                 gb.readUEG();  // chroma_sample_loc_type_top_field
@@ -222,7 +252,11 @@ class SPSParser {
             present_size: {
                 width: present_width,
                 height: codec_height
-            }
+            },
+
+            // AVC video signal colour description extracted from VUI,
+            // normalized per-SPS (missing colour fields stay null).
+            color: colorDescription
         };
     }
 

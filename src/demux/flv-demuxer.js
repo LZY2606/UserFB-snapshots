@@ -19,6 +19,7 @@
 import Log from '../utils/logger.js';
 import AMF from './amf-parser.js';
 import SPSParser from './sps-parser.js';
+import {resolveColorConfiguration} from './color-config.js';
 import DemuxErrors from './demux-errors.js';
 import MediaInfo from '../core/media-info.js';
 import {IllegalStateException} from '../utils/exception.js';
@@ -876,27 +877,28 @@ class FLVDemuxer {
             return;
         }
 
-        let meta = this._videoMetadata;
         let track = this._videoTrack;
         let le = this._littleEndian;
         let v = new DataView(arrayBuffer, dataOffset, dataSize);
 
-        if (!meta) {
-            if (this._hasVideo === false && this._hasVideoFlagOverrided === false) {
-                this._hasVideo = true;
-                this._mediaInfo.hasVideo = true;
-            }
-
-            meta = this._videoMetadata = {};
-            meta.type = 'video';
-            meta.id = track.id;
-            meta.timescale = this._timescale;
-            meta.duration = this._duration;
-        } else {
-            if (typeof meta.avcc !== 'undefined') {
-                Log.w(this.TAG, 'Found another AVCDecoderConfigurationRecord!');
-            }
+        if (this._hasVideo === false && this._hasVideoFlagOverrided === false) {
+            this._hasVideo = true;
+            this._mediaInfo.hasVideo = true;
         }
+
+        if (this._videoMetadata != null && typeof this._videoMetadata.avcc !== 'undefined') {
+            Log.w(this.TAG, 'Found another AVCDecoderConfigurationRecord!');
+        }
+
+        // Every AVCDecoderConfigurationRecord is a self-contained candidate
+        // configuration. Build a fresh metadata object so the remuxer keeps
+        // referencing the previous (active) configuration while it drains the
+        // last stashed frame of the old generation.
+        let meta = this._videoMetadata = {};
+        meta.type = 'video';
+        meta.id = track.id;
+        meta.timescale = this._timescale;
+        meta.duration = this._duration;
 
         let version = v.getUint8(0);  // configurationVersion
         let avcProfile = v.getUint8(1);  // avcProfileIndication
@@ -923,6 +925,9 @@ class FLVDemuxer {
         }
 
         let offset = 6;
+        // Color descriptors of every non-empty SPS in this avcC; the remuxer
+        // validates the whole set before accepting the candidate configuration.
+        let spsColorDescriptors = [];
 
         for (let i = 0; i < spsCount; i++) {
             let len = v.getUint16(offset, !le);  // sequenceParameterSetLength
@@ -937,8 +942,10 @@ class FLVDemuxer {
             offset += len;
 
             let config = SPSParser.parseSPS(sps);
+            spsColorDescriptors.push(config.color);
             if (i !== 0) {
-                // ignore other sps's config
+                // other sps's dimensions/config are ignored, but its colour
+                // description was collected for the avcC-wide consistency check
                 continue;
             }
 
@@ -1023,6 +1030,10 @@ class FLVDemuxer {
 
         meta.avcc = new Uint8Array(dataSize);
         meta.avcc.set(new Uint8Array(arrayBuffer, dataOffset, dataSize), 0);
+        // Resolve the colour configuration across all non-empty SPS of this
+        // same avcC. null => no video signal declared (no colr);
+        // {conflict: true} => the remuxer must reject this candidate.
+        meta.colorConfig = resolveColorConfiguration(spsColorDescriptors);
         Log.v(this.TAG, 'Parsed AVCDecoderConfigurationRecord');
 
         if (this._isInitialMetadataDispatched()) {

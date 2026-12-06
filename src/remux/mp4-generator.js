@@ -22,7 +22,7 @@ class MP4 {
 
     static init() {
         MP4.types = {
-            avc1: [], avcC: [], btrt: [], dinf: [],
+            avc1: [], avcC: [], btrt: [], colr: [], dinf: [],
             dref: [], esds: [], ftyp: [], hdlr: [],
             mdat: [], mdhd: [], mdia: [], mfhd: [],
             minf: [], moof: [], moov: [], mp4a: [],
@@ -429,7 +429,39 @@ class MP4 {
             0x00, 0x18,              // depth
             0xFF, 0xFF               // pre_defined = -1
         ]);
-        return MP4.box(MP4.types.avc1, data, MP4.box(MP4.types.avcC, avcc));
+        let avcCBox = MP4.box(MP4.types.avcC, avcc);
+        let colrBox = MP4.colr(meta);
+        if (colrBox != null) {
+            // ColourInformationBox ('colr') with colour_type 'nclx', appended
+            // after avcC inside avc1. The SPS VUI values are reused verbatim:
+            // primaries / transfer / matrix use the same numbering as H.264,
+            // and video_full_range_flag maps to the nclx colour_range bit.
+            return MP4.box(MP4.types.avc1, data, avcCBox, colrBox);
+        }
+        return MP4.box(MP4.types.avc1, data, avcCBox);
+    }
+
+    // Colour information box, nclx variant (ISO/IEC 14496-12).
+    // Returns null when the configuration carries no resolved colour
+    // description (legacy input without video signal, or rejected conflict).
+    static colr(meta) {
+        let color = meta && meta.colorConfig;
+        if (color == null || color.conflict === true) {
+            return null;
+        }
+
+        let primaries = color.primaries & 0xFFFF;
+        let transfer = color.transfer & 0xFFFF;
+        let matrix = color.matrix & 0xFFFF;
+        let data = new Uint8Array([
+            0x6e, 0x63, 0x6c, 0x78,  // colour_type: 'nclx'
+            (primaries >>> 8) & 0xFF, primaries & 0xFF,
+            (transfer >>> 8) & 0xFF, transfer & 0xFF,
+            (matrix >>> 8) & 0xFF, matrix & 0xFF,
+            // colour_range (1 bit, 1 = full range) followed by 7 reserved bits
+            color.fullRange === 1 ? 0x80 : 0x00
+        ]);
+        return MP4.box(MP4.types.colr, data);
     }
 
     // Movie Extends box

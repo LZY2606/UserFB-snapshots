@@ -21,6 +21,7 @@ import MP4 from './mp4-generator.js';
 import AAC from './aac-silent.js';
 import Browser from '../utils/browser.js';
 import { SampleInfo, MediaSegmentInfo, MediaSegmentInfoList } from '../core/media-segment-info.js';
+import { isSameColorConfig } from '../demux/color-config.js';
 import { IllegalStateException } from '../utils/exception.js';
 
 
@@ -158,8 +159,14 @@ class MP4Remuxer {
                 metabox = MP4.generateInitSegment(metadata);
             }
         } else if (type === 'video') {
-            this._videoMeta = metadata;
-            metabox = MP4.generateInitSegment(metadata);
+            metabox = this._prepareVideoInitSegment(metadata);
+            if (metabox == null) {
+                // The candidate was rejected (conflicting SPS colour
+                // descriptions) or is an exact repeat of the active
+                // configuration. Keep the current generation and do not
+                // dispatch another init segment.
+                return;
+            }
         } else {
             return;
         }
@@ -175,6 +182,64 @@ class MP4Remuxer {
             container: `${type}/${container}`,
             mediaDuration: metadata.duration  // in timescale 1000 (milliseconds)
         });
+    }
+
+    // Validate an incoming video configuration and prepare its init segment.
+    // The colour description has already been aggregated over every non-empty
+    // SPS of the same avcC by the demuxer (metadata.colorConfig).
+    // Returns the init box, or null when no new init segment must be emitted.
+    _prepareVideoInitSegment(metadata) {
+        let colorConfig = metadata.colorConfig || null;
+
+        if (colorConfig != null && colorConfig.conflict === true) {
+            // All SPS of the candidate avcC must agree on the colour tuple, or
+            // all leave video signal undeclared. A conflict rejects this
+            // candidate; the previously active configuration keeps playing.
+            Log.w(this.TAG, 'Rejecting video configuration with inconsistent SPS colour description; keep the previous configuration');
+            return null;
+        }
+
+        if (this._videoMeta != null && this._isSameVideoConfiguration(this._videoMeta, metadata)) {
+            // Re-delivery of the exact same configuration must not cause
+            // another generation switch / duplicate init segment.
+            return null;
+        }
+
+        if (this._videoMeta != null) {
+            // Actual configuration change: first release the last frame still
+            // held back under the OLD configuration (it is remuxed with the
+            // old metadata and emitted via onMediaSegment), and only then
+            // swap in the new metadata and build the new init segment.
+            this._flushVideoStashedSample();
+        }
+
+        this._videoMeta = metadata;
+        return MP4.generateInitSegment(metadata);
+    }
+
+    _isSameVideoConfiguration(previous, candidate) {
+        if (!isSameColorConfig(previous.colorConfig || null, candidate.colorConfig || null)) {
+            return false;
+        }
+        return MP4Remuxer._isSameByteSequence(previous.avcc, candidate.avcc);
+    }
+
+    static _isSameByteSequence(a, b) {
+        if (a === b) {
+            return true;
+        }
+        if (a == null || b == null) {
+            return false;
+        }
+        if (a.byteLength !== b.byteLength) {
+            return false;
+        }
+        for (let i = 0; i < a.byteLength; i++) {
+            if (a[i] !== b[i]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     _calculateDtsBase(audioTrack, videoTrack) {
@@ -194,21 +259,9 @@ class MP4Remuxer {
     }
 
     flushStashedSamples() {
-        let videoSample = this._videoStashedLastSample;
+        this._flushVideoStashedSample();
+
         let audioSample = this._audioStashedLastSample;
-
-        let videoTrack = {
-            type: 'video',
-            id: 1,
-            sequenceNumber: 0,
-            samples: [],
-            length: 0
-        };
-
-        if (videoSample != null) {
-            videoTrack.samples.push(videoSample);
-            videoTrack.length = videoSample.length;
-        }
 
         let audioTrack = {
             type: 'audio',
@@ -223,11 +276,32 @@ class MP4Remuxer {
             audioTrack.length = audioSample.length;
         }
 
-        this._videoStashedLastSample = null;
         this._audioStashedLastSample = null;
 
-        this._remuxVideo(videoTrack, true);
         this._remuxAudio(audioTrack, true);
+    }
+
+    // Release the single video sample held back by the batching logic.
+    // Called both at end-of-stream (flushStashedSamples) and when an accepted
+    // video configuration changes, so the old generation's pending last frame
+    // is emitted before the new init segment.
+    _flushVideoStashedSample() {
+        let videoSample = this._videoStashedLastSample;
+        if (videoSample == null) {
+            return;
+        }
+
+        let videoTrack = {
+            type: 'video',
+            id: 1,
+            sequenceNumber: 0,
+            samples: [videoSample],
+            length: videoSample.length
+        };
+
+        this._videoStashedLastSample = null;
+
+        this._remuxVideo(videoTrack, true);
     }
 
     _remuxAudio(audioTrack, force) {
