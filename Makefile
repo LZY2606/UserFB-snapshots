@@ -43,7 +43,9 @@ WAV49	= -DWAV49
 # CC		= /usr/lang/acc
 # CCFLAGS 	= -c -O
 
-CC		= gcc -ansi -pedantic
+# The fixed point layer uses <stdint.h> fixed width types and inline
+# helpers, so a C99 compiler is required.
+CC		= gcc -std=c99 -pedantic
 CCFLAGS 	= -c -O2 -DNeedFunctionPrototypes=1 -Wall -Wno-comment
 
 LD 		= $(CC)

@@ -9,11 +9,19 @@
 #ifndef	PRIVATE_H
 #define	PRIVATE_H
 
-typedef short			word;		/* 16 bit signed int	*/
-typedef long			longword;	/* 32 bit signed int	*/
+#include <stdint.h>
 
-typedef unsigned short		uword;		/* unsigned word	*/
-typedef unsigned long		ulongword;	/* unsigned longword	*/
+/*
+ * Exact-width two's complement types.  The supported platforms have an
+ * 8 bit byte, a 16 bit short, a 32 bit int and a 32 or 64 bit long;
+ * spelling the widths out removes every assumption about the width of
+ * "long" from the integer algorithm.
+ */
+typedef int16_t			word;		/* 16 bit signed int	*/
+typedef int32_t			longword;	/* 32 bit signed int	*/
+
+typedef uint16_t		uword;		/* unsigned word	*/
+typedef uint32_t		ulongword;	/* unsigned longword	*/
 
 struct gsm_state {
 
@@ -48,12 +56,16 @@ struct gsm_state {
 #define	MIN_LONGWORD	(-2147483647 - 1)
 #define	MAX_LONGWORD	  2147483647
 
-#ifdef	SASR		/* flag: >> is a signed arithmetic shift right */
-#undef	SASR
-#define	SASR(x, by)	((x) >> (by))
-#else
-#define	SASR(x, by)	((x) >= 0 ? (x) >> (by) : (~(-((x) + 1) >> (by))))
-#endif	/* SASR */
+/*
+ * Explicit-width fixed point primitives.  There is deliberately no
+ * generic SASR() macro any more: every call site states whether it
+ * shifts a 16 bit word (gsm_sar16) or a 32 bit longword
+ * (gsm_sar32), and arithmetic right shifts round towards minus
+ * infinity on every target, with or without a hardware arithmetic
+ * shift.  Signed left shifts are truncating word operations
+ * (gsm_shl16/gsm_shl32), never saturation.
+ */
+#include "portable.h"
 
 #include "proto.h"
 
@@ -83,60 +95,22 @@ extern longword gsm_L_asr  	P((longword a, int n));
 extern word	gsm_asr  	P((word a, int n));
 
 /*
- *  Inlined functions from add.h 
+ *  Fixed point inlined functions live in portable.h:
+ *
+ *	gsm_mul16 / gsm_mul16_r	Q15 products (former GSM_MULT(_R))
+ *	gsm_lmul16		32 bit L product (former GSM_L_MULT)
+ *	gsm_sat_add16/sub16	saturating 16 bit (former GSM_ADD/SUB)
+ *	gsm_sat_add32/sub32	saturating 32 bit (former GSM_L_ADD and
+ *				the hand-written L_SUB bodies)
+ *	gsm_abs16		GSM absolute value (former GSM_ABS)
+ *	gsm_sar16/gsm_sar32	floor-rounding arithmetic right shifts
+ *	gsm_shl16/gsm_shl32	truncating signed left shifts
+ *
+ *  The old macros evaluated their arguments more than once or assumed
+ *  signed shift semantics; the inline versions have none of those
+ *  hazards and keep the distinction between wide products, saturation
+ *  and deliberate low-bit truncation explicit.
  */
-
-/* 
- * #define GSM_MULT_R(a, b) (* word a, word b, !(a == b == MIN_WORD) *)	\
- *	(0x0FFFF & SASR(((longword)(a) * (longword)(b) + 16384), 15))
- */
-#define GSM_MULT_R(a, b) /* word a, word b, !(a == b == MIN_WORD) */	\
-	(SASR( ((longword)(a) * (longword)(b) + 16384), 15 ))
-
-# define GSM_MULT(a,b)	 /* word a, word b, !(a == b == MIN_WORD) */	\
-	(SASR( ((longword)(a) * (longword)(b)), 15 ))
-
-# define GSM_L_MULT(a, b) /* word a, word b */	\
-	(((longword)(a) * (longword)(b)) << 1)
-
-# define GSM_L_ADD(a, b)	\
-	( (a) <  0 ? ( (b) >= 0 ? (a) + (b)	\
-		 : (utmp = (ulongword)-((a) + 1) + (ulongword)-((b) + 1)) \
-		   >= MAX_LONGWORD ? MIN_LONGWORD : -(longword)utmp-2 )   \
-	: ((b) <= 0 ? (a) + (b)   \
-	          : (utmp = (ulongword)(a) + (ulongword)(b)) >= MAX_LONGWORD \
-		    ? MAX_LONGWORD : utmp))
-
-/*
- * # define GSM_ADD(a, b)	\
- * 	((ltmp = (longword)(a) + (longword)(b)) >= MAX_WORD \
- * 	? MAX_WORD : ltmp <= MIN_WORD ? MIN_WORD : ltmp)
- */
-/* Nonportable, but faster: */
-
-#define	GSM_ADD(a, b)	\
-	((ulongword)((ltmp = (longword)(a) + (longword)(b)) - MIN_WORD) > \
-		MAX_WORD - MIN_WORD ? (ltmp > 0 ? MAX_WORD : MIN_WORD) : ltmp)
-
-# define GSM_SUB(a, b)	\
-	((ltmp = (longword)(a) - (longword)(b)) >= MAX_WORD \
-	? MAX_WORD : ltmp <= MIN_WORD ? MIN_WORD : ltmp)
-
-# define GSM_ABS(a)	((a) < 0 ? ((a) == MIN_WORD ? MAX_WORD : -(a)) : (a))
-
-/* Use these if necessary:
-
-# define GSM_MULT_R(a, b)	gsm_mult_r(a, b)
-# define GSM_MULT(a, b)		gsm_mult(a, b)
-# define GSM_L_MULT(a, b)	gsm_L_mult(a, b)
-
-# define GSM_L_ADD(a, b)	gsm_L_add(a, b)
-# define GSM_ADD(a, b)		gsm_add(a, b)
-# define GSM_SUB(a, b)		gsm_sub(a, b)
-
-# define GSM_ABS(a)		gsm_abs(a)
-
-*/
 
 /*
  *  More prototypes from implementations..

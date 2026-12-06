@@ -7,7 +7,10 @@
 /* $Header: /tmp_amd/presto/export/kbs/jutta/src/gsm/RCS/add.c,v 1.6 1996/07/02 09:57:33 jutta Exp $ */
 
 /*
- *  See private.h for the more commonly used macro versions.
+ *  See private.h / portable.h for the inlined versions of the same
+ *  fixed point rules.  Every operation here spells out its width and
+ *  whether it saturates or truncates; no signed shift is left to the
+ *  compiler's discretion.
  */
 
 #include	<stdio.h>
@@ -17,82 +20,57 @@
 #include	"gsm.h"
 #include	"proto.h"
 
-#define	saturate(x) 	\
-	((x) < MIN_WORD ? MIN_WORD : (x) > MAX_WORD ? MAX_WORD: (x))
-
 word gsm_add P2((a,b), word a, word b)
 {
-	longword sum = (longword)a + (longword)b;
-	return saturate(sum);
+	return gsm_sat_add16(a, b);
 }
 
 word gsm_sub P2((a,b), word a, word b)
 {
-	longword diff = (longword)a - (longword)b;
-	return saturate(diff);
+	return gsm_sat_sub16(a, b);
 }
 
 word gsm_mult P2((a,b), word a, word b)
 {
 	if (a == MIN_WORD && b == MIN_WORD) return MAX_WORD;
-	else return SASR( (longword)a * (longword)b, 15 );
+	return (word)gsm_sar32((longword)((gsm_int64_t)a * (gsm_int64_t)b), 15);
 }
 
 word gsm_mult_r P2((a,b), word a, word b)
 {
+	gsm_int64_t prod;
+
 	if (b == MIN_WORD && a == MIN_WORD) return MAX_WORD;
-	else {
-		longword prod = (longword)a * (longword)b + 16384;
-		prod >>= 15;
-		return prod & 0xFFFF;
-	}
+
+	/*
+	 * Rounded Q15 product.  The historical code returned
+	 * (prod >> 15) & 0xFFFF, i.e. the low 16 bits of the shifted
+	 * two's complement value; the signed narrowing below is the
+	 * same value without relying on signed shift behaviour.
+	 */
+	prod = (gsm_int64_t)a * (gsm_int64_t)b + 16384;
+	return (word)gsm_sar32((longword)prod, 15);
 }
 
 word gsm_abs P1((a), word a)
 {
-	return a < 0 ? (a == MIN_WORD ? MAX_WORD : -a) : a;
+	return gsm_abs16(a);
 }
 
 longword gsm_L_mult P2((a,b),word a, word b)
 {
 	assert( a != MIN_WORD || b != MIN_WORD );
-	return ((longword)a * (longword)b) << 1;
+	return gsm_lmul16(a, b);
 }
 
 longword gsm_L_add P2((a,b), longword a, longword b)
 {
-	if (a < 0) {
-		if (b >= 0) return a + b;
-		else {
-			ulongword A = (ulongword)-(a + 1) + (ulongword)-(b + 1);
-			return A >= MAX_LONGWORD ? MIN_LONGWORD :-(longword)A-2;
-		}
-	}
-	else if (b <= 0) return a + b;
-	else {
-		ulongword A = (ulongword)a + (ulongword)b;
-		return A > MAX_LONGWORD ? MAX_LONGWORD : A;
-	}
+	return gsm_sat_add32(a, b);
 }
 
 longword gsm_L_sub P2((a,b), longword a, longword b)
 {
-	if (a >= 0) {
-		if (b >= 0) return a - b;
-		else {
-			/* a>=0, b<0 */
-
-			ulongword A = (ulongword)a + -(b + 1);
-			return A >= MAX_LONGWORD ? MAX_LONGWORD : (A + 1);
-		}
-	}
-	else if (b <= 0) return a - b;
-	else {
-		/* a<0, b>0 */  
-
-		ulongword A = (ulongword)-(a + 1) + b;
-		return A >= MAX_LONGWORD ? MIN_LONGWORD : -(longword)A - 1;
-	}
+	return gsm_sat_sub32(a, b);
 }
 
 static unsigned char const bitoff[ 256 ] = {
@@ -120,7 +98,7 @@ word gsm_norm P1((a), longword a )
  * variable L_var1 for positive values on the interval
  *
  * with minimum of
- * minimum of 1073741824  (01000000000000000000000000000000) and 
+ * minimum of 1073741824  (01000000000000000000000000000000) and
  * maximum of 2147483647  (01111111111111111111111111111111)
  *
  *
@@ -134,67 +112,60 @@ word gsm_norm P1((a), longword a )
  * (That's 'ffs', only from the left, not the right..)
  */
 {
+	gsm_uint32_t u;
+
 	assert(a != 0);
 
 	if (a < 0) {
 		if (a <= -1073741824) return 0;
-		a = ~a;
+		u = (gsm_uint32_t)~a;
 	}
+	else u = (gsm_uint32_t)a;
 
-	return    a & 0xffff0000 
-		? ( a & 0xff000000
-		  ?  -1 + bitoff[ 0xFF & (a >> 24) ]
-		  :   7 + bitoff[ 0xFF & (a >> 16) ] )
-		: ( a & 0xff00
-		  ?  15 + bitoff[ 0xFF & (a >> 8) ]
-		  :  23 + bitoff[ 0xFF & a ] );
+	/*
+	 * All bit operations work on the unsigned magnitude view, so
+	 * every shift is well defined regardless of signedness rules.
+	 */
+	return    u & 0xffff0000u
+		? ( u & 0xff000000u
+		  ?  -1 + bitoff[ 0xFF & (u >> 24) ]
+		  :   7 + bitoff[ 0xFF & (u >> 16) ] )
+		: ( u & 0xff00u
+		  ?  15 + bitoff[ 0xFF & (u >> 8) ]
+		  :  23 + bitoff[ 0xFF & u ] );
 }
 
 longword gsm_L_asl P2((a,n), longword a, int n)
 {
-	if (n >= 32) return 0;
-	if (n <= -32) return -(a < 0);
-	if (n < 0) return gsm_L_asr(a, -n);
-	return a << n;
+	/*
+	 * Truncating 32 bit left shift.  Boundary and negative-count
+	 * behaviour is part of the function's contract and lives in
+	 * gsm_shl32, which uses unsigned word operations only.
+	 */
+	return gsm_shl32(a, n);
 }
 
 word gsm_asl P2((a,n), word a, int n)
 {
-	if (n >= 16) return 0;
-	if (n <= -16) return -(a < 0);
-	if (n < 0) return gsm_asr(a, -n);
-	return a << n;
+	return gsm_shl16(a, n);
 }
 
 longword gsm_L_asr P2((a,n), longword a, int n)
 {
-	if (n >= 32) return -(a < 0);
-	if (n <= -32) return 0;
-	if (n < 0) return a << -n;
-
-#	ifdef	SASR
-		return a >> n;
-#	else
-		if (a >= 0) return a >> n;
-		else return -(longword)( -(ulongword)a >> n );
-#	endif
+	/*
+	 * Floor-rounding arithmetic right shift, including the old
+	 * boundary rules (n >= 32 -> sign extension, n <= -32 -> 0,
+	 * negative n -> reverse into a left shift).
+	 */
+	return gsm_sar32(a, n);
 }
 
 word gsm_asr P2((a,n), word a, int n)
 {
-	if (n >= 16) return -(a < 0);
-	if (n <= -16) return 0;
-	if (n < 0) return a << -n;
-
-#	ifdef	SASR
-		return a >> n;
-#	else
-		if (a >= 0) return a >> n;
-		else return -(word)( -(uword)a >> n );
-#	endif
+	return gsm_sar16(a, n);
 }
 
-/* 
+/*
  *  (From p. 46, end of section 4.2.5)
  *
  *  NOTE: The following lines gives [sic] one correct implementation
@@ -205,8 +176,8 @@ word gsm_asr P2((a,n), word a, int n)
 
 word gsm_div P2((num,denum), word num, word denum)
 {
-	longword	L_num   = num;
-	longword	L_denum = denum;
+	gsm_int32_t	L_num   = num;
+	gsm_int32_t	L_denum = denum;
 	word		div 	= 0;
 	int		k 	= 15;
 
@@ -221,6 +192,11 @@ word gsm_div P2((num,denum), word num, word denum)
 	if (num == 0)
 	    return 0;
 
+	/*
+	 * Both accumulators stay non-negative and within 16 bits of
+	 * magnitude here, so the left shifts cannot overflow a 32 bit
+	 * word and are well defined.
+	 */
 	while (k--) {
 		div   <<= 1;
 		L_num <<= 1;

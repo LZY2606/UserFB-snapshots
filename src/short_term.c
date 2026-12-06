@@ -25,7 +25,6 @@ static void Decoding_of_the_coded_Log_Area_Ratios P2((LARc,LARpp),
 	word	* LARpp)	/* out: decoded ..			*/
 {
 	register word	temp1 /* , temp2 */;
-	register long	ltmp;	/* for GSM_ADD */
 
 	/*  This procedure requires for efficient implementation
 	 *  two tables.
@@ -52,10 +51,10 @@ static void Decoding_of_the_coded_Log_Area_Ratios P2((LARc,LARpp),
 
 #undef	STEP
 #define	STEP( B_TIMES_TWO, MIC, INVA )	\
-		temp1    = GSM_ADD( *LARc++, MIC ) << 10;	\
-		temp1    = GSM_SUB( temp1, B_TIMES_TWO );	\
-		temp1    = GSM_MULT_R( INVA, temp1 );		\
-		*LARpp++ = GSM_ADD( temp1, temp1 );
+		temp1    = gsm_shl16(gsm_sat_add16( *LARc++, MIC ), 10); \
+		temp1    = gsm_sat_sub16( temp1, B_TIMES_TWO );		 \
+		temp1    = gsm_mul16_r( INVA, temp1 );			 \
+		*LARpp++ = gsm_sat_add16( temp1, temp1 );
 
 	STEP(      0,  -32,  13107 );
 	STEP(      0,  -32,  13107 );
@@ -94,11 +93,11 @@ static void Coefficients_0_12 P3((LARpp_j_1, LARpp_j, LARp),
 	register word * LARp)
 {
 	register int 	i;
-	register longword ltmp;
 
 	for (i = 1; i <= 8; i++, LARp++, LARpp_j_1++, LARpp_j++) {
-		*LARp = GSM_ADD( SASR( *LARpp_j_1, 2 ), SASR( *LARpp_j, 2 ));
-		*LARp = GSM_ADD( *LARp,  SASR( *LARpp_j_1, 1));
+		*LARp = gsm_sat_add16( gsm_sar16( *LARpp_j_1, 2 ),
+		                       gsm_sar16( *LARpp_j, 2 ));
+		*LARp = gsm_sat_add16( *LARp, gsm_sar16( *LARpp_j_1, 1));
 	}
 }
 
@@ -108,9 +107,9 @@ static void Coefficients_13_26 P3((LARpp_j_1, LARpp_j, LARp),
 	register word * LARp)
 {
 	register int i;
-	register longword ltmp;
 	for (i = 1; i <= 8; i++, LARpp_j_1++, LARpp_j++, LARp++) {
-		*LARp = GSM_ADD( SASR( *LARpp_j_1, 1), SASR( *LARpp_j, 1 ));
+		*LARp = gsm_sat_add16( gsm_sar16( *LARpp_j_1, 1),
+		                       gsm_sar16( *LARpp_j, 1 ));
 	}
 }
 
@@ -120,11 +119,11 @@ static void Coefficients_27_39 P3((LARpp_j_1, LARpp_j, LARp),
 	register word * LARp)
 {
 	register int i;
-	register longword ltmp;
 
 	for (i = 1; i <= 8; i++, LARpp_j_1++, LARpp_j++, LARp++) {
-		*LARp = GSM_ADD( SASR( *LARpp_j_1, 2 ), SASR( *LARpp_j, 2 ));
-		*LARp = GSM_ADD( *LARp, SASR( *LARpp_j, 1 ));
+		*LARp = gsm_sat_add16( gsm_sar16( *LARpp_j_1, 2 ),
+		                       gsm_sar16( *LARpp_j, 2 ));
+		*LARp = gsm_sat_add16( *LARp, gsm_sar16( *LARpp_j, 1 ));
 	}
 }
 
@@ -151,7 +150,6 @@ static void LARp_to_rp P1((LARp),
 {
 	register int 		i;
 	register word		temp;
-	register longword	ltmp;
 
 	for (i = 1; i <= 8; i++, LARp++) {
 
@@ -166,14 +164,14 @@ static void LARp_to_rp P1((LARp),
 
 		if (*LARp < 0) {
 			temp = *LARp == MIN_WORD ? MAX_WORD : -(*LARp);
-			*LARp = - ((temp < 11059) ? temp << 1
-				: ((temp < 20070) ? temp + 11059
-				:  GSM_ADD( temp >> 2, 26112 )));
+			*LARp = - ((temp < 11059) ? gsm_shl16(temp, 1)
+				: ((temp < 20070) ? (word)(temp + 11059)
+				:  gsm_sat_add16( gsm_sar16(temp, 2), 26112 )));
 		} else {
 			temp  = *LARp;
-			*LARp =    (temp < 11059) ? temp << 1
-				: ((temp < 20070) ? temp + 11059
-				:  GSM_ADD( temp >> 2, 26112 ));
+			*LARp =    (temp < 11059) ? gsm_shl16(temp, 1)
+				: ((temp < 20070) ? (word)(temp + 11059)
+				:  gsm_sat_add16( gsm_sar16(temp, 2), 26112 ));
 		}
 	}
 }
@@ -200,7 +198,6 @@ static void Short_term_analysis_filtering P4((S,rp,k_n,s),
 	register word		* u = S->u;
 	register int		i;
 	register word		di, zzz, ui, sav, rpi;
-	register longword 	ltmp;
 
 	for (; k_n--; s++) {
 
@@ -212,11 +209,11 @@ static void Short_term_analysis_filtering P4((S,rp,k_n,s),
 			rpi   = rp[i];
 			u[i]  = sav;
 
-			zzz   = GSM_MULT_R(rpi, di);
-			sav   = GSM_ADD(   ui,  zzz);
+			zzz   = gsm_mul16_r(rpi, di);
+			sav   = gsm_sat_add16(ui, zzz);
 
-			zzz   = GSM_MULT_R(rpi, ui);
-			di    = GSM_ADD(   di,  zzz );
+			zzz   = gsm_mul16_r(rpi, ui);
+			di    = gsm_sat_add16(di, zzz);
 		}
 
 		*s = di;
@@ -273,31 +270,26 @@ static void Short_term_synthesis_filtering P5((S,rrp,k,wt,sr),
 	register word		* v = S->v;
 	register int		i;
 	register word		sri, tmp1, tmp2;
-	register longword	ltmp;	/* for GSM_ADD  & GSM_SUB */
 
 	while (k--) {
 		sri = *wt++;
 		for (i = 8; i--;) {
 
-			/* sri = GSM_SUB( sri, gsm_mult_r( rrp[i], v[i] ) );
+			/* sri = gsm_sub( sri, gsm_mult_r( rrp[i], v[i] ) );
+			 *
+			 * gsm_mul16_r returns the signed value of the low
+			 * 16 bits of the rounded Q15 product, matching the
+			 * historical (product >> 15) & 0xFFFF expression
+			 * without a signed shift or a raw mask.
 			 */
 			tmp1 = rrp[i];
-			tmp2 = v[i];
-			tmp2 =  ( tmp1 == MIN_WORD && tmp2 == MIN_WORD
-				? MAX_WORD
-				: 0x0FFFF & (( (longword)tmp1 * (longword)tmp2
-					     + 16384) >> 15)) ;
+			tmp2 = gsm_mul16_r( tmp1, v[i] );
+			sri  = gsm_sat_sub16( sri, tmp2 );
 
-			sri  = GSM_SUB( sri, tmp2 );
-
-			/* v[i+1] = GSM_ADD( v[i], gsm_mult_r( rrp[i], sri ) );
+			/* v[i+1] = gsm_add( v[i], gsm_mult_r( rrp[i], sri ) );
 			 */
-			tmp1  = ( tmp1 == MIN_WORD && sri == MIN_WORD
-				? MAX_WORD
-				: 0x0FFFF & (( (longword)tmp1 * (longword)sri
-					     + 16384) >> 15)) ;
-
-			v[i+1] = GSM_ADD( v[i], tmp1);
+			tmp2 = gsm_mul16_r( tmp1, sri );
+			v[i+1] = gsm_sat_add16( v[i], tmp2);
 		}
 		*sr++ = v[0] = sri;
 	}

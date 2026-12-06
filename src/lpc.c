@@ -46,7 +46,7 @@ static void Autocorrelation P2((s, L_ACF),
 	 */
 	smax = 0;
 	for (k = 0; k <= 159; k++) {
-		temp = GSM_ABS( s[k] );
+		temp = gsm_abs16( s[k] );
 		if (temp > smax) smax = temp;
 	}
 
@@ -55,7 +55,7 @@ static void Autocorrelation P2((s, L_ACF),
 	if (smax == 0) scalauto = 0;
 	else {
 		assert(smax > 0);
-		scalauto = 4 - gsm_norm( (longword)smax << 16 );/* sub(4,..) */
+		scalauto = 4 - gsm_norm( gsm_shl32((longword)smax, 16) );/* sub(4,..) */
 	}
 
 	/*  Scaling of the array s[0...159]
@@ -67,12 +67,12 @@ static void Autocorrelation P2((s, L_ACF),
 #   define SCALE(n)	\
 	case n: for (k = 0; k <= 159; k++) \
 			float_s[k] = (float)	\
-				(s[k] = GSM_MULT_R(s[k], 16384 >> (n-1)));\
+				(s[k] = gsm_mul16_r(s[k], 16384 >> (n-1)));\
 		break;
-# else 
+# else
 #   define SCALE(n)	\
 	case n: for (k = 0; k <= 159; k++) \
-			s[k] = GSM_MULT_R( s[k], 16384 >> (n-1) );\
+			s[k] = gsm_mul16_r( s[k], 16384 >> (n-1) );\
 		break;
 # endif /* USE_FLOAT_MUL */
 
@@ -133,14 +133,14 @@ static void Autocorrelation P2((s, L_ACF),
 		STEP(5); STEP(6); STEP(7); STEP(8);
 	}
 
-	for (k = 9; k--; L_ACF[k] <<= 1) ; 
+	for (k = 9; k--; L_ACF[k] = gsm_shl32(L_ACF[k], 1)) ;
 
 	}
 	/*   Rescaling of the array s[0..159]
 	 */
 	if (scalauto > 0) {
-		assert(scalauto <= 4); 
-		for (k = 160; k--; *s++ <<= scalauto) ;
+		assert(scalauto <= 4);
+		for (k = 0; k < 160; k++) s[k] = gsm_shl16(s[k], scalauto);
 	}
 }
 
@@ -181,7 +181,6 @@ static void Reflection_coefficients P2( (L_ACF, r),
 {
 	register int	i, m, n;
 	register word	temp;
-	register longword ltmp;
 	word		ACF[9];	/* 0..8 */
 	word		P[  9];	/* 0..8 */
 	word		K[  9]; /* 2..8 */
@@ -199,8 +198,13 @@ static void Reflection_coefficients P2( (L_ACF, r),
 
 	assert(temp >= 0 && temp < 32);
 
-	/* ? overflow ? */
-	for (i = 0; i <= 8; i++) ACF[i] = SASR( L_ACF[i] << temp, 16 );
+	/* ? overflow ?
+	 *
+	 * The normalization shift is a truncating 32 bit word move;
+	 * the following arithmetic shift narrows it to 16 bits.
+	 */
+	for (i = 0; i <= 8; i++)
+		ACF[i] = (word)gsm_sar32( gsm_shl32(L_ACF[i], temp), 16 );
 
 	/*   Initialize array P[..] and K[..] for the recursion.
 	 */
@@ -213,7 +217,7 @@ static void Reflection_coefficients P2( (L_ACF, r),
 	for (n = 1; n <= 8; n++, r++) {
 
 		temp = P[1];
-		temp = GSM_ABS(temp);
+		temp = gsm_abs16(temp);
 		if (P[0] < temp) {
 			for (i = n; i <= 8; i++) *r++ = 0;
 			return;
@@ -224,19 +228,19 @@ static void Reflection_coefficients P2( (L_ACF, r),
 		assert(*r >= 0);
 		if (P[1] > 0) *r = -*r;		/* r[n] = sub(0, r[n]) */
 		assert (*r != MIN_WORD);
-		if (n == 8) return; 
+		if (n == 8) return;
 
 		/*  Schur recursion
 		 */
-		temp = GSM_MULT_R( P[1], *r );
-		P[0] = GSM_ADD( P[0], temp );
+		temp = gsm_mul16_r( P[1], *r );
+		P[0] = gsm_sat_add16( P[0], temp );
 
 		for (m = 1; m <= 8 - n; m++) {
-			temp     = GSM_MULT_R( K[ m   ],    *r );
-			P[m]     = GSM_ADD(    P[ m+1 ],  temp );
+			temp     = gsm_mul16_r( K[ m   ],    *r );
+			P[m]     = gsm_sat_add16( P[ m+1 ],  temp );
 
-			temp     = GSM_MULT_R( P[ m+1 ],    *r );
-			K[m]     = GSM_ADD(    K[ m   ],  temp );
+			temp     = gsm_mul16_r( P[ m+1 ],    *r );
+			K[m]     = gsm_sat_add16( K[ m   ],  temp );
 		}
 	}
 }
@@ -263,18 +267,18 @@ static void Transformation_to_Log_Area_Ratios P1((r),
 	for (i = 1; i <= 8; i++, r++) {
 
 		temp = *r;
-		temp = GSM_ABS(temp);
+		temp = gsm_abs16(temp);
 		assert(temp >= 0);
 
 		if (temp < 22118) {
-			temp >>= 1;
+			temp = gsm_sar16(temp, 1);
 		} else if (temp < 31130) {
 			assert( temp >= 11059 );
 			temp -= 11059;
 		} else {
 			assert( temp >= 26112 );
 			temp -= 26112;
-			temp <<= 2;
+			temp = gsm_shl16(temp, 2);
 		}
 
 		*r = *r < 0 ? -temp : temp;
@@ -289,12 +293,11 @@ static void Quantization_and_coding P1((LAR),
 )
 {
 	register word	temp;
-	longword	ltmp;
 
 
 	/*  This procedure needs four tables; the following equations
 	 *  give the optimum scaling for the constants:
-	 *  
+	 *
 	 *  A[0..7] = integer( real_A[0..7] * 1024 )
 	 *  B[0..7] = integer( real_B[0..7] *  512 )
 	 *  MAC[0..7] = maximum of the LARc[0..7]
@@ -303,10 +306,10 @@ static void Quantization_and_coding P1((LAR),
 
 #	undef STEP
 #	define	STEP( A, B, MAC, MIC )		\
-		temp = GSM_MULT( A,   *LAR );	\
-		temp = GSM_ADD(  temp,   B );	\
-		temp = GSM_ADD(  temp, 256 );	\
-		temp = SASR(     temp,   9 );	\
+		temp = gsm_mul16( A,   *LAR );	\
+		temp = gsm_sat_add16( temp, B );	\
+		temp = gsm_sat_add16( temp, 256 );	\
+		temp = gsm_sar16(     temp,   9 );	\
 		*LAR  =  temp>MAC ? MAC - MIC : (temp<MIC ? 0 : temp - MIC); \
 		LAR++;
 

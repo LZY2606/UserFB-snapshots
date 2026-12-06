@@ -84,9 +84,8 @@ void Gsm_Coder P8((S,s,LARc,Nc,bc,Mc,xmaxc,xMc),
 		 */
 
 		{ register int i;
-		  register longword ltmp;
 		  for (i = 0; i <= 39; i++)
-			dp[ i ] = GSM_ADD( S->e[5 + i], dpp[i] );
+			dp[ i ] = gsm_sat_add16( S->e[5 + i], dpp[i] );
 		}
 		dp  += 40;
 		dpp += 40;

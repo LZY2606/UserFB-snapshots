@@ -35,3 +35,109 @@ Fax: +49.30.31425156, Phone: +49.30.31424315
 Copyright 1992 by Jutta Degener and Carsten Bormann, Technische
 Universitaet Berlin.  See the accompanying file "COPYRIGHT" for
 details.  THERE IS ABSOLUTELY NO WARRANTY FOR THIS SOFTWARE.
+
+Portable fixed point integer path
+----------------------------------
+
+The integer encoder/decoder no longer depends on any of these
+non-portable assumptions:
+
+  * that "long" is exactly 32 bits wide,
+  * that left shifting a negative value keeps its two's complement
+    bit pattern,
+  * that a right shift of a negative value is arithmetic.
+
+It is written in plain C99 for an 8 bit byte, a 16 bit two's
+complement "short", a 32 bit two's complement "int" and a "long" that
+is 32 or 64 bits wide.  The word sizes are now the fixed width types
+int16_t/int32_t (see inc/private.h); all arithmetic primitives live in
+inc/portable.h.
+
+Four categories of operation are kept distinct there:
+
+  * 16/32 bit signed quantities (word/longword),
+  * wide intermediate products, evaluated in int64_t before any
+    narrowing, so every truncation point is visible,
+  * saturating add/subtract, which clamps to the word range,
+  * deliberate low-bit truncation, which keeps the low bits of a
+    two's complement value instead of saturating.
+
+Concretely, the undefined behavior that was removed is:
+
+  * signed left shifts of possibly negative values (LAR rebuilding,
+    preprocessing downscale, RPE (de)quantization, LTP normalization
+    and the autocorrelation rescale).  They now shift the unsigned
+    word view and reinterpret the low 16/32 bits, which is exactly the
+    historical truncation semantics.
+  * right shifts that were assumed arithmetic.  gsm_sar16/gsm_sar32
+    always round negative values towards minus infinity by OR-ing the
+    sign extension into an unsigned shift; C's towards-zero integer
+    division is never used as a substitute.  This is why the same
+    object code results whether or not the build assumes a hardware
+    arithmetic shift.
+  * the "long is 32 bits" assumption in the state words and in the
+    multiplication/normalization code, replaced by fixed width types
+    and 64 bit wide products.
+  * gsm_norm's bit counting now runs entirely on an unsigned magnitude
+    view, so none of its internal shifts is signed.
+
+The gsm_asl/gsm_L_asl boundary and reverse-move behaviour (shifts at
+or beyond the word width, negative counts turning into the matching
+right shift) is preserved, as are the GSM saturation rules and the
+Q15 product rounding; those helpers are truncating word operations,
+not saturating ones.  The FAST/USE_FLOAT_MUL and LTP_CUT
+approximation branches are unchanged.
+
+Compatibility basis.  Nothing about the numerical algorithm changed:
+every replacement reproduces the same two's complement bit pattern as
+the historical code on a 32 bit two's complement target.  This is
+checked three ways rather than by a single hash:
+
+  * devcheck/baseline.sh still emits the identical compressed-frame
+    and PCM fingerprints (encoded=1727e7c8, pcm=7fc5a90a,
+    nonzero=1918) for the 12 frame mixed stream,
+  * tests/portable_fixed.c recomputes each arithmetic primitive from
+    independent int64 quotient/remainder and long-subtraction rules,
+    and cross-checks hand-built legal frames against a separately
+    written reference decoder sample by sample, including successor
+    state,
+  * the same suite runs under a full UndefinedBehaviorSanitizer at
+    -O0 and -O2, with and without a hardware arithmetic shift
+    assumption (see devcheck/target.sh).
+
+A single overall fingerprint cannot cover the fixed point boundaries,
+so the tests also exercise negative odd shifts, word-width edges, the
+minimum negative, rounding/saturation thresholds, edge LAR/RPE
+parameters, every RPE grid and long-term lag reuse.
+
+Example (C, compiler and standard library only)
+-----------------------------------------------
+
+	#include "gsm.h"
+
+	gsm enc = gsm_create();
+	gsm dec = gsm_create();
+	gsm_signal in[160], out[160];
+	gsm_frame  frame;			/* 33 bytes */
+
+	/* ... fill in[0..159] with signed 16 bit PCM ... */
+	gsm_encode(enc, in, frame);
+	if (gsm_decode(dec, frame, out) != 0) {
+		/* frame did not carry the GSM 06.10 magic nibble */
+	}
+
+	gsm_destroy(enc);
+	gsm_destroy(dec);
+
+WAV49 packing (built with -DWAV49) chains two consecutive frames into
+a pair; enable it on both the encoder and decoder and feed them in
+strict alternation:
+
+	int one = 1;
+	gsm_option(enc, GSM_OPT_WAV49, &one);
+	gsm_option(dec, GSM_OPT_WAV49, &one);
+
+The public gsm.h interface, the gsm_signal type and the 33 byte
+ordinary frame format are unchanged, and the encoder state remains an
+opaque structure.
+

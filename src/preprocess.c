@@ -49,16 +49,17 @@ void Gsm_Preprocess P3((S, s, so),
 	word		msp, lsp;
 	word		SO;
 
-	longword	ltmp;		/* for   ADD */
-	ulongword	utmp;		/* for L_ADD */
-
 	register int		k = 160;
 
 	while (k--) {
 
 	/*  4.2.1   Downscaling of the input signal
+	 *
+	 *  Arithmetic right shift by 3 followed by a truncating 16 bit
+	 *  left shift by 2: the low two bits are cleared without ever
+	 *  shifting a negative signed value.
 	 */
-		SO = SASR( *s, 3 ) << 2;
+		SO = gsm_shl16(gsm_sar16(*s, 3), 2);
 		s++;
 
 		assert (SO >= -0x4000);	/* downscaled by     */
@@ -83,28 +84,28 @@ void Gsm_Preprocess P3((S, s, so),
 		/*   Compute the recursive part
 		 */
 		L_s2 = s1;
-		L_s2 <<= 15;
+		L_s2 = gsm_shl32(L_s2, 15);
 
 		/*   Execution of a 31 bv 16 bits multiplication
 		 */
 
-		msp = SASR( L_z2, 15 );
-		lsp = L_z2-((longword)msp<<15); /* gsm_L_sub(L_z2,(msp<<15)); */
+		msp = (word)gsm_sar32( L_z2, 15 );
+		lsp = (word)(L_z2 - gsm_shl32((longword)msp, 15));
 
-		L_s2  += GSM_MULT_R( lsp, 32735 );
+		L_s2  += gsm_mul16_r( lsp, 32735 );
 		L_temp = (longword)msp * 32735; /* GSM_L_MULT(msp,32735) >> 1;*/
-		L_z2   = GSM_L_ADD( L_temp, L_s2 );
+		L_z2   = gsm_sat_add32( L_temp, L_s2 );
 
 		/*    Compute sof[k] with rounding
 		 */
-		L_temp = GSM_L_ADD( L_z2, 16384 );
+		L_temp = gsm_sat_add32( L_z2, 16384 );
 
 	/*   4.2.3  Preemphasis
 	 */
 
-		msp   = GSM_MULT_R( mp, -28180 );
-		mp    = SASR( L_temp, 15 );
-		*so++ = GSM_ADD( mp, msp );
+		msp   = gsm_mul16_r( mp, -28180 );
+		mp    = (word)gsm_sar32( L_temp, 15 );
+		*so++ = gsm_sat_add16( mp, msp );
 	}
 
 	S->z1   = z1;

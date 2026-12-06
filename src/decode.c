@@ -22,13 +22,12 @@ static void Postprocessing P2((S,s),
 {
 	register int		k;
 	register word		msr = S->msr;
-	register longword	ltmp;	/* for GSM_ADD */
 	register word		tmp;
 
 	for (k = 160; k--; s++) {
-		tmp = GSM_MULT_R( msr, 28180 );
-		msr = GSM_ADD(*s, tmp);  	   /* Deemphasis 	     */
-		*s  = GSM_ADD(msr, msr) & 0xFFF8;  /* Truncation & Upscaling */
+		tmp = gsm_mul16_r( msr, 28180 );
+		msr = gsm_sat_add16(*s, tmp);  	   /* Deemphasis 	     */
+		*s  = gsm_sat_add16(msr, msr) & 0xFFF8;  /* Truncation & Upscaling */
 	}
 	S->msr = msr;
 }
