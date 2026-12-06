@@ -498,6 +498,13 @@ func (c *Conn) ReadPacket() (pkt av.Packet, err error) {
 	return flv.ReadPacket(c.ReadTag)
 }
 
+// AACOutputReader shares the stateful AAC output-config entry with plain FLV
+// files: RTMP tags are read through the same ReadTag path and tracked the
+// same way.
+func (c *Conn) AACOutputReader() *flv.AACOutputReader {
+	return flv.NewAACOutputReader(c.ReadTag)
+}
+
 func (c *Conn) WritePacket(pkt av.Packet) (err error) {
 	if err = c.Prepare(StageDataStart, PrepareWriting); err != nil {
 		return

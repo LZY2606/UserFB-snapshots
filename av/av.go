@@ -41,6 +41,11 @@ type Packet struct {
 	OPUS       *opus.Codec
 	AAC        *aac.Codec
 	H264       *h264.Codec
+
+	// AACOutput is attached to AAC RAW packets by the stateful FLV reader
+	// and describes the output sample rate, channels and packet duration in
+	// effect for the packet at its position in the stream.
+	AACOutput *aac.OutputConfig
 }
 
 func (p Packet) String() string {
