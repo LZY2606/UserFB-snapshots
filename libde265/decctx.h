@@ -34,6 +34,7 @@
 #include "libde265/threads.h"
 #include "libde265/acceleration.h"
 #include "libde265/nal-parser.h"
+#include "libde265/picture-scheduler.h"
 
 #include <array>
 #include <memory>
@@ -338,10 +339,19 @@ class decoder_context : public base_context {
   de265_error decode(int* more);
   de265_error decode_some(bool* did_work);
 
-  de265_error decode_slice_unit_sequential(image_unit* imgunit, slice_unit* sliceunit);
+  de265_error decode_slice_unit_sequential(image_unit* imgunit, slice_unit* sliceunit,
+                                          bool apply_reference_removals = true);
   de265_error decode_slice_unit_parallel(image_unit* imgunit, slice_unit* sliceunit);
   de265_error decode_slice_unit_WPP(image_unit* imgunit, slice_unit* sliceunit);
   de265_error decode_slice_unit_tiles(image_unit* imgunit, slice_unit* sliceunit);
+
+  /* Picture-scheduler (picture-scheduler.cc) runs the per-picture pipeline
+     through decode_slice_unit_sequential() and retires image units in decode
+     order.  This helper deletes the front image_unit (which must be the one
+     the scheduler finished) and removes it from the parse-order queue. */
+  void scheduler_retire_front_image_unit(image_unit* imgunit);
+
+  friend class PictureScheduler;
 
 
   void process_nal_hdr(nal_header*);
@@ -386,6 +396,17 @@ class decoder_context : public base_context {
   // --- input stream data ---
 
   NAL_Parser nal_parser;
+
+
+  /* Picture-level parallelism configuration (public API
+     de265_set/get_picture_parallelism).  1 = original strict path (default),
+     2 = two-picture overlap via PictureScheduler.  The value is preserved by
+     reset().  It only takes effect together with a positive worker count. */
+  int picture_parallelism = 1;
+
+  // Owns the picture jobs and their dispatch/ordering for mode 2.  Constructed
+  // with 'this' in decoder_context's constructor initializer list.
+  PictureScheduler picture_scheduler;
 
 
   int get_num_worker_threads() const { return num_worker_threads; }

@@ -22,6 +22,7 @@ set (libde265_sources
   nal-parser.cc
   nal.cc
   pps.cc
+  picture-scheduler.cc
   quality.cc
   refpic.cc
   sao.cc
@@ -60,6 +61,7 @@ set (libde265_headers
   nal-parser.h
   nal.h
   pps.h
+  picture-scheduler.h
   quality.h
   refpic.h
   sao.h

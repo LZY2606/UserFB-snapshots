@@ -25,6 +25,7 @@
 #include "libde265/sps.h"
 
 #include <deque>
+#include <mutex>
 #include <vector>
 
 class decoder_context;
@@ -49,19 +50,32 @@ public:
      are included in the check. */
   bool has_free_dpb_picture(bool high_priority) const;
 
+  /* Hold-aware variant used by picture-parallel scheduling: a slot is usable
+     only when it is releasable and no scheduler job still references it. */
+  bool has_space_for_new_picture() const;
+
   /* Remove all pictures from DPB and queues. Decoding should be stopped while calling this. */
   void clear();
 
-  size_t size() const { return dpb.size(); }
+  size_t size() const;
 
-  /* Raw access to the images. */
+  /* Raw access to the images.
+
+     The DPB vector of image pointers is also read by picture worker threads
+     in picture-parallel mode while the owner thread may append/reuse slots in
+     new_image(); the mutex serializes the vector access.  The returned
+     de265_image object itself is heap-owned and stable; the scheduler's hold
+     counts guarantee that a referenced image is never released/reused while a
+     worker may read it. */
 
   /* */ de265_image* get_image(uint16_t index)       {
+    std::lock_guard<std::mutex> lk(dpb_mutex);
     if (index>=dpb.size()) return nullptr;
     return dpb[index];
   }
 
   const de265_image* get_image(uint16_t index) const {
+    std::lock_guard<std::mutex> lk(dpb_mutex);
     if (index>=dpb.size()) return nullptr;
     return dpb[index];
   }
@@ -70,6 +84,10 @@ public:
   int DPB_index_of_picture_with_POC(int poc, uint32_t currentID, bool preferLongTerm=false) const;
   int DPB_index_of_picture_with_LSB(int lsb, uint32_t currentID, bool preferLongTerm=false) const;
   int DPB_index_of_picture_with_ID (uint32_t id) const;
+
+  /* Mark the image at DPB index 'idx' as unused for reference.  Used by the
+     picture scheduler's deferred reference removal on the owner thread. */
+  void mark_picture_unused_at_index(int idx);
 
 
   // --- reorder buffer ---
@@ -105,6 +123,11 @@ public:
 
 private:
   static const int DPB_DEFAULT_MAX_IMAGES = 30;
+
+  // Guards the dpb vector (and its slot flags during scans) against concurrent
+  // read-only index lookups from picture worker threads.  The reorder/output
+  // queues are only touched by the decoder owner thread and need no lock.
+  mutable std::mutex dpb_mutex;
 
   uint8_t max_images_in_DPB = DPB_DEFAULT_MAX_IMAGES;
   uint8_t norm_images_in_DPB = DPB_DEFAULT_MAX_IMAGES;

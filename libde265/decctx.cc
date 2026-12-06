@@ -134,6 +134,7 @@ base_context::base_context()
 
 
 decoder_context::decoder_context()
+  : picture_scheduler(this)
 {
   param_image_allocation_functions = de265_image::default_image_allocation;
   nal_parser.set_security_limits(&param_security_limits);
@@ -143,6 +144,11 @@ decoder_context::decoder_context()
 
 decoder_context::~decoder_context()
 {
+  // The public free path quiesces the picture scheduler before stopping the
+  // pool; make sure no scheduler jobs remain even if a context is destroyed
+  // through another route.
+  picture_scheduler.reset_for_new_stream();
+
   while (!image_units.empty()) {
     delete image_units.back();
     image_units.pop_back();
@@ -187,6 +193,12 @@ void decoder_context::stop_thread_pool()
 
 void decoder_context::reset()
 {
+  // Drain any picture-parallel work first while the worker pool is still
+  // alive, so no old-stream task can touch the slots/state cleared below.
+  // This also releases test barriers parked in worker threads.  The
+  // picture_parallelism configuration is intentionally left untouched.
+  picture_scheduler.reset_for_new_stream();
+
   if (num_worker_threads>0) {
     //flush_thread_pool(&ctx->thread_pool);
     thread_pool_.stop();
@@ -247,6 +259,23 @@ void decoder_context::reset()
     // TODO: need error checking
     start_thread_pool(num_worker_threads);
   }
+}
+
+
+void decoder_context::scheduler_retire_front_image_unit(image_unit* imgunit)
+{
+  // The picture scheduler retires jobs strictly in decode (creation) order,
+  // which matches the order of image_units.  Delete the unit (its slice units
+  // and their NALs/task storage) and remove it from the parse-order queue.
+  assert(!image_units.empty());
+  assert(image_units.front() == imgunit);
+
+  delete image_units.front();
+
+  for (size_t i=1;i<image_units.size();i++) {
+    image_units[i-1] = image_units[i];
+  }
+  image_units.pop_back();
 }
 
 void base_context::set_acceleration_functions(enum de265_acceleration l)
@@ -603,7 +632,17 @@ de265_error decoder_context::read_slice_NAL(bitreader& reader, std::unique_ptr<N
   }
 
   bool did_work;
-  err = decode_some(&did_work);
+  if (picture_scheduler.active()) {
+    // Picture-parallel mode: the scheduler picks up the completed picture /
+    // slice state in its pump and dispatches whole-picture jobs.  The old
+    // decode_some() path must not run here, since it owns the inline
+    // slice decode and the ordered completion/output of image_units[0].
+    picture_scheduler.note_image_unit(image_units.back());
+    did_work = true;
+  }
+  else {
+    err = decode_some(&did_work);
+  }
 
   return DE265_OK;
 }
@@ -711,7 +750,8 @@ de265_error decoder_context::decode_some(bool* did_work)
 
 
 de265_error decoder_context::decode_slice_unit_sequential(image_unit* imgunit,
-                                                          slice_unit* sliceunit)
+                                                          slice_unit* sliceunit,
+                                                          bool apply_reference_removals)
 {
   de265_error err = DE265_OK;
 
@@ -722,7 +762,12 @@ de265_error decoder_context::decode_slice_unit_sequential(image_unit* imgunit,
          imgunit->img);
   */
 
-  remove_images_from_dpb(sliceunit->shdr->RemoveReferencesList);
+  // In picture-parallel mode the scheduler defers RPS reference removal until
+  // no concurrent job can still read the affected images, so worker picture
+  // tasks must not flip DPB reference state here.
+  if (apply_reference_removals) {
+    remove_images_from_dpb(sliceunit->shdr->RemoveReferencesList);
+  }
 
   if (sliceunit->shdr->slice_segment_address >= imgunit->img->get_pps().scan->CtbAddrRStoTS.size()) {
     return DE265_ERROR_CTB_OUTSIDE_IMAGE_AREA;
@@ -752,8 +797,11 @@ de265_error decoder_context::decode_slice_unit_sequential(image_unit* imgunit,
 
   if (imgunit->img->get_pps().entropy_coding_sync_enabled_flag &&
       sliceunit->shdr->first_slice_segment_in_pic_flag) {
-    imgunit->ctx_models.resize( (img->get_sps().PicHeightInCtbsY-1) ); //* CONTEXT_MODEL_TABLE_LENGTH );
-    imgunit->StatCoeff_models.assign( (img->get_sps().PicHeightInCtbsY-1), {{0,0,0,0}} );
+    // Use the picture's own image/SPS, not decoder_context::img: in
+    // picture-parallel mode the owner thread has already advanced
+    // decoder_context::img to a later picture while this job runs.
+    imgunit->ctx_models.resize( (imgunit->img->get_sps().PicHeightInCtbsY-1) ); //* CONTEXT_MODEL_TABLE_LENGTH );
+    imgunit->StatCoeff_models.assign( (imgunit->img->get_sps().PicHeightInCtbsY-1), {{0,0,0,0}} );
   }
 
   sliceunit->nThreads=1;
@@ -1233,6 +1281,13 @@ de265_error decoder_context::decode(int* more)
 {
   decoder_context* ctx = this;
 
+  // Picture-parallel mode (value 2) with worker threads: the scheduler owns
+  // NAL pumping, dependency-gated picture dispatch and ordered retirement.
+  // Value 1 or zero workers keep the original path below byte-for-byte.
+  if (picture_scheduler.active()) {
+    return picture_scheduler.decode_pump(more);
+  }
+
   // if the stream has ended, and no more NALs are to be decoded, flush all pictures
 
   if (ctx->nal_parser.get_NAL_queue_length() == 0 &&
@@ -1400,6 +1455,10 @@ int decoder_context::generate_unavailable_reference_picture(const seq_parameter_
   img->PicOutputFlag = false;
   img->PicState = (longTerm ? UsedForLongTermReference : UsedForShortTermReference);
   img->integrity = INTEGRITY_UNAVAILABLE_REFERENCE;
+
+  // A concealed reference is fully synthesized here (fill + pred mode), so
+  // the picture scheduler may treat it as a completed reference immediately.
+  img->pp_decode_finished.store(true, std::memory_order_release);
 
   return idx;
 }

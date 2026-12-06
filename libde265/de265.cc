@@ -85,6 +85,7 @@ LIBDE265_API const char* de265_get_error_text(de265_error err)
   case DE265_ERROR_IMAGE_SIZE_EXCEEDS_SECURITY_LIMIT: return "image size exceeds security limit";
   case DE265_ERROR_NAL_SIZE_EXCEEDS_SECURITY_LIMIT: return "NAL unit size exceeds security limit";
   case DE265_ERROR_INVALID_ARGUMENT: return "invalid argument";
+  case DE265_ERROR_PICTURE_PARALLELISM_BUSY: return "picture parallelism setting busy (input or picture work in flight)";
   case DE265_ERROR_CANNOT_START_THREADPOOL: return "cannot start decoding threads";
   case DE265_ERROR_LIBRARY_INITIALIZATION_FAILED: return "global library initialization failed";
   case DE265_ERROR_LIBRARY_NOT_INITIALIZED: return "cannot free library data (not initialized";
@@ -275,11 +276,46 @@ LIBDE265_API de265_error de265_free_decoder(de265_decoder_context* de265ctx)
 {
   decoder_context* ctx = reinterpret_cast<decoder_context*>(de265ctx);
 
+  // Quiesce picture-parallel tasks (and release any test barrier) before the
+  // pool is stopped and the context (and its DPB/image units) is deleted.
+  ctx->picture_scheduler.reset_for_new_stream();
+
   ctx->stop_thread_pool();
 
   delete ctx;
 
   return de265_free();
+}
+
+
+LIBDE265_API de265_error de265_set_picture_parallelism(de265_decoder_context* de265ctx,
+                                                       int parallelism)
+{
+  decoder_context* ctx = reinterpret_cast<decoder_context*>(de265ctx);
+
+  if (parallelism != 1 && parallelism != 2) {
+    return DE265_ERROR_CODED_PARAMETER_OUT_OF_RANGE;
+  }
+
+  if (parallelism == ctx->picture_parallelism) {
+    return DE265_OK;
+  }
+
+  // The switch is only allowed at a quiescent boundary: before the first
+  // input or after reset with empty input queues and no picture work.
+  if (!ctx->picture_scheduler.configuration_allowed()) {
+    return DE265_ERROR_PICTURE_PARALLELISM_BUSY;
+  }
+
+  ctx->picture_parallelism = parallelism;
+  return DE265_OK;
+}
+
+
+LIBDE265_API int de265_get_picture_parallelism(de265_decoder_context* de265ctx)
+{
+  decoder_context* ctx = reinterpret_cast<decoder_context*>(de265ctx);
+  return ctx->picture_parallelism;
 }
 
 

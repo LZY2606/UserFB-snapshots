@@ -130,6 +130,15 @@ class NAL_Parser
   bool is_end_of_stream() const { return end_of_stream; }
   bool is_end_of_frame() const { return end_of_frame; }
 
+  /* NAL unit type of the next queued complete NAL (0..63), or -1 if the
+     queue is empty.  Used by the picture scheduler for bounded back-pressure. */
+  int next_NAL_unit_type() const {
+    if (NAL_queue.empty()) return -1;
+    const NAL_unit* nal = NAL_queue.front().get();
+    if (!nal || nal->size() < 2) return -1;
+    return static_cast<int>((nal->data()[0] >> 1) & 0x3f);
+  }
+
  private:
   // byte-stream level
 

@@ -100,6 +100,12 @@ typedef enum {
   DE265_ERROR_NAL_SIZE_EXCEEDS_SECURITY_LIMIT=20,
   DE265_ERROR_INVALID_ARGUMENT=21,
 
+  /* de265_set_picture_parallelism() was called with a value while the decoder
+     still has pending input or pictures/tasks in flight. Change the setting
+     only before the first input or after de265_reset() when everything is
+     drained. */
+  DE265_ERROR_PICTURE_PARALLELISM_BUSY=22,
+
   // --- errors that should become obsolete in later libde265 versions ---
 
   //DE265_ERROR_MAX_THREAD_CONTEXTS_EXCEEDED = 500, obsolet
@@ -226,6 +232,44 @@ LIBDE265_API de265_decoder_context* de265_new_decoder(void);
 /* Initialize background decoding threads. If this function is not called,
    all decoding is done in the main thread (no multi-threading). */
 LIBDE265_API de265_error de265_start_worker_threads(de265_decoder_context*, int number_of_threads);
+
+
+/* === picture-level parallelism ===
+
+   Select how many pictures may be decoded concurrently inside one decoder
+   context:
+
+   - 1 (default): the original strict decode-order path. One picture is
+     processed at a time; intra-picture parallelism (WPP/tiles) and the
+     parallel deblock/SAO tasks behave exactly as before.
+   - 2: picture-parallel mode. NAL headers, POC, reference picture sets and
+     reference lists are still parsed in input order on the calling thread.
+     A picture's compute task is submitted to the existing worker pool only
+     after every picture it references has finished reconstruction,
+     deblocking and SAO. At most two pictures are computing at the same
+     time; two independent pictures can therefore overlap on separate worker
+     threads. Completed pictures are handed to the unchanged DPB reorder /
+     output logic in decode order.
+
+   Picture-parallel mode only takes effect when worker threads have been
+   started with de265_start_worker_threads() with a positive number; with
+   zero workers the sequential path is used for both settings.
+
+   The value may only be changed before the first input has been pushed, or
+   after de265_reset() once the input queues and all in-flight picture work
+   are empty. Otherwise DE265_ERROR_PICTURE_PARALLELISM_BUSY is returned and
+   the current value is left unchanged. Values other than 1 and 2 return
+   DE265_ERROR_CODED_PARAMETER_OUT_OF_RANGE and leave the current value
+   unchanged. de265_reset() keeps the configured value.
+
+   Threading: as with all other decoder calls, the context must be used from
+   a single owner thread. The internal picture tasks run on the worker pool
+   created by de265_start_worker_threads(); they only touch their own picture
+   and reference images that the scheduler keeps alive until the picture has
+   finished.
+*/
+LIBDE265_API de265_error de265_set_picture_parallelism(de265_decoder_context*, int parallelism);
+LIBDE265_API int         de265_get_picture_parallelism(de265_decoder_context*);
 
 /* Free decoder context. May only be called once on a context. */
 LIBDE265_API de265_error de265_free_decoder(de265_decoder_context*);

@@ -49,6 +49,8 @@ bool decoded_picture_buffer::has_free_dpb_picture(bool high_priority) const
   // we will always adapt the buffer to insert high-priority images
   if (high_priority) return true;
 
+  std::lock_guard<std::mutex> lk(dpb_mutex);
+
   // quick test to check for free slots
   if (dpb.size() < max_images_in_DPB) return true;
 
@@ -63,12 +65,48 @@ bool decoded_picture_buffer::has_free_dpb_picture(bool high_priority) const
 }
 
 
+bool decoded_picture_buffer::has_space_for_new_picture() const
+{
+  std::lock_guard<std::mutex> lk(dpb_mutex);
+
+  if (dpb.size() < max_images_in_DPB) return true;
+
+  for (size_t i=0;i<dpb.size();i++) {
+    if (dpb[i]->PicOutputFlag==false &&
+        dpb[i]->PicState == UnusedForReference &&
+        dpb[i]->pp_hold_count==0) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+
+size_t decoded_picture_buffer::size() const
+{
+  std::lock_guard<std::mutex> lk(dpb_mutex);
+  return dpb.size();
+}
+
+
+void decoded_picture_buffer::mark_picture_unused_at_index(int idx)
+{
+  std::lock_guard<std::mutex> lk(dpb_mutex);
+  if (idx>=0 && static_cast<size_t>(idx)<dpb.size()) {
+    dpb[idx]->PicState = UnusedForReference;
+  }
+}
+
+
 int decoded_picture_buffer::DPB_index_of_picture_with_POC(int poc, uint32_t currentID, bool preferLongTerm) const
 {
   logdebug(LogHeaders,"DPB_index_of_picture_with_POC POC=%d\n",poc);
 
   //log_dpb_content(ctx);
   //loginfo(LogDPB,"searching for short-term reference POC=%d\n",poc);
+
+  std::lock_guard<std::mutex> lk(dpb_mutex);
 
   if (preferLongTerm) {
     for (size_t k=0;k<dpb.size();k++) {
@@ -96,6 +134,8 @@ int decoded_picture_buffer::DPB_index_of_picture_with_LSB(int lsb, uint32_t curr
 {
   logdebug(LogHeaders,"get access to picture with LSB %d from DPB\n",lsb);
 
+  std::lock_guard<std::mutex> lk(dpb_mutex);
+
   if (preferLongTerm) {
     for (size_t k=0;k<dpb.size();k++) {
       if (dpb[k]->picture_order_cnt_lsb == lsb &&
@@ -121,6 +161,8 @@ int decoded_picture_buffer::DPB_index_of_picture_with_LSB(int lsb, uint32_t curr
 int decoded_picture_buffer::DPB_index_of_picture_with_ID(uint32_t id) const
 {
   logdebug(LogHeaders,"get access to picture with ID %d from DPB\n",id);
+
+  std::lock_guard<std::mutex> lk(dpb_mutex);
 
   for (size_t k=0;k<dpb.size();k++) {
     if (dpb[k]->get_ID() == id) {
@@ -176,12 +218,16 @@ bool decoded_picture_buffer::flush_reorder_buffer()
 
 void decoded_picture_buffer::clear()
 {
+  std::lock_guard<std::mutex> lk(dpb_mutex);
+
   for (size_t i=0;i<dpb.size();i++) {
     if (dpb[i]->PicOutputFlag ||
         dpb[i]->PicState != UnusedForReference)
       {
         dpb[i]->PicOutputFlag = false;
         dpb[i]->PicState = UnusedForReference;
+        dpb[i]->pp_hold_count = 0;
+        dpb[i]->pp_decode_finished.store(false, std::memory_order_release);
         dpb[i]->release();
       }
   }
@@ -203,40 +249,49 @@ int decoded_picture_buffer::new_image(std::shared_ptr<const seq_parameter_set> s
   uint8_t free_image_buffer_idx = 0;
   uint8_t err = DE265_ERROR_IMAGE_BUFFER_FULL;
 
-  for (size_t i=0;i<dpb.size();i++) {
-    if (dpb[i]->can_be_released()) {
-      dpb[i]->release(); /* TODO: this is surely not the best place to free the image, but
-                            we have to do it here because releasing it in de265_release_image()
-                            would break the API compatibility. */
+  {
+    // Serialize the vector/slot scan against read-only index lookups from
+    // picture worker threads.  Picture-parallel scheduling additionally
+    // keeps references alive via pp_hold_count: a slot still held by an
+    // in-flight or queued picture must not be recycled.
+    std::lock_guard<std::mutex> lk(dpb_mutex);
 
-      free_image_buffer_idx = i;
+    for (size_t i=0;i<dpb.size();i++) {
+      if (dpb[i]->can_be_released() && dpb[i]->pp_hold_count==0) {
+        dpb[i]->release(); /* TODO: this is surely not the best place to free the image, but
+                              we have to do it here because releasing it in de265_release_image()
+                              would break the API compatibility. */
+
+        free_image_buffer_idx = static_cast<uint8_t>(i);
+        err = DE265_OK;
+        break;
+      }
+    }
+
+
+    // Try to free a buffer at the end if the DPB got too large.
+    /* This should also probably move to a better place as soon as the API allows for this. */
+
+    if (dpb.size() > norm_images_in_DPB &&           // buffer too large
+        static_cast<size_t>(free_image_buffer_idx) != dpb.size()-1 && // last slot not reused in this alloc
+        dpb.back()->can_be_released() &&             // last slot is free
+        dpb.back()->pp_hold_count==0)                // and not held by a picture job
+      {
+        delete dpb.back();
+        dpb.pop_back();
+      }
+
+
+    // create a new image slot if no empty slot remaining
+
+    if (err == DE265_ERROR_IMAGE_BUFFER_FULL) {
+      size_t dpb_size = dpb.size();
+      assert(dpb_size < 255);
+
+      free_image_buffer_idx = static_cast<uint8_t>(dpb_size);
+      dpb.push_back(new de265_image);
       err = DE265_OK;
-      break;
     }
-  }
-
-
-  // Try to free a buffer at the end if the DPB got too large.
-  /* This should also probably move to a better place as soon as the API allows for this. */
-
-  if (dpb.size() > norm_images_in_DPB &&           // buffer too large
-      free_image_buffer_idx != dpb.size()-1 &&     // last slot not reused in this alloc
-      dpb.back()->can_be_released())               // last slot is free
-    {
-      delete dpb.back();
-      dpb.pop_back();
-    }
-
-
-  // create a new image slot if no empty slot remaining
-
-  if (err == DE265_ERROR_IMAGE_BUFFER_FULL) {
-    size_t dpb_size = dpb.size();
-    assert(dpb_size < 255);
-
-    free_image_buffer_idx = static_cast<uint8_t>(dpb_size);
-    dpb.push_back(new de265_image);
-    err = DE265_OK;
   }
 
 

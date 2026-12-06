@@ -362,6 +362,17 @@ public:
 
   uint32_t removed_at_picture_id = 0; // picture not used, so we can assume it has been removed
 
+  /* Picture-parallel scheduler bookkeeping (see picture-scheduler.h).
+     pp_hold_count is the number of live scheduler jobs whose reference lists
+     (or own picture) point at this DPB image; the DPB slot must not be
+     recycled while it is non-zero.  It is touched only by the decoder owner
+     thread.  pp_decode_finished is set (release) by the worker that completed
+     reconstruction+deblock+SAO of the picture and read (acquire) by the
+     owner when deciding whether dependent jobs may be dispatched; slots reset
+     it in alloc_image() when reused. */
+  int pp_hold_count = 0;
+  std::atomic<bool> pp_decode_finished{false};
+
   const video_parameter_set& get_vps() const { return *vps; }
   const seq_parameter_set& get_sps() const { return *sps; }
   const pic_parameter_set& get_pps() const { return *pps; }

@@ -219,6 +219,13 @@ de265_error de265_image::alloc_image(int w,int h, enum de265_chroma c,
   ID = s_next_image_ID++;
   removed_at_picture_id = std::numeric_limits<uint32_t>::max();
 
+  // This DPB slot is being reused for a new picture: drop scheduler hold
+  // state from the previous occupant.  Slot selection only reuses images
+  // with pp_hold_count==0 (see decoded_picture_buffer::new_image()), so no
+  // in-flight picture can still reference the old contents here.
+  pp_hold_count = 0;
+  pp_decode_finished.store(false, std::memory_order_release);
+
   decctx = dctx;
   //encctx = ectx;
 

@@ -433,4 +433,9 @@ void NAL_Parser::remove_pending_input_data()
 
   input_push_state = 0;
   nBytes_in_NAL_queue = 0;
+
+  // A reset starts a fresh stream: clear the end-of-stream/frame markers so a
+  // subsequent push+flush is not interpreted against the previous stream.
+  end_of_stream = false;
+  end_of_frame = false;
 }
