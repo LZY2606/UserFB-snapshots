@@ -918,3 +918,529 @@ export function equals(a, b) {
       glMatrix.EPSILON * Math.max(1.0, Math.abs(a7), Math.abs(b7))
   );
 }
+
+// ---------------------------------------------------------------------------
+// Rigid-body Hermite sampling on SE(3)
+//
+// A body pose g is stored as a normalized dual quaternion. With u = t / T and
+// L = log(g0^-1 g1) the principal logarithm of the relative motion, a cubic
+// Hermite curve X(u) in the six-dimensional Lie algebra se(3) is fixed by
+//   X(0) = 0,              X(1) = L,
+//   X'(0) = T V0,          Jr(L) X'(1) = T V1,
+// where V0 and V1 are body twists (angular velocity omega, linear velocity v,
+// both expressed in the body frame) and Jr is the right Jacobian, i.e.
+//   Jr(X) V = lim h->0 log(exp(-X) exp(X + h V)) / h.
+// The pose is recovered as g(u) = g0 exp(X(u)), and the actual body twist is
+//   (1 / T) Jr(X(u)) X'(u),
+// since the Ad_{exp(-X)} factor of the right-composed product cancels with the
+// right Jacobian definition. The plain six-vector derivative X'(u) is never
+// mistaken for a velocity.
+// All functions fail (return null and leave every output array untouched) on
+// non-finite input, a zero real part, a non-positive duration, a time outside
+// [0, duration], or a relative rotation whose principal branch is not unique.
+// ---------------------------------------------------------------------------
+
+/**
+ * Relative rotations closer to pi than this do not have a unique principal
+ * logarithm and are rejected.
+ *
+ * @type {Number}
+ */
+const HERMITE_BRANCH_EPSILON = 1e-10;
+
+function isFiniteNumber(x) {
+  return typeof x === "number" && Number.isFinite(x);
+}
+
+function finiteRange(a, n) {
+  for (let i = 0; i < n; i++) {
+    if (!isFiniteNumber(a[i])) return false;
+  }
+  return true;
+}
+
+// [w] as a column-major 3x3 skew-symmetric matrix
+function skew3(out, w) {
+  out[0] = 0;
+  out[1] = w[2];
+  out[2] = -w[1];
+  out[3] = -w[2];
+  out[4] = 0;
+  out[5] = w[0];
+  out[6] = w[1];
+  out[7] = -w[0];
+  out[8] = 0;
+  return out;
+}
+
+function cross3(out, a, b) {
+  out[0] = a[1] * b[2] - a[2] * b[1];
+  out[1] = a[2] * b[0] - a[0] * b[2];
+  out[2] = a[0] * b[1] - a[1] * b[0];
+  return out;
+}
+
+function multiply3(out, a, b) {
+  for (let c = 0; c < 3; c++) {
+    for (let r = 0; r < 3; r++) {
+      out[c * 3 + r] =
+        a[r] * b[c * 3] +
+        a[3 + r] * b[c * 3 + 1] +
+        a[6 + r] * b[c * 3 + 2];
+    }
+  }
+  return out;
+}
+
+function apply3(out, m, v) {
+  for (let r = 0; r < 3; r++) {
+    out[r] = m[r] * v[0] + m[3 + r] * v[1] + m[6 + r] * v[2];
+  }
+  return out;
+}
+
+// Rotation exponential and the translation block V of the SE(3) exponential.
+// R = I + (sin t / t) [w] + ((1 - cos t) / t^2) [w]^2
+// V = I + ((1 - cos t) / t^2) [w] + ((t - sin t) / t^3) [w]^2
+function rotationExpAndV(R, V, w) {
+  const k = skew3([0, 0, 0, 0, 0, 0, 0, 0, 0], w);
+  const k2 = multiply3([0, 0, 0, 0, 0, 0, 0, 0, 0], k, k);
+  const theta2 = w[0] * w[0] + w[1] * w[1] + w[2] * w[2];
+  const theta = Math.sqrt(theta2);
+  let r1, r2, v1, v2;
+  if (theta < 1e-6) {
+    // Series limits, which keep the translation term intact at w = 0.
+    r1 = 1;
+    r2 = 0.5;
+    v1 = 0.5;
+    v2 = 1 / 6;
+  } else {
+    const sinTheta = Math.sin(theta);
+    const cosTheta = Math.cos(theta);
+    r1 = sinTheta / theta;
+    r2 = (1 - cosTheta) / theta2;
+    v1 = r2;
+    v2 = (theta - sinTheta) / (theta2 * theta);
+  }
+  for (let i = 0; i < 9; i++) {
+    const id = i === 0 || i === 4 || i === 8 ? 1 : 0;
+    R[i] = id + r1 * k[i] + r2 * k2[i];
+    V[i] = id + v1 * k[i] + v2 * k2[i];
+  }
+  return {R, V};
+}
+
+// Builds a column-major 4x4 rigid transform from an se(3) coordinate X = (w, p)
+function se3Exp(out, X) {
+  const w = [X[0], X[1], X[2]];
+  const p = [X[3], X[4], X[5]];
+  const R = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const V = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+  rotationExpAndV(R, V, w);
+  const t = apply3([0, 0, 0], V, p);
+  out[0] = R[0];
+  out[1] = R[1];
+  out[2] = R[2];
+  out[3] = 0;
+  out[4] = R[3];
+  out[5] = R[4];
+  out[6] = R[5];
+  out[7] = 0;
+  out[8] = R[6];
+  out[9] = R[7];
+  out[10] = R[8];
+  out[11] = 0;
+  out[12] = t[0];
+  out[13] = t[1];
+  out[14] = t[2];
+  out[15] = 1;
+  return out;
+}
+
+// Principal logarithm of a column-major 4x4 rigid transform.
+// Returns {angle, X} with the relative rotation angle in [0, pi].
+function se3Log(m) {
+  const R = [
+    m[0], m[1], m[2],
+    m[4], m[5], m[6],
+    m[8], m[9], m[10],
+  ];
+  const t = [m[12], m[13], m[14]];
+  const cosAngle = Math.min(
+    1,
+    Math.max(-1, (R[0] + R[4] + R[8] - 1) * 0.5)
+  );
+  const angle = Math.acos(cosAngle);
+  // R - R^T = 2 sin(theta) [n]. With column-major storage:
+  // (R-R^T)_21 = R[5]-R[7] =  2 sin(theta) n0
+  // (R-R^T)_20 = R[2]-R[6] = -2 sin(theta) n1
+  // (R-R^T)_10 = R[1]-R[3] =  2 sin(theta) n2
+  const svec = [R[5] - R[7], R[6] - R[2], R[1] - R[3]];
+  let w;
+  if (angle < 1e-7) {
+    // theta / (2 sin theta) = 1/2 + theta^2/12 + ...
+    const scale = 0.5 + (angle * angle) / 12;
+    w = [svec[0] * scale, svec[1] * scale, svec[2] * scale];
+    // V^-1 = I - 1/2 [w] + 1/12 [w]^2 + O(theta^4)
+    const wt = cross3([0, 0, 0], w, t);
+    const wwt = cross3([0, 0, 0], w, wt);
+    return {
+      angle,
+      X: [
+        w[0], w[1], w[2],
+        t[0] - 0.5 * wt[0] + wwt[0] / 12,
+        t[1] - 0.5 * wt[1] + wwt[1] / 12,
+        t[2] - 0.5 * wt[2] + wwt[2] / 12,
+      ],
+    };
+  }
+  const sinAngle = Math.sin(angle);
+  const n = [
+    svec[0] / (2 * sinAngle),
+    svec[1] / (2 * sinAngle),
+    svec[2] / (2 * sinAngle),
+  ];
+  w = [angle * n[0], angle * n[1], angle * n[2]];
+  // V^-1 = I - 1/2 [w] + beta [w]^2,
+  // beta = (1 - (theta/2) cot(theta/2)) / theta^2
+  const half = angle * 0.5;
+  const beta = (1 - half / Math.tan(half)) / (angle * angle);
+  const wt = cross3([0, 0, 0], w, t);
+  const wwt = cross3([0, 0, 0], w, wt);
+  return {
+    angle,
+    X: [
+      w[0], w[1], w[2],
+      t[0] - 0.5 * wt[0] + beta * wwt[0],
+      t[1] - 0.5 * wt[1] + beta * wwt[1],
+      t[2] - 0.5 * wt[2] + beta * wwt[2],
+    ],
+  };
+}
+
+function identity6(out) {
+  for (let i = 0; i < 36; i++) out[i] = 0;
+  out[0] = 1;
+  out[7] = 1;
+  out[14] = 1;
+  out[21] = 1;
+  out[28] = 1;
+  out[35] = 1;
+  return out;
+}
+
+function multiply6(out, a, b) {
+  for (let c = 0; c < 6; c++) {
+    for (let r = 0; r < 6; r++) {
+      let sum = 0;
+      for (let k = 0; k < 6; k++) {
+        sum += a[k * 6 + r] * b[c * 6 + k];
+      }
+      out[c * 6 + r] = sum;
+    }
+  }
+  return out;
+}
+
+function apply6(out, m, v) {
+  for (let r = 0; r < 6; r++) {
+    let sum = 0;
+    for (let c = 0; c < 6; c++) sum += m[c * 6 + r] * v[c];
+    out[r] = sum;
+  }
+  return out;
+}
+
+// ad_X for X = (w, p): [[ [w],  0  ], [ [p], [w] ]] as a column-major 6x6
+// matrix, i.e. ad_X (w', v') = (w x w', p x w' + w x v').
+function adjoint6(out, X) {
+  for (let i = 0; i < 36; i++) out[i] = 0;
+  const w = [X[0], X[1], X[2]];
+  const p = [X[3], X[4], X[5]];
+  const kw = skew3([0, 0, 0, 0, 0, 0, 0, 0, 0], w);
+  const kp = skew3([0, 0, 0, 0, 0, 0, 0, 0, 0], p);
+  for (let c = 0; c < 3; c++) {
+    for (let r = 0; r < 3; r++) {
+      out[c * 6 + r] = kw[c * 3 + r];
+      out[(c + 3) * 6 + (r + 3)] = kw[c * 3 + r];
+      out[c * 6 + (r + 3)] = kp[c * 3 + r];
+    }
+  }
+  return out;
+}
+
+// Right Jacobian Jr(X) = sum_{k >= 0} (-1)^k ad_X^k / (k + 1)!, i.e. the
+// left Jacobian evaluated at -X. Its alternating signs distinguish it from
+// the all-plus left Jacobian; it matches the definition
+// Jr(X) V = lim h->0 log(exp(-X) exp(X + h V)) / h.
+function rightJacobian6(X) {
+  const ad = adjoint6(new Array(36).fill(0), X);
+  const jacobian = identity6(new Array(36).fill(0));
+  let term = identity6(new Array(36).fill(0));
+  const scratch = new Array(36).fill(0);
+  for (let k = 1; k <= 24; k++) {
+    multiply6(scratch, term, ad);
+    let largest = 0;
+    for (let i = 0; i < 36; i++) {
+      scratch[i] = -scratch[i] / (k + 1);
+      const magnitude = Math.abs(scratch[i]);
+      if (magnitude > largest) largest = magnitude;
+    }
+    term = scratch.slice();
+    for (let i = 0; i < 36; i++) jacobian[i] += term[i];
+    if (largest < 1e-16) break;
+  }
+  return jacobian;
+}
+
+// Inverse of a 6x6 matrix via Gauss-Jordan elimination with partial pivoting.
+// Returns null when the matrix is singular.
+function invert6(out, a) {
+  const work = new Array(36).fill(0);
+  for (let i = 0; i < 36; i++) work[i] = a[i];
+  const inverse = identity6(new Array(36).fill(0));
+  const row = [0, 0, 0, 0, 0, 0];
+  for (let col = 0; col < 6; col++) {
+    let pivot = col;
+    for (let r = col + 1; r < 6; r++) {
+      if (Math.abs(work[col * 6 + r]) > Math.abs(work[col * 6 + pivot])) {
+        pivot = r;
+      }
+    }
+    const pivotValue = work[col * 6 + pivot];
+    if (!Number.isFinite(pivotValue) || Math.abs(pivotValue) < 1e-300) {
+      return null;
+    }
+    if (pivot !== col) {
+      for (let c = 0; c < 6; c++) {
+        let swap = work[c * 6 + col];
+        work[c * 6 + col] = work[c * 6 + pivot];
+        work[c * 6 + pivot] = swap;
+        swap = inverse[c * 6 + col];
+        inverse[c * 6 + col] = inverse[c * 6 + pivot];
+        inverse[c * 6 + pivot] = swap;
+      }
+    }
+    for (let c = 0; c < 6; c++) {
+      work[c * 6 + col] /= pivotValue;
+      inverse[c * 6 + col] /= pivotValue;
+    }
+    for (let r = 0; r < 6; r++) {
+      if (r === col) continue;
+      row[r] = work[col * 6 + r];
+    }
+    for (let r = 0; r < 6; r++) {
+      if (r === col || row[r] === 0) continue;
+      for (let c = 0; c < 6; c++) {
+        work[c * 6 + r] -= row[r] * work[c * 6 + col];
+        inverse[c * 6 + r] -= row[r] * inverse[c * 6 + col];
+      }
+    }
+  }
+  for (let i = 0; i < 36; i++) out[i] = inverse[i];
+  return out;
+}
+
+// Normalizes a dual quaternion into a fresh 8-element array using the exact
+// quat2.normalize rule. Returns null when the real part is zero or invalid.
+function normalizedQuat2(a) {
+  if (!finiteRange(a, 8)) return null;
+  const realLengthSquared =
+    a[0] * a[0] + a[1] * a[1] + a[2] * a[2] + a[3] * a[3];
+  if (!(realLengthSquared > 0)) return null;
+  const result = new Array(8);
+  normalize(result, a);
+  if (
+    !finiteRange(result, 8) ||
+    Math.abs(
+      result[0] * result[0] +
+        result[1] * result[1] +
+        result[2] * result[2] +
+        result[3] * result[3] -
+        1
+    ) > 1e-9
+  ) {
+    return null;
+  }
+  return result;
+}
+
+/**
+ * Samples a rigid-body Hermite curve between two dual quaternion poses.
+ *
+ * The curve is fixed as g(u) = g0 exp(X(u)) where X(u) is a cubic Hermite
+ * spline through X(0) = 0 and X(1) = log(g0^-1 g1), with X'(0) = duration *
+ * twistA and Jr(X(1)) X'(1) = duration * twistB. The returned twist is the
+ * actual body twist (1 / duration) Jr(X) X'(u), never the raw derivative of X.
+ *
+ * @param {quat2} outPose receiving dual quaternion for the sampled unit pose
+ * @param {IndexedCollection} outTwist receiving 6-element body twist
+ *   [omegaX, omegaY, omegaZ, vX, vY, vZ] at the sampled time
+ * @param {ReadonlyQuat2} a pose at time 0
+ * @param {ReadonlyQuat2} b pose at time `duration`
+ * @param {IndexedCollection} twistA body twist at time 0,
+ *   angular velocity followed by linear velocity
+ * @param {IndexedCollection} twistB body twist at time `duration`
+ * @param {Number} duration interval length in seconds, must be positive
+ * @param {Number} time sample time in seconds, must be within [0, duration]
+ * @returns {quat2|null} outPose, or null when the inputs cannot define a
+ *   unique curve; output arrays are left unchanged on failure
+ */
+export function hermite(
+  outPose,
+  outTwist,
+  a,
+  b,
+  twistA,
+  twistB,
+  duration,
+  time
+) {
+  if (
+    !a ||
+    !b ||
+    !twistA ||
+    !twistB ||
+    !outPose ||
+    !outTwist ||
+    !finiteRange(twistA, 6) ||
+    !finiteRange(twistB, 6) ||
+    !isFiniteNumber(duration) ||
+    !isFiniteNumber(time) ||
+    !(duration > 0) ||
+    time < 0 ||
+    time > duration
+  ) {
+    return null;
+  }
+  const qa = normalizedQuat2(a);
+  const qb = normalizedQuat2(b);
+  if (!qa || !qb) return null;
+
+  const g0 = mat4.fromQuat2(new Array(16), qa);
+  const g1 = mat4.fromQuat2(new Array(16), qb);
+  if (!finiteRange(g0, 16) || !finiteRange(g1, 16)) return null;
+
+  const g0Inverse = mat4.invert(new Array(16), g0);
+  if (!g0Inverse || !finiteRange(g0Inverse, 16)) return null;
+  const relative = mat4.multiply(new Array(16), g0Inverse, g1);
+  const log = se3Log(relative);
+  if (
+    !finiteRange(log.X, 6) ||
+    Math.PI - log.angle < HERMITE_BRANCH_EPSILON
+  ) {
+    return null;
+  }
+  const L = log.X;
+
+  // Endpoint derivatives of X with respect to u.
+  const d0 = [
+    duration * twistA[0],
+    duration * twistA[1],
+    duration * twistA[2],
+    duration * twistA[3],
+    duration * twistA[4],
+    duration * twistA[5],
+  ];
+  const target1 = [
+    duration * twistB[0],
+    duration * twistB[1],
+    duration * twistB[2],
+    duration * twistB[3],
+    duration * twistB[4],
+    duration * twistB[5],
+  ];
+  const jrLInverse = invert6(new Array(36).fill(0), rightJacobian6(L));
+  if (!jrLInverse) return null;
+  const d1 = apply6([0, 0, 0, 0, 0, 0], jrLInverse, target1);
+  if (!finiteRange(d1, 6)) return null;
+
+  const u = time / duration;
+  const u2 = u * u;
+  const u3 = u2 * u;
+  const h10 = u3 - 2 * u2 + u;
+  const h01 = -2 * u3 + 3 * u2;
+  const h11 = u3 - u2;
+  const h10d = 3 * u2 - 4 * u + 1;
+  const h01d = -6 * u2 + 6 * u;
+  const h11d = 3 * u2 - 2 * u;
+
+  const X = new Array(6);
+  const Xd = new Array(6);
+  for (let i = 0; i < 6; i++) {
+    X[i] = h10 * d0[i] + h01 * L[i] + h11 * d1[i];
+    Xd[i] = h10d * d0[i] + h01d * L[i] + h11d * d1[i];
+  }
+  if (!finiteRange(X, 6) || !finiteRange(Xd, 6)) return null;
+
+  const localMotion = se3Exp(new Array(16), X);
+  const pose = mat4.multiply(new Array(16), g0, localMotion);
+  if (!finiteRange(pose, 16)) return null;
+
+  // Actual body twist. Since g(u) = g0 exp(X(u)) is built by right composition,
+  // g^-1 dg/dt = Ad_{exp(-X)} Jr(X) dX/du * du/dt = Jr(X) X'(u) / T:
+  // the adjoint factor cancels against the definition of the right Jacobian.
+  const jrX = rightJacobian6(X);
+  const localTwist = apply6([0, 0, 0, 0, 0, 0], jrX, Xd);
+  const bodyTwist = new Array(6);
+  for (let i = 0; i < 6; i++) bodyTwist[i] = localTwist[i] / duration;
+  if (!finiteRange(bodyTwist, 6)) return null;
+
+  const poseQuat2 = new Array(8);
+  fromMat4(poseQuat2, pose);
+  if (!finiteRange(poseQuat2, 8)) return null;
+
+  for (let i = 0; i < 8; i++) outPose[i] = poseQuat2[i];
+  for (let i = 0; i < 6; i++) outTwist[i] = bodyTwist[i];
+  return outPose;
+}
+
+/**
+ * World-space velocity of a body-local point under a body twist.
+ *
+ * The point p is expressed in the body frame of `pose`; the returned world
+ * velocity is R (omega x p + v), where R is the rotation of the pose and
+ * (omega, v) the body twist.
+ *
+ * @param {vec3} out receiving world-space velocity
+ * @param {ReadonlyQuat2} pose current unit dual quaternion pose
+ * @param {IndexedCollection} twist 6-element body twist at the pose
+ * @param {ReadonlyVec3} point body-local point to evaluate
+ * @returns {vec3|null} out, or null on invalid input; out is left unchanged
+ *   on failure
+ */
+export function pointVelocity(out, pose, twist, point) {
+  if (!out || !pose || !twist || !point) return null;
+  if (!finiteRange(twist, 6) || !finiteRange(point, 3)) return null;
+  const normalized = normalizedQuat2(pose);
+  if (!normalized) return null;
+
+  // Body-frame velocity of the point: omega x p + v, then rotated into the
+  // world frame by the pose's real quaternion, exactly R (omega x p + v).
+  const omega = [twist[0], twist[1], twist[2]];
+  const body = cross3(
+    [0, 0, 0],
+    omega,
+    [point[0], point[1], point[2]]
+  );
+  body[0] += twist[3];
+  body[1] += twist[4];
+  body[2] += twist[5];
+
+  const qx = normalized[0];
+  const qy = normalized[1];
+  const qz = normalized[2];
+  const qw = normalized[3];
+  const uv = cross3([0, 0, 0], [qx, qy, qz], body);
+  const uuv = cross3([0, 0, 0], [qx, qy, qz], uv);
+  const result = [
+    body[0] + 2 * (qw * uv[0] + uuv[0]),
+    body[1] + 2 * (qw * uv[1] + uuv[1]),
+    body[2] + 2 * (qw * uv[2] + uuv[2]),
+  ];
+  if (!finiteRange(result, 3)) return null;
+  out[0] = result[0];
+  out[1] = result[1];
+  out[2] = result[2];
+  return out;
+}
