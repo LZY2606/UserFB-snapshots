@@ -73,6 +73,17 @@ a52_state_t * a52_init (uint32_t mm_accel)
 
     state->lfsr_state = 1;
 
+    state->bridge_phase = A52_BRIDGE_IDLE;
+    state->frame_block_pos = 0;
+    state->frame_complete = 0;
+    state->bridge_left_ready = 0;
+    state->bridge = NULL;
+#ifdef A52_BRIDGE_TEST
+    memset (state->obs_spec, 0, sizeof (state->obs_spec));
+    memset (state->obs_blksw, 0, sizeof (state->obs_blksw));
+    state->obs_block_seq = 0;
+#endif
+
     a52_imdct_init (mm_accel);
 
     return state;
@@ -135,6 +146,13 @@ int a52_frame (a52_state_t * state, uint8_t * buf, int * flags,
     static sample_t slev[4] = {LEVEL_3DB, LEVEL_6DB, 0, LEVEL_6DB};
     int chaninfo;
     int acmod;
+
+    /* A bridge drain owns the instance until its terminal a52_bridge_block(). */
+    if (state->bridge_phase != A52_BRIDGE_IDLE)
+	return 1;
+
+    state->frame_block_pos = 0;
+    state->frame_complete = 0;
 
     state->fscod = buf[4] >> 6;
     state->halfrate = halfrate[buf[5] >> 3];
@@ -519,15 +537,27 @@ static void coeff_get_coupling (a52_state_t * state, int nfchans,
     }
 }
 
-int a52_block (a52_state_t * state)
+/*
+ * Spectrum reconstruction stage for one block: parse the block syntax, run
+ * bit allocation and dequantization, apply coupling / rematrixing and the
+ * per-channel level and DRC gains, and leave the source-channel 256
+ * coefficient planes in state->samples (with the A52_LFE shift convention:
+ * the LFE plane sits at state->samples[0] and the full-range channels at
+ * state->samples[256 + 256*i] when the output carries LFE, otherwise the
+ * full-range channels start at state->samples[256*i]).
+ *
+ * The block-switch flags for the coded full-range channels are returned in
+ * blksw[]; the LFE channel is always treated as a long block.  Returns 0 on
+ * success and 1 if the bitstream syntax is invalid.
+ */
+int a52_block_parse (a52_state_t * state, uint8_t blksw[5])
 {
     static const uint8_t nfchans_tbl[] = {2, 1, 2, 3, 3, 4, 4, 5, 1, 1, 2};
     static int rematrix_band[4] = {25, 37, 61, 253};
     int i, nfchans, chaninfo;
     uint8_t cplexpstr, chexpstr[5], lfeexpstr, do_bit_alloc, done_cpl;
-    uint8_t blksw[5], dithflag[5];
+    uint8_t dithflag[5];
     sample_t coeff[5];
-    int chanbias;
     quantizer_t quantizer;
     sample_t * samples;
 
@@ -762,8 +792,11 @@ int a52_block (a52_state_t * state)
     if (state->output & A52_LFE)
 	samples += 256;	/* shift for LFE channel */
 
-    chanbias = a52_downmix_coeff (coeff, state->acmod, state->output,
-				  state->dynrng, state->clev, state->slev);
+    /* Fills coeff[] with the per-source-channel level gains applied while
+     * dequantizing; the bias mask it also returns is only needed by the
+     * synthesis stage. */
+    a52_downmix_coeff (coeff, state->acmod, state->output,
+		       state->dynrng, state->clev, state->slev);
 
     quantizer.q1_ptr = quantizer.q2_ptr = quantizer.q4_ptr = -1;
     done_cpl = 0;
@@ -825,13 +858,43 @@ int a52_block (a52_state_t * state)
 		       state->dynrng, 0, 7);
 	    for (i = 7; i < 256; i++)
 		(samples-256)[i] = 0;
-	    a52_imdct_512 (samples - 256, samples + 1536 - 256, state->bias);
+	    /* The LFE long-block IMDCT is run by a52_block_synthesize(). */
 	} else {
 	    /* just skip the LFE coefficients */
 	    coeff_get (state, samples + 1280, &state->lfe_expbap, &quantizer,
 		       0, 0, 7);
 	}
     }
+
+    return 0;
+}
+
+/*
+ * Synthesis stage for one already reconstructed block.  Runs the
+ * block-switch aware IMDCT overlap/add for the coded channels and the
+ * output downmix, leaving 256 samples per output channel in state->samples.
+ * This is the exact tail of the historical a52_block() path so the normal
+ * (non-bridge) decode keeps its original behaviour.
+ */
+void a52_block_synthesize (a52_state_t * state, const uint8_t blksw[5])
+{
+    static const uint8_t nfchans_tbl[] = {2, 1, 2, 3, 3, 4, 4, 5, 1, 1, 2};
+    int i, nfchans;
+    sample_t coeff[5];
+    int chanbias;
+    sample_t * samples;
+
+    nfchans = nfchans_tbl[state->acmod];
+
+    samples = state->samples;
+    if (state->output & A52_LFE)
+	samples += 256;	/* shift for LFE channel */
+
+    chanbias = a52_downmix_coeff (coeff, state->acmod, state->output,
+				  state->dynrng, state->clev, state->slev);
+
+    if (state->lfeon && (state->output & A52_LFE))
+	a52_imdct_512 (samples - 256, samples + 1536 - 256, state->bias);
 
     i = 0;
     if (nfchans_tbl[state->output & A52_CHANNEL_MASK] < nfchans)
@@ -856,7 +919,7 @@ int a52_block (a52_state_t * state)
 		if (blksw[i])
 		    a52_imdct_256 (samples + 256 * i, samples + 1536 + 256 * i,
 				   bias);
-		else 
+		else
 		    a52_imdct_512 (samples + 256 * i, samples + 1536 + 256 * i,
 				   bias);
 	    } else {
@@ -885,17 +948,66 @@ int a52_block (a52_state_t * state)
 	    for (i = 0; i < nfchans; i++)
 		a52_imdct_256 (samples + 256 * i, samples + 1536 + 256 * i,
 			       state->bias);
-	else 
+	else
 	    for (i = 0; i < nfchans; i++)
 		a52_imdct_512 (samples + 256 * i, samples + 1536 + 256 * i,
 			       state->bias);
     }
+}
+
+int a52_block (a52_state_t * state)
+{
+    uint8_t blksw[5];
+
+    /* While a bridge drain owns the instance, ordinary block calls are
+     * rejected and must not advance or replace the queued content. */
+    if (state->bridge_phase != A52_BRIDGE_IDLE)
+	return 1;
+
+    if (a52_block_parse (state, blksw) != 0)
+	return 1;
+
+    /* The sixth block of a complete frame is the left endpoint for a
+     * later gap bridge; capture its pre-downmix/pre-IMDCT source spectra
+     * before the synthesis stage overwrites the coefficient planes. */
+    if (state->frame_block_pos == 5)
+	a52_bridge_capture_left (state, blksw);
+
+#ifdef A52_BRIDGE_TEST
+    {
+	int ch;
+
+	for (ch = 0; ch < 6; ch++) {
+	    const sample_t * src;
+
+	    if (state->output & A52_LFE)
+		src = (ch == 5) ? state->samples :
+		      state->samples + 256 + 256 * ch;
+	    else
+		src = state->samples + 256 * ch;
+	    memcpy (state->obs_spec[ch], src, 256 * sizeof (sample_t));
+	}
+	for (ch = 0; ch < 5; ch++)
+	    state->obs_blksw[ch] = blksw[ch];
+	state->obs_blksw[5] = 0;
+	state->obs_block_seq++;
+    }
+#endif
+
+    a52_block_synthesize (state, blksw);
+
+    if (state->frame_block_pos < 6)
+	state->frame_block_pos++;
+    if (state->frame_block_pos == 6)
+	state->frame_complete = 1;
 
     return 0;
 }
 
 void a52_free (a52_state_t * state)
 {
+    if (state->bridge)
+	free (state->bridge);
     free (state->samples);
     free (state);
 }

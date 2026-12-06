@@ -85,7 +85,40 @@ struct a52_state_s {
 
     sample_t * samples;
     int downmixed;
+
+    /*
+     * Gap bridging state.  bridge_phase is A52_BRIDGE_IDLE outside a
+     * bridge drain, A52_BRIDGE_PLAY while bridge blocks remain and
+     * A52_BRIDGE_DONE after the last block was produced, awaiting the
+     * terminal a52_bridge_block() call that returns 1.
+     */
+    int bridge_phase;
+    int frame_block_pos;	/* successful blocks in the current a52_frame */
+    int frame_complete;		/* at least one full frame decoded on this state */
+
+    /* Source spectra (post dequant/coupling/rematrix/level/DRC, pre
+     * downmix/IMDCT) of the last block of the most recent complete frame.
+     * Channels 0..4 are the coded full-range channels in bitstream order
+     * (L, C, R, SL, SR for acmod 7), channel 5 is LFE (always long). */
+    sample_t bridge_left[6][256];
+    uint8_t bridge_left_blksw[6];
+    int bridge_left_ready;
+
+    /* Private a52_bridge_t staging a future frame; NULL when idle. */
+    void * bridge;
+
+#ifdef A52_BRIDGE_TEST
+    /* Read-only observation points for the contract tests.  Updated by the
+     * normal block path only in test builds. */
+    sample_t obs_spec[6][256];
+    uint8_t obs_blksw[6];
+    unsigned obs_block_seq;
+#endif
 };
+
+#define A52_BRIDGE_IDLE 0
+#define A52_BRIDGE_PLAY 1
+#define A52_BRIDGE_DONE 2
 
 #define LEVEL_PLUS6DB 2.0
 #define LEVEL_PLUS3DB 1.4142135623730951
@@ -118,3 +151,34 @@ void a52_upmix (sample_t * samples, int acmod, int output);
 void a52_imdct_init (uint32_t mm_accel);
 void a52_imdct_256 (sample_t * data, sample_t * delay, sample_t bias);
 void a52_imdct_512 (sample_t * data, sample_t * delay, sample_t bias);
+
+/*
+ * a52_block() is split into a spectrum reconstruction stage (bitstream
+ * parsing, exponent/bit allocation, dequantization, coupling, rematrixing
+ * and the per-channel level/DRC gains, leaving the source-channel 256
+ * coefficient planes in state->samples) and a synthesis stage (block-switch
+ * aware IMDCT overlap/add plus output downmix).  The bridge path parses
+ * future frames through a52_block_parse() on a private scratch state and
+ * renders staged spectra through its own long-block synthesis.
+ */
+int a52_block_parse (a52_state_t * state, uint8_t blksw[5]);
+void a52_block_synthesize (a52_state_t * state, const uint8_t blksw[5]);
+void a52_bridge_capture_left (a52_state_t * state, const uint8_t blksw[5]);
+
+#ifdef A52_BRIDGE_TEST
+/* Read-only A52_BRIDGE_TEST observation surface (not in include/a52.h). */
+const sample_t * a52_bridge_test_obs_spectrum (a52_state_t * state, int ch);
+int a52_bridge_test_obs_blksw (a52_state_t * state, int ch);
+const sample_t * a52_bridge_test_left_spectrum (a52_state_t * state, int ch);
+int a52_bridge_test_left_blksw (a52_state_t * state, int ch);
+const sample_t * a52_bridge_test_right_spectrum (a52_state_t * state, int ch);
+int a52_bridge_test_right_blksw (a52_state_t * state, int ch);
+const sample_t * a52_bridge_test_gen_spectrum (a52_state_t * state,
+					       int j, int ch);
+const sample_t * a52_bridge_test_future_spectrum (a52_state_t * state,
+						int block, int ch);
+int a52_bridge_test_future_blksw (a52_state_t * state, int block, int ch);
+const sample_t * a52_bridge_test_delay (a52_state_t * state, int ch);
+int a52_bridge_test_phase (a52_state_t * state);
+int a52_bridge_test_left_ready (a52_state_t * state);
+#endif

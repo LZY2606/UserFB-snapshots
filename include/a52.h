@@ -24,6 +24,9 @@
 #ifndef A52_H
 #define A52_H
 
+#include <stddef.h>
+#include <stdint.h>
+
 #ifndef LIBA52_DOUBLE
 typedef float sample_t;
 #else
@@ -58,5 +61,31 @@ void a52_dynrng (a52_state_t * state,
 		 sample_t (* call) (sample_t, void *), void * data);
 int a52_block (a52_state_t * state);
 void a52_free (a52_state_t * state);
+
+/*
+ * Gap bridging.
+ *
+ * a52_bridge_frame() stages the first complete good frame arriving after a
+ * gap of ``missing`` frames (1 or 2) without synthesizing any of its blocks.
+ * The caller's ``next`` buffer is copied, so it may be reused or released as
+ * soon as the call returns 0.  On success *flags and *level receive the same
+ * resolved output layout and level results as a52_frame().
+ *
+ * After a successful a52_bridge_frame(), call a52_bridge_block() repeatedly:
+ * the first missing*6 calls produce the interpolated bridge blocks and the
+ * following 6 calls produce the staged future frame's real blocks, each with
+ * 256 planar samples per output channel available through a52_samples().
+ * Every producing call returns 0; once all (missing+1)*6 blocks have been
+ * handed out the next call returns 1 and leaves the decoder state untouched.
+ *
+ * While a bridge is being drained, a52_frame(), a52_block() and
+ * a52_bridge_frame() all return non-zero without altering the queued
+ * content.  Normal decoding (or another bridge) may resume after the
+ * terminal a52_bridge_block() returned 1.
+ */
+int a52_bridge_frame (a52_state_t * s, const uint8_t * next, size_t length,
+		       unsigned missing, int * flags, sample_t * level,
+		       sample_t bias);
+int a52_bridge_block (a52_state_t * s);
 
 #endif /* A52_H */
