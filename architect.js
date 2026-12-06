@@ -9,6 +9,67 @@ var exports = {};
 
 var DEBUG = typeof location != "undefined" && location.href.match(/debug=[123]/) ? true : false;
 
+// Group nodes are plugin-array entries of the shape
+// {group:'name', imports:{local:'parentName'}, exports:{parentName:'local'}, plugins:[...]}
+var GROUP_NAME_RE = /^[A-Za-z][A-Za-z0-9_-]*$/;
+
+function isGroupNode(node) {
+    return node && typeof node === "object" && typeof node.group === "string";
+}
+
+function shallowCopy(obj) {
+    var out = {};
+    Object.keys(obj).forEach(function (key) { out[key] = obj[key]; });
+    return out;
+}
+
+function cloneMap(map) {
+    var out = {};
+    if (map) Object.keys(map).forEach(function (key) { out[key] = map[key]; });
+    return out;
+}
+
+function scopeLabel(scopePath) {
+    return scopePath.length ? scopePath.join(" > ") : "<root>";
+}
+
+function groupConfigError(message) {
+    var err = new Error(message);
+    err.code = "ARCHITECT_GROUP_CONFIG";
+    return err;
+}
+
+// True when the config tree contains at least one group node.
+function treeHasGroups(nodes) {
+    for (var i = 0; i < nodes.length; i++) {
+        var node = nodes[i];
+        if (isGroupNode(node)) return true;
+        if (node && typeof node === "object" && Array.isArray(node.plugins) && treeHasGroups(node.plugins))
+            return true;
+    }
+    return false;
+}
+
+// Clone a config tree so the caller's objects are never mutated, and stamp each
+// leaf plugin with its scopePath (group names from the root, [] at root level).
+function cloneTreeWithScopes(nodes, scopePath) {
+    return nodes.map(function (node) {
+        if (typeof node === "string") return node;
+        if (isGroupNode(node)) {
+            return {
+                group: node.group,
+                imports: cloneMap(node.imports),
+                exports: cloneMap(node.exports),
+                plugins: cloneTreeWithScopes(Array.isArray(node.plugins) ? node.plugins : [],
+                    scopePath.concat(node.group))
+            };
+        }
+        var leaf = shallowCopy(node);
+        leaf.scopePath = scopePath.slice();
+        return leaf;
+    });
+}
+
 // Only define Node-style usage using sync I/O if in node.
 if (typeof module === "object") (function () {
     var dirname = require('path').dirname;
@@ -48,6 +109,12 @@ if (typeof module === "object") (function () {
     }
 
     function resolveConfigSync(config, base) {
+        if (treeHasGroups(config))
+            return resolveTreeSync(cloneTreeWithScopes(config, []), base, []);
+        return resolveFlatSync(config, base);
+    }
+
+    function resolveFlatSync(config, base) {
         config.forEach(function (plugin, index) {
             // Shortcut where string is used for plugin without any options.
             if (typeof plugin === "string") {
@@ -68,7 +135,49 @@ if (typeof module === "object") (function () {
         return config;
     }
 
+    // Group-aware sync resolution: packagePath is always relative to the base
+    // of this resolveConfig call; original config objects are never modified.
+    function resolveTreeSync(nodes, base, scopePath) {
+        return nodes.map(function (plugin) {
+            if (typeof plugin === "string") {
+                plugin = { packagePath: plugin };
+            }
+            if (isGroupNode(plugin)) {
+                return {
+                    group: plugin.group,
+                    imports: cloneMap(plugin.imports),
+                    exports: cloneMap(plugin.exports),
+                    plugins: resolveTreeSync(Array.isArray(plugin.plugins) ? plugin.plugins : [],
+                        base, scopePath.concat(plugin.group))
+                };
+            }
+            var leaf = shallowCopy(plugin);
+            leaf.scopePath = scopePath.slice();
+            if (leaf.hasOwnProperty("packagePath") && !leaf.hasOwnProperty("setup")) {
+                var defaults = resolveModuleSync(base, leaf.packagePath);
+                Object.keys(defaults).forEach(function (key) {
+                    if (!leaf.hasOwnProperty(key)) leaf[key] = defaults[key];
+                });
+                leaf.packagePath = defaults.packagePath;
+                leaf.setup = require(leaf.packagePath);
+            }
+            return leaf;
+        });
+    }
+
     function resolveConfigAsync(config, base, callback) {
+        if (treeHasGroups(config)) {
+            var cloned = cloneTreeWithScopes(config, []);
+            resolveTreeAsync(cloned, base, [], function (err, resolved) {
+                if (err) return callback(err);
+                callback(null, resolved);
+            });
+            return;
+        }
+        resolveFlatAsync(config, base, callback);
+    }
+
+    function resolveFlatAsync(config, base, callback) {
         function resolveNext(i) {
             if (i >= config.length) {
                 return callback(null, config);
@@ -103,6 +212,59 @@ if (typeof module === "object") (function () {
             }
 
             return resolveNext(++i);
+        }
+
+        resolveNext(0);
+    }
+
+    function resolveTreeAsync(nodes, base, scopePath, done) {
+        var resolved = [];
+        function resolveNext(i) {
+            if (i >= nodes.length) return done(null, resolved);
+
+            var plugin = nodes[i];
+
+            if (typeof plugin === "string") plugin = { packagePath: plugin };
+
+            if (isGroupNode(plugin)) {
+                var groupNode = {
+                    group: plugin.group,
+                    imports: cloneMap(plugin.imports),
+                    exports: cloneMap(plugin.exports),
+                    plugins: null
+                };
+                resolved.push(groupNode);
+                resolveTreeAsync(Array.isArray(plugin.plugins) ? plugin.plugins : [],
+                    base, scopePath.concat(plugin.group), function (err, children) {
+                        if (err) return done(err);
+                        groupNode.plugins = children;
+                        resolveNext(i + 1);
+                    });
+                return;
+            }
+
+            if (plugin.hasOwnProperty("packagePath") && !plugin.hasOwnProperty("setup")) {
+                resolveModule(base, plugin.packagePath, function (err, defaults) {
+                    if (err) return done(err);
+                    var leaf = shallowCopy(plugin);
+                    leaf.scopePath = scopePath.slice();
+                    Object.keys(defaults).forEach(function (key) {
+                        if (!leaf.hasOwnProperty(key)) leaf[key] = defaults[key];
+                    });
+                    leaf.packagePath = defaults.packagePath;
+                    try {
+                        leaf.setup = require(leaf.packagePath);
+                    } catch (e) {
+                        return done(e);
+                    }
+                    resolved.push(leaf);
+                    resolveNext(i + 1);
+                });
+                return;
+            }
+
+            resolved.push(plugin);
+            resolveNext(i + 1);
         }
 
         resolveNext(0);
@@ -153,7 +315,7 @@ if (typeof module === "object") (function () {
                 }
                 else if (packagePath) {
                     next(null, dirname(packagePath));
-                } 
+                }
                 else {
                     resolvePackage(base, modulePath, next);
                 }
@@ -289,7 +451,7 @@ else (function () {
     function resolveConfig(config, base, callback, errback) {
         if (typeof base == "function")
             return resolveConfig(config, "", arguments[1], arguments[2]);
-        
+
         var paths = [], pluginIndexes = {};
         config.forEach(function (plugin, index) {
             // Shortcut where string is used for plugin without any options.
@@ -320,104 +482,273 @@ else (function () {
 exports.createApp = createApp;
 exports.Architect = Architect;
 
-// Check a plugin config list for bad dependencies and throw on error
-function checkConfig(config, lookup) {
+// ---------------------------------------------------------------------------
+// Group tree compilation
+//
+// A compiled tree is a pure, instance-independent description of the app:
+//  - leaves: real leaf plugins with scopePath and resolved provider bindings
+//  - publicAliases: root-level public names pointing at a leaf service or an
+//    external (already running) service
+//  - rootGroupNames: group names directly below the root
+//
+// Compilation never writes into the user's config objects and never executes
+// setup.  Every validation error names the concrete group scope path and the
+// offending service name.
+// ---------------------------------------------------------------------------
 
-    // Check for the required fields in each plugin.
-    config.forEach(function (plugin) {
-        if (plugin.checked) { return; }
-        if (!plugin.hasOwnProperty("setup")) {
-            throw new Error("Plugin is missing the setup function " + JSON.stringify(plugin));
-        }
-        if (!plugin.hasOwnProperty("provides")) {
-            throw new Error("Plugin is missing the provides array " + JSON.stringify(plugin));
-        }
-        if (!plugin.hasOwnProperty("consumes")) {
-            throw new Error("Plugin is missing the consumes array " + JSON.stringify(plugin));
-        }
-    });
-
-    return checkCycles(config, lookup);
+function addLocalName(table, name, entry, scopePath, externalNames, rootTable) {
+    if (Object.prototype.hasOwnProperty.call(table, name) ||
+        (table === rootTable && Object.prototype.hasOwnProperty.call(externalNames, name))) {
+        throw groupConfigError("Duplicate service name '" + name + "' in group '" +
+            scopeLabel(scopePath) + "': providers, export ports and explicit imports must be unique");
+    }
+    table[name] = entry;
 }
 
-function checkCycles(config, lookup) {
-    var plugins = [];
-    config.forEach(function(pluginConfig, index) {
-        plugins.push({
-            packagePath: pluginConfig.packagePath,
-            provides: pluginConfig.provides.concat(),
-            consumes: pluginConfig.consumes.concat(),
-            i: index
+function lookupName(table, name, scopePath, kind, port, externalNames, rootTable) {
+    if (Object.prototype.hasOwnProperty.call(table, name)) return table[name];
+    if (table === rootTable && Object.prototype.hasOwnProperty.call(externalNames, name)) {
+        return { kind: "external", name: name };
+    }
+    var where = kind === "import"
+        ? "group '" + scopeLabel(scopePath) + "' import '" + port + "' references unknown parent service '" + name + "'"
+        : kind === "export"
+            ? "group '" + scopeLabel(scopePath) + "' export '" + port + "' references unknown local service '" + name + "'"
+            : "plugin in group '" + scopeLabel(scopePath) + "' consumes unknown service '" + name + "'";
+    throw groupConfigError(where);
+}
+
+// Follow import/export ports until a real provider (or external service) is
+// reached.  A chain that never reaches a provider is an alias-only cycle and
+// is reported with every hop instead of being chased forever.
+function resolveTerminal(entry, hops) {
+    while (entry.kind === "import" || entry.kind === "export") {
+        if (hops.indexOf(entry) !== -1) {
+            var chain = hops.concat(entry).map(function (hop) {
+                return scopeLabel(hop.path) + ":" + hop.port;
+            }).join(" -> ");
+            throw groupConfigError("Service forwarding cycle without a provider: " + chain);
+        }
+        hops.push(entry);
+        entry = entry.target;
+    }
+    return entry;
+}
+
+function compileTree(tree, options) {
+    options = options || {};
+    var externalNames = options.externalNames || {};
+    var existingRootGroupNames = options.existingRootGroupNames || {};
+
+    // Work on a private copy so repeated instantiation of the same resolved
+    // config cannot leak runtime state into the config objects.
+    var working = treeHasGroups(tree) ? cloneTreeWithScopes(tree, []) : tree.map(function (node) {
+        if (typeof node === "string") return node;
+        var leaf = shallowCopy(node);
+        if (!Array.isArray(leaf.scopePath)) leaf.scopePath = [];
+        return leaf;
+    });
+
+    var leaves = [];
+    var rootGroupNames = {};
+    var groupInfos = [];
+
+    // External services stay outside every group table: they are visible only
+    // via root-level lookups, are never re-published, and a new root name that
+    // collides with one is rejected below.
+    var rootTable = {};
+
+    function buildLevel(nodes, scopePath, table, parentTable, rootLevel) {
+        var siblingGroupNames = {};
+
+        nodes.forEach(function (node) {
+            if (typeof node === "string") {
+                throw groupConfigError("Unresolved plugin string in group '" + scopeLabel(scopePath) +
+                    "': run resolveConfig before createApp");
+            }
+            if (isGroupNode(node)) {
+                if (!GROUP_NAME_RE.test(node.group)) {
+                    throw groupConfigError("Invalid group name '" + node.group + "' at '" +
+                        scopeLabel(scopePath) + "': must start with a letter and contain only letters, digits, '_' or '-'");
+                }
+                if (rootLevel) {
+                    if (Object.prototype.hasOwnProperty.call(rootGroupNames, node.group) ||
+                        Object.prototype.hasOwnProperty.call(existingRootGroupNames, node.group)) {
+                        throw groupConfigError("Duplicate root group name '" + node.group + "'");
+                    }
+                    rootGroupNames[node.group] = true;
+                } else if (Object.prototype.hasOwnProperty.call(siblingGroupNames, node.group)) {
+                    throw groupConfigError("Duplicate group name '" + node.group + "' in group '" +
+                        scopeLabel(scopePath) + "'");
+                }
+                siblingGroupNames[node.group] = true;
+
+                var childPath = scopePath.concat(node.group);
+                var childTable = {};
+                var info = {
+                    node: node,
+                    path: childPath,
+                    table: childTable,
+                    parentTable: table,
+                    importEntries: [],
+                    exportEntries: []
+                };
+                groupInfos.push(info);
+
+                var imports = node.imports || {};
+                Object.keys(imports).forEach(function (localName) {
+                    var entry = {
+                        kind: "import",
+                        port: localName,
+                        fromName: imports[localName],
+                        path: childPath,
+                        target: null
+                    };
+                    addLocalName(childTable, localName, entry, childPath, externalNames, rootTable);
+                    info.importEntries.push(entry);
+                });
+
+                buildLevel(Array.isArray(node.plugins) ? node.plugins : [], childPath, childTable, table, false);
+
+                var exportsMap = node.exports || {};
+                Object.keys(exportsMap).forEach(function (parentName) {
+                    var entry = {
+                        kind: "export",
+                        port: parentName,
+                        fromName: exportsMap[parentName],
+                        path: childPath,
+                        target: null
+                    };
+                    info.exportEntries.push(entry);
+                    // The parent only sees the exported port name.
+                    addLocalName(table, parentName, entry, scopePath, externalNames, rootTable);
+                });
+                return;
+            }
+
+            // Leaf plugin.  Keep the legacy required-field validation and its
+            // exact messages before any setup can run.
+            if (!node.hasOwnProperty("setup")) {
+                throw new Error("Plugin is missing the setup function " + JSON.stringify(node));
+            }
+            if (!node.hasOwnProperty("provides")) {
+                throw new Error("Plugin is missing the provides array " + JSON.stringify(node));
+            }
+            if (!node.hasOwnProperty("consumes")) {
+                throw new Error("Plugin is missing the consumes array " + JSON.stringify(node));
+            }
+
+            var leaf = {
+                config: node,
+                scopePath: Array.isArray(node.scopePath) ? node.scopePath.slice() : scopePath.slice(),
+                table: table,
+                importTerminals: {},
+                depLeaves: [],
+                index: leaves.length,
+                output: null
+            };
+            leaves.push(leaf);
+
+            node.provides.forEach(function (name) {
+                addLocalName(table, name, { kind: "provide", leaf: leaf, service: name },
+                    scopePath, externalNames, rootTable);
+            });
+        });
+    }
+
+    buildLevel(working, [], rootTable, null, true);
+
+    // Phase 2: wire imports (parent-level lookups) and exports (local lookups).
+    groupInfos.forEach(function (info) {
+        info.importEntries.forEach(function (entry) {
+            entry.target = lookupName(info.parentTable, entry.fromName, info.path, "import",
+                entry.port, externalNames, rootTable);
+        });
+        info.exportEntries.forEach(function (entry) {
+            entry.target = lookupName(info.table, entry.fromName, info.path, "export",
+                entry.port, externalNames, rootTable);
         });
     });
 
-    var resolved = {
-        hub: true
-    };
-    var changed = true;
-    var sorted = [];
-
-    while(plugins.length && changed) {
-        changed = false;
-
-        plugins.concat().forEach(function(plugin) {
-            var consumes = plugin.consumes.concat();
-
-            var resolvedAll = true;
-            for (var i=0; i<consumes.length; i++) {
-                var service = consumes[i];
-                if (!resolved[service] && (!lookup || !lookup(service))) {
-                    resolvedAll = false;
-                } else {
-                    plugin.consumes.splice(plugin.consumes.indexOf(service), 1);
-                }
+    // Resolve every leaf consume to its terminal provider and collect real
+    // leaf-to-leaf dependency edges (groups themselves are never nodes).
+    leaves.forEach(function (leaf) {
+        leaf.config.consumes.forEach(function (name) {
+            var entry = lookupName(leaf.table, name, leaf.scopePath, "consume", null,
+                externalNames, rootTable);
+            var terminal = resolveTerminal(entry, []);
+            leaf.importTerminals[name] = terminal;
+            if (terminal.kind === "provide" && leaf.depLeaves.indexOf(terminal.leaf) === -1) {
+                leaf.depLeaves.push(terminal.leaf);
             }
+        });
+    });
 
-            if (!resolvedAll)
-                return;
+    // Kahn topological sort over real leaf plugins.
+    var indegree = leaves.map(function () { return 0; });
+    var dependents = leaves.map(function () { return []; });
+    leaves.forEach(function (leaf) {
+        leaf.depLeaves.forEach(function (dep) {
+            if (dep === leaf) {
+                throw groupConfigError("Cyclic service dependency at group '" + scopeLabel(leaf.scopePath) +
+                    "': plugin provides and consumes the same service");
+            }
+            indegree[leaf.index]++;
+            dependents[dep.index].push(leaf);
+        });
+    });
 
-            plugins.splice(plugins.indexOf(plugin), 1);
-            plugin.provides.forEach(function(service) {
-                resolved[service] = true;
-            });
-            sorted.push(config[plugin.i]);
-            changed = true;
+    var ready = [];
+    leaves.forEach(function (leaf) {
+        if (indegree[leaf.index] === 0) ready.push(leaf);
+    });
+    var sorted = [];
+    while (ready.length) {
+        var next = ready.shift();
+        sorted.push(next);
+        dependents[next.index].forEach(function (dependent) {
+            indegree[dependent.index]--;
+            if (indegree[dependent.index] === 0) ready.push(dependent);
         });
     }
 
-    if (plugins.length) {
-        var unresolved = {};
-        plugins.forEach(function(plugin) {
-            delete plugin.config;
-            plugin.consumes.forEach(function(name) {
-                if (unresolved[name] === false)
-                    return;
-                if (!unresolved[name])
-                    unresolved[name] = [];
-                unresolved[name].push(plugin.packagePath);
+    if (sorted.length !== leaves.length) {
+        var stuck = leaves.filter(function (leaf) { return indegree[leaf.index] > 0; });
+        var detail = stuck.map(function (leaf) {
+            var waiting = leaf.config.consumes.filter(function (name) {
+                var terminal = leaf.importTerminals[name];
+                return terminal && terminal.kind === "provide" &&
+                    indegree[terminal.leaf.index] > 0;
+            }).map(function (name) {
+                var terminal = leaf.importTerminals[name];
+                return "'" + name + "' (provided in group '" +
+                    scopeLabel(terminal.leaf.scopePath) + "')";
             });
-            plugin.provides.forEach(function(name) {
-                unresolved[name] = false;
-            });
-        });
-        
-        Object.keys(unresolved).forEach(function(name) {
-            if (unresolved[name] === false)
-                delete unresolved[name];
-        });
-
-        var unresolvedList = Object.keys(unresolved);
-        var resolvedList = Object.keys(resolved);
-        var err  = new Error("Could not resolve dependencies\n"
-            + (unresolvedList.length ? "Missing services: " + unresolvedList
-            : "Config contains cyclic dependencies" // TODO print cycles
-            ));
-        err.unresolved = unresolvedList;
-        err.resolved = resolvedList;
-        throw err;
+            var loc = leaf.config.packagePath ? " plugin '" + leaf.config.packagePath + "'" : " inline plugin";
+            return "group '" + scopeLabel(leaf.scopePath) + "'" + loc + " waits on " + waiting.join(", ");
+        }).join("; ");
+        throw groupConfigError("Cyclic service dependency between leaf plugins: " + detail);
     }
 
-    return sorted;
+    // Root-level public surface.  Private group names never appear here.
+    var publicAliases = [];
+    Object.keys(rootTable).forEach(function (name) {
+        var terminal = resolveTerminal(rootTable[name], []);
+        publicAliases.push({ name: name, terminal: terminal });
+    });
+
+    return {
+        leaves: leaves,
+        sortedLeaves: sorted,
+        publicAliases: publicAliases,
+        rootGroupNames: rootGroupNames
+    };
+}
+
+function packageNameFromPath(packagePath) {
+    if (!packagePath) return null;
+    var m = /^plugins\/([^\/]+)|\/plugins\/[^\/]+\/([^\/]+)/.exec(packagePath);
+    return m && (m[1] || m[2]);
 }
 
 function Architect(config) {
@@ -425,7 +756,7 @@ function Architect(config) {
     app.config = config;
     app.packages = {};
     app.pluginToPackage = {};
-    
+
     var isAdditionalMode;
     var services = app.services = {
         hub: {
@@ -435,33 +766,91 @@ function Architect(config) {
         }
     };
 
-    // Check the config
-    var sortedPlugins = checkConfig(config);
+    // Compile (and therefore fully validate) before any setup can execute.
+    var compiled = compileTree(config, {
+        externalNames: { hub: true },
+        additionalMode: false
+    });
+
+    var rootGroupNames = compiled.rootGroupNames;
+    // Every public name the app is committed to, including ones whose leaf is
+    // still starting, so an additional load cannot collide before ready either.
+    var reservedPublicNames = { hub: true };
+    compiled.publicAliases.forEach(function (alias) { reservedPublicNames[alias.name] = true; });
+    // One entry per public root name; aliases added by loadAdditionalPlugins
+    // are appended here so every registration consults the same list.
+    var publicAliases = compiled.publicAliases.slice();
+    var queue = compiled.sortedLeaves.slice();
+    // Public names that only forward an already-running external service have
+    // no registering leaf and are published once their provider is available.
+    // No alias can literally be named "hub": external names never enter a
+    // group table, so hub is never re-published under its own name.
+    var pendingExternalAliases = publicAliases.filter(function (alias) {
+        return alias.terminal.kind === "external";
+    });
 
     var destructors = [];
     var recur = 0, callnext, ready;
+
+    function publishPublicName(publicName, serviceObject, providerLeaf, extraInfo) {
+        services[publicName] = serviceObject;
+        var info = extraInfo || {
+            path: providerLeaf.config.packagePath,
+            package: packageNameFromPath(providerLeaf.config.packagePath),
+            version: providerLeaf.config.version,
+            isAdditionalMode: isAdditionalMode,
+            scopePath: providerLeaf.scopePath.slice()
+        };
+        app.pluginToPackage[publicName] = info;
+        if (info.package) {
+            if (!app.packages[info.package]) app.packages[info.package] = [];
+            app.packages[info.package].push(publicName);
+        }
+        app.emit("service", publicName, serviceObject, providerLeaf ? providerLeaf.config : null);
+    }
+
+    function publishExternalAliases() {
+        var remaining = [];
+        pendingExternalAliases.forEach(function (alias) {
+            if (!Object.prototype.hasOwnProperty.call(services, alias.terminal.name)) {
+                remaining.push(alias);
+                return;
+            }
+            var serviceObject = services[alias.terminal.name];
+            var source = app.pluginToPackage[alias.terminal.name];
+            var info = source
+                ? shallowCopy(source)
+                : { external: alias.terminal.name, scopePath: [] };
+            info.scopePath = (source && source.scopePath ? source.scopePath : []).slice();
+            publishPublicName(alias.name, serviceObject, null, info);
+        });
+        pendingExternalAliases = remaining;
+    }
+
     function startPlugins(additional) {
-        var plugin = sortedPlugins.shift();
-        if (!plugin) {
+        if (!queue.length) {
+            publishExternalAliases();
             ready = true;
             return app.emit(additional ? "ready-additional" : "ready", app);
         }
 
+        var leaf = queue.shift();
+        var plugin = leaf.config;
+
         var imports = {};
-        if (plugin.consumes) {
-            plugin.consumes.forEach(function (name) {
-                imports[name] = services[name];
-            });
-        }
-        
-        var m = /^plugins\/([^\/]+)|\/plugins\/[^\/]+\/([^\/]+)/.exec(plugin.packagePath);
-        var packageName = m && (m[1] || m[2]);
-        if (!app.packages[packageName]) app.packages[packageName] = [];
-        
+        plugin.consumes.forEach(function (name) {
+            var terminal = leaf.importTerminals[name];
+            if (terminal.kind === "external") {
+                imports[name] = services[terminal.name];
+            } else {
+                imports[name] = terminal.leaf.output[terminal.service];
+            }
+        });
+
         if (DEBUG) {
             recur++;
             plugin.setup(plugin, imports, register);
-            
+
             while (callnext && recur <= 1) {
                 callnext = false;
                 startPlugins(additional);
@@ -484,31 +873,34 @@ function Architect(config) {
                 recur--;
             }
         }
-        
+
         function register(err, provided) {
             if (err) { return app.emit("error", err); }
+            var output = {};
             plugin.provides.forEach(function (name) {
                 if (!provided.hasOwnProperty(name)) {
                     var err = new Error("Plugin failed to provide " + name + " service. " + JSON.stringify(plugin));
                     err.plugin = plugin;
                     return app.emit("error", err);
                 }
-                services[name] = provided[name];
-                app.pluginToPackage[name] = {
-                    path: plugin.packagePath,
-                    package: packageName,
-                    version: plugin.version,
-                    isAdditionalMode: isAdditionalMode
-                };
-                app.packages[packageName].push(name);
-                
-                app.emit("service", name, services[name], plugin);
+                output[name] = provided[name];
             });
+            leaf.output = output;
+
+            // Every public alias reaching this leaf is the same object; setup
+            // ran exactly once regardless of how many ports export it.
+            publicAliases.forEach(function (alias) {
+                if (alias.terminal.kind === "provide" && alias.terminal.leaf === leaf) {
+                    publishPublicName(alias.name, output[alias.terminal.service], leaf);
+                }
+            });
+            publishExternalAliases();
+
             if (provided && provided.hasOwnProperty("onDestroy"))
                 destructors.push(provided.onDestroy);
 
             app.emit("plugin", plugin);
-            
+
             if (recur) return (callnext = true);
             startPlugins(additional);
         }
@@ -519,27 +911,50 @@ function Architect(config) {
 
     this.loadAdditionalPlugins = function(additionalConfig, callback){
         isAdditionalMode = true;
-        
-        exports.resolveConfig(additionalConfig, function (err, additionalConfig) {
+
+        exports.resolveConfig(additionalConfig, function (err, resolvedConfig) {
             if (err) return callback(err);
-            
+
+            var additionalCompiled;
+            try {
+                // Reserve both running and in-flight public names: a collision
+                // must be rejected even when the first load has not finished.
+                var externalNames = {};
+                Object.keys(reservedPublicNames).forEach(function (name) { externalNames[name] = true; });
+                additionalCompiled = compileTree(resolvedConfig, {
+                    externalNames: externalNames,
+                    existingRootGroupNames: rootGroupNames,
+                    additionalMode: true
+                });
+            } catch (compileErr) {
+                // Validation happens before any setup and without touching app
+                // state, so the running application stays usable.
+                return callback(compileErr);
+            }
+
             app.once(ready ? "ready-additional" : "ready", function(app){
                 callback(null, app);
             }); // What about error state?
-            
-            // Check the config - hopefully this works
-            var _sortedPlugins = checkConfig(additionalConfig, function(name){
-                return services[name];
+
+            Object.keys(additionalCompiled.rootGroupNames).forEach(function (name) {
+                rootGroupNames[name] = true;
             });
-            
+            additionalCompiled.publicAliases.forEach(function (alias) {
+                publicAliases.push(alias);
+                reservedPublicNames[alias.name] = true;
+                if (alias.terminal.kind === "external") {
+                    pendingExternalAliases.push(alias);
+                }
+            });
+
             if (ready) {
-                sortedPlugins = _sortedPlugins;
+                queue = additionalCompiled.sortedLeaves.slice();
                 // Start Loading additional plugins
                 startPlugins(true);
             }
             else {
-                _sortedPlugins.forEach(function(item){
-                    sortedPlugins.push(item);
+                additionalCompiled.sortedLeaves.forEach(function(item){
+                    queue.push(item);
                 });
             }
         });

@@ -76,6 +76,51 @@ Notice that the config is a list of plugin config options.  If the only option i
 
 The `plugin` section in each plugin's package.json is also merged in as a prototype to the main config.  This is where `provides` and `consumes` properties are usually set.
 
+## Grouped configuration (composable extensions)
+
+An entry may also be a group node that bundles plugins and nested groups behind
+explicit ports.  This lets the same plugin package and local service names be
+installed more than once in one application.
+
+```js
+module.exports = [
+  {
+    group: "west",                                  // unique name at this level
+    imports: { log: "hub" },                        // local name -> parent name
+    exports: { westCache: "cache", westDb: "database" }, // parent name -> local name
+    plugins: [ "./plugins/db", "./plugins/cache" ]  // may contain more group nodes
+  },
+  {
+    group: "east",
+    exports: { eastCache: "cache" },
+    plugins: [ "./plugins/db", "./plugins/cache" ]
+  }
+]
+```
+
+- `group` must start with a letter and contain only letters, digits, `_` or `-`.
+- A group only sees its own direct plugins, its direct child groups' exports and
+  its explicit `imports`; it cannot reach parent, sibling or other-group private
+  services, and even `hub` is only available through an explicit import.
+- Plugin code is unchanged: imports arrive and `provides` are returned under the
+  plugin's original local names.  Every leaf receives `options.scopePath`, the
+  array of group names from the root to that leaf (`[]` for root-level plugins).
+  The resolved `packagePath` still points at the real module.
+- A service can be exported through several levels or under several aliases; the
+  aliases are the same object and the plugin's setup runs only once.
+- Duplicate local names, unresolvable ports, alias-only forwarding cycles and
+  real leaf dependency cycles are rejected before any setup runs, naming the
+  group path and service involved.  Startup order follows the real leaf
+  dependencies rather than treating a group as one node.
+- Only root-level public names appear on `app.services`, `getService` and the
+  `service` event.  The `plugin` event still fires for each real leaf plugin and
+  its config carries `scopePath`; `pluginToPackage` and `packages` expose public
+  aliases (with `scopePath`) rather than private names.
+- `loadAdditionalPlugins` accepts group nodes as well.  A new group can import a
+  service the running application already publishes, but cannot read an existing
+  group's private services; duplicate root group names or public service names
+  are rejected before setup and leave the running app usable.
+
 ## Architect main API
 
 The architect module exposes two functions as it's main API.
