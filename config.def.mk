@@ -73,6 +73,7 @@ peaklim \
 phaser \
 phasor \
 pinknoise \
+pingpong \
 pitchamdf \
 pluck \
 port \
