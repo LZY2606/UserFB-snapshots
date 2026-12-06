@@ -1,0 +1,12 @@
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/expat/CMakeFiles/expat.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/expat/CMakeFiles/runtests.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/expat/CMakeFiles/benchmark.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/expat/CMakeFiles/package.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/expat/CMakeFiles/package_source.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/expat/CMakeFiles/test.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/expat/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/expat/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/expat/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/expat/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/expat/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/expat/CMakeFiles/install/strip.dir

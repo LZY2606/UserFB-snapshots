@@ -1,0 +1,149 @@
+-- The C compiler identification is AppleClang 21.0.0.21000401
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Looking for dlfcn.h
+-- Looking for dlfcn.h - found
+-- Looking for fcntl.h
+-- Looking for fcntl.h - found
+-- Looking for inttypes.h
+-- Looking for inttypes.h - found
+-- Looking for memory.h
+-- Looking for memory.h - found
+-- Looking for stdint.h
+-- Looking for stdint.h - found
+-- Looking for stdlib.h
+-- Looking for stdlib.h - found
+-- Looking for strings.h
+-- Looking for strings.h - found
+-- Looking for string.h
+-- Looking for string.h - found
+-- Looking for sys/stat.h
+-- Looking for sys/stat.h - found
+-- Looking for sys/types.h
+-- Looking for sys/types.h - found
+-- Looking for unistd.h
+-- Looking for unistd.h - found
+-- Looking for getpagesize
+-- Looking for getpagesize - found
+-- Looking for mmap
+-- Looking for mmap - found
+-- Looking for getrandom
+-- Looking for getrandom - not found
+-- Performing Test HAVE_ARC4RANDOM_BUF
+-- Performing Test HAVE_ARC4RANDOM_BUF - Success
+-- Performing Test HAVE_ARC4RANDOM
+-- Performing Test HAVE_ARC4RANDOM - Success
+-- Looking for 4 include files stdlib.h, ..., float.h
+-- Looking for 4 include files stdlib.h, ..., float.h - found
+-- Performing Test HAVE_OFF_T
+-- Performing Test HAVE_OFF_T - Success
+-- Performing Test HAVE_GETENTROPY
+-- Performing Test HAVE_GETENTROPY - Success
+-- Performing Test HAVE_SYSCALL_GETRANDOM
+-- Performing Test HAVE_SYSCALL_GETRANDOM - Failed
+-- Performing Test _FLAG_DETECTION_UNUSABLE
+-- Performing Test _FLAG_DETECTION_UNUSABLE - Failed
+-- Performing Test FLAG_NO_STRICT_ALIASING
+-- Performing Test FLAG_NO_STRICT_ALIASING - Success
+-- Performing Test FLAG_WIMPLICIT_FALLTHROUGH
+-- Performing Test FLAG_WIMPLICIT_FALLTHROUGH - Success
+-- Performing Test FLAG_VISIBILITY
+-- Performing Test FLAG_VISIBILITY - Success
+-- Looking for cos in m
+-- Looking for cos in m - found
+-- ===========================================================================
+-- 
+-- CMake version in use ......... 4.3.3
+-- 
+-- Configuration
+--   Generator .................. Unix Makefiles
+--   Build type ................. NoConfig
+--   Prefix ..................... /usr/local
+--   Shared libraries ........... ON
+--   Character type ............. char (UTF-8)
+--   Library name postfix ....... 
+-- 
+--   Build documentation ........ OFF
+--   Build examples ............. OFF
+--   Build fuzzers .............. OFF
+--   Build tests ................ ON
+--   Build tools (xmlwf) ........ OFF
+--   Build pkg-config file ...... ON
+--   Install files .............. ON
+-- 
+--   Features
+--     // Advanced options, changes not advised
+--     Context bytes ............ 1024
+--     DTD support .............. ON
+--     General entities ......... ON
+--     Large size ............... OFF
+--     Namespace support ........ ON
+-- 
+--   Entropy sources
+--     arc4random ............... 1
+--     arc4random_buf ........... 1
+--     getentropy ............... 1
+--     getrandom ................ 
+--     syscall SYS_getrandom .... 
+--     /dev/urandom ............. OFF
+-- 
+-- Continue with
+--   make
+--   make test
+--   sudo make install
+-- 
+-- ===========================================================================
+-- Configuring done (2.8s)
+-- Generating done (0.0s)
+-- Build files have been written to: /tmp/claude-501/task-baseline.7cz0ZE/build
+[  5%] Building C object CMakeFiles/expat.dir/lib/xcs.c.o
+[  5%] Building C object CMakeFiles/runtests.dir/tests/acc_tests.c.o
+[  7%] Building C object CMakeFiles/expat.dir/lib/xmlparse.c.o
+[ 10%] Building C object CMakeFiles/runtests.dir/tests/alloc_tests.c.o
+[ 13%] Building C object CMakeFiles/runtests.dir/tests/basic_tests.c.o
+[ 15%] Building C object CMakeFiles/expat.dir/lib/xmlrole.c.o
+[ 18%] Building C object CMakeFiles/expat.dir/lib/xmltok.c.o
+[ 21%] Building C object CMakeFiles/runtests.dir/tests/chardata.c.o
+[ 23%] Building C object CMakeFiles/runtests.dir/tests/common.c.o
+[ 26%] Building C object CMakeFiles/runtests.dir/tests/dummy.c.o
+[ 28%] Building C object CMakeFiles/expat.dir/lib/random_arc4random.c.o
+[ 31%] Building C object CMakeFiles/runtests.dir/tests/handlers.c.o
+[ 34%] Building C object CMakeFiles/expat.dir/lib/random_arc4random_buf.c.o
+[ 36%] Building C object CMakeFiles/expat.dir/lib/random_getentropy.c.o
+[ 39%] Building C object CMakeFiles/runtests.dir/tests/hash_tests.c.o
+[ 42%] Linking C shared library libexpat.dylib
+[ 44%] Building C object CMakeFiles/runtests.dir/tests/entities_tests.c.o
+[ 44%] Built target expat
+[ 47%] Building C object CMakeFiles/runtests.dir/tests/fifth_edition_tests.c.o
+[ 50%] Building C object CMakeFiles/runtests.dir/tests/memcheck.c.o
+[ 52%] Building C object CMakeFiles/runtests.dir/tests/minicheck.c.o
+[ 55%] Building C object CMakeFiles/runtests.dir/tests/misc_tests.c.o
+[ 57%] Building C object CMakeFiles/runtests.dir/tests/ns_tests.c.o
+[ 60%] Building C object CMakeFiles/runtests.dir/tests/nsalloc_tests.c.o
+[ 63%] Building C object CMakeFiles/runtests.dir/tests/props_tests.c.o
+[ 65%] Building C object CMakeFiles/runtests.dir/tests/runtests.c.o
+[ 68%] Building C object CMakeFiles/runtests.dir/tests/structdata.c.o
+[ 71%] Building C object CMakeFiles/runtests.dir/tests/utfx.c.o
+[ 73%] Building C object CMakeFiles/runtests.dir/tests/xcs_tests.c.o
+[ 76%] Building C object CMakeFiles/runtests.dir/lib/xcs.c.o
+[ 78%] Building C object CMakeFiles/runtests.dir/lib/xmlparse.c.o
+[ 81%] Building C object CMakeFiles/runtests.dir/lib/xmlrole.c.o
+[ 84%] Building C object CMakeFiles/runtests.dir/lib/xmltok.c.o
+[ 86%] Building C object CMakeFiles/runtests.dir/lib/random_arc4random.c.o
+[ 89%] Building C object CMakeFiles/runtests.dir/lib/random_arc4random_buf.c.o
+[ 92%] Building C object CMakeFiles/runtests.dir/lib/random_getentropy.c.o
+[ 94%] Linking C executable tests/runtests
+[ 97%] Building C object CMakeFiles/benchmark.dir/tests/benchmark/benchmark.c.o
+[100%] Linking C executable tests/benchmark/benchmark
+[100%] Built target runtests
+[100%] Built target benchmark
+Test project /tmp/claude-501/task-baseline.7cz0ZE/build
+    Start 1: runtests
+1/1 Test #1: runtests .........................   Passed   29.80 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =  29.80 sec

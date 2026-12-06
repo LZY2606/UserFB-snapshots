@@ -143,4 +143,11 @@ LIBEXPAT_2.11.0 {
   XML_GetBuffer64;
   XML_Parse64;
   XML_ParseBuffer64;
+@_EXPAT_COMMENT_DTD_OR_GE@ XML_SetAllocationByteBudget;
+@_EXPAT_COMMENT_DTD_OR_GE@ XML_GetAllocationBudgetLimit;
+@_EXPAT_COMMENT_DTD_OR_GE@ XML_GetAllocationBudgetCurrent;
+@_EXPAT_COMMENT_DTD_OR_GE@ XML_GetAllocationBudgetPeak;
+@_EXPAT_COMMENT_DTD_OR_GE@ XML_GetAllocationBudgetFirstRejectCategory;
+@_EXPAT_COMMENT_DTD_OR_GE@ XML_GetAllocationBudgetSnapshot;
+@_EXPAT_COMMENT_DTD_OR_GE@ XML_GetAllocationBudgetBreakdown;
 } LIBEXPAT_2.9.0;

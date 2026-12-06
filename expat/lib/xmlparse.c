@@ -457,6 +457,25 @@ typedef struct MALLOC_TRACKER {
   XmlBigCount activationThresholdBytes;
 } MALLOC_TRACKER;
 
+/* Explicit total-byte budget shared by one root parser and its whole
+ * parser family.  All sizes are gross block sizes as handed to the
+ * XML_Memory_Handling_Suite (so they reconcile with a counting allocator
+ * stub); the ledger is updated only after a successful allocation, and
+ * realloc moves the total by the new/old size delta only. */
+typedef struct ALLOC_BUDGET {
+  size_t limitBytes; /* 0 == no explicit byte cap */
+  size_t currentBytes;
+  size_t peakBytes; /* high-water mark of currentBytes in this sampling period */
+  size_t retainedAtResetBytes; /* held footprint surviving the last reset */
+  unsigned long samplePeriod; /* 0 for the initial period, incremented per reset */
+  unsigned long rejectCount; /* gate rejections within the current period */
+  int firstRejectCategory; /* enum XML_AllocBudgetCategory */
+  size_t firstRejectRequestedBytes;
+  size_t firstRejectCurrentBytes;
+  size_t firstRejectLimitBytes;
+  size_t categoryBytes[XML_ALLOC_BUDGET_CATEGORY_COUNT];
+} ALLOC_BUDGET;
+
 typedef struct entity_stats {
   unsigned int countEverOpened;
   unsigned int currentDepth;
@@ -837,6 +856,7 @@ struct XML_ParserStruct {
   ACCOUNTING m_accounting;
   MALLOC_TRACKER m_alloc_tracker;
   ENTITY_STATS m_entity_stats;
+  ALLOC_BUDGET m_budget; /* authoritative on the root parser only */
 #endif
   XML_Bool m_reenter;
   unsigned m_handlerCallDepth;
@@ -846,10 +866,27 @@ struct XML_ParserStruct {
 #  define MALLOC(parser, s) (expat_malloc((parser), (s), __LINE__))
 #  define REALLOC(parser, p, s) (expat_realloc((parser), (p), (s), __LINE__))
 #  define FREE(parser, p) (expat_free((parser), (p), __LINE__))
+/* Category-tagged variants for the contributors that the byte-budget
+ * breakdown reports explicitly (parser object, string pools, input buffer).
+ * The default macros stay on the historical wrapper signatures, which the
+ * XML_TESTING allocator tests in tests/alloc_tests.c also call directly. */
+#  define MALLOC_CAT(parser, s, cat)                                           \
+     (expat_malloc_cat((parser), (s), (enum XML_AllocBudgetCategory)(cat),     \
+                       __LINE__))
+#  define REALLOC_CAT(parser, p, s, cat)                                      \
+     (expat_realloc_cat((parser), (p), (s),                                   \
+                        (enum XML_AllocBudgetCategory)(cat), __LINE__))
+#  define FREE_CAT(parser, p, cat)                                             \
+     (expat_free_cat((parser), (p), (enum XML_AllocBudgetCategory)(cat),       \
+                     __LINE__))
 #else
 #  define MALLOC(parser, s) (parser->m_mem.malloc_fcn((s)))
 #  define REALLOC(parser, p, s) (parser->m_mem.realloc_fcn((p), (s)))
 #  define FREE(parser, p) (parser->m_mem.free_fcn((p)))
+#  define MALLOC_CAT(parser, s, cat) (parser->m_mem.malloc_fcn((s)))
+#  define REALLOC_CAT(parser, p, s, cat)                                      \
+     (parser->m_mem.realloc_fcn((p), (s)))
+#  define FREE_CAT(parser, p, cat) (parser->m_mem.free_fcn((p)))
 #endif
 
 #if XML_GE == 1
@@ -912,12 +949,123 @@ expat_heap_increase_tolerable(XML_Parser rootParser, size_t increase,
   return tolerable;
 }
 
+/* ======================================================================
+ * Explicit total-byte allocation budget
+ *
+ * This ledger is deliberately separate from MALLOC_TRACKER: the latter
+ * implements the amplification-ratio threshold and keeps its historical
+ * semantics (its rejection is surfaced as a plain allocation failure).
+ * The byte budget is a hard, explainable cap on the gross bytes actually
+ * held by the parser family.  The ledger is the root parser's m_budget;
+ * every wrapper resolves the root first, so subparsers book into the same
+ * ledger and blocks owned once (e.g. a shared DTD) are counted once.
+ * ====================================================================== */
+
+static void
+budgetInit(ALLOC_BUDGET *budget) {
+  memset(budget, 0, sizeof(*budget));
+  budget->firstRejectCategory = (int)XML_ALLOC_BUDGET_CATEGORY_NONE;
+}
+
+static void
+budgetPeakUpdate(ALLOC_BUDGET *budget) {
+  if (budget->currentBytes > budget->peakBytes)
+    budget->peakBytes = budget->currentBytes;
+}
+
+/* Admission test for a prospective increase of `requestedBytes` gross
+ * bytes.  A rejection records the first rejection of the sampling period
+ * but never mutates currentBytes or the category totals: there is no
+ * pre-transaction reservation, so a rejected request cannot inflate the
+ * held total or the peak. */
+static XML_Bool
+budgetAdmit(XML_Parser rootParser,
+            enum XML_AllocBudgetCategory category, size_t requestedBytes) {
+  ALLOC_BUDGET *const budget = &rootParser->m_budget;
+
+  if (budget->limitBytes == 0)
+    return XML_TRUE; /* cap disabled */
+
+  if (requestedBytes > SIZE_MAX - budget->currentBytes
+      || budget->currentBytes + requestedBytes > budget->limitBytes) {
+    ++budget->rejectCount;
+    if (budget->firstRejectCategory
+        == (int)XML_ALLOC_BUDGET_CATEGORY_NONE) {
+      budget->firstRejectCategory = (int)category;
+      budget->firstRejectRequestedBytes = requestedBytes;
+      budget->firstRejectCurrentBytes = budget->currentBytes;
+      budget->firstRejectLimitBytes = budget->limitBytes;
+    }
+    return XML_FALSE;
+  }
+
+  return XML_TRUE;
+}
+
+/* Book a successfully performed increase (malloc of a block, or the
+ * positive delta of a successful realloc). */
+static void
+budgetBookIncrease(XML_Parser rootParser,
+                   enum XML_AllocBudgetCategory category, size_t bytes) {
+  ALLOC_BUDGET *const budget = &rootParser->m_budget;
+  assert((int)category >= (int)XML_ALLOC_BUDGET_CATEGORY_PARSER
+         && (int)category < (int)XML_ALLOC_BUDGET_CATEGORY_COUNT);
+  budget->currentBytes += bytes;
+  budget->categoryBytes[category] += bytes;
+  budgetPeakUpdate(budget);
+}
+
+/* Book a decrease (free of a block, or the negative delta of a successful
+ * realloc). */
+static void
+budgetBookDecrease(XML_Parser rootParser,
+                   enum XML_AllocBudgetCategory category, size_t bytes) {
+  ALLOC_BUDGET *const budget = &rootParser->m_budget;
+  assert((int)category >= (int)XML_ALLOC_BUDGET_CATEGORY_PARSER
+         && (int)category < (int)XML_ALLOC_BUDGET_CATEGORY_COUNT);
+  assert(budget->currentBytes >= bytes);
+  assert(budget->categoryBytes[category] >= bytes);
+  budget->currentBytes -= bytes;
+  budget->categoryBytes[category] -= bytes;
+}
+
+/* Start a new sampling period after XML_ParserReset has finished its
+ * teardown.  Buffers that survived the reset remain allocated and are
+ * still counted in currentBytes; the new period's peak starts at that
+ * retained footprint and the first-rejection diagnostic is cleared. */
+static void
+budgetOnReset(XML_Parser rootParser) {
+  ALLOC_BUDGET *const budget = &rootParser->m_budget;
+  budget->retainedAtResetBytes = budget->currentBytes;
+  budget->peakBytes = budget->currentBytes;
+  budget->rejectCount = 0;
+  budget->firstRejectCategory = (int)XML_ALLOC_BUDGET_CATEGORY_NONE;
+  budget->firstRejectRequestedBytes = 0;
+  budget->firstRejectCurrentBytes = 0;
+  budget->firstRejectLimitBytes = 0;
+  ++budget->samplePeriod;
+}
+
+/* Map a processor failure to the distinct budget error code when at least
+ * one budget rejection happened during this processor invocation. */
+static enum XML_Error
+budgetTranslateProcessorError(XML_Parser parser, enum XML_Error error,
+                               unsigned long rejectsBefore) {
+  if (error != XML_ERROR_NONE) {
+    const XML_Parser rootParser = getRootParserOf(parser, NULL);
+    if (rootParser->m_budget.rejectCount > rejectsBefore)
+      return XML_ERROR_ALLOCATION_BUDGET_EXCEEDED;
+  }
+  return error;
+}
+
 #  if defined(XML_TESTING)
 void *
 #  else
 static void *
 #  endif
-expat_malloc(XML_Parser parser, size_t size, int sourceLine) {
+expat_malloc_cat(XML_Parser parser, size_t size,
+                 enum XML_AllocBudgetCategory category, int sourceLine) {
   // Detect integer overflow
   if (SIZE_MAX - size < sizeof(size_t) + EXPAT_MALLOC_PADDING) {
     return NULL;
@@ -937,10 +1085,17 @@ expat_malloc(XML_Parser parser, size_t size, int sourceLine) {
     return NULL; // i.e. signal violation as out-of-memory
   }
 
+  // Explicit byte-total budget.  This gate only decides; the ledger is
+  // updated after the real allocation succeeds below.
+  if (! budgetAdmit(rootParser, category, bytesToAllocate)) {
+    return NULL; // budget rejection, diagnosed via the budget queries
+  }
+
   // Actually allocate
   void *const mallocedPtr = parser->m_mem.malloc_fcn(bytesToAllocate);
 
   if (mallocedPtr == NULL) {
+    // Genuine allocator-suite failure: the budget ledger is untouched.
     return NULL;
   }
 
@@ -962,7 +1117,23 @@ expat_malloc(XML_Parser parser, size_t size, int sourceLine) {
                     rootParser->m_alloc_tracker.peakBytesAllocated, sourceLine);
   }
 
+  // Update the explicit byte budget with the gross block actually held
+  budgetBookIncrease(rootParser, category, bytesToAllocate);
+
   return (char *)mallocedPtr + sizeof(size_t) + EXPAT_MALLOC_PADDING;
+}
+
+/* Historical wrapper signature (declared in internal.h under XML_TESTING
+ * and called directly by tests/alloc_tests.c); ordinary allocations are
+ * attributed to XML_ALLOC_BUDGET_CATEGORY_OTHER. */
+#  if defined(XML_TESTING)
+void *
+#  else
+static void *
+#  endif
+expat_malloc(XML_Parser parser, size_t size, int sourceLine) {
+  return expat_malloc_cat(parser, size, XML_ALLOC_BUDGET_CATEGORY_OTHER,
+                          sourceLine);
 }
 
 #  if defined(XML_TESTING)
@@ -970,7 +1141,8 @@ void
 #  else
 static void
 #  endif
-expat_free(XML_Parser parser, void *ptr, int sourceLine) {
+expat_free_cat(XML_Parser parser, void *ptr,
+               enum XML_AllocBudgetCategory category, int sourceLine) {
   assert(parser != NULL);
 
   if (ptr == NULL) {
@@ -997,8 +1169,22 @@ expat_free(XML_Parser parser, void *ptr, int sourceLine) {
                     rootParser->m_alloc_tracker.peakBytesAllocated, sourceLine);
   }
 
+  // Release the bytes from the explicit budget ledger before the block
+  // itself is handed back; this may be freeing the root parser struct.
+  budgetBookDecrease(rootParser, category, bytesAllocated);
+
   // NOTE: This may be freeing rootParser, so freeing has to come last
   parser->m_mem.free_fcn(mallocedPtr);
+}
+
+/* Historical wrapper signature (see internal.h / tests/alloc_tests.c). */
+#  if defined(XML_TESTING)
+void
+#  else
+static void
+#  endif
+expat_free(XML_Parser parser, void *ptr, int sourceLine) {
+  expat_free_cat(parser, ptr, XML_ALLOC_BUDGET_CATEGORY_OTHER, sourceLine);
 }
 
 #  if defined(XML_TESTING)
@@ -1006,15 +1192,16 @@ void *
 #  else
 static void *
 #  endif
-expat_realloc(XML_Parser parser, void *ptr, size_t size, int sourceLine) {
+expat_realloc_cat(XML_Parser parser, void *ptr, size_t size,
+                  enum XML_AllocBudgetCategory category, int sourceLine) {
   assert(parser != NULL);
 
   if (ptr == NULL) {
-    return expat_malloc(parser, size, sourceLine);
+    return expat_malloc_cat(parser, size, category, sourceLine);
   }
 
   if (size == 0) {
-    expat_free(parser, ptr, sourceLine);
+    expat_free_cat(parser, ptr, category, sourceLine);
     return NULL;
   }
 
@@ -1031,10 +1218,15 @@ expat_realloc(XML_Parser parser, void *ptr, size_t size, int sourceLine) {
   const size_t absDiff
       = (size > prevSize) ? (size - prevSize) : (prevSize - size);
 
-  // Ask for permission from accounting
+  // Ask for permission from accounting (historical amplification tracker)
   if (isIncrease) {
     if (! expat_heap_increase_tolerable(rootParser, absDiff, sourceLine)) {
       return NULL; // i.e. signal violation as out-of-memory
+    }
+    // Explicit byte budget: only the size delta can grow the held total,
+    // because the header overhead is constant across the realloc.
+    if (! budgetAdmit(rootParser, category, absDiff)) {
+      return NULL; // budget rejection; current usage stays unchanged
     }
   }
 
@@ -1048,10 +1240,13 @@ expat_realloc(XML_Parser parser, void *ptr, size_t size, int sourceLine) {
       mallocedPtr, sizeof(size_t) + EXPAT_MALLOC_PADDING + size);
 
   if (mallocedPtr == NULL) {
+    // Genuine allocator-suite failure: bookkeeping is unchanged.
     return NULL;
   }
 
-  // Update accounting
+  // Update accounting: realloc is booked by the new/old size delta only,
+  // never by the full new block size (which would double-count the bytes
+  // already held).
   if (isIncrease) {
     assert(SIZE_MAX - rootParser->m_alloc_tracker.bytesAllocated >= absDiff);
     rootParser->m_alloc_tracker.bytesAllocated += absDiff;
@@ -1072,10 +1267,27 @@ expat_realloc(XML_Parser parser, void *ptr, size_t size, int sourceLine) {
                     rootParser->m_alloc_tracker.peakBytesAllocated, sourceLine);
   }
 
+  // Update the explicit byte budget with the same delta
+  if (isIncrease)
+    budgetBookIncrease(rootParser, category, absDiff);
+  else
+    budgetBookDecrease(rootParser, category, absDiff);
+
   // Update in-block recorded size
   *(size_t *)mallocedPtr = size;
 
   return (char *)mallocedPtr + sizeof(size_t) + EXPAT_MALLOC_PADDING;
+}
+
+/* Historical wrapper signature (see internal.h / tests/alloc_tests.c). */
+#  if defined(XML_TESTING)
+void *
+#  else
+static void *
+#  endif
+expat_realloc(XML_Parser parser, void *ptr, size_t size, int sourceLine) {
+  return expat_realloc_cat(parser, ptr, size,
+                            XML_ALLOC_BUDGET_CATEGORY_OTHER, sourceLine);
 }
 #endif // XML_GE == 1
 
@@ -1234,6 +1446,15 @@ callProcessor(XML_Parser parser, const char *start, const char *end,
               const char **endPtr) {
   const size_t have_now = EXPAT_SAFE_PTR_DIFF(end, start);
 
+#if XML_GE == 1
+  // Snapshot the family budget rejection counter so that a failure caused
+  // by the explicit byte cap can be reported with its own error code.
+  const unsigned long budgetRejectsBefore
+      = getRootParserOf(parser, NULL)->m_budget.rejectCount;
+#else
+  const unsigned long budgetRejectsBefore = 0;
+#endif
+
   if (parser->m_reparseDeferralEnabled
       && ! parser->m_parsingStatus.finalBuffer) {
     // Heuristic: don't try to parse a partial token again until the amount of
@@ -1279,7 +1500,11 @@ callProcessor(XML_Parser parser, const char *start, const char *end,
 
     parser->m_reenter = XML_FALSE;
     if (ret != XML_ERROR_NONE)
+#if XML_GE == 1
+      return budgetTranslateProcessorError(parser, ret, budgetRejectsBefore);
+#else
       return ret;
+#endif
   }
 
   if (ret == XML_ERROR_NONE) {
@@ -1290,7 +1515,11 @@ callProcessor(XML_Parser parser, const char *start, const char *end,
       parser->m_partialTokenBytesBefore = 0;
     }
   }
+#if XML_GE == 1
+  return budgetTranslateProcessorError(parser, ret, budgetRejectsBefore);
+#else
   return ret;
+#endif
 }
 
 static XML_Bool /* only valid for root parser */
@@ -1329,6 +1558,12 @@ parserCreate(const XML_Char *encodingName,
   if (parentParser != NULL) {
     const XML_Parser rootParser = getRootParserOf(parentParser, NULL);
     if (! expat_heap_increase_tolerable(rootParser, increase, __LINE__)) {
+      return NULL;
+    }
+    // The parser object itself is allocated through the memory suite
+    // directly (not via expat_malloc), so admit it against the byte budget
+    // here and book it once the block exists.
+    if (! budgetAdmit(rootParser, XML_ALLOC_BUDGET_CATEGORY_PARSER, increase)) {
       return NULL;
     }
   }
@@ -1381,6 +1616,9 @@ parserCreate(const XML_Char *encodingName,
 #if XML_GE == 1
   // Initialize .m_alloc_tracker
   memset(&parser->m_alloc_tracker, 0, sizeof(MALLOC_TRACKER));
+  // Each parser carries budget storage; only the root's instance is ever
+  // used as the family ledger (see getRootParserOf() in the wrappers).
+  budgetInit(&parser->m_budget);
   if (parentParser == NULL) {
     parser->m_alloc_tracker.debugLevel = getDebugLevel("EXPAT_MALLOC_DEBUG", 0);
     parser->m_alloc_tracker.maximumAmplificationFactor
@@ -1401,6 +1639,8 @@ parserCreate(const XML_Char *encodingName,
   assert(rootParser->m_parentParser == NULL);
   assert(SIZE_MAX - rootParser->m_alloc_tracker.bytesAllocated >= increase);
   rootParser->m_alloc_tracker.bytesAllocated += increase;
+  // Book the parser object's gross block into the shared byte budget.
+  budgetBookIncrease(rootParser, XML_ALLOC_BUDGET_CATEGORY_PARSER, increase);
 
   // Report on allocation
   if (rootParser->m_alloc_tracker.debugLevel >= 2) {
@@ -1424,13 +1664,13 @@ parserCreate(const XML_Char *encodingName,
   parser->m_attsSize = INIT_ATTS_SIZE;
   parser->m_atts = MALLOC(parser, parser->m_attsSize * sizeof(ATTRIBUTE));
   if (parser->m_atts == NULL) {
-    FREE(parser, parser);
+    FREE_CAT(parser, parser, XML_ALLOC_BUDGET_CATEGORY_PARSER);
     return NULL;
   }
   parser->m_dataBuf = MALLOC(parser, INIT_DATA_BUF_SIZE * sizeof(XML_Char));
   if (parser->m_dataBuf == NULL) {
     FREE(parser, parser->m_atts);
-    FREE(parser, parser);
+    FREE_CAT(parser, parser, XML_ALLOC_BUDGET_CATEGORY_PARSER);
     return NULL;
   }
   parser->m_dataBufEnd = parser->m_dataBuf + INIT_DATA_BUF_SIZE;
@@ -1442,7 +1682,7 @@ parserCreate(const XML_Char *encodingName,
     if (parser->m_dtd == NULL) {
       FREE(parser, parser->m_dataBuf);
       FREE(parser, parser->m_atts);
-      FREE(parser, parser);
+      FREE_CAT(parser, parser, XML_ALLOC_BUDGET_CATEGORY_PARSER);
       return NULL;
     }
   }
@@ -1665,6 +1905,12 @@ XML_ParserReset(XML_Parser parser, const XML_Char *encodingName) {
 #if XML_GE == 1
   parser->m_alloc_tracker.bytesAllocatedWhenLastReset
       = parser->m_alloc_tracker.bytesAllocated;
+
+  // Start a new byte-budget sampling period.  The teardown above freed
+  // transient objects but retained reusable buffers (tag/binding free
+  // lists, string-pool blocks and the input cache); those bytes are still
+  // held and remain counted in currentBytes and in the breakdown.
+  budgetOnReset(parser);
 #endif
 
   // NOTE: This effectively checks for `copyString` having failed during the
@@ -1973,11 +2219,19 @@ XML_ParserFree(XML_Parser parser) {
   // NOTE: We are avoiding FREE(..) here because parser->m_buffer
   //       is not being allocated with MALLOC(..) but with plain
   //       .malloc_fcn(..).
+#if XML_GE == 1
+  if (parser->m_buffer != NULL) {
+    budgetBookDecrease(getRootParserOf(parser, NULL),
+                       XML_ALLOC_BUDGET_CATEGORY_INPUT_BUFFER,
+                       EXPAT_SAFE_PTR_DIFF(parser->m_bufferLim,
+                                            parser->m_buffer));
+  }
+#endif
   parser->m_mem.free_fcn(parser->m_buffer);
   FREE(parser, parser->m_dataBuf);
   FREE(parser, parser->m_nsAtts);
   FREE(parser, parser->m_unknownEncodingMem);
-  FREE(parser, parser);
+  FREE_CAT(parser, parser, XML_ALLOC_BUDGET_CATEGORY_PARSER);
 }
 
 void XMLCALL
@@ -2701,6 +2955,13 @@ XML_ParseBuffer64(XML_Parser parser, size_t len, XML_Bool isFinal) {
 static void
 setParserBuffer(XML_Parser parser, char *newBuf, size_t newBufSize,
                 size_t keep) {
+  // Capture the old allocation size before the boundary pointers move.
+#if XML_GE == 1
+  const size_t oldBufferSize
+      = (parser->m_buffer != NULL)
+            ? EXPAT_SAFE_PTR_DIFF(parser->m_bufferLim, parser->m_buffer)
+            : 0;
+#endif
   parser->m_bufferLim = newBuf + newBufSize;
   if (parser->m_bufferPtr) {
     const size_t parsing
@@ -2709,6 +2970,13 @@ setParserBuffer(XML_Parser parser, char *newBuf, size_t newBufSize,
     // NOTE: We are avoiding FREE(..) here because parser->m_buffer
     //       is not being allocated with MALLOC(..) but with plain
     //       .malloc_fcn(..).
+#if XML_GE == 1
+    if (oldBufferSize > 0) {
+      budgetBookDecrease(getRootParserOf(parser, NULL),
+                         XML_ALLOC_BUDGET_CATEGORY_INPUT_BUFFER,
+                         oldBufferSize);
+    }
+#endif
     parser->m_mem.free_fcn(parser->m_buffer);
     parser->m_buffer = newBuf;
     parser->m_bufferEnd = newBuf + parsing + keep;
@@ -2822,12 +3090,26 @@ internalGetBuffer64(XML_Parser parser, size_t len) {
         return NULL;
       }
       // NOTE: We are avoiding MALLOC(..) here to leave limiting
-      //       the input size to the application using Expat.
+      //       the input size to the application using Expat.  The explicit
+      //       byte budget is the application-provided total cap, so its
+      //       gate still applies here and the input cache is booked as
+      //       its own explainable contributor.
+#if XML_GE == 1
+      if (! budgetAdmit(getRootParserOf(parser, NULL),
+                        XML_ALLOC_BUDGET_CATEGORY_INPUT_BUFFER, bufferSize)) {
+        parser->m_errorCode = XML_ERROR_ALLOCATION_BUDGET_EXCEEDED;
+        return NULL;
+      }
+#endif
       char *const newBuf = parser->m_mem.malloc_fcn(bufferSize);
       if (newBuf == NULL) {
         parser->m_errorCode = XML_ERROR_NO_MEMORY;
         return NULL;
       }
+#if XML_GE == 1
+      budgetBookIncrease(getRootParserOf(parser, NULL),
+                         XML_ALLOC_BUDGET_CATEGORY_INPUT_BUFFER, bufferSize);
+#endif
       setParserBuffer(parser, newBuf, bufferSize, keep);
     }
     parser->m_eventPtr = parser->m_eventEndPtr = NULL;
@@ -3234,6 +3516,9 @@ XML_ErrorString(enum XML_Error code) {
   /* Added in 2.6.4. */
   case XML_ERROR_NOT_STARTED:
     return XML_L("parser not started");
+  /* Explicit allocation byte budget rejection. */
+  case XML_ERROR_ALLOCATION_BUDGET_EXCEEDED:
+    return XML_L("allocation byte budget exceeded");
   }
   return NULL;
 }
@@ -3420,6 +3705,89 @@ XML_SetAllocTrackerActivationThreshold(
           == XML_PROP_ERROR_NONE)
              ? XML_TRUE
              : XML_FALSE;
+}
+
+/* ------------------------------------------------------------------ */
+/* Explicit total-byte allocation budget (parser-family shared ledger) */
+/* ------------------------------------------------------------------ */
+
+XML_Bool XMLCALL
+XML_SetAllocationByteBudget(XML_Parser parser, size_t maxBytes) {
+  // The cap is configured from the root parser only; a subparser or a
+  // NULL parser is a calling error and must not silently mutate the family
+  // ledger.  maxBytes == 0 disables the cap (default).
+  if (parser == NULL || parser->m_parentParser != NULL)
+    return XML_FALSE;
+
+  parser->m_budget.limitBytes = maxBytes;
+  return XML_TRUE;
+}
+
+size_t XMLCALL
+XML_GetAllocationBudgetLimit(XML_Parser parser) {
+  if (parser == NULL)
+    return 0;
+  return getRootParserOf(parser, NULL)->m_budget.limitBytes;
+}
+
+size_t XMLCALL
+XML_GetAllocationBudgetCurrent(XML_Parser parser) {
+  if (parser == NULL)
+    return 0;
+  return getRootParserOf(parser, NULL)->m_budget.currentBytes;
+}
+
+size_t XMLCALL
+XML_GetAllocationBudgetPeak(XML_Parser parser) {
+  if (parser == NULL)
+    return 0;
+  return getRootParserOf(parser, NULL)->m_budget.peakBytes;
+}
+
+int XMLCALL
+XML_GetAllocationBudgetFirstRejectCategory(XML_Parser parser) {
+  if (parser == NULL)
+    return (int)XML_ALLOC_BUDGET_CATEGORY_NONE;
+  return getRootParserOf(parser, NULL)->m_budget.firstRejectCategory;
+}
+
+XML_Bool XMLCALL
+XML_GetAllocationBudgetSnapshot(XML_Parser parser,
+                                XML_AllocBudgetSnapshot *snapshot) {
+  if (parser == NULL || snapshot == NULL)
+    return XML_FALSE;
+
+  const ALLOC_BUDGET *const budget = &getRootParserOf(parser, NULL)->m_budget;
+  snapshot->limitBytes = budget->limitBytes;
+  snapshot->currentBytes = budget->currentBytes;
+  snapshot->peakBytes = budget->peakBytes;
+  snapshot->retainedAtResetBytes = budget->retainedAtResetBytes;
+  snapshot->samplePeriod = budget->samplePeriod;
+  snapshot->rejectCount = budget->rejectCount;
+  snapshot->firstRejectCategory = budget->firstRejectCategory;
+  snapshot->firstRejectRequestedBytes = budget->firstRejectRequestedBytes;
+  snapshot->firstRejectCurrentBytes = budget->firstRejectCurrentBytes;
+  snapshot->firstRejectLimitBytes = budget->firstRejectLimitBytes;
+  return XML_TRUE;
+}
+
+XML_Bool XMLCALL
+XML_GetAllocationBudgetBreakdown(XML_Parser parser,
+                                 XML_AllocBudgetBreakdown *breakdown) {
+  if (parser == NULL || breakdown == NULL)
+    return XML_FALSE;
+
+  const ALLOC_BUDGET *const budget = &getRootParserOf(parser, NULL)->m_budget;
+  breakdown->parserBytes
+      = budget->categoryBytes[XML_ALLOC_BUDGET_CATEGORY_PARSER];
+  breakdown->inputBufferBytes
+      = budget->categoryBytes[XML_ALLOC_BUDGET_CATEGORY_INPUT_BUFFER];
+  breakdown->stringPoolBytes
+      = budget->categoryBytes[XML_ALLOC_BUDGET_CATEGORY_STRING_POOL];
+  breakdown->otherBytes
+      = budget->categoryBytes[XML_ALLOC_BUDGET_CATEGORY_OTHER];
+  breakdown->totalBytes = budget->currentBytes;
+  return XML_TRUE;
 }
 #endif /* XML_GE == 1 */
 
@@ -9121,13 +9489,13 @@ poolDestroy(STRING_POOL *pool) {
   BLOCK *p = pool->blocks;
   while (p) {
     BLOCK *tem = p->next;
-    FREE(pool->parser, p);
+    FREE_CAT(pool->parser, p, XML_ALLOC_BUDGET_CATEGORY_STRING_POOL);
     p = tem;
   }
   p = pool->freeBlocks;
   while (p) {
     BLOCK *tem = p->next;
-    FREE(pool->parser, p);
+    FREE_CAT(pool->parser, p, XML_ALLOC_BUDGET_CATEGORY_STRING_POOL);
     p = tem;
   }
 }
@@ -9284,7 +9652,8 @@ poolGrow(STRING_POOL *pool) {
     if (bytesToAllocate == 0)
       return XML_FALSE;
 
-    temp = REALLOC(pool->parser, pool->blocks, bytesToAllocate);
+    temp = REALLOC_CAT(pool->parser, pool->blocks, bytesToAllocate,
+                       XML_ALLOC_BUDGET_CATEGORY_STRING_POOL);
     if (temp == NULL)
       return XML_FALSE;
     pool->blocks = temp;
@@ -9310,7 +9679,8 @@ poolGrow(STRING_POOL *pool) {
     if (bytesToAllocate == 0)
       return XML_FALSE;
 
-    tem = MALLOC(pool->parser, bytesToAllocate);
+    tem = MALLOC_CAT(pool->parser, bytesToAllocate,
+                     XML_ALLOC_BUDGET_CATEGORY_STRING_POOL);
     if (! tem)
       return XML_FALSE;
     tem->size = blockSize;

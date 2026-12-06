@@ -1,0 +1,9 @@
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/shared-check/CMakeFiles/expat.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/shared-check/CMakeFiles/package.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/shared-check/CMakeFiles/package_source.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/shared-check/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/shared-check/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/shared-check/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/shared-check/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/shared-check/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/shared-check/CMakeFiles/install/strip.dir

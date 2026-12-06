@@ -1,0 +1,14 @@
+#!/bin/sh
+# Sandbox-only mktemp shim used to exercise task_support/run.sh inside the
+# Seatbelt sandbox, where macOS bare `mktemp` chooses /var/folders/.../T
+# (not writable here).  Calls with an explicit template (as
+# task_support/production-baseline.sh uses) are passed through unchanged;
+# a bare `mktemp` (run.sh's output_log) is redirected into the workspace.
+case "$#" in
+  0)
+    exec /usr/bin/mktemp "/Users/lzy/pro/UserFB/workspace/RE20261207BX3008/attempts/20261206T160728399849Z/repo/.task-build/tmp/run-log.XXXXXX"
+    ;;
+  *)
+    exec /usr/bin/mktemp "$@"
+    ;;
+esac

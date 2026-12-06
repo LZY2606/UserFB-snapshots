@@ -1,0 +1,1 @@
+/usr/bin/cc   -fno-strict-aliasing -Wimplicit-fallthrough -fvisibility=hidden -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/benchmark.dir/tests/benchmark/benchmark.c.o -o tests/benchmark/benchmark  libexpat.a -lm

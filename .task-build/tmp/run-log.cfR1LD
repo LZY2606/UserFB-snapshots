@@ -1,0 +1,10 @@
+CASE budget api_contract_and_misuse checks=28
+CASE budget tiny_quota_rejects_with_diagnostic checks=21
+CASE budget input_buffer_first_reject_category checks=22
+GROUP budget cases=3 checks=71 COMPLETE
+CASE accounting family_ledger_reconciles checks=42
+CASE accounting allocator_failure_is_distinct checks=14
+GROUP accounting cases=2 checks=56 COMPLETE
+CASE lifecycle reset_retains_buffers_and_reruns checks=45
+GROUP lifecycle cases=1 checks=45 COMPLETE
+TARGET_COMPLETE cases=6

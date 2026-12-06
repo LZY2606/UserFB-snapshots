@@ -1,0 +1,9 @@
+[ 12%] Building C object CMakeFiles/expat.dir/lib/xmlparse.c.o
+[ 25%] Building C object CMakeFiles/expat.dir/lib/xcs.c.o
+[ 50%] Building C object CMakeFiles/expat.dir/lib/xmltok.c.o
+[ 50%] Building C object CMakeFiles/expat.dir/lib/xmlrole.c.o
+[ 62%] Building C object CMakeFiles/expat.dir/lib/random_arc4random.c.o
+[ 75%] Building C object CMakeFiles/expat.dir/lib/random_arc4random_buf.c.o
+[ 87%] Building C object CMakeFiles/expat.dir/lib/random_getentropy.c.o
+[100%] Linking C shared library libexpat.dylib
+[100%] Built target expat

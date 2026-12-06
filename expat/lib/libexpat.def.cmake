@@ -101,3 +101,11 @@ EXPORTS
   XML_GetBuffer64 @86
   XML_Parse64 @87
   XML_ParseBuffer64 @88
+; explicit total-byte allocation budget (XML_GE == 1)
+@_EXPAT_COMMENT_DTD_OR_GE@ XML_SetAllocationByteBudget @89
+@_EXPAT_COMMENT_DTD_OR_GE@ XML_GetAllocationBudgetLimit @90
+@_EXPAT_COMMENT_DTD_OR_GE@ XML_GetAllocationBudgetCurrent @91
+@_EXPAT_COMMENT_DTD_OR_GE@ XML_GetAllocationBudgetPeak @92
+@_EXPAT_COMMENT_DTD_OR_GE@ XML_GetAllocationBudgetFirstRejectCategory @93
+@_EXPAT_COMMENT_DTD_OR_GE@ XML_GetAllocationBudgetSnapshot @94
+@_EXPAT_COMMENT_DTD_OR_GE@ XML_GetAllocationBudgetBreakdown @95

@@ -139,6 +139,11 @@ enum XML_Error {
   XML_ERROR_AMPLIFICATION_LIMIT_BREACH,
   /* Added in 2.6.4. */
   XML_ERROR_NOT_STARTED,
+  /* Added for the explicit allocation byte budget: a parser-family total
+   * byte cap (XML_SetAllocationByteBudget) rejected an allocation before the
+   * underlying allocator was asked.  Distinct from XML_ERROR_NO_MEMORY,
+   * which is reserved for a real failure of the allocator suite. */
+  XML_ERROR_ALLOCATION_BUDGET_EXCEEDED,
 };
 
 /* Added in 2.9.0. */
@@ -1145,6 +1150,96 @@ XMLPARSEAPI(XML_Bool)
 XML_SetAllocTrackerActivationThreshold(
     XML_Parser parser, unsigned long long activationThresholdBytes);
 #  endif
+
+#  if defined(XML_GE) && XML_GE == 1
+/* Explicit total-byte allocation budget for one import.
+ *
+ * The budget is configured on the root parser only and is shared by the
+ * whole parser family: the root parser and every parser created from it
+ * via XML_ExternalEntityParserCreate() book against the same ledger of
+ * bytes actually still held.  This is an additional, hard byte total; the
+ * historical allocation-amplification tracker thresholds above keep their
+ * original behaviour.
+ *
+ * A budget rejection is reported as XML_ERROR_ALLOCATION_BUDGET_EXCEEDED
+ * (and recorded in the diagnostic queries below); a failure returned by
+ * the XML_Memory_Handling_Suite allocator stays XML_ERROR_NO_MEMORY.
+ * Misuse (NULL parser or a non-root parser) is rejected with XML_FALSE /
+ * the NONE category.
+ */
+
+/* Which kind of allocation was being attempted when the first budget
+ * rejection of the current sampling period was recorded. */
+enum XML_AllocBudgetCategory {
+  XML_ALLOC_BUDGET_CATEGORY_NONE = 0,        /* no rejection recorded */
+  XML_ALLOC_BUDGET_CATEGORY_PARSER = 1,      /* XML_ParserStruct blocks */
+  XML_ALLOC_BUDGET_CATEGORY_INPUT_BUFFER = 2, /* per-parser input cache */
+  XML_ALLOC_BUDGET_CATEGORY_STRING_POOL = 3, /* STRING_POOL blocks */
+  XML_ALLOC_BUDGET_CATEGORY_OTHER = 4,       /* all other allocations */
+  XML_ALLOC_BUDGET_CATEGORY_COUNT            /* sentinel, not a category */
+};
+
+/* Point-in-time diagnostic of the shared ledger. */
+typedef struct XML_AllocBudgetSnapshot {
+  size_t limitBytes;              /* configured cap; 0 means unlimited */
+  size_t currentBytes;            /* gross bytes currently held, family-wide */
+  size_t peakBytes;               /* high-water mark in this sampling period */
+  size_t retainedAtResetBytes;    /* held footprint that survived the last reset */
+  unsigned long samplePeriod;     /* 0 for the initial period, +1 per reset */
+  unsigned long rejectCount;      /* budget rejections in this period */
+  int firstRejectCategory;        /* enum XML_AllocBudgetCategory */
+  size_t firstRejectRequestedBytes;
+  size_t firstRejectCurrentBytes;
+  size_t firstRejectLimitBytes;
+} XML_AllocBudgetSnapshot;
+
+/* Contribution of the explainable major buffer families to currentBytes.
+ * parserBytes/inputBufferBytes/stringPoolBytes are tagged at their owner
+ * sites; otherBytes is the remainder (DTD, hash tables, tag/attribute
+ * arrays, ...).  Shared library resources owned once by the root (e.g. a
+ * DTD shared with a parameter-entity subparser) are counted exactly once. */
+typedef struct XML_AllocBudgetBreakdown {
+  size_t parserBytes;
+  size_t inputBufferBytes;
+  size_t stringPoolBytes;
+  size_t otherBytes;
+  size_t totalBytes; /* == XML_GetAllocationBudgetCurrent() */
+} XML_AllocBudgetBreakdown;
+
+/* Set the byte total cap on a root parser.  maxBytes == 0 disables the cap.
+ * Returns XML_FALSE for a NULL parser or a subparser (calling error). */
+XMLPARSEAPI(XML_Bool)
+XML_SetAllocationByteBudget(XML_Parser parser, size_t maxBytes);
+
+/* Current cap in bytes (0 = unlimited); safe on a subparser (routes to root). */
+XMLPARSEAPI(size_t)
+XML_GetAllocationBudgetLimit(XML_Parser parser);
+
+/* Bytes actually still held by the parser family right now. */
+XMLPARSEAPI(size_t)
+XML_GetAllocationBudgetCurrent(XML_Parser parser);
+
+/* Peak of currentBytes observed since the start of the current sampling
+ * period (i.e. since parser creation or the last XML_ParserReset). */
+XMLPARSEAPI(size_t)
+XML_GetAllocationBudgetPeak(XML_Parser parser);
+
+/* Category of the first budget rejection in the current sampling period,
+ * as enum XML_AllocBudgetCategory; XML_ALLOC_BUDGET_CATEGORY_NONE if the
+ * cap never rejected an allocation. */
+XMLPARSEAPI(int)
+XML_GetAllocationBudgetFirstRejectCategory(XML_Parser parser);
+
+/* Fill the full diagnostic snapshot; returns XML_FALSE on NULL arguments. */
+XMLPARSEAPI(XML_Bool)
+XML_GetAllocationBudgetSnapshot(XML_Parser parser,
+                                XML_AllocBudgetSnapshot *snapshot);
+
+/* Fill the per-contributor breakdown; returns XML_FALSE on NULL arguments. */
+XMLPARSEAPI(XML_Bool)
+XML_GetAllocationBudgetBreakdown(XML_Parser parser,
+                                 XML_AllocBudgetBreakdown *breakdown);
+#  endif /* defined(XML_GE) && XML_GE == 1 */
 
 /* Added in Expat 2.6.0. */
 XMLPARSEAPI(XML_Bool)
