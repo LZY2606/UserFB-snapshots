@@ -1,0 +1,1 @@
+/usr/bin/cc -g -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/target.dir/driver.c.o CMakeFiles/target.dir/Users/lzy/pro/UserFB/workspace/RE20261207Z20008/attempts/20261206T160638621267Z/repo/src/tests/task_seek_fence.c.o -o target  libtask_mlt.a -lm

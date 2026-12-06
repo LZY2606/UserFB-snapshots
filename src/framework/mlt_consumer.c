@@ -28,6 +28,7 @@
 #include "mlt_profile.h"
 
 #include <stdatomic.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -109,6 +110,11 @@ typedef struct
     int process_head;
     atomic_int started;
     pthread_t *threads; /**< used to deallocate all threads */
+    /* fenced seek support (mlt_consumer_seek_fenced) */
+    pthread_mutex_t seek_mutex; /**< serializes frame production with fenced seeks */
+    uint64_t seek_generation;   /**< current fenced seek generation, 0 = none so far */
+    mlt_position seek_position; /**< target of the most recent fenced seek */
+    int seek_seeded;            /**< audio counter seed is pending for the next start */
 } consumer_private;
 
 static void mlt_consumer_property_changed(mlt_properties owner, mlt_consumer self, mlt_event_data);
@@ -203,6 +209,7 @@ int mlt_consumer_init(mlt_consumer self, void *child, mlt_profile profile)
         pthread_cond_init(&priv->put_cond, NULL);
 
         pthread_mutex_init(&priv->position_mutex, NULL);
+        pthread_mutex_init(&priv->seek_mutex, NULL);
     }
     return error;
 }
@@ -573,7 +580,10 @@ int mlt_consumer_start(mlt_consumer self)
         mlt_properties_set_int(properties, "_buffer", abs(priv->real_time) + 1);
 
     // Store the parameters for audio processing.
-    priv->aud_counter = 0;
+    // A fenced seek issued while stopped seeds the audio counter so that the
+    // first audio windows are anchored at the absolute seek target.
+    priv->aud_counter = priv->seek_seeded ? (int) priv->seek_position : 0;
+    priv->seek_seeded = 0;
     priv->fps = mlt_properties_get_double(properties, "fps");
     priv->channels = mlt_properties_get_int(properties, "channels");
     priv->frequency = mlt_properties_get_int(properties, "frequency");
@@ -771,6 +781,60 @@ static inline long time_difference(struct timeval *time1)
     return time1->tv_sec * 1000000 + time1->tv_usec - time2.tv_sec * 1000000 - time2.tv_usec;
 }
 
+/** Tag a freshly produced frame with the current fenced seek generation.
+ *
+ * Frames produced before the first mlt_consumer_seek_fenced() call (generation
+ * zero) carry no generation property.
+ *
+ * \private \memberof mlt_consumer_s
+ * \param priv the consumer's private members
+ * \param frame a frame just obtained from the connected service
+ */
+
+static void consumer_tag_frame(consumer_private *priv, mlt_frame frame)
+{
+    if (frame && priv->seek_generation)
+        mlt_properties_set_int64(MLT_FRAME_PROPERTIES(frame),
+                                 "consumer.seek_generation",
+                                 (int64_t) priv->seek_generation);
+}
+
+/** Fetch a frame from the connected service under the seek fence lock.
+ *
+ * Holding priv->seek_mutex across mlt_consumer_get_frame() makes the fetch
+ * atomic with respect to mlt_consumer_seek_fenced(): a fenced seek never
+ * moves the producer while a frame is being produced. The audio sample
+ * counter is advanced inside the same critical section so that audio windows
+ * stay anchored to the absolute play position across a fenced seek.
+ *
+ * \private \memberof mlt_consumer_s
+ * \param self a consumer
+ * \param audio_off whether audio processing is disabled
+ * \param[out] samples the number of audio samples to request for this frame
+ * \param[out] generation the seek generation current while the frame was produced
+ * \return a frame
+ */
+
+static mlt_frame consumer_fetch_frame(mlt_consumer self,
+                                      int audio_off,
+                                      int *samples,
+                                      uint64_t *generation)
+{
+    consumer_private *priv = self->local;
+    pthread_mutex_lock(&priv->seek_mutex);
+    *generation = priv->seek_generation;
+    mlt_frame frame = mlt_consumer_get_frame(self);
+    if (frame) {
+        if (!audio_off)
+            *samples = mlt_audio_calculate_frame_samples(priv->fps,
+                                                         priv->frequency,
+                                                         priv->aud_counter++);
+        consumer_tag_frame(priv, frame);
+    }
+    pthread_mutex_unlock(&priv->seek_mutex);
+    return frame;
+}
+
 /** The thread procedure for asynchronously pulling frames through the service
  * network connected to a consumer.
  *
@@ -830,7 +894,8 @@ static void *consumer_read_ahead_thread(void *arg)
     mlt_events_fire(properties, "consumer-thread-started", mlt_event_data_none());
 
     // Get the first frame
-    frame = mlt_consumer_get_frame(self);
+    uint64_t frame_generation = 0;
+    frame = consumer_fetch_frame(self, audio_off, &samples, &frame_generation);
     if (priv->speed != mlt_properties_get_int(MLT_FRAME_PROPERTIES(frame), "_speed")) {
         priv->speed = mlt_properties_get_int(MLT_FRAME_PROPERTIES(frame), "_speed");
         // get_frame might want to recalculate the minimum queue size if the speed has changed.
@@ -840,9 +905,6 @@ static void *consumer_read_ahead_thread(void *arg)
     if (frame) {
         // Get the audio of the first frame
         if (!audio_off) {
-            samples = mlt_audio_calculate_frame_samples(priv->fps,
-                                                        priv->frequency,
-                                                        priv->aud_counter++);
             mlt_frame_get_audio(frame,
                                 &audio,
                                 &priv->audio_format,
@@ -880,6 +942,10 @@ static void *consumer_read_ahead_thread(void *arg)
         if (priv->is_purge) {
             mlt_frame_close(frame);
             priv->is_purge = 0;
+        } else if (frame && frame_generation != priv->seek_generation) {
+            // A fenced seek moved the play position after this frame was
+            // produced; discard it instead of releasing it to the output.
+            mlt_frame_close(frame);
         } else {
             mlt_deque_push_back(priv->queue, frame);
         }
@@ -888,7 +954,7 @@ static void *consumer_read_ahead_thread(void *arg)
 
         mlt_log_timings_begin();
         // Get the next frame
-        frame = mlt_consumer_get_frame(self);
+        frame = consumer_fetch_frame(self, audio_off, &samples, &frame_generation);
         mlt_log_timings_end(NULL, "mlt_consumer_get_frame");
 
         // If there's no frame, we're probably stopped...
@@ -905,9 +971,6 @@ static void *consumer_read_ahead_thread(void *arg)
 
         // Always process audio
         if (!audio_off) {
-            samples = mlt_audio_calculate_frame_samples(priv->fps,
-                                                        priv->frequency,
-                                                        priv->aud_counter++);
             mlt_frame_get_audio(frame,
                                 &audio,
                                 &priv->audio_format,
@@ -1413,6 +1476,127 @@ void mlt_consumer_purge(mlt_consumer self)
     }
 }
 
+/** Seek the connected producer with a delivery fence.
+ *
+ * This positions the top-level producer connected to the consumer to
+ * \p position - a zero-based frame number within the producer's current
+ * playable interval - and establishes a delivery barrier: every frame
+ * delivered by mlt_consumer_rt_frame() after this call returns belongs to
+ * the new generation. The first frame delivered is exactly \p position and
+ * subsequent frames advance consecutively from there. Frames buffered or in
+ * flight before the barrier are discarded by the consumer and are never
+ * tagged with the new generation; frames already handed to the caller keep
+ * their original content.
+ *
+ * Each successful call returns a strictly increasing, non-zero generation
+ * in \p generation, and newly delivered frames carry the same value in
+ * their "consumer.seek_generation" property. The generation never goes
+ * backwards across stop/start cycles of the consumer.
+ *
+ * Requirements: the consumer must be connected to a seekable producer
+ * (plain producers as well as playlist/tractor service graphs), the
+ * producer must be playing at normal speed, 0 <= \p position <
+ * mlt_producer_get_playtime(), and the consumer must use real_time 0, -1,
+ * or -2. Put mode is not supported. The call may be made while the consumer
+ * is stopped; the next start then begins at \p position.
+ *
+ * On any validation failure the function returns non-zero and leaves the
+ * play position, the delivery generation, and the output queue untouched;
+ * \p generation is not written.
+ *
+ * \public \memberof mlt_consumer_s
+ * \param self a consumer
+ * \param position the zero-based frame number within the producer's
+ * current playable interval to continue from
+ * \param[out] generation receives the new delivery generation on success
+ * \return 0 on success, non-zero if the request is invalid
+ */
+
+int mlt_consumer_seek_fenced(mlt_consumer self, mlt_position position, uint64_t *generation)
+{
+    if (!self || !generation)
+        return 1;
+
+    mlt_service service = MLT_CONSUMER_SERVICE(self);
+    mlt_properties properties = MLT_CONSUMER_PROPERTIES(self);
+    consumer_private *priv = self->local;
+    if (!priv)
+        return 1;
+
+    // Put mode has no connected producer to seek.
+    if (mlt_properties_get_int(properties, "put_mode"))
+        return 1;
+
+    // The top-level connected service must be a seekable producer.
+    mlt_service connected = mlt_service_producer(service);
+    if (!connected)
+        return 1;
+    switch (mlt_service_identify(connected)) {
+    case mlt_service_producer_type:
+    case mlt_service_playlist_type:
+    case mlt_service_tractor_type:
+    case mlt_service_multitrack_type:
+    case mlt_service_chain_type:
+    case mlt_service_link_type:
+        break;
+    default:
+        return 1;
+    }
+    mlt_producer producer = MLT_PRODUCER(connected);
+
+    // Only the pull modes without frame dropping are supported.
+    int real_time = priv->started ? priv->real_time : mlt_properties_get_int(properties, "real_time");
+    if (real_time != 0 && real_time != -1 && real_time != -2)
+        return 1;
+
+    // The producer must be playing at normal speed.
+    if (mlt_producer_get_speed(producer) != 1.0)
+        return 1;
+
+    // The position must address a frame in the current playable interval.
+    mlt_position playtime = mlt_producer_get_playtime(producer);
+    if (position < 0 || position >= playtime)
+        return 1;
+
+    // Commit the fence as one atomic step against frame production. This
+    // may wait for an in-flight production callback to finish, but the
+    // queue lock is never held while seeking the producer.
+    pthread_mutex_lock(&priv->seek_mutex);
+    if (priv->seek_generation == UINT64_MAX) {
+        // Refuse to commit: the generation must stay non-zero and increasing.
+        pthread_mutex_unlock(&priv->seek_mutex);
+        return 1;
+    }
+    int error = mlt_producer_seek(producer, position);
+    if (!error) {
+        // Drop everything produced before the fence from the output queue.
+        // Frames already delivered to the caller are not touched.
+        if (priv->started && priv->queue) {
+            pthread_mutex_lock(&priv->queue_mutex);
+            while (mlt_deque_count(priv->queue))
+                mlt_frame_close(mlt_deque_pop_back(priv->queue));
+            priv->seek_generation += 1;
+            pthread_cond_broadcast(&priv->queue_cond);
+            pthread_mutex_unlock(&priv->queue_mutex);
+            if (abs(priv->real_time) > 1) {
+                pthread_mutex_lock(&priv->done_mutex);
+                pthread_cond_broadcast(&priv->done_cond);
+                pthread_mutex_unlock(&priv->done_mutex);
+            }
+        } else {
+            priv->seek_generation += 1;
+        }
+        // Audio windows restart from the absolute target frame.
+        priv->aud_counter = (int) position;
+        priv->seek_position = position;
+        if (!priv->started)
+            priv->seek_seeded = 1;
+        *generation = priv->seek_generation;
+    }
+    pthread_mutex_unlock(&priv->seek_mutex);
+    return error ? 1 : 0;
+}
+
 /** Use multiple worker threads and a work queue.
  */
 
@@ -1445,6 +1629,7 @@ static mlt_frame worker_get_frame(mlt_consumer self, mlt_properties properties)
         while (priv->ahead && i--) {
             frame = mlt_consumer_get_frame(self);
             if (frame) {
+                consumer_tag_frame(priv, frame);
                 // Process the audio
                 if (!audio_off) {
                     samples = mlt_audio_calculate_frame_samples(priv->fps,
@@ -1466,12 +1651,12 @@ static mlt_frame worker_get_frame(mlt_consumer self, mlt_properties properties)
             }
         }
 
-        // Wait for prefill
-        while (priv->ahead && first_unprocessed_frame(self) < prefill) {
-            pthread_mutex_lock(&priv->done_mutex);
+        // Wait for prefill. The condition is checked under done_mutex so a
+        // worker completing between the check and the wait is not missed.
+        pthread_mutex_lock(&priv->done_mutex);
+        while (priv->ahead && first_unprocessed_frame(self) < prefill)
             pthread_cond_wait(&priv->done_cond, &priv->done_mutex);
-            pthread_mutex_unlock(&priv->done_mutex);
-        }
+        pthread_mutex_unlock(&priv->done_mutex);
         priv->process_head = threads;
     }
 
@@ -1482,6 +1667,7 @@ static mlt_frame worker_get_frame(mlt_consumer self, mlt_properties properties)
     while (priv->ahead && mlt_deque_count(priv->queue) < buffer) {
         frame = mlt_consumer_get_frame(self);
         if (frame) {
+            consumer_tag_frame(priv, frame);
             // Process the audio
             if (!audio_off) {
                 samples = mlt_audio_calculate_frame_samples(priv->fps,
@@ -1503,15 +1689,15 @@ static mlt_frame worker_get_frame(mlt_consumer self, mlt_properties properties)
         }
     }
 
-    // Wait if not realtime.
+    // Wait if not realtime. The condition is checked under done_mutex so a
+    // worker completing between the check and the wait is not missed.
+    pthread_mutex_lock(&priv->done_mutex);
     while (priv->ahead && priv->real_time < 0 && !priv->is_purge
            && !(mlt_properties_get_int(MLT_FRAME_PROPERTIES(
                                            MLT_FRAME(mlt_deque_peek_front(priv->queue))),
-                                       "rendered"))) {
-        pthread_mutex_lock(&priv->done_mutex);
+                                       "rendered")))
         pthread_cond_wait(&priv->done_cond, &priv->done_mutex);
-        pthread_mutex_unlock(&priv->done_mutex);
-    }
+    pthread_mutex_unlock(&priv->done_mutex);
 
     // Get the frame from the queue.
     pthread_mutex_lock(&priv->queue_mutex);
@@ -1595,8 +1781,12 @@ mlt_frame mlt_consumer_rt_frame(mlt_consumer self)
 
     // Check if the user has requested real time or not
     if (priv->real_time > 1 || priv->real_time < -1) {
-        // see above
-        return worker_get_frame(self, properties);
+        // Hold the fence lock for the whole fetch/deliver cycle so that a
+        // fenced seek linearizes cleanly before or after this call.
+        pthread_mutex_lock(&priv->seek_mutex);
+        frame = worker_get_frame(self, properties);
+        pthread_mutex_unlock(&priv->seek_mutex);
+        return frame;
     } else if (priv->real_time == 1 || priv->real_time == -1) {
         int size = 1;
         int buffer = mlt_properties_get_int(properties, "buffer");
@@ -1605,7 +1795,10 @@ mlt_frame mlt_consumer_rt_frame(mlt_consumer self)
 
         if (priv->preroll) {
 #ifndef _WIN32
+            // Serialize lazy thread start with a fenced seek commit.
+            pthread_mutex_lock(&priv->seek_mutex);
             consumer_read_ahead_start(self);
+            pthread_mutex_unlock(&priv->seek_mutex);
 #endif
             if (buffer > 1 && priv->speed)
                 size = preroll_size;
@@ -1641,8 +1834,11 @@ mlt_frame mlt_consumer_rt_frame(mlt_consumer self)
             priv->ahead = 1;
             mlt_events_fire(properties, "consumer-thread-started", mlt_event_data_none());
         }
-        // Get the frame in non real time
+        // Get the frame in non real time, fenced against concurrent seeks
+        pthread_mutex_lock(&priv->seek_mutex);
         frame = mlt_consumer_get_frame(self);
+        consumer_tag_frame(priv, frame);
+        pthread_mutex_unlock(&priv->seek_mutex);
 
         // This isn't true, but from the consumers perspective it is
         if (frame != NULL) {
@@ -1781,6 +1977,7 @@ void mlt_consumer_close(mlt_consumer self)
             pthread_cond_destroy(&priv->put_cond);
 
             pthread_mutex_destroy(&priv->position_mutex);
+            pthread_mutex_destroy(&priv->seek_mutex);
 
             mlt_service_close(&self->parent);
             free(priv);

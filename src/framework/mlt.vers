@@ -712,3 +712,8 @@ MLT_7.44.0 {
     mlt_frame_get_resize_alpha;
     mlt_frame_set_resize_alpha;
 } MLT_7.42.0;
+
+MLT_7.46.0 {
+  global:
+    mlt_consumer_seek_fenced;
+} MLT_7.44.0;

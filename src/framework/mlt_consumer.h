@@ -27,6 +27,7 @@
 #include "mlt_export.h"
 #include "mlt_service.h"
 #include <pthread.h>
+#include <stdint.h>
 
 /** \brief Consumer abstract service class
  *
@@ -94,6 +95,8 @@
  * \properties \em post the shell command to run after rendering (DEPRECATED)
  * \envvar \em MLT_CONSUMER_ANTE_POST_ALLOWED If set to "1" (or any non-empty value other than "0"),
  *   allows the deprecated consumer properties \p ante and \p post to run shell commands.
+ * \properties \em consumer.seek_generation set on each frame produced after a successful
+ *   mlt_consumer_seek_fenced() call; the value is the generation returned by that call.
  */
 
 struct mlt_consumer_s
@@ -148,6 +151,9 @@ MLT_EXPORT mlt_properties mlt_consumer_properties(mlt_consumer self);
 MLT_EXPORT int mlt_consumer_connect(mlt_consumer self, mlt_service producer);
 MLT_EXPORT int mlt_consumer_start(mlt_consumer self);
 MLT_EXPORT void mlt_consumer_purge(mlt_consumer self);
+MLT_EXPORT int mlt_consumer_seek_fenced(mlt_consumer self,
+                                        mlt_position position,
+                                        uint64_t *generation);
 MLT_EXPORT int mlt_consumer_put_frame(mlt_consumer self, mlt_frame frame);
 MLT_EXPORT mlt_frame mlt_consumer_get_frame(mlt_consumer self);
 MLT_EXPORT mlt_frame mlt_consumer_rt_frame(mlt_consumer self);
