@@ -22,7 +22,10 @@ import {
 	ENUMERABLE,
 	VALUE,
 	isArray,
-	isArrayIndex
+	isArrayIndex,
+	MOVE_API,
+	MOVE_METHOD_NAMES,
+	createDraftMoveApi
 } from "../internal"
 
 interface ProxyBaseState extends ImmerBaseState {
@@ -44,6 +47,8 @@ export interface ProxyArrayState extends ProxyBaseState {
 	draft_: Drafted<AnyArray, ProxyArrayState>
 	operationMethod?: string
 	allIndicesReassigned_?: boolean
+	/** Set when an explicit range-move API relocated this array's slots. */
+	moveRelocated_?: boolean
 	baseRefs_?: Set<any>
 }
 
@@ -112,6 +117,21 @@ const hasOwn = Object.prototype.hasOwnProperty
 export const objectTraps: ProxyHandler<ProxyState> = {
 	get(state, prop) {
 		if (prop === DRAFT_STATE) return state
+
+		// Opt-in array range-move auxiliary API exposed on every draft.
+		// The symbol key never collides with user data; the string method
+		// names are only intercepted when the draft's own state does not
+		// define a property with the same name.
+		if (prop === MOVE_API) {
+			return createDraftMoveApi(state)
+		}
+		if (
+			typeof prop === "string" &&
+			(MOVE_METHOD_NAMES as readonly string[]).includes(prop) &&
+			!hasOwn.call(latest(state), prop)
+		) {
+			return createDraftMoveApi(state)
+		}
 
 		let arrayPlugin = state.scope_.arrayMethodsPlugin_
 		const isArrayWithStringProp =

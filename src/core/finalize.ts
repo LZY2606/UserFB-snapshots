@@ -22,7 +22,8 @@ import {
 	getFinalValue,
 	getValue,
 	ProxyArrayState,
-	getArchtype
+	getArchtype,
+	assembleMovePatches
 } from "../internal"
 
 export function processResult(result: any, scope: ImmerScope) {
@@ -56,6 +57,10 @@ export function processResult(result: any, scope: ImmerScope) {
 		freezeDraftCopies(scope)
 		freeze(result, true)
 	}
+
+	// Emit direct `move` patches for explicit range-move API calls and order
+	// them relative to the nested child patches generated above.
+	assembleMovePatches(scope)
 
 	revokeScope(scope)
 	if (scope.patches_) {

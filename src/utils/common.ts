@@ -216,6 +216,18 @@ export let getFinalValue = (state: ImmerState): any =>
 
 const arrayValues = Array[PROTOTYPE][Symbol.iterator]
 
+/**
+ * True when the array has at least one genuine sparse hole (an index with
+ * no own property). Unlike `includes(undefined)`, this distinguishes holes
+ * from explicitly assigned `undefined` slots.
+ */
+function arrayHasHoles(base: any[]): boolean {
+	for (let i = 0; i < base.length; i++) {
+		if (!O.prototype.hasOwnProperty.call(base, i)) return true
+	}
+	return false
+}
+
 /*#__PURE__*/
 export function shallowCopy(base: any, strict: StrictMode) {
 	if (isMap(base)) {
@@ -226,13 +238,14 @@ export function shallowCopy(base: any, strict: StrictMode) {
 	}
 	if (isArray(base)) {
 		// V8's `slice` is very slow on frozen arrays, while spread is not.
-		// Spread goes through the iterator and turns holes into `undefined`.
-		// Holes are only preserved in strict mode, since scanning for them
-		// costs more than the copy itself.
+		// Spread goes through the iterator and turns sparse holes into
+		// explicit `undefined`, so it may only be used for dense arrays.
+		// `Array.prototype.slice` preserves holes (and explicit undefined).
 		if (
 			O.isFrozen(base) &&
 			O.getPrototypeOf(base) === Array[PROTOTYPE] &&
 			base[Symbol.iterator] === arrayValues &&
+			!arrayHasHoles(base) &&
 			(strict !== true || !base.includes(undefined))
 		) {
 			return [...base]

@@ -12,6 +12,9 @@ export {
 	WritableNonArrayDraft,
 	Immutable,
 	Patch,
+	MovePatch,
+	MoveRangeSpec,
+	MoveDraftApi,
 	PatchListener,
 	Producer,
 	original,
@@ -21,6 +24,8 @@ export {
 	isModified,
 	NOTHING as nothing,
 	DRAFTABLE as immerable,
+	MOVE_API,
+	moveRange,
 	freeze,
 	Objectish,
 	StrictMode
@@ -121,5 +126,6 @@ export let castImmutable = <T>(value: T): Immutable<T> => value as any
 export {Immer}
 
 export {enablePatches} from "./plugins/patches"
+export {enableMovePatches} from "./plugins/move"
 export {enableMapSet} from "./plugins/mapset"
 export {enableArrayMethods} from "./plugins/arrayMethods"

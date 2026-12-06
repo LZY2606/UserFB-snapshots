@@ -29,11 +29,19 @@ import {
 	CONSTRUCTOR,
 	PluginPatches,
 	isArray,
-	PROTOTYPE
+	PROTOTYPE,
+	applyMovePatch,
+	isMovePatchesEnabled,
+	setMovePatchesEnabled
 } from "../internal"
 
-export function enablePatches() {
+export function enablePatches(options?: {move?: boolean}) {
 	const errorOffset = 16
+	if (options?.move) {
+		// Opt-in: array range moves are emitted as direct `move` patches
+		// instead of being lowered to positional add/remove/replace patches.
+		setMovePatchesEnabled(true)
+	}
 	if (process.env.NODE_ENV !== "production") {
 		errors.push(
 			'Sets cannot have "replace" patches.',
@@ -92,9 +100,18 @@ export function enablePatches() {
 			// for every index that changed (carrying the finalized child), so a nested
 			// patch at the child's new index is redundant and, for an index past the
 			// base length, points at a path that does not exist yet when it is applied.
+			//
+			// Explicit range moves are the exception: they emit a direct `move` patch
+			// and the moved child's own nested patch MUST point at its final index,
+			// which the key-based resolution above already computes (the child is
+			// drafted through the post-move position).
 			if (
 				state.parent_!.type_ === ArchType.Array &&
-				(state.parent_ as ProxyArrayState).allIndicesReassigned_
+				(state.parent_ as ProxyArrayState).allIndicesReassigned_ &&
+				!(
+					isMovePatchesEnabled() &&
+					(state.parent_ as ProxyArrayState).moveRelocated_
+				)
 			) {
 				return null
 			}
@@ -137,6 +154,7 @@ export function enablePatches() {
 	const REPLACE = "replace"
 	const ADD = "add"
 	const REMOVE = "remove"
+	const MOVE = "move"
 
 	function generatePatches_(
 		state: ImmerState,
@@ -184,6 +202,16 @@ export function enablePatches() {
 		patches: Patch[],
 		inversePatches: Patch[]
 	) {
+		// An explicit range move in move-patch mode expresses the whole
+		// relocation as one direct `move` patch (assembled from the scope's
+		// move records after generation). Positional diffing would instead
+		// turn the relocation into a wall of replace/add/remove patches,
+		// which the opt-in format forbids. Modified children still emit
+		// their own nested patches at their resolved final paths.
+		if (isMovePatchesEnabled() && state.moveRelocated_) {
+			return
+		}
+
 		let {base_, assigned_} = state
 		let copy_ = state.copy_!
 
@@ -405,6 +433,11 @@ export function enablePatches() {
 						default:
 							return delete base[key]
 					}
+				case MOVE:
+					// The move applier resolves both `path` (target) and `from`
+					// (source) itself and validates all coordinates before
+					// rewriting any slot.
+					return applyMovePatch(draft, patch)
 				default:
 					die(errorOffset + 1, op)
 			}

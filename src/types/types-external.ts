@@ -85,11 +85,81 @@ export type Immutable<T> = T extends PrimitiveType
 						? {readonly [K in keyof T]: Immutable<T[K]>}
 						: T
 
+/**
+ * A range move patch.
+ *
+ * Unlike a sequence of `remove`/`add` patches, a `move` patch relocates a
+ * contiguous segment of an array (or between two arrays) in a single patch.
+ * All indices are interpreted against the arrays as they are immediately
+ * before the move is applied (i.e. the state produced by the preceding
+ * patches in the batch).
+ *
+ * - `path`  : path of the **target** array that receives the segment
+ * - `from`  : path of the **source** array the segment is taken from
+ * - `start` : start index of the segment in the pre-move source array
+ * - `count` : number of slots in the segment (holes and explicit
+ *             `undefined` slots are preserved)
+ * - `index` : insertion slot in the pre-move target array. For a move
+ *             within the same array, an index after the segment is
+ *             automatically折算 (offset by `count`); a target slot that
+ *             falls on/inside the moved segment is a no-op.
+ */
+export interface MovePatch {
+	op: "move"
+	path: (string | number)[]
+	from: (string | number)[]
+	start: number
+	count: number
+	index: number
+}
+
 export interface Patch {
-	op: "replace" | "remove" | "add"
+	op: "replace" | "remove" | "add" | "move"
 	path: (string | number)[]
 	value?: any
+	// Fields of `op: "move"` patches (see MovePatch). Kept optional on the
+	// broad Patch interface so existing patch construction stays simple.
+	from?: (string | number)[]
+	start?: number
+	count?: number
+	index?: number
 }
+
+/**
+ * Parameters for the opt-in array range-move auxiliary API.
+ *
+ * Canonical form used by `moveRange(draft, spec)` and the draft method
+ * `draft.moveRange(spec)`. A few descriptive aliases are accepted at
+ * runtime (`sourcePath`/`targetPath`/`startIndex`/`targetIndex`).
+ */
+export interface MoveRangeSpec {
+	/** Path of the source array, relative to the root draft. */
+	from: (string | number)[]
+	/** Start index of the segment in the pre-move source array. */
+	start: number
+	/** Number of array slots to move. */
+	count: number
+	/** Path of the target array, relative to the root draft. */
+	to: (string | number)[]
+	/** Target insertion index in the pre-move target array. */
+	index: number
+}
+
+/**
+ * The auxiliary move API exposed on every draft proxy (under the
+ * `MOVE_API` symbol and the `moveRange`/`move` method names) and as the
+ * standalone `moveRange(draft, ...)` export.
+ *
+ * Accepts either a single {@link MoveRangeSpec} object or positional
+ * arguments `(from, start, count, to, index)`.
+ */
+export type MoveDraftApi = (
+	spec: MoveRangeSpec | (string | number)[],
+	start?: number,
+	count?: number,
+	to?: (string | number)[],
+	index?: number
+) => void
 
 export type PatchListener = (patches: Patch[], inversePatches: Patch[]) => void
 

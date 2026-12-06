@@ -13,6 +13,7 @@ import {
 	ArrayMethodsPlugin,
 	PluginArrayMethods
 } from "../internal"
+import type {MoveRecord} from "./moveOps"
 
 /** Each scope represents a `produce` call. */
 
@@ -23,13 +24,15 @@ export interface ImmerScope {
 	mapSetPlugin_?: MapSetPlugin
 	arrayMethodsPlugin_?: ArrayMethodsPlugin
 	canAutoFreeze_: boolean
-	drafts_: ImmerState[]
+	drafts_: ImmerState[] | null
 	parent_?: ImmerScope
 	patchListener_?: PatchListener
 	immer_: Immer
 	unfinalizedDrafts_: number
 	handledSet_: Set<object> | undefined
 	processedForPatches_: Set<ImmerState> | undefined
+	/** Explicit range-move calls performed through the draft move API. */
+	moveRecords_?: MoveRecord[]
 }
 
 let currentScope: ImmerScope | undefined
