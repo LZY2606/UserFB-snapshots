@@ -106,6 +106,7 @@ typedef enum {
     MODE_INTER,
     MODE_BIPRED,
     MODE_MERGE,
+    MODE_PALETTE, /* palette-indexed I444 leaf block (task extension) */
     NUM_BLOCK_MODES
 } block_mode_t;
 

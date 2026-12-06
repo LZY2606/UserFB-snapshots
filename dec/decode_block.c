@@ -201,7 +201,9 @@ static void copy_deblock_data(decoder_info_t *decoder_info, block_info_dec_t *bl
       decoder_info->deblock_data[block_index].pb_part = pb_part;
       decoder_info->deblock_data[block_index].size = block_info->block_pos.size;
 
-      decoder_info->deblock_data[block_index].mode = block_info->block_param.mode;
+      decoder_info->deblock_data[block_index].mode =
+          block_info->block_param.mode == MODE_PALETTE ? MODE_INTRA
+                                                       : block_info->block_param.mode;
       if (decoder_info->bit_count.stat_frame_type == B_FRAME && decoder_info->interp_ref == 2 && block_info->block_param.mode == MODE_SKIP && block_info->block_param.skip_idx==0) {
         int phase = decoder_info->frame_info.phase;
         decoder_info->deblock_data[block_index].inter_pred.mv0 = decoder_info->deblock_data[block_index].inter_pred_arr[phase].mv0;
@@ -222,7 +224,7 @@ static void copy_deblock_data(decoder_info_t *decoder_info, block_info_dec_t *bl
   }
 }
 
-static void decode_block(decoder_info_t *decoder_info,int size,int ypos,int xpos,int sub){
+static int decode_block(decoder_info_t *decoder_info,int size,int ypos,int xpos,int sub){
 
   int width = decoder_info->width;
   int height = decoder_info->height;
@@ -284,8 +286,42 @@ static void decode_block(decoder_info_t *decoder_info,int size,int ypos,int xpos
   block_info.block_pos.bwidth = bwidth;
   block_info.block_pos.bheight = bheight;
 
-  read_block(decoder_info,stream,&block_info,frame_type);
+  if (read_block(decoder_info,stream,&block_info,frame_type) != 0) {
+    thor_free(pblock0_y);
+    thor_free(pblock0_u);
+    thor_free(pblock0_v);
+    thor_free(pblock1_y);
+    thor_free(pblock1_u);
+    thor_free(pblock1_v);
+    thor_free(pblock_y);
+    thor_free(pblock_u);
+    thor_free(pblock_v);
+    thor_free(coeff_y);
+    thor_free(coeff_u);
+    thor_free(coeff_v);
+    return 1;
+  }
   mode = block_info.block_param.mode;
+
+  if (mode == MODE_PALETTE) {
+    /* The palette parser reconstructed the lossless pixels directly into
+     * the picture and committed the color cache.  Register the block with
+     * the deblocker as an intra block (no motion vectors). */
+    copy_deblock_data(decoder_info, &block_info);
+    thor_free(pblock0_y);
+    thor_free(pblock0_u);
+    thor_free(pblock0_v);
+    thor_free(pblock1_y);
+    thor_free(pblock1_u);
+    thor_free(pblock1_v);
+    thor_free(pblock_y);
+    thor_free(pblock_u);
+    thor_free(pblock_v);
+    thor_free(coeff_y);
+    thor_free(coeff_u);
+    thor_free(coeff_v);
+    return 0;
+  }
 
   if (mode == MODE_INTRA){
     int ql = decoder_info->qmtx ? qp_to_qlevel(qpY,decoder_info->qmtx_offset) : 0;
@@ -352,7 +388,7 @@ static void decode_block(decoder_info_t *decoder_info,int size,int ypos,int xpos
         memcpy(&rec_v[j*rec->stride_c], &pblock_v[j*sizeC], (bwidth >> sub)*sizeof(SAMPLE));
       }
       copy_deblock_data(decoder_info, &block_info);
-      return;
+      return 0;
     }
     else if (mode==MODE_MERGE){
       if (block_info.block_param.dir==2){
@@ -452,6 +488,7 @@ static void decode_block(decoder_info_t *decoder_info,int size,int ypos,int xpos
   thor_free(coeff_y);
   thor_free(coeff_u);
   thor_free(coeff_v);
+  return 0;
 }
 
 
@@ -611,7 +648,7 @@ static int decode_super_mode(decoder_info_t *decoder_info, int size, int decode_
 }
 
 
-void TEMPLATE(process_block_dec)(decoder_info_t *decoder_info,int size,int yposY,int xposY,int sub)
+int TEMPLATE(process_block_dec)(decoder_info_t *decoder_info,int size,int yposY,int xposY,int sub)
 {
   int width = decoder_info->width;
   int height = decoder_info->height;
@@ -620,7 +657,7 @@ void TEMPLATE(process_block_dec)(decoder_info_t *decoder_info,int size,int yposY
   int split_flag = 0;
 
   if (yposY >= height || xposY >= width)
-    return;
+    return 0;
 
   int decode_this_size = (yposY + size <= height) && (xposY + size <= width);
   int decode_rectangular_size = !decode_this_size && frame_type != I_FRAME;
@@ -635,7 +672,7 @@ void TEMPLATE(process_block_dec)(decoder_info_t *decoder_info,int size,int yposY
 
   split_flag = decode_super_mode(decoder_info,size,decode_this_size);
   mode = decoder_info->mode;
-  
+
   /* Read delta_qp and set block-level qp */
   if (size == (1<<decoder_info->log2_sb_size) && (split_flag || mode != MODE_SKIP) && decoder_info->max_delta_qp > 0) {
     /* Read delta_qp */
@@ -652,12 +689,18 @@ void TEMPLATE(process_block_dec)(decoder_info_t *decoder_info,int size,int yposY
 
   if (split_flag && size >= MIN_BLOCK_SIZE){
     int new_size = size/2;
-    TEMPLATE(process_block_dec)(decoder_info,new_size,yposY+0*new_size,xposY+0*new_size,sub);
-    TEMPLATE(process_block_dec)(decoder_info,new_size,yposY+1*new_size,xposY+0*new_size,sub);
-    TEMPLATE(process_block_dec)(decoder_info,new_size,yposY+0*new_size,xposY+1*new_size,sub);
-    TEMPLATE(process_block_dec)(decoder_info,new_size,yposY+1*new_size,xposY+1*new_size,sub);
+    if (TEMPLATE(process_block_dec)(decoder_info,new_size,yposY+0*new_size,xposY+0*new_size,sub) != 0)
+      return 1;
+    if (TEMPLATE(process_block_dec)(decoder_info,new_size,yposY+1*new_size,xposY+0*new_size,sub) != 0)
+      return 1;
+    if (TEMPLATE(process_block_dec)(decoder_info,new_size,yposY+0*new_size,xposY+1*new_size,sub) != 0)
+      return 1;
+    if (TEMPLATE(process_block_dec)(decoder_info,new_size,yposY+1*new_size,xposY+1*new_size,sub) != 0)
+      return 1;
   }
   else if (decode_this_size || decode_rectangular_size){
-    decode_block(decoder_info,size,yposY,xposY,sub);
+    if (decode_block(decoder_info,size,yposY,xposY,sub) != 0)
+      return 1;
   }
+  return 0;
 }

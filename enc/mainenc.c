@@ -121,6 +121,30 @@ int main(int argc, char **argv)
   }
   check_parameters(params);
 
+  if (params->palette)
+  {
+    /* The palette extension is only defined for the scalar 8-bit I444
+     * I/P configuration with no reordering/interpolation and CDEF off.
+     * Reject every other combination before opening any output file. */
+    int palette_unsupported =
+        params->palette != 1 ||
+        params->bitdepth != 8 || params->input_bitdepth != 8 ||
+        params->subsample != 444 ||
+        params->num_reorder_pics != 0 ||
+        params->interp_ref != 0;
+#if CDEF
+    palette_unsupported |= (params->cdef != 0);
+#endif
+    if (palette_unsupported)
+    {
+      fprintf(stderr,
+              "-palette 1 requires -bitdepth 8 -input_bitdepth 8 "
+              "-subsample 444 -num_reorder_pics 0 -interp_ref 0 -cdef 0 "
+              "(I/P pictures only).\n");
+      return 2;
+    }
+  }
+
   /* Open files */
   if (!(infile = fopen(params->infilestr,"rb")))
   {
@@ -217,6 +241,19 @@ int main(int argc, char **argv)
   alloc_wmatrices(encoder_info.iwmatrix, 1);
 
   /* Write sequence header */ //TODO: Separate function for sequence header
+  if (params->palette)
+  {
+    /* Palette extension marker: six byte-aligned payload bytes placed before
+     * the original sequence header.  The 4-byte packet length written by
+     * flush_all_bits() includes these bytes.  The first two zero bytes make
+     * the marker unmistakable against a legacy width field. */
+    stream.bitstream[stream.bytepos++] = PALETTE_PREFIX_0;
+    stream.bitstream[stream.bytepos++] = PALETTE_PREFIX_1;
+    stream.bitstream[stream.bytepos++] = PALETTE_MAGIC_2;
+    stream.bitstream[stream.bytepos++] = PALETTE_MAGIC_3;
+    stream.bitstream[stream.bytepos++] = (uint8_t)PALETTE_VERSION;
+    stream.bitstream[stream.bytepos++] = (uint8_t)PALETTE_FLAG_PALETTE;
+  }
   start_bits = get_bit_pos(&stream);
   write_sequence_header(&stream, params);
 

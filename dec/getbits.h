@@ -38,6 +38,7 @@ typedef struct
   int incnt;
   int bitcnt;
   uint32_t length;
+  uint32_t pkt_length; /* declared payload length of the current packet */
 } stream_t;
 
 int initbits_dec(FILE *infile, stream_t *str);

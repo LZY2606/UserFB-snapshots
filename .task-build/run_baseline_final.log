@@ -1,0 +1,4 @@
+make: Nothing to be done for `all'.
+VIDEO_INPUT_OK frames=5 width=64 height=64 format=I444 bytes=61440
+THOR_PIXELS_OK frames=5 bytes=61440 sum=7726079 range=24..231
+THOR_ROUNDTRIP_OK frames=5 filter=deblock+clpf

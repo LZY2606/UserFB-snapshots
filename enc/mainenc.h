@@ -31,6 +31,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "putbits.h"
 #include "types.h"
 #include "rc.h"
+#include "palette.h"
 
 typedef struct
 {
@@ -97,6 +98,7 @@ typedef struct
   int qmtx;
   int qmtx_offset;
   int subsample;
+  int palette;         /* -palette 1: enable palette leaf blocks (task ext) */
   int aspectnum;
   int aspectden;
   int max_clpf_strength;
@@ -132,6 +134,15 @@ typedef struct
   double lambda;
   int qp;
   int sub;
+  /* Cache state at this node's entry, used to code palette table entries
+   * and to roll back speculative split-branch commits when the whole node
+   * wins the RDO competition. */
+  palette_cache_t palette_cache_start;
+  /* Compact 8-bit source planes for the palette syntax writer (valid when
+   * block_param.mode == MODE_PALETTE). */
+  const uint8_t *palette_src_y;
+  const uint8_t *palette_src_u;
+  const uint8_t *palette_src_v;
 } block_info_t; //TODO: Consider merging with block_pos_t
 
 
@@ -175,6 +186,8 @@ typedef struct
   int depth;
   qmtx_t *wmatrix[NUM_QM_LEVELS][3][2][TR_SIZE_RANGE];
   qmtx_t *iwmatrix[NUM_QM_LEVELS][3][2][TR_SIZE_RANGE];
+  /* Frame-wide committed palette color cache (16 entries), reset per frame. */
+  palette_cache_t palette_cache;
 #if CDEF
   cdef_strengths *cdef;
   int cdef_damping;

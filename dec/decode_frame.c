@@ -49,7 +49,7 @@ static int clpf_bit(int k, int l, const yuv_frame_t *r, const yuv_frame_t *o, co
   return get_flc(1, (stream_t*)stream);
 }
 
-void decode_frame(decoder_info_t *decoder_info, yuv_frame_t* rec_buffer)
+int decode_frame(decoder_info_t *decoder_info, yuv_frame_t* rec_buffer)
 {
   int height = decoder_info->height;
   int width = decoder_info->width;
@@ -61,6 +61,9 @@ void decode_frame(decoder_info_t *decoder_info, yuv_frame_t* rec_buffer)
 
   int bit_start = stream->bitcnt;
   int rec_buffer_idx;
+
+  /* The 16-entry committed color cache is per picture and starts empty. */
+  palette_cache_reset(&decoder_info->palette_cache);
 
   decoder_info->frame_info.interp_ref = 0;
   read_frame_header(decoder_info, stream);
@@ -123,7 +126,8 @@ void decode_frame(decoder_info_t *decoder_info, yuv_frame_t* rec_buffer)
       int sub = decoder_info->subsample == 400 ? 31 : decoder_info->subsample == 420;
       int xposY = l*sb_size;
       int yposY = k*sb_size;
-      TEMPLATE(process_block_dec)(decoder_info, sb_size, yposY, xposY, sub);
+      if (TEMPLATE(process_block_dec)(decoder_info, sb_size, yposY, xposY, sub) != 0)
+        return 1;
     }
   }
 
@@ -209,6 +213,7 @@ void decode_frame(decoder_info_t *decoder_info, yuv_frame_t* rec_buffer)
 
   /* Pad the reconstructed frame and write into ref[0] */
   TEMPLATE(create_reference_frame)(decoder_info->ref[0],decoder_info->rec);
+  return 0;
 }
 
 

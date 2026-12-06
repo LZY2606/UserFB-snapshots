@@ -1402,6 +1402,45 @@ static int encode_block(encoder_info_t *encoder_info, stream_t *stream, block_in
   block_param->tb_split = tb_split;
   block_param->mode = mode;
 
+  if (mode == MODE_PALETTE) {
+    /* Palette coding is lossless before the loop filters: the compact
+     * reconstructed block is exactly the original Y/U/V triplets.  The
+     * palette syntax itself is written by write_block() through the shared
+     * common/palette module. */
+    memcpy(rec_y, org_y, sizeY*sizeY*sizeof(SAMPLE));
+    memcpy(rec_u, org_u, sizeC*sizeC*sizeof(SAMPLE));
+    memcpy(rec_v, org_v, sizeC*sizeC*sizeof(SAMPLE));
+    block_param->cbp.y = 0;
+    block_param->cbp.u = 0;
+    block_param->cbp.v = 0;
+    /* Palette blocks have no motion data; normalize the parameter state so
+     * deblock/skip-candidate bookkeeping matches the decoder. */
+    block_param->ref_idx0 = 0;
+    block_param->ref_idx1 = 0;
+    block_param->dir = -1;
+    memset(block_param->mv_arr0, 0, sizeof(block_param->mv_arr0));
+    memset(block_param->mv_arr1, 0, sizeof(block_param->mv_arr1));
+    block_info->palette_src_y = (const uint8_t *)org_y;
+    block_info->palette_src_u = (const uint8_t *)org_u;
+    block_info->palette_src_v = (const uint8_t *)org_v;
+
+    nbits = write_block(stream, encoder_info, block_info, block_param);
+
+    thor_free(pblock0_y);
+    thor_free(pblock0_u);
+    thor_free(pblock0_v);
+    thor_free(pblock1_y);
+    thor_free(pblock1_u);
+    thor_free(pblock1_v);
+    thor_free(pblock_y);
+    thor_free(pblock_u);
+    thor_free(pblock_v);
+    thor_free(coeffq_y);
+    thor_free(coeffq_u);
+    thor_free(coeffq_v);
+    return nbits;
+  }
+
   if (mode==MODE_INTRA){
     intra_mode = block_param->intra_mode;
 
@@ -1591,7 +1630,11 @@ static void copy_deblock_data(encoder_info_t *encoder_info, block_info_t *block_
       encoder_info->deblock_data[block_index].tb_split = tb_split;
       encoder_info->deblock_data[block_index].pb_part = pb_part;
       encoder_info->deblock_data[block_index].size = block_info->block_pos.size;
-      encoder_info->deblock_data[block_index].mode = block_info->block_param.mode;
+      /* Palette leaves are intra-coded: classify deblocking/CLPF as intra
+       * and never expose fake motion vectors. */
+      encoder_info->deblock_data[block_index].mode =
+          block_info->block_param.mode == MODE_PALETTE ? MODE_INTRA
+                                                      : block_info->block_param.mode;
       if (encoder_info->frame_info.frame_type == B_FRAME && encoder_info->params->interp_ref == 2 && block_info->block_param.mode == MODE_SKIP && block_info->block_param.skip_idx == 0) {
         int phase = encoder_info->frame_info.phase;
         encoder_info->deblock_data[block_index].inter_pred.mv0 = encoder_info->deblock_data[block_index].inter_pred_arr[phase].mv0;
@@ -1659,6 +1702,21 @@ static void copy_best_parameters(int size, int sub, block_info_t *block_info, bl
     }
     block_info->block_param.dir = -1;
     block_info->block_param.intra_mode = block_param.intra_mode;
+  }
+  else if (mode == MODE_PALETTE) {
+    /* Palette blocks are intra-like and carry no motion vectors.  Keep the
+     * stored parameters clean so copy_deblock_data() writes zero MVs and
+     * later skip-candidate derivation matches the decoder's state. */
+    block_info->block_param.ref_idx0 = 0;
+    block_info->block_param.ref_idx1 = 0;
+    for (int i = 0; i < 4; i++) {
+      block_info->block_param.mv_arr0[i].x = 0;
+      block_info->block_param.mv_arr0[i].y = 0;
+      block_info->block_param.mv_arr1[i].x = 0;
+      block_info->block_param.mv_arr1[i].y = 0;
+    }
+    block_info->block_param.dir = -1;
+    block_info->block_param.intra_mode = MODE_DC;
   }
   else if (mode == MODE_INTER) {
     block_info->block_param.ref_idx0 = block_param.ref_idx0;
@@ -2112,6 +2170,33 @@ static int mode_decision_rdo(encoder_info_t *encoder_info,block_info_t *block_in
         }
       }
     } //if do_intra
+
+    /* Evaluate the palette candidate (task extension) for both I and P
+     * pictures at complete leaf sizes 8/16/32.  It competes with every
+     * ordinary mode and with the split branch using its real bit count
+     * (table cache coding + index map + escapes) and its true lossless
+     * reconstruction distortion; it is never forced to win. */
+    if (encoder_info->params->palette &&
+        size >= PALETTE_BLOCK_MIN && size <= PALETTE_BLOCK_MAX) {
+      tmp_block_param.tb_param = 0;
+      tmp_block_param.pb_part = PART_NONE;
+      tmp_block_param.skip_idx = 0;
+      tmp_block_param.ref_idx0 = 0;
+      tmp_block_param.ref_idx1 = 0;
+      tmp_block_param.dir = -1;
+      tmp_block_param.intra_mode = MODE_DC;
+      memset(tmp_block_param.mv_arr0, 0, sizeof(tmp_block_param.mv_arr0));
+      memset(tmp_block_param.mv_arr1, 0, sizeof(tmp_block_param.mv_arr1));
+      tmp_block_param.mode = MODE_PALETTE;
+      nbits = encode_block(encoder_info, stream, block_info, &tmp_block_param);
+      cost = cost_calc(org_block, rec_block, size, size, size,
+                       block_info->sub, nbits, lambda,
+                       encoder_info->params->bitdepth);
+      if (cost < min_cost) {
+        min_cost = cost;
+        copy_best_parameters(size, block_info->sub, block_info, tmp_block_param);
+      }
+    }
   } //if !rectangular_flag
 
   /* Rewind bitstream to reference position */
@@ -2448,6 +2533,13 @@ int TEMPLATE(process_block)(encoder_info_t *encoder_info,int size,int ypos,int x
   block_info->sub = sub;
   block_info->delta_qp = qp - encoder_info->frame_info.prev_qp; //TODO: clip qp to 0,51
   block_info->block_context = &block_context;
+  /* Transaction boundary for the palette color cache: every palette table
+   * at this node is coded relative to this entry state, and the state is
+   * restored before the final whole-node write if the split branch lost. */
+  block_info->palette_cache_start = encoder_info->palette_cache;
+  block_info->palette_src_y = NULL;
+  block_info->palette_src_u = NULL;
+  block_info->palette_src_v = NULL;
   if (encoder_info->params->max_delta_qp > 0)
     block_info->lambda = encoder_info->frame_info.lambda_coeff*squared_lambda_QP[encoder_info->frame_info.qp];
   else
@@ -2538,6 +2630,11 @@ int TEMPLATE(process_block)(encoder_info_t *encoder_info,int size,int ypos,int x
     if (cost <= cost_small) {
       /* Rewind bitstream to reference position of this block size */
       write_stream_pos(stream, &stream_pos_ref);
+      /* The whole-node candidate beat the split branch: undo any palette
+       * cache commits made by the speculative split recursion so the final
+       * write codes its tables against the true block-start cache. */
+      palette_cache_restore(&encoder_info->palette_cache,
+                            &block_info->palette_cache_start);
       block_info->final_encode = 1;
       encode_block(encoder_info, stream, block_info, &block_info->block_param);
 

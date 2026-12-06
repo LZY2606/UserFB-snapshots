@@ -1,0 +1,4 @@
+FAIL tests/palette_checks.c:699 k == 3
+CASE syntax cache_reuse_and_literal_mix checks=142
+CASE syntax escape_before_right_neighbor checks=77
+CASE syntax same_frequency_color_order checks=7

@@ -127,9 +127,18 @@ int main(int argc, char** argv)
     memset(&decoder_info.bit_count,0,sizeof(bit_count_t));
 
     int bit_start = stream.bitcnt;
+    /* Read the optional palette extension prefix (first packet only). */
+    if (read_palette_prefix(&decoder_info, &stream) != 0)
+    {
+      return 1;
+    }
     /* Read sequence header */
 
-    read_sequence_header(&decoder_info, &stream);
+    if (read_sequence_header(&decoder_info, &stream) != 0)
+    {
+      fprintf(stderr, "Thordec: failed to read sequence header\n");
+      return 1;
+    }
     width = decoder_info.width;
     height = decoder_info.height;
     if (decoder_info.qmtx) {
@@ -176,7 +185,12 @@ int main(int argc, char** argv)
     do
     {
       decoder_info.frame_info.decode_order_frame_num = decode_frame_num;
-      decode_frame(&decoder_info,rec);
+      if (decode_frame(&decoder_info,rec) != 0)
+      {
+        fprintf(stderr, "Thordec: bitstream parse error at frame %d\n",
+                decode_frame_num);
+        return 1;
+      }
       rec_buffer_idx = decoder_info.frame_info.display_frame_num%MAX_REORDER_BUFFER;
       rec_available[rec_buffer_idx]=1;
 

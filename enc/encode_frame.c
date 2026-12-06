@@ -647,6 +647,9 @@ void TEMPLATE(encode_frame)(encoder_info_t *encoder_info)
   if (encoder_info->frame_info.frame_type == I_FRAME)
     memset(encoder_info->deblock_data, 0, ((height/MIN_PB_SIZE) * (width/MIN_PB_SIZE) * sizeof(deblock_data_t)) );
 
+  /* The committed palette color cache is per picture and starts empty. */
+  palette_cache_reset(&encoder_info->palette_cache);
+
   frame_info_t *frame_info = &(encoder_info->frame_info);
   uint8_t qp = frame_info->qp;
 
@@ -717,6 +720,8 @@ void TEMPLATE(encode_frame)(encoder_info_t *encoder_info)
         min_qp = qp-max_delta_qp;
         max_qp = qp+max_delta_qp;
         int pqp = encoder_info->frame_info.prev_qp; // Save prev_qp in local variable
+        palette_cache_t palette_cache_ref;
+        palette_cache_snapshot(&encoder_info->palette_cache, &palette_cache_ref);
         for (qp0=min_qp;qp0<=max_qp;qp0+=encoder_info->params->delta_qp_step){
           cost = TEMPLATE(process_block)(encoder_info, sb_size, yposY, xposY, qp0, sub);
           if (cost < min_cost){
@@ -726,6 +731,8 @@ void TEMPLATE(encode_frame)(encoder_info_t *encoder_info)
         }
         encoder_info->frame_info.prev_qp = pqp; // Restore prev_qp from local variable
         write_stream_pos(stream,&stream_pos_ref);
+        /* Discard palette cache commits made by the QP trial passes. */
+        palette_cache_restore(&encoder_info->palette_cache, &palette_cache_ref);
         TEMPLATE(process_block)(encoder_info, sb_size, yposY, xposY, best_qp, sub);
       }
       else{

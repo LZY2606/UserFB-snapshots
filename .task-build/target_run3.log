@@ -1,0 +1,93 @@
+CASE syntax cache_reuse_and_literal_mix checks=142
+CASE syntax escape_before_right_neighbor checks=77
+CASE syntax same_frequency_color_order checks=7
+CASE syntax two_table_sizes_index_widths checks=79
+CASE syntax bad_cache_dup_index_truncation checks=10
+PALTEST DOC_EXAMPLE K=8 esc=2 bytes=234 hex: 00 00 00 e6 00 00 54 50 01 01 00 20 00 20 b8 00 c2 03 48 00 00 00 00 3d 01 01 e0 c8 40 c8 2d 2d 64 20 3c 20 08 19 19 0e b8 08 06 96 91 e3 c3 21 02 a0 20 02 60 22 00 02 00 26 02 20 00 20 02 60 22 00 63 ff ff fc 20 02 60 22 00 02 00 26 02 20 00 20 02 60 22 00 02 00 26 02 20 00 20 02 60 22 02 20 28 02 e0 24 00 02 80 2e 02 40 00 28 02 e0 24 00 02 80 2e 02 40 00 28 02 e0 24 00 02 80 2e 02 40 00 28 02 e0 24 00 02 80 2e 02 40 24 02 c0 2a 02 00 00 2c 02 a0 20 00 02 c0 2a 02 00 00 2c 02 a0 20 00 02 c0 2a 02 00 00 2c 02 a0 20 00 02 c0 2a 02 00 00 2c 02 a0 20 02 00 26 02 20 28 00 02 60 22 02 80 00 26 02 20 28 00 02 60 22 02 80 00 26 02 20 28 00 02 60 22 02 81 80 bd eb c0 02 60 22 02 80 00 26 02 20 28 00
+decode_frame_num=   0 display_frame_num=   0 input_file_size=         234 bitcnt=           0
+
+
+BIT STATISTICS:
+Sequence header:  106
+                           I pictures:           P pictures:           B pictures:
+                           total    average      total    average      total    average
+Frame header:                 47         47          0          0          0          0
+Super mode:                 1685       1685          0          0          0          0
+Intra mode:                    0          0          0          0          0          0
+MV:                            0          0          0          0          0          0
+Skip idx:                      0          0          0          0          0          0
+Coeff_y:                       0          0          0          0          0          0
+Coeff_u:                       0          0          0          0          0          0
+Coeff_v:                       0          0          0          0          0          0
+CBP (TU-split):                0          0          0          0          0          0
+CLPF:                          0          0          0          0          0          0
+Total:                      1838       1838          0          0          0          0
+---------------------------------------------------------------------------------------
+
+PARAMETER STATISTICS:
+                           I pictures:           P pictures:           B pictures:
+                           total    average      total    average      total    average
+Skip-blocks (8x8):             0          0          0          0          0          0
+Intra-blocks (8x8):            0          0          0          0          0          0
+Inter-blocks (8x8):            0          0          0          0          0          0
+Bipred-blocks (8x8):           0          0          0          0          0          0
+Merge-blocks (8x8):            0          0          0          0          0          0
+
+8x8-blocks (8x8):              0          0          0          0          0          0
+16x16-blocks (8x8):            0          0          0          0          0          0
+32x32-blocks (8x8):           16         16          0          0          0          0
+64x64-blocks (8x8):            0          0          0          0          0          0
+128x128-blocks (8x8):          0          0          0          0          0          0
+
+Mode and size distribution for P pictures:
+                            SKIP      INTRA      INTER     BIPRED      MERGE
+8x8-blocks (8x8):              0          0          0          0          0
+16x16-blocks (8x8):            0          0          0          0          0
+32x32-blocks (8x8):            0          0          0          0          0
+64x64-blocks (8x8):            0          0          0          0          0
+128x128-blocks (8x8):          0          0          0          0          0
+
+Mode and size distribution for B pictures:
+                            SKIP      INTRA      INTER     BIPRED      MERGE
+8x8-blocks (8x8):              0FAIL tests/palette_checks.c:1081 c.entry[i].y == (uint8_t)(i - 7)
+          0          0          0          0
+16x16-blocks (8x8):            0          0          0          0          0
+32x32-blocks (8x8):            0          0          0          0          0
+64x64-blocks (8x8):            0          0          0          0          0
+128x128-blocks (8x8):          0          0          0          0          0
+
+Super-mode distribution for P pictures:
+                    SKIP   SPLIT INTERr0   MERGE   BIPRED  INTRA 
+  8 x   8-blocks:        0       0       0       0       0       0
+ 16 x  16-blocks:        0       0       0       0       0       0
+ 32 x  32-blocks:        0       0       0       0       0       0
+ 64 x  64-blocks:        0       0       0       0       0       0
+128 x 128-blocks:        0       0       0       0       0       0
+
+Super-mode distribution for B pictures:
+                    SKIP   SPLIT INTERr0   MERGE   BIPRED  INTRA 
+  8 x   8-blocks:        0       0       0       0       0       0
+ 16 x  16-blocks:        0       0       0       0       0       0
+ 32 x  32-blocks:        0       0       0       0       0       0
+ 64 x  64-blocks:        0       0       0       0       0       0
+128 x 128-blocks:        0       0       0       0       0       0
+
+Ref_idx and size distribution for P pictures:
+  8 x   8-blocks:      0
+ 16 x  16-blocks:      0
+ 32 x  32-blocks:      0
+ 64 x  64-blocks:      0
+128 x 128-blocks:      0
+
+Ref_idx and size distribution for B pictures:
+  8 x   8-blocks:      0
+ 16 x  16-blocks:      0
+ 32 x  32-blocks:      0
+ 64 x  64-blocks:      0
+128 x 128-blocks:      0
+
+bi-ref-P:        0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0
+bi-ref-B:        0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0
+-----------------------------------------------------------------
+CASE syntax doc_minimal_hex_packet checks=5
+GROUP syntax cases=6 checks=320 COMPLETE

@@ -64,6 +64,7 @@ int initbits_dec(FILE *infile, stream_t *str)
      | frame_bytes_buf[2] << 8 | frame_bytes_buf[3];
   }
   str->length = length;
+  str->pkt_length = length;
 
   return ret;
 }

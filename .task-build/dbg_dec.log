@@ -1,0 +1,18 @@
+PALDBG DEC block (0,0) sz=8 K=2 w=2 cache_n=0
+PALDBG DEC block (8,16) sz=8 K=2 w=2 cache_n=2
+PALDBG DEC block (16,8) sz=8 K=2 w=2 cache_n=4
+PALDBG DEC block (24,24) sz=8 K=2 w=2 cache_n=6
+PALDBG DEC block (0,40) sz=8 K=1 w=1 cache_n=8
+PALDBG DEC block (24,32) sz=8 K=1 w=1 cache_n=8
+PALDBG DEC block (16,56) sz=8 K=1 w=1 cache_n=8
+PALDBG DEC block (56,0) sz=8 K=1 w=1 cache_n=8
+PALDBG DEC block (48,24) sz=8 K=1 w=1 cache_n=8
+PALDBG DEC block (40,48) sz=8 K=1 w=1 cache_n=8
+PALDBG DEC block (0,0) sz=8 K=2 w=2 cache_n=0
+PALDBG DEC block (8,16) sz=8 K=2 w=2 cache_n=2
+PALDBG DEC block (16,24) sz=8 K=1 w=1 cache_n=4
+PALDBG DEC block (24,24) sz=8 K=4 w=3 cache_n=5
+PALDBG RANGE at (24,24) sz=8 K=4 w=3 p=13 idx=7
+Thordec: invalid palette block at (24,24) size=8 (rc=-2)
+Thordec: bitstream parse error at frame 1
+decode_frame_num=   0 display_frame_num=   0 input_file_size=        1555 bitcnt=           0

@@ -1,0 +1,9 @@
+Thordec: palette block in unsupported format
+Thordec: bitstream parse error at frame 0
+FAIL tests/palette_checks.c:1023 pt_build_doc_example(packet, sizeof(packet), &len, 1) == 0
+CASE syntax cache_reuse_and_literal_mix checks=142
+CASE syntax escape_before_right_neighbor checks=77
+CASE syntax same_frequency_color_order checks=7
+CASE syntax two_table_sizes_index_widths checks=79
+CASE syntax bad_cache_dup_index_truncation checks=10
+PALTEST DOC_EXAMPLE K=8 esc=2 bytes=234 hex: 00 00 00 e6 00 00 54 50 01 01 00 20 00 20 b8 00 c2 03 48 00 00 00 00 3d 01 01 e0 c8 40 c8 2d 2d 64 20 3c 20 08 19 19 0e b8 08 06 96 91 e3 c3 21 02 a0 20 02 60 22 00 02 00 26 02 20 00 20 02 60 22 00 63 ff ff fc 20 02 60 22 00 02 00 26 02 20 00 20 02 60 22 00 02 00 26 02 20 00 20 02 60 22 02 20 28 02 e0 24 00 02 80 2e 02 40 00 28 02 e0 24 00 02 80 2e 02 40 00 28 02 e0 24 00 02 80 2e 02 40 00 28 02 e0 24 00 02 80 2e 02 40 24 02 c0 2a 02 00 00 2c 02 a0 20 00 02 c0 2a 02 00 00 2c 02 a0 20 00 02 c0 2a 02 00 00 2c 02 a0 20 00 02 c0 2a 02 00 00 2c 02 a0 20 02 00 26 02 20 28 00 02 60 22 02 80 00 26 02 20 28 00 02 60 22 02 80 00 26 02 20 28 00 02 60 22 02 81 80 bd eb c0 02 60 22 02 80 00 26 02 20 28 00

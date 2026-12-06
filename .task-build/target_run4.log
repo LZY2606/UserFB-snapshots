@@ -1,0 +1,702 @@
+CASE syntax cache_reuse_and_literal_mix checks=142
+CASE syntax escape_before_right_neighbor checks=77
+CASE syntax same_frequency_color_order checks=7
+CASE syntax two_table_sizes_index_widths checks=79
+CASE syntax bad_cache_dup_index_truncation checks=10
+PALTEST DOC_EXAMPLE K=8 esc=2 bytes=234 hex: 00 00 00 e6 00 00 54 50 01 01 00 20 00 20 b8 00 c2 03 48 00 00 00 00 3d 01 01 e0 c8 40 c8 2d 2d 64 20 3c 20 08 19 19 0e b8 08 06 96 91 e3 c3 21 02 a0 20 02 60 22 00 02 00 26 02 20 00 20 02 60 22 00 63 ff ff fc 20 02 60 22 00 02 00 26 02 20 00 20 02 60 22 00 02 00 26 02 20 00 20 02 60 22 02 20 28 02 e0 24 00 02 80 2e 02 40 00 28 02 e0 24 00 02 80 2e 02 40 00 28 02 e0 24 00 02 80 2e 02 40 00 28 02 e0 24 00 02 80 2e 02 40 24 02 c0 2a 02 00 00 2c 02 a0 20 00 02 c0 2a 02 00 00 2c 02 a0 20 00 02 c0 2a 02 00 00 2c 02 a0 20 00 02 c0 2a 02 00 00 2c 02 a0 20 02 00 26 02 20 28 00 02 60 22 02 80 00 26 02 20 28 00 02 60 22 02 80 00 26 02 20 28 00 02 60 22 02 81 80 bd eb c0 02 60 22 02 80 00 26 02 20 28 00
+decode_frame_num=   0 display_frame_num=   0 input_file_size=         234 bitcnt=           0
+
+
+BIT STATISTICS:
+Sequence header:  106
+                           I pictures:           P pictures:           B pictures:
+                           total    average      total    average      total    average
+Frame header:                 47         47          0          0          0          0
+Super mode:                 1685       1685          0          0          0          0
+Intra mode:                    0          0          0          0          0          0
+MV:                            0          0          0          0          0          0
+Skip idx:                      0          0          0          0          0          0
+Coeff_y:                       0          0          0          0          0          0
+Coeff_u:                       0          0          0          0          0          0
+Coeff_v:                       0          0          0          0          0          0
+CBP (TU-split):                0          0          0          0          0          0
+CLPF:                          0          0          0          0          0          0
+Total:                      1838       1838          0          0          0          0
+---------------------------------------------------------------------------------------
+
+PARAMETER STATISTICS:
+                           I pictures:           P pictures:           B pictures:
+                           total    average      total    average      total    average
+Skip-blocks (8x8):             0          0          0          0          0          0
+Intra-blocks (8x8):            0          0          0          0          0          0
+Inter-blocks (8x8):            0          0          0          0          0          0
+Bipred-blocks (8x8):           0          0          0          0          0          0
+Merge-blocks (8x8):            0          0          0          0          0          0
+
+8x8-blocks (8x8):              0          0          0          0          0          0
+16x16-blocks (8x8):            0          0          0          0          0          0
+32x32-blocks (8x8):           16         16          0          0          0          0
+64x64-blocks (8x8):            0          0          0          0          0          0
+128x128-blocks (8x8):          0          0          0          0          0          0
+
+Mode and size distribution for P pictures:
+                            SKIP      INTRA      INTER     BIPRED      MERGE
+8x8-blocks (8x8):              0          0          0          0          0
+16x16-blocks (8x8):            0          0          0          0          0
+32x32-blocks (8x8):            0          0          0          0          0
+64x64-blocks (8x8):            0          0          0          0          0
+128x128-blocks (8x8):          0          0          0          0          0
+
+Mode and size distribution for B pictures:
+                            SKIP      INTRA      INTER     BIPRED      MERGE
+8x8-blocks (8x8):              0          0          0          0          0
+16x16-blocks (8x8):            0          0          0          0          0
+32x32-blocks (8x8):            0          0          0          0          0
+64x64-blocks (8x8):            0          0          0          0          0
+128x128-blocks (8x8):          0          0          0          0          0
+
+Super-mode distribution for P pictures:
+                    SKIP   SPLIT INTERr0   MERGE   BIPRED  INTRA 
+  8 x   8-blocks:        0       0       0       0       0       0
+ 16 x  16-blocks:        0       0       0       0       0       0
+ 32 x  32-blocks:        0       0       0       0       0       0
+ 64 x  64-blocks:        0       0       0       0       0       0
+128 x 128-blocks:        0       0       0       0       0       0
+
+Super-mode distribution for B pictures:
+                    SKIP   SPLIT INTERr0   MERGE   BIPRED  INTRA 
+  8 x   8-blocks:        0       0       0       0       0       0
+ 16 x  16-blocks:        0       0       0       0       0       0
+ 32 x  32-blocks:        0       0       0       0       0       0
+ 64 x  64-blocks:        0       0       0       0       0       0
+128 x 128-blocks:        0       0       0       0       0       0
+
+Ref_idx and size distribution for P pictures:
+  8 x   8-blocks:      0
+ 16 x  16-blocks:      0
+ 32 x  32-blocks:      0
+ 64 x  64-blocks:      0
+128 x 128-blocks:      0
+
+Ref_idx and size distribution for B pictures:
+  8 x   8-blocks:      0
+ 16 x  16-blocks:      0
+ 32 x  32-blocks:      0
+ 64 x  64-blocks:      0
+128 x 128-blocks:      0
+
+bi-ref-P:        0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0
+bi-ref-B:        0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0
+-----------------------------------------------------------------
+CASE syntax doc_minimal_hex_packet checks=5
+GROUP syntax cases=6 checks=320 COMPLETE
+CASE commit cache_commit_snapshot_rules checks=30
+PALTEST trace[commit-real-64] events=172 enc=95 final=11 dec=0 commits=11 restores=66 committed_blocks=11 esc_px=0
+  EV ENC trial at (0,0) sz=8 K=2 esc=0 cb=0
+  EV RESTORE before=0 after=0
+  EV ENC FINAL at (0,0) sz=8 K=2 esc=0 cb=0
+  EV COMMIT K=2 after_n=2
+  EV ENC trial at (0,8) sz=8 K=1 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC trial at (8,0) sz=8 K=1 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC trial at (8,8) sz=8 K=1 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC trial at (0,0) sz=16 K=5 esc=0 cb=0
+  EV ENC trial at (0,16) sz=8 K=1 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC trial at (0,24) sz=8 K=1 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC trial at (8,16) sz=8 K=2 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC FINAL at (8,16) sz=8 K=2 esc=0 cb=2
+  EV COMMIT K=2 after_n=4
+  EV ENC trial at (8,24) sz=8 K=1 esc=0 cb=4
+  EV RESTORE before=4 after=4
+  EV ENC trial at (0,16) sz=16 K=5 esc=0 cb=2
+  EV ENC trial at (16,0) sz=8 K=1 esc=0 cb=4
+  EV RESTORE before=4 after=4
+  EV ENC trial at (16,8) sz=8 K=2 esc=0 cb=4
+  EV RESTORE before=4 after=4
+  EV ENC FINAL at (16,8) sz=8 K=2 esc=0 cb=4
+  EV COMMIT K=2 after_n=6
+  EV ENC trial at (24,0) sz=8 K=1 esc=0 cb=6
+  EV RESTORE before=6 after=6
+  EV ENC trial at (24,8) sz=8 K=1 esc=0 cb=6
+  EV RESTORE before=6 after=6
+  EV ENC trial at (16,0) sz=16 K=5 esc=0 cb=4
+  EV ENC trial at (16,16) sz=8 K=1 esc=0 cb=6
+  EV RESTORE before=6 after=6
+  EV ENC trial at (16,24) sz=8 K=1 esc=0 cb=6
+  EV RESTORE before=6 after=6
+  EV ENC trial at (24,16) sz=8 K=1 esc=0 cb=6
+  EV RESTORE before=6 after=6
+  EV ENC trial at (24,24) sz=8 K=2 esc=0 cb=6
+  EV RESTORE before=6 after=6
+  EV ENC FINAL at (24,24) sz=8 K=2 esc=0 cb=6
+  EV COMMIT K=2 after_n=8
+  EV ENC trial at (16,16) sz=16 K=5 esc=0 cb=6
+  EV ENC trial at (0,0) sz=32 K=8 esc=4 cb=0
+  EV ENC trial at (0,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (0,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (0,40) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (8,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (8,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (0,32) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (0,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (0,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (8,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (8,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (0,48) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (16,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (16,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (24,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (24,32) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (24,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (16,32) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (16,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (16,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (16,56) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (24,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (24,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (16,48) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (0,32) sz=32 K=8 esc=0 cb=8
+  EV ENC trial at (32,0) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,8) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (32,8) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (40,0) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (40,8) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,0) sz=16 K=4 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,16) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,24) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (40,16) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (40,24) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,16) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (48,0) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,8) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (56,0) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (56,0) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (56,8) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,0) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (48,16) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,24) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (48,24) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (56,16) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (56,24) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,16) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (32,0) sz=32 K=8 esc=0 cb=8
+  EV ENC trial at (32,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (40,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (40,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,32) sz=16 K=4 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (40,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (40,48) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (40,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,48) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (48,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (56,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (56,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,32) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (48,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (56,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (56,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,48) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (32,32) sz=32 K=8 esc=0 cb=8
+CASE commit real_tree_commit_and_reuse checks=34
+GROUP commit cases=2 checks=64 COMPLETE
+PALTEST trace[rdo-wide] events=340 enc=188 final=20 dec=0 commits=20 restores=132 committed_blocks=20 esc_px=0
+  EV ENC trial at (0,0) sz=8 K=2 esc=0 cb=0
+  EV RESTORE before=0 after=0
+  EV ENC FINAL at (0,0) sz=8 K=2 esc=0 cb=0
+  EV COMMIT K=2 after_n=2
+  EV ENC trial at (0,8) sz=8 K=1 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC trial at (8,0) sz=8 K=1 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC trial at (8,8) sz=8 K=1 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC trial at (0,0) sz=16 K=5 esc=0 cb=0
+  EV ENC trial at (0,16) sz=8 K=1 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC trial at (0,24) sz=8 K=1 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC trial at (8,16) sz=8 K=2 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC FINAL at (8,16) sz=8 K=2 esc=0 cb=2
+  EV COMMIT K=2 after_n=4
+  EV ENC trial at (8,24) sz=8 K=1 esc=0 cb=4
+  EV RESTORE before=4 after=4
+  EV ENC trial at (0,16) sz=16 K=5 esc=0 cb=2
+  EV ENC trial at (16,0) sz=8 K=1 esc=0 cb=4
+  EV RESTORE before=4 after=4
+  EV ENC trial at (16,8) sz=8 K=2 esc=0 cb=4
+  EV RESTORE before=4 after=4
+  EV ENC FINAL at (16,8) sz=8 K=2 esc=0 cb=4
+  EV COMMIT K=2 after_n=6
+  EV ENC trial at (24,0) sz=8 K=1 esc=0 cb=6
+  EV RESTORE before=6 after=6
+  EV ENC trial at (24,8) sz=8 K=1 esc=0 cb=6
+  EV RESTORE before=6 after=6
+  EV ENC trial at (16,0) sz=16 K=5 esc=0 cb=4
+  EV ENC trial at (16,16) sz=8 K=1 esc=0 cb=6
+  EV RESTORE before=6 after=6
+  EV ENC trial at (16,24) sz=8 K=1 esc=0 cb=6
+  EV RESTORE before=6 after=6
+  EV ENC trial at (24,16) sz=8 K=1 esc=0 cb=6
+  EV RESTORE before=6 after=6
+  EV ENC trial at (24,24) sz=8 K=2 esc=0 cb=6
+  EV RESTORE before=6 after=6
+  EV ENC FINAL at (24,24) sz=8 K=2 esc=0 cb=6
+  EV COMMIT K=2 after_n=8
+  EV ENC trial at (16,16) sz=16 K=5 esc=0 cb=6
+  EV ENC trial at (0,0) sz=32 K=8 esc=4 cb=0
+  EV ENC trial at (0,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (0,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (0,40) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (8,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (8,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (0,32) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (0,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (0,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (8,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (8,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (0,48) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (16,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (16,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (24,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (24,32) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (24,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (16,32) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (16,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (16,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (16,56) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (24,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (24,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (16,48) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (0,32) sz=32 K=8 esc=0 cb=8
+  EV ENC trial at (32,0) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,8) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (32,8) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (40,0) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (40,8) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,0) sz=16 K=4 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,16) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,24) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (40,16) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (40,24) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,16) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (48,0) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,8) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (56,0) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (56,0) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (56,8) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,0) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (48,16) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,24) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (48,24) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (56,16) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (56,24) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,16) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (32,0) sz=32 K=8 esc=0 cb=8
+  EV ENC trial at (32,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (40,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (40,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,32) sz=16 K=4 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (40,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (40,48) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (40,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,48) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (48,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (56,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (56,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,32) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (48,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (56,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (56,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,48) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (32,32) sz=32 K=8 esc=0 cb=8
+  EV ENC trial at (64,0) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (64,0) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (64,8) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (72,0) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (72,8) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (64,0) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (64,16) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (64,24) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (72,16) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (72,16) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (72,24) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (64,16) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (80,0) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (80,8) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (88,0) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+CASE rdo real_big_block_vs_split_competition checks=8
+SH:    58 bits
+   0 I   26       4133    55.7787  58.4111  60.1720     | 
+   1 P   26       1280    54.4317  57.1617  59.2029   0 |   0
+   2 P   26       1348    53.4051  55.0532  57.1617   0 |   1
+   3 P   26       1212    53.1823  54.7313  55.7787   0 |   2
+   4 I   26       4192    53.5800  58.4111  63.1823     | 
+------------------- Average data for all frames ------------------------------
+kbps            :      146.676
+PSNR Y          :       54.076
+PSNR U          :       56.754
+PSNR V          :       59.100
+------------------------------------------------------------------------------
+PALTEST trace[rdo-sequence] events=558 enc=307 final=31 dec=0 commits=31 restores=220 committed_blocks=31 esc_px=0
+  EV ENC trial at (0,0) sz=8 K=2 esc=0 cb=0
+  EV RESTORE before=0 after=0
+  EV ENC FINAL at (0,0) sz=8 K=2 esc=0 cb=0
+  EV COMMIT K=2 after_n=2
+  EV ENC trial at (0,8) sz=8 K=1 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC trial at (8,0) sz=8 K=1 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC trial at (8,8) sz=8 K=1 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC trial at (0,0) sz=16 K=5 esc=0 cb=0
+  EV ENC trial at (0,16) sz=8 K=1 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC trial at (0,24) sz=8 K=1 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC trial at (8,16) sz=8 K=2 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC FINAL at (8,16) sz=8 K=2 esc=0 cb=2
+  EV COMMIT K=2 after_n=4
+  EV ENC trial at (8,24) sz=8 K=1 esc=0 cb=4
+  EV RESTORE before=4 after=4
+  EV ENC trial at (0,16) sz=16 K=5 esc=0 cb=2
+  EV ENC trial at (16,0) sz=8 K=1 esc=0 cb=4
+  EV RESTORE before=4 after=4
+  EV ENC trial at (16,8) sz=8 K=2 esc=0 cb=4
+  EV RESTORE before=4 after=4
+  EV ENC FINAL at (16,8) sz=8 K=2 esc=0 cb=4
+  EV COMMIT K=2 after_n=6
+  EV ENC trial at (24,0) sz=8 K=1 esc=0 cb=6
+  EV RESTORE before=6 after=6
+  EV ENC trial at (24,8) sz=8 K=1 esc=0 cb=6
+  EV RESTORE before=6 after=6
+  EV ENC trial at (16,0) sz=16 K=5 esc=0 cb=4
+  EV ENC trial at (16,16) sz=8 K=1 esc=0 cb=6
+  EV RESTORE before=6 after=6
+  EV ENC trial at (16,24) sz=8 K=1 esc=0 cb=6
+  EV RESTORE before=6 after=6
+  EV ENC trial at (24,16) sz=8 K=1 esc=0 cb=6
+  EV RESTORE before=6 after=6
+  EV ENC trial at (24,24) sz=8 K=2 esc=0 cb=6
+  EV RESTORE before=6 after=6
+  EV ENC FINAL at (24,24) sz=8 K=2 esc=0 cb=6
+  EV COMMIT K=2 after_n=8
+  EV ENC trial at (16,16) sz=16 K=5 esc=0 cb=6
+  EV ENC trial at (0,0) sz=32 K=8 esc=4 cb=0
+  EV ENC trial at (0,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (0,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (0,40) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (8,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (8,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (0,32) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (0,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (0,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (8,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (8,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (0,48) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (16,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (16,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (24,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (24,32) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (24,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (16,32) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (16,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (16,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (16,56) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (24,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (24,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (16,48) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (0,32) sz=32 K=8 esc=0 cb=8
+  EV ENC trial at (32,0) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,8) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (32,8) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (40,0) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (40,8) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,0) sz=16 K=4 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,16) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,24) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (40,16) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (40,24) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,16) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (48,0) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,8) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (56,0) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (56,0) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (56,8) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,0) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (48,16) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,24) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (48,24) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (56,16) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (56,24) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,16) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (32,0) sz=32 K=8 esc=0 cb=8
+  EV ENC trial at (32,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (40,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (40,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,32) sz=16 K=4 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (40,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC FINAL at (40,48) sz=8 K=1 esc=0 cb=8
+  EV COMMIT K=1 after_n=8
+  EV ENC trial at (40,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (32,48) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (48,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (56,32) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (56,40) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,32) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (48,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (56,48) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (56,56) sz=8 K=1 esc=0 cb=8
+  EV RESTORE before=8 after=8
+  EV ENC trial at (48,48) sz=16 K=4 esc=0 cb=8
+  EV ENC trial at (32,32) sz=32 K=8 esc=0 cb=8
+  EV ENC trial at (0,0) sz=16 K=5 esc=0 cb=0
+  EV ENC trial at (0,0) sz=8 K=2 esc=0 cb=0
+  EV RESTORE before=0 after=0
+  EV ENC FINAL at (0,0) sz=8 K=2 esc=0 cb=0
+  EV COMMIT K=2 after_n=2
+  EV ENC trial at (0,8) sz=8 K=1 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC trial at (8,0) sz=8 K=1 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC trial at (8,8) sz=8 K=1 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC trial at (0,16) sz=16 K=5 esc=0 cb=2
+  EV ENC trial at (0,16) sz=8 K=1 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC trial at (0,24) sz=8 K=1 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC trial at (8,16) sz=8 K=2 esc=0 cb=2
+  EV RESTORE before=2 after=2
+  EV ENC FINAL at (8,16) sz=8 K=2 esc=0 cb=2
+  EV COMMIT K=2 after_n=4
+  EV ENC trial at (8,24) sz=8 K=1 esc=0 cb=4
+  EV RESTORE before=4 after=4
+  EV ENC trial at (16,0) sz=16 K=5 esc=0 cb=4
+  EV ENC trial at (16,0) sz=8 K=1 esc=0 cb=4
+  EV RESTORE before=4 after=4
+  EV ENC trial at (16,8) sz=8 K=2 esc=0 cb=4
+  EV RESTORE before=4 after=4
+  EV ENC FINAL at (16,8) sz=8 K=2 esc=0 cb=4
+PALTEST RDO_SEQUENCE committed=31 escape_px=0
+CASE rdo five_frame_sequence_natural_select checks=4
+GROUP rdo cases=2 checks=12 COMPLETE
+SH:    58 bits
+   0 I   26       4133    55.7787  58.4111  60.1720     | 
+   1 P   26       1280    54.4317  57.1617  59.2029   0 |   0
+   2 P   26       1348    53.4051  55.0532  57.1617   0 |   1
+   3 P   26       1212    53.1823  54.7313  55.7787   0 |   2
+   4 I   26       4192    53.5800  58.4111  63.1823     | 
+Thordec: invalid palette block at (24,24) size=8 (rc=-2)
+Thordec: bitstream parse error at frame 1
+FAIL tests/palette_checks.c:1239 drc == 0
+------------------- Average data for all frames ------------------------------
+kbps            :      146.676
+PSNR Y          :       54.076
+PSNR U          :       56.754
+PSNR V          :       59.100
+------------------------------------------------------------------------------
+decode_frame_num=   0 display_frame_num=   0 input_file_size=        1555 bitcnt=           0

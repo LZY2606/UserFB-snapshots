@@ -1,0 +1,184 @@
+PCTREE DEC y=0 x=0 sz=64 split=1 mode=1 decthis=1 rect=0
+PCTREE DEC y=0 x=0 sz=32 split=1 mode=1 decthis=1 rect=0
+PCTREE DEC y=0 x=0 sz=16 split=1 mode=1 decthis=1 rect=0
+PCTREE DEC y=0 x=0 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=0 x=0 sz=8 flag=1 bitcnt=157 pktlen=530
+PALDBG DEC block (0,0) sz=8 K=2 w=2 cache_n=0
+PCTREE DEC y=8 x=0 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=8 x=0 sz=8 flag=0 bitcnt=277 pktlen=530
+PCTREE DEC y=0 x=8 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=0 x=8 sz=8 flag=0 bitcnt=334 pktlen=530
+PCTREE DEC y=8 x=8 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=8 x=8 sz=8 flag=0 bitcnt=367 pktlen=530
+PCTREE DEC y=16 x=0 sz=16 split=1 mode=1 decthis=1 rect=0
+PCTREE DEC y=16 x=0 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=16 x=0 sz=8 flag=0 bitcnt=436 pktlen=530
+PCTREE DEC y=24 x=0 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=24 x=0 sz=8 flag=0 bitcnt=502 pktlen=530
+PCTREE DEC y=16 x=8 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=16 x=8 sz=8 flag=1 bitcnt=535 pktlen=530
+PALDBG DEC block (8,16) sz=8 K=2 w=2 cache_n=2
+PCTREE DEC y=24 x=8 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=24 x=8 sz=8 flag=0 bitcnt=655 pktlen=530
+PCTREE DEC y=0 x=16 sz=16 split=1 mode=1 decthis=1 rect=0
+PCTREE DEC y=0 x=16 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=0 x=16 sz=8 flag=0 bitcnt=713 pktlen=530
+PCTREE DEC y=8 x=16 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=8 x=16 sz=8 flag=1 bitcnt=770 pktlen=530
+PALDBG DEC block (16,8) sz=8 K=2 w=2 cache_n=4
+PCTREE DEC y=0 x=24 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=0 x=24 sz=8 flag=0 bitcnt=890 pktlen=530
+PCTREE DEC y=8 x=24 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=8 x=24 sz=8 flag=0 bitcnt=962 pktlen=530
+PCTREE DEC y=16 x=16 sz=16 split=1 mode=1 decthis=1 rect=0
+PCTREE DEC y=16 x=16 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=16 x=16 sz=8 flag=0 bitcnt=1007 pktlen=530
+PCTREE DEC y=24 x=16 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=24 x=16 sz=8 flag=0 bitcnt=1069 pktlen=530
+PCTREE DEC y=16 x=24 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=16 x=24 sz=8 flag=0 bitcnt=1133 pktlen=530
+PCTREE DEC y=24 x=24 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=24 x=24 sz=8 flag=1 bitcnt=1193 pktlen=530
+PALDBG DEC block (24,24) sz=8 K=2 w=2 cache_n=6
+PCTREE DEC y=32 x=0 sz=32 split=1 mode=1 decthis=1 rect=0
+PCTREE DEC y=32 x=0 sz=16 split=1 mode=1 decthis=1 rect=0
+PCTREE DEC y=32 x=0 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=32 x=0 sz=8 flag=0 bitcnt=1315 pktlen=530
+PCTREE DEC y=40 x=0 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=40 x=0 sz=8 flag=1 bitcnt=1383 pktlen=530
+PALDBG DEC block (0,40) sz=8 K=1 w=1 cache_n=8
+PCTREE DEC y=32 x=8 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=32 x=8 sz=8 flag=0 bitcnt=1456 pktlen=530
+PCTREE DEC y=40 x=8 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=40 x=8 sz=8 flag=0 bitcnt=1524 pktlen=530
+PCTREE DEC y=48 x=0 sz=16 split=1 mode=1 decthis=1 rect=0
+PCTREE DEC y=48 x=0 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=48 x=0 sz=8 flag=0 bitcnt=1582 pktlen=530
+PCTREE DEC y=56 x=0 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=56 x=0 sz=8 flag=0 bitcnt=1615 pktlen=530
+PCTREE DEC y=48 x=8 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=48 x=8 sz=8 flag=0 bitcnt=1683 pktlen=530
+PCTREE DEC y=56 x=8 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=56 x=8 sz=8 flag=0 bitcnt=1747 pktlen=530
+PCTREE DEC y=32 x=16 sz=16 split=1 mode=1 decthis=1 rect=0
+PCTREE DEC y=32 x=16 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=32 x=16 sz=8 flag=0 bitcnt=1792 pktlen=530
+PCTREE DEC y=40 x=16 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=40 x=16 sz=8 flag=0 bitcnt=1836 pktlen=530
+PCTREE DEC y=32 x=24 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=32 x=24 sz=8 flag=1 bitcnt=1893 pktlen=530
+PALDBG DEC block (24,32) sz=8 K=1 w=1 cache_n=8
+PCTREE DEC y=40 x=24 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=40 x=24 sz=8 flag=0 bitcnt=1966 pktlen=530
+PCTREE DEC y=48 x=16 sz=16 split=1 mode=1 decthis=1 rect=0
+PCTREE DEC y=48 x=16 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=48 x=16 sz=8 flag=0 bitcnt=2024 pktlen=530
+PCTREE DEC y=56 x=16 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=56 x=16 sz=8 flag=1 bitcnt=2092 pktlen=530
+PALDBG DEC block (16,56) sz=8 K=1 w=1 cache_n=8
+PCTREE DEC y=48 x=24 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=48 x=24 sz=8 flag=0 bitcnt=2165 pktlen=530
+PCTREE DEC y=56 x=24 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=56 x=24 sz=8 flag=0 bitcnt=2233 pktlen=530
+PCTREE DEC y=0 x=32 sz=32 split=1 mode=1 decthis=1 rect=0
+PCTREE DEC y=0 x=32 sz=16 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=0 x=32 sz=16 flag=0 bitcnt=2294 pktlen=530
+PCTREE DEC y=16 x=32 sz=16 split=1 mode=1 decthis=1 rect=0
+PCTREE DEC y=16 x=32 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=16 x=32 sz=8 flag=0 bitcnt=2524 pktlen=530
+PCTREE DEC y=24 x=32 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=24 x=32 sz=8 flag=0 bitcnt=2581 pktlen=530
+PCTREE DEC y=16 x=40 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=16 x=40 sz=8 flag=0 bitcnt=2649 pktlen=530
+PCTREE DEC y=24 x=40 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=24 x=40 sz=8 flag=0 bitcnt=2713 pktlen=530
+PCTREE DEC y=0 x=48 sz=16 split=1 mode=1 decthis=1 rect=0
+PCTREE DEC y=0 x=48 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=0 x=48 sz=8 flag=0 bitcnt=2758 pktlen=530
+PCTREE DEC y=8 x=48 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=8 x=48 sz=8 flag=0 bitcnt=2824 pktlen=530
+PCTREE DEC y=0 x=56 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=0 x=56 sz=8 flag=1 bitcnt=2881 pktlen=530
+PALDBG DEC block (56,0) sz=8 K=1 w=1 cache_n=8
+PCTREE DEC y=8 x=56 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=8 x=56 sz=8 flag=0 bitcnt=2954 pktlen=530
+PCTREE DEC y=16 x=48 sz=16 split=1 mode=1 decthis=1 rect=0
+PCTREE DEC y=16 x=48 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=16 x=48 sz=8 flag=0 bitcnt=3012 pktlen=530
+PCTREE DEC y=24 x=48 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=24 x=48 sz=8 flag=1 bitcnt=3080 pktlen=530
+PALDBG DEC block (48,24) sz=8 K=1 w=1 cache_n=8
+PCTREE DEC y=16 x=56 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=16 x=56 sz=8 flag=0 bitcnt=3153 pktlen=530
+PCTREE DEC y=24 x=56 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=24 x=56 sz=8 flag=0 bitcnt=3221 pktlen=530
+PCTREE DEC y=32 x=32 sz=32 split=1 mode=1 decthis=1 rect=0
+PCTREE DEC y=32 x=32 sz=16 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=32 x=32 sz=16 flag=0 bitcnt=3282 pktlen=530
+PCTREE DEC y=48 x=32 sz=16 split=1 mode=1 decthis=1 rect=0
+PCTREE DEC y=48 x=32 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=48 x=32 sz=8 flag=0 bitcnt=3528 pktlen=530
+PCTREE DEC y=56 x=32 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=56 x=32 sz=8 flag=0 bitcnt=3572 pktlen=530
+PCTREE DEC y=48 x=40 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=48 x=40 sz=8 flag=1 bitcnt=3629 pktlen=530
+PALDBG DEC block (40,48) sz=8 K=1 w=1 cache_n=8
+PCTREE DEC y=56 x=40 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=56 x=40 sz=8 flag=0 bitcnt=3702 pktlen=530
+PCTREE DEC y=32 x=48 sz=16 split=1 mode=1 decthis=1 rect=0
+PCTREE DEC y=32 x=48 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=32 x=48 sz=8 flag=0 bitcnt=3760 pktlen=530
+PCTREE DEC y=40 x=48 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=40 x=48 sz=8 flag=0 bitcnt=3817 pktlen=530
+PCTREE DEC y=32 x=56 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=32 x=56 sz=8 flag=0 bitcnt=3885 pktlen=530
+PCTREE DEC y=40 x=56 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=40 x=56 sz=8 flag=0 bitcnt=3949 pktlen=530
+PCTREE DEC y=48 x=48 sz=16 split=1 mode=1 decthis=1 rect=0
+PCTREE DEC y=48 x=48 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=48 x=48 sz=8 flag=0 bitcnt=3994 pktlen=530
+PCTREE DEC y=56 x=48 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=56 x=48 sz=8 flag=0 bitcnt=4051 pktlen=530
+PCTREE DEC y=48 x=56 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=48 x=56 sz=8 flag=0 bitcnt=4115 pktlen=530
+PCTREE DEC y=56 x=56 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=56 x=56 sz=8 flag=0 bitcnt=4172 pktlen=530
+PCTREE DEC y=0 x=0 sz=64 split=1 mode=0 decthis=1 rect=0
+PCTREE DEC y=0 x=0 sz=32 split=1 mode=0 decthis=1 rect=0
+PCTREE DEC y=0 x=0 sz=16 split=1 mode=0 decthis=1 rect=0
+PCTREE DEC y=0 x=0 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=0 x=0 sz=8 flag=1 bitcnt=65 pktlen=160
+PALDBG DEC block (0,0) sz=8 K=2 w=2 cache_n=0
+PCTREE DEC y=8 x=0 sz=8 split=0 mode=2 decthis=1 rect=0
+PALFLAG DEC y=8 x=0 sz=8 flag=0 bitcnt=187 pktlen=160
+PCTREE DEC y=0 x=8 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=0 x=8 sz=8 flag=0 bitcnt=205 pktlen=160
+PCTREE DEC y=8 x=8 sz=8 split=0 mode=2 decthis=1 rect=0
+PALFLAG DEC y=8 x=8 sz=8 flag=0 bitcnt=240 pktlen=160
+PCTREE DEC y=16 x=0 sz=16 split=1 mode=0 decthis=1 rect=0
+PCTREE DEC y=16 x=0 sz=8 split=0 mode=2 decthis=1 rect=0
+PALFLAG DEC y=16 x=0 sz=8 flag=0 bitcnt=269 pktlen=160
+PCTREE DEC y=24 x=0 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=24 x=0 sz=8 flag=0 bitcnt=289 pktlen=160
+PCTREE DEC y=16 x=8 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=16 x=8 sz=8 flag=1 bitcnt=325 pktlen=160
+PALDBG DEC block (8,16) sz=8 K=2 w=2 cache_n=2
+PCTREE DEC y=24 x=8 sz=8 split=0 mode=0 decthis=1 rect=0
+PALFLAG DEC y=24 x=8 sz=8 flag=0 bitcnt=446 pktlen=160
+PCTREE DEC y=0 x=16 sz=16 split=0 mode=0 decthis=1 rect=0
+PALFLAG DEC y=0 x=16 sz=16 flag=0 bitcnt=448 pktlen=160
+PCTREE DEC y=16 x=16 sz=16 split=1 mode=0 decthis=1 rect=0
+PCTREE DEC y=16 x=16 sz=8 split=0 mode=2 decthis=1 rect=0
+PALFLAG DEC y=16 x=16 sz=8 flag=0 bitcnt=454 pktlen=160
+PCTREE DEC y=24 x=16 sz=8 split=0 mode=0 decthis=1 rect=0
+PALFLAG DEC y=24 x=16 sz=8 flag=1 bitcnt=661 pktlen=160
+PALDBG DEC block (16,24) sz=8 K=1 w=1 cache_n=4
+PCTREE DEC y=16 x=24 sz=8 split=0 mode=4 decthis=1 rect=0
+PALFLAG DEC y=16 x=24 sz=8 flag=0 bitcnt=833 pktlen=160
+PCTREE DEC y=24 x=24 sz=8 split=0 mode=1 decthis=1 rect=0
+PALFLAG DEC y=24 x=24 sz=8 flag=1 bitcnt=850 pktlen=160
+PALDBG DEC block (24,24) sz=8 K=4 w=3 cache_n=5
+PALDBG RANGE at (24,24) sz=8 K=4 w=3 p=13 idx=7
+Thordec: invalid palette block at (24,24) size=8 (rc=-2)
+Thordec: bitstream parse error at frame 1
+decode_frame_num=   0 display_frame_num=   0 input_file_size=         698 bitcnt=           0

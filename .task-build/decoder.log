@@ -1,0 +1,88 @@
+decode_frame_num=   0 display_frame_num=   0 input_file_size=        1285 bitcnt=           0
+decode_frame_num=   1 display_frame_num=   1 input_file_size=        1285 bitcnt=           0
+decode_frame_num=   2 display_frame_num=   2 input_file_size=        1285 bitcnt=           0
+decode_frame_num=   3 display_frame_num=   3 input_file_size=        1285 bitcnt=           0
+decode_frame_num=   4 display_frame_num=   4 input_file_size=        1285 bitcnt=           0
+
+
+BIT STATISTICS:
+Sequence header:   58
+                           I pictures:           P pictures:           B pictures:
+                           total    average      total    average      total    average
+Frame header:                 94         47        165         55          0          0
+Super mode:                   42         21        150         50          0          0
+Intra mode:                  220        110         12          4          0          0
+MV:                            0          0        180         60          0          0
+Skip idx:                      0          0         24          8          0          0
+Coeff_y:                    2528       1264        388        129          0          0
+Coeff_u:                    2314       1157        334        111          0          0
+Coeff_v:                    2328       1164        333        111          0          0
+CBP (TU-split):              762        381        125         41          0          0
+CLPF:                          0          0          0          0          0          0
+Total:                      8346       8346       1711        570          0          0
+---------------------------------------------------------------------------------------
+
+PARAMETER STATISTICS:
+                           I pictures:           P pictures:           B pictures:
+                           total    average      total    average      total    average
+Skip-blocks (8x8):             0          0        119         39          0          0
+Intra-blocks (8x8):          128         64          6          2          0          0
+Inter-blocks (8x8):            0          0         55         18          0          0
+Bipred-blocks (8x8):           0          0          0          0          0          0
+Merge-blocks (8x8):            0          0         12          4          0          0
+
+8x8-blocks (8x8):            104         52         44         14          0          0
+16x16-blocks (8x8):           24         12         52         17          0          0
+32x32-blocks (8x8):            0          0         96         32          0          0
+64x64-blocks (8x8):            0          0          0          0          0          0
+128x128-blocks (8x8):          0          0          0          0          0          0
+
+Mode and size distribution for P pictures:
+                            SKIP      INTRA      INTER     BIPRED      MERGE
+8x8-blocks (8x8):             23          6          3          0         12
+16x16-blocks (8x8):           48          0          4          0          0
+32x32-blocks (8x8):           48          0         48          0          0
+64x64-blocks (8x8):            0          0          0          0          0
+128x128-blocks (8x8):          0          0          0          0          0
+
+Mode and size distribution for B pictures:
+                            SKIP      INTRA      INTER     BIPRED      MERGE
+8x8-blocks (8x8):              0          0          0          0          0
+16x16-blocks (8x8):            0          0          0          0          0
+32x32-blocks (8x8):            0          0          0          0          0
+64x64-blocks (8x8):            0          0          0          0          0
+128x128-blocks (8x8):          0          0          0          0          0
+
+Super-mode distribution for P pictures:
+                    SKIP   SPLIT INTERr0   MERGE   BIPRED  INTRA 
+  8 x   8-blocks:       23       0       3      12       0       6
+ 16 x  16-blocks:       12      11       1       0       0       0
+ 32 x  32-blocks:        3       6       3       0       0       0
+ 64 x  64-blocks:        0       3       0       0       0       0
+128 x 128-blocks:        0       0       0       0       0       0
+
+Super-mode distribution for B pictures:
+                    SKIP   SPLIT INTERr0   MERGE   BIPRED  INTRA 
+  8 x   8-blocks:        0       0       0       0       0       0
+ 16 x  16-blocks:        0       0       0       0       0       0
+ 32 x  32-blocks:        0       0       0       0       0       0
+ 64 x  64-blocks:        0       0       0       0       0       0
+128 x 128-blocks:        0       0       0       0       0       0
+
+Ref_idx and size distribution for P pictures:
+  8 x   8-blocks:      3
+ 16 x  16-blocks:      1
+ 32 x  32-blocks:      3
+ 64 x  64-blocks:      0
+128 x 128-blocks:      0
+
+Ref_idx and size distribution for B pictures:
+  8 x   8-blocks:      0
+ 16 x  16-blocks:      0
+ 32 x  32-blocks:      0
+ 64 x  64-blocks:      0
+128 x 128-blocks:      0
+
+bi-ref-P:        0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0
+bi-ref-B:        0      0      0      0      0      0      0      0      0      0      0      0      0      0      0      0
+-----------------------------------------------------------------

@@ -1,0 +1,1 @@
+-palette 1 requires -bitdepth 8 -input_bitdepth 8 -subsample 444 -num_reorder_pics 0 -interp_ref 0 -cdef 0 (I/P pictures only).

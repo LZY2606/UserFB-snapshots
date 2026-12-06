@@ -46,6 +46,14 @@ extern int zigzag64[64];
 extern int zigzag256[256];
 extern int YPOS,XPOS;
 
+/* Palette bit-IO adapter over the encoder's Thor bitstream (MSB-first
+ * FLC packing, identical convention to common/palette.c). */
+static int palette_thor_write(void *ctx, int n, uint32_t value)
+{
+  put_flc(n, (unsigned int)value, (stream_t *)ctx);
+  return 0;
+}
+
 void write_sequence_header(stream_t *stream, enc_params *params) {
   put_flc(16, params->width, stream);
   put_flc(16, params->height, stream);
@@ -295,7 +303,7 @@ void write_super_mode(stream_t *stream,encoder_info_t *encoder_info, block_info_
         code = 2;
       else if (mode == MODE_BIPRED)
         code = 3;
-      else if (mode == MODE_INTRA)
+      else if (mode == MODE_INTRA || mode == MODE_PALETTE)
         code = 4;
       else if (mode == MODE_INTER && block_param->ref_idx0 > 0)
         code = 4 + block_param->ref_idx0;
@@ -327,7 +335,7 @@ void write_super_mode(stream_t *stream,encoder_info_t *encoder_info, block_info_
         code = 3;
       else if (mode == MODE_BIPRED)
         code = 4;
-      else if (mode == MODE_INTRA)
+      else if (mode == MODE_INTRA || mode == MODE_PALETTE)
         code = 5;
       else if (mode == MODE_INTER && block_param->ref_idx0>0)
         code = 5 + block_param->ref_idx0;
@@ -387,6 +395,44 @@ int write_block(stream_t *stream,encoder_info_t *encoder_info, block_info_t *blo
     block_info->block_pos.ypos + size <= encoder_info->height &&
     block_info->block_pos.xpos + size <= encoder_info->width;
   write_super_mode(stream, encoder_info, block_info, block_param, split_flag, encode_this_size);
+
+  /* Palette extension leaf signaling (palette-enabled streams only).  The
+   * preceding super-mode code is the ordinary intra/leaf prefix; this flag
+   * selects the palette payload instead of intra modes/CBP/coefficients. */
+  if (encoder_info->params->palette &&
+      size >= PALETTE_BLOCK_MIN && size <= PALETTE_BLOCK_MAX) {
+    int palette_flag = (mode == MODE_PALETTE);
+    put_flc(1, palette_flag, stream);
+    if (palette_flag) {
+      palette_color_t ptab[PALETTE_K_MAX];
+      int pk = 0, pesc = 0;
+      palette_bitio_t pio;
+      pio.write_bits = palette_thor_write;
+      pio.read_bits = NULL;
+      int prc = palette_encode_block(&pio, stream,
+                                      block_info->block_pos.xpos,
+                                      block_info->block_pos.ypos, size,
+                                      block_info->palette_src_y,
+                                      block_info->palette_src_u,
+                                      block_info->palette_src_v,
+                                      &block_info->palette_cache_start,
+                                      (block_info->final_encode & 1) ? 1 : 0,
+                                      ptab, &pk, &pesc);
+      if (prc != PALETTE_OK) {
+        fatalerror("Palette block encoding failed.");
+      }
+      /* Commit the cache only for the surviving final write; RDO trial
+       * writes (final_encode == 0) are rewound and never touch the cache. */
+      if (block_info->final_encode & 1) {
+        palette_cache_commit(&encoder_info->palette_cache, ptab, pk);
+        palette_trace_commit(block_info->block_pos.xpos,
+                             block_info->block_pos.ypos, size, pk, pesc,
+                             &encoder_info->palette_cache);
+      }
+      end_bits = get_bit_pos(stream);
+      return (end_bits - start_bits);
+    }
+  }
 
   if (size == (1<< encoder_info->params->log2_sb_size) && mode != MODE_SKIP && (encoder_info->params->max_delta_qp || encoder_info->params->bitrate)) {
     write_delta_qp(stream, block_info->delta_qp);

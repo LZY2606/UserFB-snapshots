@@ -43,10 +43,53 @@ extern int zigzag256[256];
 
 int YPOS, XPOS;
 
+/* Palette bit-IO adapter over the decoder's Thor bitstream.  Reads are
+ * bounded by the declared packet payload length so a truncated palette
+ * syntax reports an error instead of running into the reader's zero
+ * padding. */
+static int palette_thor_read(void *ctx, int n, uint32_t *value)
+{
+  stream_t *s = (stream_t *)ctx;
+  if ((uint64_t)s->bitcnt + (uint64_t)n >
+      (uint64_t)8u * (uint64_t)s->pkt_length)
+    return PALETTE_ERR_TRUNC;
+  *value = get_flc(n, s);
+  return 0;
+}
+
 #undef TEMPLATE
 #define TEMPLATE(func) (decoder_info->bitdepth == 8 ? func ## _lbd : func ## _hbd)
 
-void read_sequence_header(decoder_info_t *decoder_info, stream_t *stream) {
+int read_palette_prefix(decoder_info_t *decoder_info, stream_t *stream) {
+  /* Peek the first two payload bytes without consuming them.  A legal legacy
+   * sequence header starts with the 16-bit width (>= 8, multiple of 8), so
+   * 0x0000 can only be the palette extension marker. */
+  unsigned int first16 = showbits(stream, 16);
+  decoder_info->palette = 0;
+
+  if (first16 != 0x0000)
+    return 0; /* Legacy Thor stream. */
+
+  get_flc(16, stream); /* marker bytes 00 00 */
+  unsigned int magic = get_flc(16, stream);
+  unsigned int version = get_flc(8, stream);
+  unsigned int flags = get_flc(8, stream);
+
+  if (magic != ((PALETTE_MAGIC_2 << 8) | PALETTE_MAGIC_3) ||
+      version != PALETTE_VERSION) {
+    fprintf(stderr, "Thordec: unknown extension marker/version "
+            "(magic=0x%04x version=%u)\n", magic, version);
+    return -1;
+  }
+  if (flags & (unsigned int)~PALETTE_FLAGS_KNOWN) {
+    fprintf(stderr, "Thordec: unknown extension feature bits 0x%02x\n", flags);
+    return -1;
+  }
+  decoder_info->palette = (flags & PALETTE_FLAG_PALETTE) ? 1 : 0;
+  return 0;
+}
+
+int read_sequence_header(decoder_info_t *decoder_info, stream_t *stream) {
   decoder_info->width = get_flc(16, stream);
   decoder_info->height = get_flc(16, stream);
   decoder_info->log2_sb_size = get_flc(3, stream);
@@ -79,6 +122,7 @@ void read_sequence_header(decoder_info_t *decoder_info, stream_t *stream) {
   decoder_info->input_bitdepth = get_flc(1, stream) ? 10 : 8;
   if (decoder_info->input_bitdepth == 10)
     decoder_info->input_bitdepth += 2 * get_flc(1, stream);
+  return 0;
 }
 
 void read_frame_header(decoder_info_t *dec_info, stream_t *stream) {
@@ -290,6 +334,88 @@ int read_block(decoder_info_t *decoder_info,stream_t *stream,block_info_dec_t *b
 
   /* Initialize bit counter for statistical purposes */
   bit_start = stream->bitcnt;
+
+  /* Palette extension leaf block (8/16/32, 8-bit I444 only).  The flag
+   * follows the ordinary super-mode/leaf prefix consumed by
+   * decode_super_mode(). */
+  if (decoder_info->palette &&
+      size >= PALETTE_BLOCK_MIN && size <= PALETTE_BLOCK_MAX) {
+    uint32_t palette_flag = get_flc(1, stream);
+    if (palette_flag) {
+      if (decoder_info->bitdepth != 8 ||
+          decoder_info->input_bitdepth != 8 || block_info->sub != 0) {
+        /* Palette triplets are full-resolution Y/U/V (I444 geometry); the
+         * subsample label mapping in this snapshot is not used as a gate. */
+        fprintf(stderr, "Thordec: palette block in unsupported format\n");
+        return PALETTE_ERR_SIZE;
+      }
+
+      yuv_frame_t *rec = decoder_info->rec;
+      uint8_t *pal_rec_y = rec->y + ypos * rec->stride_y + xpos;
+      uint8_t *pal_rec_u = rec->u + ypos * rec->stride_c + xpos;
+      uint8_t *pal_rec_v = rec->v + ypos * rec->stride_c + xpos;
+      /* palette_decode_block() produces compact size-stride planes; copy
+       * them into the frame using the (possibly larger) frame strides. */
+      uint8_t pal_buf_y[PALETTE_BLOCK_MAX * PALETTE_BLOCK_MAX];
+      uint8_t pal_buf_u[PALETTE_BLOCK_MAX * PALETTE_BLOCK_MAX];
+      uint8_t pal_buf_v[PALETTE_BLOCK_MAX * PALETTE_BLOCK_MAX];
+
+      palette_color_t ptab[PALETTE_K_MAX];
+      int pk = 0, pesc = 0;
+      palette_bitio_t pio;
+      pio.read_bits = palette_thor_read;
+      pio.write_bits = NULL;
+
+      int prc = palette_decode_block(&pio, stream, xpos, ypos, size,
+                                     &decoder_info->palette_cache,
+                                     pal_buf_y, pal_buf_u, pal_buf_v,
+                                     ptab, &pk, &pesc);
+      if (prc != PALETTE_OK) {
+        fprintf(stderr, "Thordec: invalid palette block at (%d,%d) size=%d "
+                "(rc=%d)\n", xpos, ypos, size, prc);
+        return prc;
+      }
+      for (int j = 0; j < size; j++) {
+        memcpy(pal_rec_y + (size_t)j * rec->stride_y, pal_buf_y + j * size,
+               (size_t)size);
+        memcpy(pal_rec_u + (size_t)j * rec->stride_c, pal_buf_u + j * size,
+               (size_t)size);
+        memcpy(pal_rec_v + (size_t)j * rec->stride_c, pal_buf_v + j * size,
+               (size_t)size);
+      }
+
+      /* The whole block syntax is complete and valid and its pixels are in
+       * the reconstructed picture; only now commit the table to the cache. */
+      palette_cache_commit(&decoder_info->palette_cache, ptab, pk);
+
+      block_info->block_param.mode = MODE_PALETTE;
+      block_info->block_param.tb_split = 0;
+      block_info->block_param.pb_part = PART_NONE;
+      block_info->block_param.dir = -1;
+      block_info->block_param.ref_idx0 = 0;
+      block_info->block_param.ref_idx1 = 0;
+      memset(block_info->block_param.mv_arr0, 0,
+             sizeof(block_info->block_param.mv_arr0));
+      memset(block_info->block_param.mv_arr1, 0,
+             sizeof(block_info->block_param.mv_arr1));
+      block_info->cbp.y = 0;
+      block_info->cbp.u = 0;
+      block_info->cbp.v = 0;
+
+      int pbw = min(size, width - xpos);
+      int pbh = min(size, height - ypos);
+      decoder_info->bit_count.mode[stat_frame_type][MODE_PALETTE] +=
+          (pbw/MIN_BLOCK_SIZE * pbh/MIN_BLOCK_SIZE);
+      decoder_info->bit_count.size[stat_frame_type][log2i(size)-3] +=
+          (pbw/MIN_BLOCK_SIZE * pbh/MIN_BLOCK_SIZE);
+      decoder_info->bit_count.size_and_mode[stat_frame_type]
+          [log2i(size)-3][MODE_PALETTE] +=
+          (pbw/MIN_BLOCK_SIZE * pbh/MIN_BLOCK_SIZE);
+      decoder_info->bit_count.super_mode[stat_frame_type] +=
+          (stream->bitcnt - bit_start);
+      return 0;
+    }
+  }
 
   if (mode == MODE_SKIP){
     /* Derive skip vector candidates and number of skip vector candidates from neighbour blocks */

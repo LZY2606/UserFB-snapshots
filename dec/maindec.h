@@ -30,6 +30,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <stdio.h>
 #include "getbits.h"
 #include "types.h"
+#include "palette.h"
 
 typedef struct 
 {
@@ -96,6 +97,8 @@ typedef struct
   int cfl_intra;
   int bitdepth;
   int input_bitdepth;
+  int palette;            /* stream carries the TP palette extension */
+  palette_cache_t palette_cache; /* committed colors of the current picture */
   qmtx_t *iwmatrix[NUM_QM_LEVELS][3][2][TR_SIZE_RANGE];
 #if CDEF
   cdef_strengths *cdef;
