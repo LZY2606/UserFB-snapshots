@@ -35,7 +35,9 @@ Copyright (c) 2012 Brandon Pelfrey
 */
 #include "xatlas.h"
 #ifndef XATLAS_C_API
-#define XATLAS_C_API 0
+// Enabled by default so the C entry points (including the stateful mip-isolation
+// pack) are compiled and linked alongside the C++ API in this translation unit.
+#define XATLAS_C_API 1
 #endif
 #if XATLAS_C_API
 #include "xatlas_c.h"
@@ -8071,6 +8073,140 @@ private:
 	Array<uint32_t> m_data;
 };
 
+// Tracks ownership of protected chart footprints across the mipmap chain of one page.
+// Level 0 is the full-resolution grid (cell edge 1 texel); each level doubles the
+// cell edge. Cells are measured from the page origin and partial cells at a page
+// edge are truncated to the page. One cell at one level may belong to only one chart.
+class MipGrid
+{
+public:
+	MipGrid() : m_levels(MemTag::BitImage), m_owners(MemTag::BitImage), m_pageSize(0), m_maxLevel(0) {}
+
+	~MipGrid()
+	{
+		for (uint32_t i = 0; i < m_levels.size(); i++) {
+			m_levels[i]->~BitImage();
+			XA_FREE(m_levels[i]);
+			XA_FREE(m_owners[i]);
+		}
+	}
+
+	void init(uint32_t pageSize, uint32_t maxLevel)
+	{
+		XA_DEBUG_ASSERT(pageSize > 0);
+		XA_DEBUG_ASSERT(maxLevel < 31);
+		m_pageSize = pageSize;
+		m_maxLevel = maxLevel;
+		m_levels.resize(maxLevel + 1);
+		m_owners.resize(maxLevel + 1);
+		for (uint32_t level = 0; level <= maxLevel; level++) {
+			const uint32_t cellSize = 1u << level;
+			const uint32_t gridSize = (pageSize + cellSize - 1) / cellSize;
+			BitImage *grid = XA_NEW_ARGS(MemTag::BitImage, BitImage, gridSize, gridSize);
+			m_levels[level] = grid;
+			uint32_t *owners = XA_ALLOC_ARRAY(MemTag::BitImage, uint32_t, gridSize * gridSize);
+			for (uint32_t i = 0; i < gridSize * gridSize; i++)
+				owners[i] = UINT32_MAX;
+			m_owners[level] = owners;
+		}
+	}
+
+	uint32_t pageSize() const { return m_pageSize; }
+	uint32_t maxLevel() const { return m_maxLevel; }
+	uint32_t gridSize(uint32_t level) const { XA_DEBUG_ASSERT(level <= m_maxLevel); return m_levels[level]->width(); }
+	uint32_t ownerAt(uint32_t level, uint32_t cellX, uint32_t cellY) const
+	{
+		XA_DEBUG_ASSERT(level <= m_maxLevel);
+		const uint32_t gs = m_levels[level]->width();
+		return m_owners[level][cellY * gs + cellX];
+	}
+
+	// Returns true if every protected cell covered by the footprint at (offsetX, offsetY)
+	// is free on every level. Footprint texels outside the page are ignored: partial
+	// cells at a page edge are truncated to the page.
+	bool canPlace(const BitImage &footprint, int offsetX, int offsetY) const
+	{
+		for (uint32_t level = 0; level <= m_maxLevel; level++) {
+			const BitImage *grid = m_levels[level];
+			const uint32_t gridSize = grid->width();
+			const int cellSize = (int)(1u << level);
+			int minCellX, minCellY, maxCellX, maxCellY;
+			if (!cellRange(footprint, offsetX, offsetY, cellSize, gridSize, minCellX, minCellY, maxCellX, maxCellY))
+				continue;
+			for (int cy = minCellY; cy <= maxCellY; cy++) {
+				for (int cx = minCellX; cx <= maxCellX; cx++) {
+					if (grid->get((uint32_t)cx, (uint32_t)cy) && footprintCoversCell(footprint, offsetX, offsetY, cellSize, cx, cy))
+						return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	// Marks every protected cell covered by the footprint at (offsetX, offsetY) as owned
+	// by chartIndex. canPlace must have returned true for the same placement.
+	void add(const BitImage &footprint, int offsetX, int offsetY, uint32_t chartIndex)
+	{
+		for (uint32_t level = 0; level <= m_maxLevel; level++) {
+			BitImage *grid = m_levels[level];
+			const uint32_t gridSize = grid->width();
+			const int cellSize = (int)(1u << level);
+			int minCellX, minCellY, maxCellX, maxCellY;
+			if (!cellRange(footprint, offsetX, offsetY, cellSize, gridSize, minCellX, minCellY, maxCellX, maxCellY))
+				continue;
+			uint32_t *owners = m_owners[level];
+			for (int cy = minCellY; cy <= maxCellY; cy++) {
+				for (int cx = minCellX; cx <= maxCellX; cx++) {
+					if (footprintCoversCell(footprint, offsetX, offsetY, cellSize, cx, cy)) {
+						XA_DEBUG_ASSERT(!grid->get((uint32_t)cx, (uint32_t)cy));
+						grid->set((uint32_t)cx, (uint32_t)cy);
+						owners[(uint32_t)cy * gridSize + (uint32_t)cx] = chartIndex;
+					}
+				}
+			}
+		}
+	}
+
+private:
+	// Bounds of grid cells intersected by the footprint, clipped to the page. Returns
+	// false when the footprint does not intersect the page.
+	bool cellRange(const BitImage &footprint, int offsetX, int offsetY, int cellSize, uint32_t gridSize, int &minCellX, int &minCellY, int &maxCellX, int &maxCellY) const
+	{
+		const int minPixelX = max(offsetX, 0);
+		const int minPixelY = max(offsetY, 0);
+		const int maxPixelX = min(offsetX + (int)footprint.width(), (int)m_pageSize) - 1;
+		const int maxPixelY = min(offsetY + (int)footprint.height(), (int)m_pageSize) - 1;
+		if (maxPixelX < minPixelX || maxPixelY < minPixelY)
+			return false;
+		minCellX = minPixelX / cellSize;
+		minCellY = minPixelY / cellSize;
+		maxCellX = min((int)gridSize - 1, maxPixelX / cellSize);
+		maxCellY = min((int)gridSize - 1, maxPixelY / cellSize);
+		return maxCellX >= minCellX && maxCellY >= minCellY;
+	}
+
+	// Returns true if a set footprint texel lands in the given cell.
+	static bool footprintCoversCell(const BitImage &footprint, int offsetX, int offsetY, int cellSize, int cellX, int cellY)
+	{
+		const int fx0 = max(cellX * cellSize - offsetX, 0);
+		const int fy0 = max(cellY * cellSize - offsetY, 0);
+		const int fx1 = min((cellX + 1) * cellSize - offsetX, (int)footprint.width());
+		const int fy1 = min((cellY + 1) * cellSize - offsetY, (int)footprint.height());
+		for (int fy = fy0; fy < fy1; fy++) {
+			for (int fx = fx0; fx < fx1; fx++) {
+				if (footprint.get((uint32_t)fx, (uint32_t)fy))
+					return true;
+			}
+		}
+		return false;
+	}
+
+	Array<BitImage *> m_levels;
+	Array<uint32_t *> m_owners; // UINT32_MAX means unowned.
+	uint32_t m_pageSize;
+	uint32_t m_maxLevel;
+};
+
 struct Chart
 {
 	int32_t atlasIndex;
@@ -8147,6 +8283,10 @@ struct Atlas
 			m_bitImages[i]->~BitImage();
 			XA_FREE(m_bitImages[i]);
 		}
+		for (uint32_t i = 0; i < m_mipGrids.size(); i++) {
+			m_mipGrids[i]->~MipGrid();
+			XA_FREE(m_mipGrids[i]);
+		}
 		for (uint32_t i = 0; i < m_charts.size(); i++) {
 			m_charts[i]->~Chart();
 			XA_FREE(m_charts[i]);
@@ -8161,6 +8301,10 @@ struct Atlas
 	uint32_t getChartCount() const { return m_charts.size(); }
 	const Array<AtlasImage *> &getImages() const { return m_atlasImages; }
 	float getUtilization(uint32_t atlas) const { return m_utilization[atlas]; }
+	bool mipIsolationEnabled() const { return m_mipIsolationEnabled; }
+	uint32_t getMipMaxLevel() const { return m_mipMaxLevel; }
+	const MipGrid *getMipGrid(uint32_t atlas) const { return m_mipGrids[atlas]; }
+	uint32_t getMipGridCount() const { return m_mipGrids.size(); }
 
 	void addCharts(TaskScheduler *taskScheduler, param::Atlas *paramAtlas)
 	{
@@ -8268,21 +8412,30 @@ struct Atlas
 	}
 
 	// Pack charts in the smallest possible rectangle.
-	bool packCharts(const PackOptions &options, ProgressFunc progressFunc, void *progressUserData)
+	PackStatus packCharts(const PackOptions &options, ProgressFunc progressFunc, void *progressUserData)
 	{
+		// Mip isolation needs fixed-size pages (a non-zero resolution with an
+		// explicit texel scale) and a bounded highest protected level. It must
+		// be validated before any atlas state is touched.
+		if (options.mipIsolation) {
+			if (options.resolution == 0 || options.texelsPerUnit <= 0.0f || !isFinite(options.texelsPerUnit) || isNan(options.texelsPerUnit) || options.maxMipLevel > 30)
+				return PackStatus::InvalidOption;
+		}
 		if (progressFunc) {
 			if (!progressFunc(ProgressCategory::PackCharts, 0, progressUserData))
-				return false;
+				return PackStatus::Canceled;
 		}
 		const uint32_t chartCount = m_charts.size();
 		XA_PRINT("Packing %u charts\n", chartCount);
 		if (chartCount == 0) {
 			if (progressFunc) {
 				if (!progressFunc(ProgressCategory::PackCharts, 100, progressUserData))
-					return false;
+					return PackStatus::Canceled;
 			}
-			return true;
+			return PackStatus::Success;
 		}
+		m_mipIsolationEnabled = options.mipIsolation;
+		m_mipMaxLevel = options.maxMipLevel;
 		// Estimate resolution and/or texels per unit if not specified.
 		m_texelsPerUnit = options.texelsPerUnit;
 		uint32_t resolution = options.resolution > 0 ? options.resolution + options.padding * 2 : 0;
@@ -8503,36 +8656,55 @@ struct Atlas
 			int best_x = 0, best_y = 0;
 			int best_cw = 0, best_ch = 0;
 			int best_r = 0;
+			bool placementFound = false;
 			for (;;)
 			{
-#if XA_DEBUG
 				bool firstChartInBitImage = false;
-#endif
 				if (currentAtlas + 1 > m_bitImages.size()) {
 					// Chart doesn't fit in the current bitImage, create a new one.
 					BitImage *bi = XA_NEW_ARGS(MemTag::Default, BitImage, resolution, resolution);
 					m_bitImages.push_back(bi);
 					atlasSizes.push_back(Vector2i(0, 0));
-#if XA_DEBUG
 					firstChartInBitImage = true;
-#endif
 					if (createImage)
 						m_atlasImages.push_back(XA_NEW_ARGS(MemTag::Default, AtlasImage, resolution, resolution));
 					// Start positions are per-atlas, so create a new one of those too.
 					chartStartPositions.push_back(Vector2i(0, 0));
+					if (m_mipIsolationEnabled) {
+						MipGrid *mipGrid = XA_NEW_ARGS(MemTag::Default, MipGrid);
+						mipGrid->init((uint32_t)resolution, m_mipMaxLevel);
+						m_mipGrids.push_back(mipGrid);
+					}
 				}
 				XA_PROFILE_START(packChartsFindLocation)
-				const bool foundLocation = findChartLocation(options, chartStartPositions[currentAtlas], m_bitImages[currentAtlas], chartImageToPack, chartImageToPackRotated, atlasSizes[currentAtlas].x, atlasSizes[currentAtlas].y, &best_x, &best_y, &best_cw, &best_ch, &best_r, maxResolution);
+				// Every candidate position is checked against both the collision bit
+				// image and, when enabled, the protected mip cells of this page.
+				const MipGrid *mipGrid = m_mipIsolationEnabled ? m_mipGrids[currentAtlas] : nullptr;
+				const bool foundLocation = findChartLocation(options, chartStartPositions[currentAtlas], m_bitImages[currentAtlas], chartImageToPack, chartImageToPackRotated, atlasSizes[currentAtlas].x, atlasSizes[currentAtlas].y, &best_x, &best_y, &best_cw, &best_ch, &best_r, maxResolution, mipGrid);
 				XA_PROFILE_END(packChartsFindLocation)
 				XA_DEBUG_ASSERT(!(firstChartInBitImage && !foundLocation)); // Chart doesn't fit in an empty, newly allocated bitImage. Shouldn't happen, since charts are resized if they are too big to fit in the atlas.
+				if (foundLocation) {
+					placementFound = true;
+					break;
+				}
 				if (maxResolution == 0) {
 					XA_DEBUG_ASSERT(foundLocation); // The atlas isn't limited to a fixed resolution, a chart location should be found on the first attempt.
 					break;
 				}
-				if (foundLocation)
+				if (firstChartInBitImage) {
+					// An empty page was inspected and no placement works (the page is
+					// empty so a rejection here means no protected cell on the page is free).
+					// Stop immediately and let the caller keep the previous layout.
 					break;
+				}
 				// Chart doesn't fit in the current bitImage, try the next one.
 				currentAtlas++;
+			}
+			if (!placementFound) {
+				// The only way to reach here with a fixed page is the empty-page break
+				// above (the growing single-atlas case breaks out on the first attempt).
+				// Abort: the caller discards this pack and keeps the previous layout.
+				return PackStatus::EmptyPageNoPlacement;
 			}
 			// Update brute force start location.
 			if (options.bruteForce) {
@@ -8565,6 +8737,12 @@ struct Atlas
 			XA_PROFILE_START(packChartsBlit)
 			addChart(m_bitImages[currentAtlas], chartImageToPack, chartImageToPackRotated, atlasSizes[currentAtlas].x, atlasSizes[currentAtlas].y, best_x, best_y, best_r);
 			XA_PROFILE_END(packChartsBlit)
+			if (m_mipIsolationEnabled) {
+				// Commit the same (possibly rotated) protected footprint that passed
+				// the cell checks, so later placements see this chart's ownership.
+				const BitImage &protectedFootprint = best_r == 1 ? *chartImageToPackRotated : *chartImageToPack;
+				m_mipGrids[currentAtlas]->add(protectedFootprint, best_x, best_y, c);
+			}
 			if (createImage) {
 				if (best_r == 0) {
 					m_atlasImages[currentAtlas]->addChart(c, &chartImage, options.bilinear ? &chartImageBilinear : nullptr, options.padding > 0 ? &chartImagePadding : nullptr, atlasSizes[currentAtlas].x, atlasSizes[currentAtlas].y, best_x, best_y);
@@ -8603,7 +8781,7 @@ struct Atlas
 				if (newProgress != progress) {
 					progress = newProgress;
 					if (!progressFunc(ProgressCategory::PackCharts, progress, progressUserData))
-						return false;
+						return PackStatus::Canceled;
 				}
 			}
 		}
@@ -8643,21 +8821,33 @@ struct Atlas
 #endif
 		if (progressFunc && progress != 100) {
 			if (!progressFunc(ProgressCategory::PackCharts, 100, progressUserData))
-				return false;
+				return PackStatus::Canceled;
 		}
-		return true;
+		return PackStatus::Success;
 	}
 
 private:
-	bool findChartLocation(const PackOptions &options, const Vector2i &startPosition, const BitImage *atlasBitImage, const BitImage *chartBitImage, const BitImage *chartBitImageRotated, int w, int h, int *best_x, int *best_y, int *best_w, int *best_h, int *best_r, uint32_t maxResolution)
+	bool findChartLocation(const PackOptions &options, const Vector2i &startPosition, const BitImage *atlasBitImage, const BitImage *chartBitImage, const BitImage *chartBitImageRotated, int w, int h, int *best_x, int *best_y, int *best_w, int *best_h, int *best_r, uint32_t maxResolution, const MipGrid *mipGrid)
 	{
 		const int attempts = 4096;
 		if (options.bruteForce || attempts >= w * h)
-			return findChartLocation_bruteForce(options, startPosition, atlasBitImage, chartBitImage, chartBitImageRotated, w, h, best_x, best_y, best_w, best_h, best_r, maxResolution);
-		return findChartLocation_random(options, atlasBitImage, chartBitImage, chartBitImageRotated, w, h, best_x, best_y, best_w, best_h, best_r, attempts, maxResolution);
+			return findChartLocation_bruteForce(options, startPosition, atlasBitImage, chartBitImage, chartBitImageRotated, w, h, best_x, best_y, best_w, best_h, best_r, maxResolution, mipGrid);
+		return findChartLocation_random(options, atlasBitImage, chartBitImage, chartBitImageRotated, w, h, best_x, best_y, best_w, best_h, best_r, attempts, maxResolution, mipGrid);
 	}
 
-	bool findChartLocation_bruteForce(const PackOptions &options, const Vector2i &startPosition, const BitImage *atlasBitImage, const BitImage *chartBitImage, const BitImage *chartBitImageRotated, int w, int h, int *best_x, int *best_y, int *best_w, int *best_h, int *best_r, uint32_t maxResolution)
+	// A candidate is viable only if its collision footprint blits cleanly and,
+	// when mip isolation is on, its (possibly rotated) protected footprint is free
+	// in every protected mip grid.
+	bool candidateFits(const BitImage *atlasBitImage, const BitImage &footprint, int x, int y, const MipGrid *mipGrid) const
+	{
+		if (!atlasBitImage->canBlit(footprint, (uint32_t)x, (uint32_t)y))
+			return false;
+		if (mipGrid && !mipGrid->canPlace(footprint, x, y))
+			return false;
+		return true;
+	}
+
+	bool findChartLocation_bruteForce(const PackOptions &options, const Vector2i &startPosition, const BitImage *atlasBitImage, const BitImage *chartBitImage, const BitImage *chartBitImageRotated, int w, int h, int *best_x, int *best_y, int *best_w, int *best_h, int *best_r, uint32_t maxResolution, const MipGrid *mipGrid)
 	{
 		const int stepSize = options.blockAlign ? 4 : 1;
 		int best_metric = INT_MAX;
@@ -8671,6 +8861,7 @@ private:
 				else
 					break;
 			}
+			const BitImage &orientationFootprint = r == 1 ? *chartBitImageRotated : *chartBitImage;
 			for (int y = startPosition.y; y <= h + stepSize; y += stepSize) {
 				if (maxResolution > 0 && y > (int)maxResolution - ch)
 					break;
@@ -8687,7 +8878,7 @@ private:
 					// If metric is the same, pick the one closest to the origin.
 					if (metric == best_metric && max(x, y) >= max(*best_x, *best_y))
 						continue;
-					if (!atlasBitImage->canBlit(r == 1 ? *chartBitImageRotated : *chartBitImage, x, y))
+					if (!candidateFits(atlasBitImage, orientationFootprint, x, y, mipGrid))
 						continue;
 					best_metric = metric;
 					*best_x = x;
@@ -8703,7 +8894,7 @@ private:
 		return best_metric != INT_MAX;
 	}
 
-	bool findChartLocation_random(const PackOptions &options, const BitImage *atlasBitImage, const BitImage *chartBitImage, const BitImage *chartBitImageRotated, int w, int h, int *best_x, int *best_y, int *best_w, int *best_h, int *best_r, int attempts, uint32_t maxResolution)
+	bool findChartLocation_random(const PackOptions &options, const BitImage *atlasBitImage, const BitImage *chartBitImage, const BitImage *chartBitImageRotated, int w, int h, int *best_x, int *best_y, int *best_w, int *best_h, int *best_r, int attempts, uint32_t maxResolution, const MipGrid *mipGrid)
 	{
 		bool result = false;
 		const int BLOCK_SIZE = 4;
@@ -8742,7 +8933,8 @@ private:
 				// If metric is the same, pick the one closest to the origin.
 				continue;
 			}
-			if (atlasBitImage->canBlit(r == 1 ? *chartBitImageRotated : *chartBitImage, x, y)) {
+			const BitImage &orientationFootprint = r == 1 ? *chartBitImageRotated : *chartBitImage;
+			if (candidateFits(atlasBitImage, orientationFootprint, x, y, mipGrid)) {
 				result = true;
 				best_metric = metric;
 				*best_x = x;
@@ -8856,11 +9048,14 @@ private:
 	Array<AtlasImage *> m_atlasImages;
 	Array<float> m_utilization;
 	Array<BitImage *> m_bitImages;
+	Array<MipGrid *> m_mipGrids; // One per page; empty unless mip isolation is enabled for the current pack.
 	Array<Chart *> m_charts;
 	RadixSort m_radix;
 	uint32_t m_width = 0;
 	uint32_t m_height = 0;
 	float m_texelsPerUnit = 0.0f;
+	bool m_mipIsolationEnabled = false;
+	uint32_t m_mipMaxLevel = 0;
 	KISSRng m_rand;
 };
 
@@ -8889,6 +9084,10 @@ struct Context
 	internal::Array<internal::UvMesh *> uvMeshes;
 	internal::Array<internal::UvMeshInstance *> uvMeshInstances;
 	bool uvMeshChartsComputed = false;
+	// Mip cell ownership of the last successful layout. Empty unless that layout
+	// was packed with PackOptions::mipIsolation. Kept across failed re-packs.
+	internal::Array<MipCellOwner> mipCellOwners;
+	bool mipIsolationActive = false;
 };
 
 Atlas *Create()
@@ -9546,42 +9745,134 @@ void ComputeCharts(Atlas *atlas, ChartOptions options)
 	XA_PRINT_MEM_USAGE
 }
 
-void PackCharts(Atlas *atlas, PackOptions packOptions)
+// Copies ownership records between two arrays, handling the empty case that
+// Array::copyTo asserts on.
+static void copyMipOwners(internal::Array<MipCellOwner> &dst, const internal::Array<MipCellOwner> &src)
+{
+	if (src.isEmpty()) {
+		dst.clear();
+		return;
+	}
+	dst.resize(src.size());
+	memcpy(dst.data(), src.data(), src.size() * sizeof(MipCellOwner));
+}
+
+// Holds the previous successful layout while a new pack is attempted. On failure
+// the pointers are moved back into the atlas; on success (or scope exit) they are freed.
+struct PackOutputSnapshot
+{
+	Atlas *atlas = nullptr;
+	uint32_t *image = nullptr;
+	Mesh *meshes = nullptr;
+	float *utilization = nullptr;
+	uint32_t width = 0, height = 0, atlasCount = 0, chartCount = 0, meshCount = 0;
+	float texelsPerUnit = 0.0f;
+	internal::Array<MipCellOwner> mipCellOwners;
+	bool mipIsolationActive = false;
+	bool restored = false;
+
+	void freeMeshes()
+	{
+		if (!meshes)
+			return;
+		for (uint32_t i = 0; i < meshCount; i++) {
+			Mesh &mesh = meshes[i];
+			if (mesh.chartArray) {
+				for (uint32_t j = 0; j < mesh.chartCount; j++) {
+					if (mesh.chartArray[j].faceArray)
+						XA_FREE(mesh.chartArray[j].faceArray);
+				}
+				XA_FREE(mesh.chartArray);
+			}
+			if (mesh.vertexArray)
+				XA_FREE(mesh.vertexArray);
+			if (mesh.indexArray)
+				XA_FREE(mesh.indexArray);
+		}
+		XA_FREE(meshes);
+	}
+
+	~PackOutputSnapshot()
+	{
+		if (restored)
+			return;
+		XA_FREE(image);
+		XA_FREE(utilization);
+		freeMeshes();
+	}
+
+	void restore(Context *ctx)
+	{
+		// Release any partially built output of the failed attempt before restoring.
+		DestroyOutputMeshes(ctx);
+		XA_FREE(ctx->atlas.image);
+		XA_FREE(ctx->atlas.utilization);
+		atlas->image = image;
+		atlas->meshes = meshes;
+		atlas->utilization = utilization;
+		atlas->width = width;
+		atlas->height = height;
+		atlas->atlasCount = atlasCount;
+		atlas->chartCount = chartCount;
+		atlas->meshCount = meshCount;
+		atlas->texelsPerUnit = texelsPerUnit;
+		copyMipOwners(ctx->mipCellOwners, mipCellOwners);
+		ctx->mipIsolationActive = mipIsolationActive;
+		restored = true;
+	}
+};
+
+PackResult PackChartsStatus(Atlas *atlas, PackOptions packOptions)
 {
 	// Validate arguments and context state.
 	if (!atlas) {
 		XA_PRINT_WARNING("PackCharts: atlas is null.\n");
-		return;
+		return PackResult{PackStatus::InvalidOption, 0};
 	}
 	Context *ctx = (Context *)atlas;
 	if (ctx->meshes.isEmpty() && ctx->uvMeshInstances.isEmpty()) {
 		XA_PRINT_WARNING("PackCharts: No meshes. Call AddMesh or AddUvMesh first.\n");
-		return;
+		return PackResult{PackStatus::InvalidOption, 0};
 	}
 	if (ctx->uvMeshInstances.isEmpty()) {
 		if (!ctx->paramAtlas.chartsComputed()) {
 			XA_PRINT_WARNING("PackCharts: ComputeCharts must be called first.\n");
-			return;
+			return PackResult{PackStatus::InvalidOption, 0};
 		}
 	} else if (!ctx->uvMeshChartsComputed) {
 		XA_PRINT_WARNING("PackCharts: ComputeCharts must be called first.\n");
-		return;
+		return PackResult{PackStatus::InvalidOption, 0};
 	}
 	if (packOptions.texelsPerUnit < 0.0f) {
 		XA_PRINT_WARNING("PackCharts: PackOptions::texelsPerUnit is negative.\n");
 		packOptions.texelsPerUnit = 0.0f;
 	}
-	// Cleanup atlas.
-	DestroyOutputMeshes(ctx);
-	if (atlas->utilization) {
-		XA_FREE(atlas->utilization);
-		atlas->utilization = nullptr;
+	if (packOptions.mipIsolation && (packOptions.resolution == 0 || packOptions.texelsPerUnit <= 0.0f || !internal::isFinite(packOptions.texelsPerUnit) || internal::isNan(packOptions.texelsPerUnit) || packOptions.maxMipLevel > 30)) {
+		XA_PRINT_WARNING("PackCharts: mip isolation requires a fixed non-zero resolution, positive finite texelsPerUnit and maxMipLevel <= 30.\n");
+		return PackResult{PackStatus::InvalidOption, 0};
 	}
-	if (atlas->image) {
-		XA_FREE(atlas->image);
-		atlas->image = nullptr;
-	}
+	// Preserve the previous successful layout until the new pack fully succeeds.
+	PackOutputSnapshot snapshot;
+	snapshot.atlas = atlas;
+	snapshot.image = atlas->image;
+	snapshot.meshes = atlas->meshes;
+	snapshot.utilization = atlas->utilization;
+	snapshot.width = atlas->width;
+	snapshot.height = atlas->height;
+	snapshot.atlasCount = atlas->atlasCount;
+	snapshot.chartCount = atlas->chartCount;
+	snapshot.meshCount = atlas->meshCount;
+	snapshot.texelsPerUnit = atlas->texelsPerUnit;
+	snapshot.mipIsolationActive = ctx->mipIsolationActive;
+	copyMipOwners(snapshot.mipCellOwners, ctx->mipCellOwners);
+	ctx->mipCellOwners.clear();
+	// Detach the previous layout: buffer ownership moves to the snapshot, which
+	// restores it on failure or frees it when the new pack succeeds. Nothing is
+	// freed here, otherwise the snapshot would hold dangling pointers.
+	atlas->meshes = nullptr;
 	atlas->meshCount = 0;
+	atlas->utilization = nullptr;
+	atlas->image = nullptr;
 	// Pack charts.
 	XA_PROFILE_START(packChartsAddCharts)
 	internal::pack::Atlas packAtlas;
@@ -9593,9 +9884,30 @@ void PackCharts(Atlas *atlas, PackOptions packOptions)
 		packAtlas.addCharts(ctx->taskScheduler, &ctx->paramAtlas);
 	XA_PROFILE_END(packChartsAddCharts)
 	XA_PROFILE_START(packCharts)
-	if (!packAtlas.packCharts(packOptions, ctx->progressFunc, ctx->progressUserData))
-		return;
+	const PackStatus packStatus = packAtlas.packCharts(packOptions, ctx->progressFunc, ctx->progressUserData);
 	XA_PROFILE_END(packCharts)
+	if (packStatus != PackStatus::Success) {
+		// Discard the failed attempt and leave the previous successful layout in place.
+		snapshot.restore(ctx);
+		return PackResult{packStatus, snapshot.atlasCount};
+	}
+	// Record per-cell ownership so callers can audit every protected level of the new layout.
+	ctx->mipIsolationActive = packAtlas.mipIsolationEnabled();
+	if (ctx->mipIsolationActive) {
+		for (uint32_t a = 0; a < packAtlas.getMipGridCount(); a++) {
+			const internal::pack::MipGrid *mipGrid = packAtlas.getMipGrid(a);
+			for (uint32_t level = 0; level <= mipGrid->maxLevel(); level++) {
+				const uint32_t gridSize = mipGrid->gridSize(level);
+				for (uint32_t cy = 0; cy < gridSize; cy++) {
+					for (uint32_t cx = 0; cx < gridSize; cx++) {
+						const uint32_t owner = mipGrid->ownerAt(level, cx, cy);
+						if (owner != UINT32_MAX)
+							ctx->mipCellOwners.push_back(MipCellOwner{a, level, cx, cy, owner});
+					}
+				}
+			}
+		}
+	}
 	// Populate atlas object with pack results.
 	atlas->atlasCount = packAtlas.getNumAtlases();
 	atlas->chartCount = packAtlas.getChartCount();
@@ -9628,8 +9940,10 @@ void PackCharts(Atlas *atlas, PackOptions packOptions)
 	XA_PROFILE_START(buildOutputMeshes)
 	int progress = 0;
 	if (ctx->progressFunc) {
-		if (!ctx->progressFunc(ProgressCategory::BuildOutputMeshes, 0, ctx->progressUserData))
-			return;
+		if (!ctx->progressFunc(ProgressCategory::BuildOutputMeshes, 0, ctx->progressUserData)) {
+			snapshot.restore(ctx);
+			return PackResult{PackStatus::Canceled, snapshot.atlasCount};
+		}
 	}
 	if (ctx->uvMeshInstances.isEmpty())
 		atlas->meshCount = ctx->meshes.size();
@@ -9796,8 +10110,10 @@ void PackCharts(Atlas *atlas, PackOptions packOptions)
 				const int newProgress = int((i + 1) / (float)atlas->meshCount * 100.0f);
 				if (newProgress != progress) {
 					progress = newProgress;
-					if (!ctx->progressFunc(ProgressCategory::BuildOutputMeshes, progress, ctx->progressUserData))
-						return;
+					if (!ctx->progressFunc(ProgressCategory::BuildOutputMeshes, progress, ctx->progressUserData)) {
+						snapshot.restore(ctx);
+						return PackResult{PackStatus::Canceled, snapshot.atlasCount};
+					}
 				}
 			}
 		}
@@ -9851,8 +10167,10 @@ void PackCharts(Atlas *atlas, PackOptions packOptions)
 				const int newProgress = int((m + 1) / (float)atlas->meshCount * 100.0f);
 				if (newProgress != progress) {
 					progress = newProgress;
-					if (!ctx->progressFunc(ProgressCategory::BuildOutputMeshes, progress, ctx->progressUserData))
-						return;
+					if (!ctx->progressFunc(ProgressCategory::BuildOutputMeshes, progress, ctx->progressUserData)) {
+						snapshot.restore(ctx);
+						return PackResult{PackStatus::Canceled, snapshot.atlasCount};
+					}
 				}
 			}
 		}
@@ -9865,6 +10183,35 @@ void PackCharts(Atlas *atlas, PackOptions packOptions)
 	XA_PROFILE_PRINT_AND_RESET("   Alloc: ", alloc)
 #endif
 	XA_PRINT_MEM_USAGE
+	return PackResult{PackStatus::Success, atlas->atlasCount};
+}
+
+void PackCharts(Atlas *atlas, PackOptions packOptions)
+{
+	// Legacy entry point: keeps the original void contract and default layout behavior.
+	PackChartsStatus(atlas, packOptions);
+}
+
+uint32_t GetMipCellOwnershipCount(const Atlas *atlas)
+{
+	if (!atlas)
+		return 0;
+	const Context *ctx = (const Context *)atlas;
+	if (!ctx->mipIsolationActive)
+		return 0;
+	return ctx->mipCellOwners.size();
+}
+
+uint32_t GetMipCellOwnership(const Atlas *atlas, MipCellOwner *cells, uint32_t maxCount)
+{
+	if (!atlas || !cells || maxCount == 0)
+		return 0;
+	const Context *ctx = (const Context *)atlas;
+	if (!ctx->mipIsolationActive)
+		return 0;
+	const uint32_t count = internal::min(maxCount, ctx->mipCellOwners.size());
+	memcpy(cells, ctx->mipCellOwners.data(), sizeof(MipCellOwner) * count);
+	return count;
 }
 
 void Generate(Atlas *atlas, ChartOptions chartOptions, PackOptions packOptions)
@@ -9942,6 +10289,8 @@ static_assert(sizeof(xatlas::MeshDecl) == sizeof(xatlasMeshDecl), "xatlasMeshDec
 static_assert(sizeof(xatlas::UvMeshDecl) == sizeof(xatlasUvMeshDecl), "xatlasUvMeshDecl size mismatch");
 static_assert(sizeof(xatlas::ChartOptions) == sizeof(xatlasChartOptions), "xatlasChartOptions size mismatch");
 static_assert(sizeof(xatlas::PackOptions) == sizeof(xatlasPackOptions), "xatlasPackOptions size mismatch");
+static_assert(sizeof(xatlas::PackResult) == sizeof(xatlasPackResult), "xatlasPackResult size mismatch");
+static_assert(sizeof(xatlas::MipCellOwner) == sizeof(xatlasMipCellOwner), "xatlasMipCellOwner size mismatch");
 
 #ifdef __cplusplus
 extern "C" {
@@ -9980,6 +10329,24 @@ void xatlasComputeCharts(xatlasAtlas *atlas, const xatlasChartOptions *chartOpti
 void xatlasPackCharts(xatlasAtlas *atlas, const xatlasPackOptions *packOptions)
 {
 	xatlas::PackCharts((xatlas::Atlas *)atlas, packOptions ? *(xatlas::PackOptions *)packOptions : xatlas::PackOptions());
+}
+
+xatlasPackResult xatlasPackChartsStatus(xatlasAtlas *atlas, const xatlasPackOptions *packOptions)
+{
+	const xatlas::PackResult result = xatlas::PackChartsStatus((xatlas::Atlas *)atlas, packOptions ? *(xatlas::PackOptions *)packOptions : xatlas::PackOptions());
+	xatlasPackResult cResult;
+	memcpy(&cResult, &result, sizeof(cResult));
+	return cResult;
+}
+
+uint32_t xatlasGetMipCellOwnershipCount(const xatlasAtlas *atlas)
+{
+	return xatlas::GetMipCellOwnershipCount((const xatlas::Atlas *)atlas);
+}
+
+uint32_t xatlasGetMipCellOwnership(const xatlasAtlas *atlas, xatlasMipCellOwner *cells, uint32_t maxCount)
+{
+	return xatlas::GetMipCellOwnership((const xatlas::Atlas *)atlas, (xatlas::MipCellOwner *)cells, maxCount);
 }
 
 void xatlasGenerate(xatlasAtlas *atlas, const xatlasChartOptions *chartOptions, const xatlasPackOptions *packOptions)

@@ -229,10 +229,61 @@ struct PackOptions
 
 	// Rotate charts to improve packing.
 	bool rotateCharts = true;
+
+	// Keep charts isolated down the mipmap chain. When enabled, the protected
+	// (collision) footprint of every chart is checked, at its final atlas
+	// position, in every grid from full resolution (cell size 1) up to and
+	// including maxMipLevel (cell size 2^maxMipLevel). On the same page, one
+	// grid cell at one level may belong to only one chart. Cells are measured
+	// from each page origin; each level doubles the cell edge, and partial
+	// cells at a page edge are truncated to the page. Rotated charts use their
+	// rotated footprint. Requires a fixed, non-zero resolution and a finite
+	// maxMipLevel, and is only available through PackChartsStatus.
+	bool mipIsolation = false;
+	uint32_t maxMipLevel = 0;
 };
 
 // Call after ComputeCharts. Can be called multiple times to re-pack charts with different options.
 void PackCharts(Atlas *atlas, PackOptions packOptions = PackOptions());
+
+// Stateful result of a PackChartsStatus call.
+enum class PackStatus
+{
+	Success, // All charts were packed.
+	InvalidOption, // An option combination is not valid (e.g. mip isolation without a fixed resolution).
+	EmptyPageNoPlacement, // A chart could not be placed anywhere, even on a freshly allocated empty page.
+	Canceled // The progress callback returned false.
+};
+
+// Result of a stateful pack. On failure, the previous successful layout (if any) is left in the atlas.
+struct PackResult
+{
+	PackStatus status = PackStatus::Success;
+	uint32_t atlasCount = 0; // Number of sub-atlases (pages) in the layout.
+};
+
+// Like PackCharts, but returns a stateful result instead of failing silently.
+// Supports PackOptions::mipIsolation. On failure the atlas keeps the previous
+// successful layout, including its image markers.
+PackResult PackChartsStatus(Atlas *atlas, PackOptions packOptions = PackOptions());
+
+// Ownership of one protected mip grid cell in a layout produced with mip isolation.
+struct MipCellOwner
+{
+	uint32_t page; // Sub-atlas index.
+	uint32_t level; // Mip level. 0 is the full-resolution grid (cell edge 1 texel).
+	uint32_t cellX, cellY; // Cell coordinates measured from the page origin.
+	uint32_t chartIndex; // Chart whose protected footprint covers the cell.
+};
+
+// Number of mip cell ownership records stored with the current layout.
+// Returns 0 if the current layout was not produced with PackOptions::mipIsolation.
+uint32_t GetMipCellOwnershipCount(const Atlas *atlas);
+
+// Writes up to maxCount ownership records into cells and returns the number
+// written. Each (page, level, cellX, cellY) appears at most once, belonging to
+// a single chart.
+uint32_t GetMipCellOwnership(const Atlas *atlas, MipCellOwner *cells, uint32_t maxCount);
 
 // Equivalent to calling ComputeCharts and PackCharts in sequence. Can be called multiple times to regenerate with different options.
 void Generate(Atlas *atlas, ChartOptions chartOptions = ChartOptions(), PackOptions packOptions = PackOptions());

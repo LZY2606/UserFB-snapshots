@@ -206,8 +206,36 @@ typedef struct
 	bool createImage;
 	bool rotateChartsToAxis;
 	bool rotateCharts;
+	bool mipIsolation;
+	uint32_t maxMipLevel;
 }
 xatlasPackOptions;
+
+typedef enum
+{
+	XATLAS_PACK_STATUS_SUCCESS,
+	XATLAS_PACK_STATUS_INVALID_OPTION,
+	XATLAS_PACK_STATUS_EMPTY_PAGE_NO_PLACEMENT,
+	XATLAS_PACK_STATUS_CANCELED
+}
+xatlasPackStatus;
+
+typedef struct
+{
+	xatlasPackStatus status;
+	uint32_t atlasCount;
+}
+xatlasPackResult;
+
+typedef struct
+{
+	uint32_t page;
+	uint32_t level;
+	uint32_t cellX;
+	uint32_t cellY;
+	uint32_t chartIndex;
+}
+xatlasMipCellOwner;
 
 typedef enum
 {
@@ -230,6 +258,9 @@ XATLAS_API void xatlasAddMeshJoin(xatlasAtlas *atlas);
 XATLAS_API xatlasAddMeshError xatlasAddUvMesh(xatlasAtlas *atlas, const xatlasUvMeshDecl *decl);
 XATLAS_API void xatlasComputeCharts(xatlasAtlas *atlas, const xatlasChartOptions *chartOptions);
 XATLAS_API void xatlasPackCharts(xatlasAtlas *atlas, const xatlasPackOptions *packOptions);
+XATLAS_API xatlasPackResult xatlasPackChartsStatus(xatlasAtlas *atlas, const xatlasPackOptions *packOptions);
+XATLAS_API uint32_t xatlasGetMipCellOwnershipCount(const xatlasAtlas *atlas);
+XATLAS_API uint32_t xatlasGetMipCellOwnership(const xatlasAtlas *atlas, xatlasMipCellOwner *cells, uint32_t maxCount);
 XATLAS_API void xatlasGenerate(xatlasAtlas *atlas, const xatlasChartOptions *chartOptions, const xatlasPackOptions *packOptions);
 XATLAS_API void xatlasSetProgressCallback(xatlasAtlas *atlas, xatlasProgressFunc progressFunc, void *progressUserData);
 XATLAS_API void xatlasSetAlloc(xatlasReallocFunc reallocFunc, xatlasFreeFunc freeFunc);
