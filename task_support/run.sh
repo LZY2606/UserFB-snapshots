@@ -5,7 +5,7 @@ mode=${1:-baseline}
 export GOPROXY=off GOSUMDB=off; export GOCACHE="${TMPDIR:-/tmp}/session-go-cache"; go build -mod=vendor ./...
 if [[ $mode == target ]]; then
   test -s task_support/target_test.go
-  output_log=$(mktemp)
+  output_log="${TMPDIR:-/tmp}/session-target-test.$$.log"
   trap 'rm -f "$output_log"' EXIT
   set +e
   go test -mod=vendor -race -count=1 -v ./task_support >"$output_log" 2>&1

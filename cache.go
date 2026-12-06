@@ -14,6 +14,7 @@ import (
 type contextKey string
 
 var contextKeyCache = contextKey("cache")
+var contextKeyState = contextKey("state")
 
 var errMissingCache = errors.New("session: cache not present in request context")
 
@@ -25,6 +26,17 @@ type cache struct {
 	mu        sync.Mutex
 }
 
+// requestState marks which Session owns the outermost Enable for a request.
+type requestState struct {
+	owner *Session
+}
+
+type groupContext struct {
+	read  *readContext
+	group *authGroup
+	key   groupKey
+}
+
 func newCache(lifetime time.Duration) *cache {
 	return &cache{
 		Data:   make(map[string]interface{}),
@@ -33,13 +45,11 @@ func newCache(lifetime time.Duration) *cache {
 }
 
 func (c *cache) encode(key [32]byte) (string, error) {
-	var b bytes.Buffer
-	err := gob.NewEncoder(&b).Encode(c)
+	plain, err := c.marshal()
 	if err != nil {
 		return "", err
 	}
-
-	return encrypt(b.Bytes(), key)
+	return encrypt(plain, key)
 }
 
 func (c *cache) decode(token string, keys [][32]byte) error {
@@ -48,8 +58,29 @@ func (c *cache) decode(token string, keys [][32]byte) error {
 		return err
 	}
 
+	return c.unmarshal(b)
+}
+
+func (c *cache) marshal() ([]byte, error) {
+	var b bytes.Buffer
+	err := gob.NewEncoder(&b).Encode(c)
+	if err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
+
+func (c *cache) unmarshal(b []byte) error {
 	r := bytes.NewReader(b)
-	return gob.NewDecoder(r).Decode(c)
+	err := gob.NewDecoder(r).Decode(c)
+	if err != nil {
+		return err
+	}
+	if c.Data == nil {
+		c.Data = make(map[string]interface{})
+	}
+	c.mu = sync.Mutex{}
+	return nil
 }
 
 func addCacheToRequestContext(r *http.Request, c *cache) *http.Request {

@@ -3,6 +3,7 @@
 // nacl/secretbox.
 //
 // Example usage:
+//
 //	package main
 //
 //	import (
@@ -34,16 +35,17 @@
 //		msg := session.GetString(r, "msg")
 //		w.Write([]byte(msg))
 //	}
-//
 package sessions
 
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"log"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -95,7 +97,17 @@ type Session struct {
 	// is logged using the standard logger. If a custom ErrorHandler function is
 	// provided then control will be passed to this instead.
 	ErrorHandler func(http.ResponseWriter, *http.Request, error)
-	keys         [][32]byte
+
+	// Codec seals and opens session tokens. A nil value means SecretboxCodec.
+	// Configure it before the session starts serving requests; at runtime only
+	// RotateKeys may change session state.
+	Codec TokenCodec
+
+	keysMu sync.Mutex
+	keys   *keyGeneration
+
+	groupsMu sync.Mutex
+	groups   map[groupKey]*authGroup
 }
 
 // New initializes a new Session object to hold the configuration settings for
@@ -106,15 +118,14 @@ type Session struct {
 //
 // Optionally, the variadic oldKeys parameter can be used to provide an arbitrary
 // number of old Keys. This can be used to ensure that valid cookies continue
-// to work correctly after key rotation.
+// to work correctly after key rotation. Keys supplied here are part of the
+// initial published generation; afterwards RotateKeys publishes new
+// generations without interrupting in-flight requests.
 func New(key []byte, oldKeys ...[]byte) *Session {
-	keys := make([][32]byte, 1)
+	keys := make([][32]byte, 1+len(oldKeys))
 	copy(keys[0][:], key)
-
-	for _, key := range oldKeys {
-		var newKey [32]byte
-		copy(newKey[:], key)
-		keys = append(keys, newKey)
+	for i, old := range oldKeys {
+		copy(keys[i+1][:], old)
 	}
 
 	return &Session{
@@ -126,7 +137,8 @@ func New(key []byte, oldKeys ...[]byte) *Session {
 		Secure:       false,
 		SameSite:     http.SameSiteLaxMode,
 		ErrorHandler: defaultErrorHandler,
-		keys:         keys,
+		keys:         &keyGeneration{keys: keys},
+		groups:       make(map[groupKey]*authGroup),
 	}
 }
 
@@ -136,25 +148,111 @@ func New(key []byte, oldKeys ...[]byte) *Session {
 // servemux.
 //
 // Note that session cookies are only sent to the client when the session data
-// has been modified.
+// has been modified, or when the cookie was authenticated with an old key and
+// the session is therefore being reissued under the current primary key.
+//
+// Requests carrying identical cookies share a single authentication while they
+// overlap in the same middleware instance and key generation; each request
+// still decodes its own independent session data.
 func (s *Session) Enable(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var err error
+		ctx := r.Context()
 
-		c, ok := r.Context().Value(contextKeyCache).(*cache)
-		if !ok {
-			c, err = s.load(r)
+		if st, ok := ctx.Value(contextKeyState).(*requestState); ok && st.owner == s {
+			// Nested Enable for this same session: reuse the request cache.
+			// Only the outermost invocation owns the shared group and performs
+			// the single commit.
+			bw := &bufferedResponseWriter{ResponseWriter: w}
+			next.ServeHTTP(bw, r)
+			if bw.code != 0 {
+				w.WriteHeader(bw.code)
+			}
+			w.Write(bw.buf.Bytes())
+			return
+		}
+
+		var err error
+		var modified, destroyed bool
+		var read *readContext
+		var g *authGroup
+		var gkey groupKey
+
+		c, hasCache := ctx.Value(contextKeyCache).(*cache)
+		if hasCache && ctx.Value(contextKeyState) == nil {
+			// A cache seeded outside Enable (for example MockRequest): reuse it
+			// without loading, but still commit as the outermost session.
+			r = r.WithContext(context.WithValue(r.Context(), contextKeyState, &requestState{owner: s}))
+		} else {
+			snap := s.publish()
+			var gc *groupContext
+			c, gc, err = s.load(r, snap)
 			if err != nil {
 				s.ErrorHandler(w, r, err)
 				return
 			}
+			read, g, gkey = gc.read, gc.group, gc.key
 			r = addCacheToRequestContext(r, c)
+			r = r.WithContext(context.WithValue(r.Context(), contextKeyState, &requestState{owner: s}))
 		}
 
 		bw := &bufferedResponseWriter{ResponseWriter: w}
 		next.ServeHTTP(bw, r)
 
-		err = s.save(w, c)
+		c.mu.Lock()
+		modified, destroyed = c.modified, c.destroyed
+		c.mu.Unlock()
+
+		handled := false
+		defer func() {
+			if !handled && g != nil {
+				s.leaveGroup(gkey, g)
+			}
+		}()
+
+		switch {
+		case destroyed:
+			s.deleteCookie(w)
+		case modified:
+			err = s.saveModified(w, c)
+		case read != nil && read.cookie != "" && read.hit >= 0:
+			// Reissue the cookie under the current primary key when it was
+			// read with an old key, or when the primary key changed before
+			// this response committed. The original data and absolute expiry
+			// are preserved; the session is not renewed.
+			plain, merr := func() ([]byte, error) {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				return c.marshal()
+			}()
+			if merr != nil {
+				err = merr
+				break
+			}
+			for {
+				ws := s.publish()
+				if read.hit == 0 && ws.gen == read.gen {
+					break
+				}
+				tok, serr := s.sharedSeal(g, gkey, ws, plain)
+				if serr != nil {
+					err = serr
+					break
+				}
+				registered, rerr := s.registerCookie(w, ws.gen, c.Expiry, tok)
+				if rerr != nil {
+					err = rerr
+					break
+				}
+				if registered {
+					break
+				}
+			}
+		}
+
+		if g != nil {
+			handled = true
+			s.leaveGroup(gkey, g)
+		}
 		if err != nil {
 			s.ErrorHandler(w, r, err)
 			return
@@ -167,78 +265,47 @@ func (s *Session) Enable(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Session) load(r *http.Request) (*cache, error) {
+// load returns an independent cache for the request together with the group
+// information needed to share authentication and read-only sealing.
+func (s *Session) load(r *http.Request, snap *publishSnapshot) (*cache, *groupContext, error) {
 	cookie, err := r.Cookie(cookieName)
 	if err == http.ErrNoCookie {
-		return newCache(s.Lifetime), nil
+		gc := &groupContext{read: &readContext{gen: snap.gen, hit: -1}}
+		return newCache(s.Lifetime), gc, nil
 	} else if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	c := &cache{}
-	err = c.decode(cookie.Value, s.keys)
-	if err == errInvalidToken {
-		return newCache(s.Lifetime), nil
-	} else if err != nil {
-		return nil, err
-	}
-
-	if time.Now().After(c.Expiry) {
-		return newCache(s.Lifetime), nil
-	}
-
-	return c, nil
+	return s.loadGrouped(cookie.Value, snap)
 }
 
-func (s *Session) save(w http.ResponseWriter, c *cache) error {
+// saveModified seals and registers a cookie for a request whose session data
+// was modified. Each modified request seals its own value; the result is
+// discarded and recomputed if a newer generation has been published by the
+// time the cookie is registered.
+func (s *Session) saveModified(w http.ResponseWriter, c *cache) error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if !c.modified {
-		return nil
-	}
-
-	if c.destroyed {
-		http.SetCookie(w, &http.Cookie{
-			Name:     cookieName,
-			Value:    "",
-			Path:     s.Path,
-			Domain:   s.Domain,
-			Secure:   s.Secure,
-			HttpOnly: s.HttpOnly,
-			SameSite: s.SameSite,
-			Expires:  time.Unix(1, 0),
-			MaxAge:   -1,
-		})
-		return nil
-	}
-
-	token, err := c.encode(s.keys[0])
+	plain, err := c.marshal()
+	c.mu.Unlock()
 	if err != nil {
 		return err
 	}
 
-	cookie := &http.Cookie{
-		Name:     cookieName,
-		Value:    token,
-		Path:     s.Path,
-		Domain:   s.Domain,
-		Secure:   s.Secure,
-		HttpOnly: s.HttpOnly,
-		SameSite: s.SameSite,
-	}
-	if s.Persist {
-		cookie.Expires = time.Unix(c.Expiry.Unix()+1, 0)        // Round up to the nearest second.
-		cookie.MaxAge = int(time.Until(c.Expiry).Seconds() + 1) // Round up to the nearest second.
-	}
+	for {
+		snap := s.publish()
+		token, err := snap.codec.Seal(clonePlain(plain), snap.gen.keys[0])
+		if err != nil {
+			return err
+		}
 
-	if len(cookie.String()) > 4096 {
-		return ErrCookieTooLong
+		registered, err := s.registerCookie(w, snap.gen, c.Expiry, token)
+		if err != nil {
+			return err
+		}
+		if registered {
+			return nil
+		}
 	}
-	w.Header().Add("Vary", "Cookie")
-	http.SetCookie(w, cookie)
-
-	return nil
 }
 
 type bufferedResponseWriter struct {
