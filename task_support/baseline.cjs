@@ -1,0 +1,10 @@
+const assert = require('node:assert/strict');
+const ws = require('../index.js');
+assert.equal(typeof ws.createWebSocketStream, 'function');
+const receiver = new ws.Receiver({isServer:false});
+let observed;
+receiver.on('message', bytes => { observed = bytes; });
+receiver.write(Buffer.concat(ws.Sender.frame(Buffer.from('hello'), {fin:true, mask:false, opcode:2, readOnly:true, rsv1:false})));
+assert.equal(observed.toString(), 'hello');
+assert.equal(ws.createMultiplexer, undefined);
+console.log('WS_SOURCE_BASELINE_OK');
