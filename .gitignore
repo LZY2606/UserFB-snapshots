@@ -1,0 +1,9 @@
+# Local build artifacts
+/rule-review
+/rule-review.exe
+*.test
+/dist/
+
+# OS / editor
+.DS_Store
+*.swp

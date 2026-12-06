@@ -1,0 +1,15 @@
+{
+  "title": "重复同动作行 · 重叠允许",
+  "description": "三条规则动作都是 EXPORT：dup-a 覆盖 [0,5]，dup-b 覆盖 [4,9]，dup-c 与 dup-a 完全重复。同动作重叠（含完全重复行）不构成冲突，[4,5] 被两行同时命中也只得到 EXPORT；全表覆盖无缺口。",
+  "table": {
+    "fields": [
+      { "id": "x", "kind": "integer", "min": 0, "max": 9 }
+    ],
+    "rows": [
+      { "id": "dup-a", "action": "EXPORT", "conditions": { "x": [0, 5] } },
+      { "id": "dup-b", "action": "EXPORT", "conditions": { "x": [4, 9] } },
+      { "id": "dup-c", "action": "EXPORT", "conditions": { "x": [0, 5] } }
+    ]
+  },
+  "partial": {}
+}

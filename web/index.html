@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>判定表规则审阅 · 覆盖漏洞与冲突见证</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div>
+      <h1>判定表规则审阅</h1>
+      <p class="subtitle">整数闭区间 × 枚举集合的合取规则 · Go 穷尽区域分析 + 原生 JavaScript 界面 · 字段域与规则均来自随包 JSON，无在线服务、无采样</p>
+    </div>
+    <div class="topbar-badges">
+      <span class="badge badge-local">本地运行</span>
+      <span class="badge badge-go">Go 分析内核</span>
+      <span class="badge badge-js">原生 JS</span>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+
+  <!-- 工具栏 / 交互例子 -->
+  <section class="card toolbar-card" aria-label="示例与操作">
+    <div class="toolbar-row">
+      <div class="toolbar-group">
+        <span class="toolbar-label">交互例子：</span>
+        <button class="btn btn-soft" data-example="boundary" type="button">① 区间边界·相邻相接</button>
+        <button class="btn btn-soft" data-example="conflict-boundary" type="button">② 边界重叠·动作冲突</button>
+        <button class="btn btn-soft" data-example="duplicate-same" type="button">③ 重复同动作行</button>
+        <button class="btn btn-soft" data-example="partial-gap" type="button">④ 部分输入·可能落空</button>
+      </div>
+      <div class="toolbar-group">
+        <button id="btn-reset" class="btn btn-ghost" type="button">重置为随包 table.json</button>
+        <button id="btn-publish" class="btn btn-primary" type="button">发布并重新分析</button>
+      </div>
+    </div>
+    <div id="status-line" class="status-line" role="status" aria-live="polite">正在加载随包规则…</div>
+    <div id="stale-banner" class="stale-banner" hidden>
+      <strong>结论已过期：</strong><span id="stale-text"></span>
+      <button id="btn-stale-publish" class="btn btn-primary btn-small" type="button">立即发布并重新分析</button>
+    </div>
+  </section>
+
+  <!-- 分析摘要 -->
+  <section id="summary-panel" class="summary-grid" aria-label="分析摘要"></section>
+
+  <div class="layout-two">
+    <!-- 左：规则编辑 -->
+    <section class="card editor-card" aria-label="规则编辑">
+      <div class="card-head">
+        <h2>规则草稿编辑</h2>
+        <span class="hint">非法区间只会保留在草稿中，不会覆盖已发布表；修改后右侧旧结论标记为过期</span>
+      </div>
+      <div id="field-domains" class="field-domains"></div>
+      <div id="rows-editor" class="rows-editor"></div>
+      <div class="editor-actions">
+        <button id="btn-add-row" class="btn btn-soft" type="button">＋ 添加规则行（上限 12）</button>
+        <span id="editor-error-summary" class="editor-error-summary" hidden></span>
+      </div>
+    </section>
+
+    <!-- 右：问题见证 -->
+    <section class="card findings-card" aria-label="审阅结论">
+      <div class="card-head">
+        <h2>审阅结论与见证</h2>
+        <span id="report-version" class="version-tag"></span>
+      </div>
+      <div id="findings-panel"></div>
+    </section>
+  </div>
+
+  <!-- 部分输入试配 -->
+  <section class="card partial-card" aria-label="部分字段输入分析">
+    <div class="card-head">
+      <h2>部分字段试配（未知 ≠ 空串 / 默认值）</h2>
+      <span class="hint">留空或“未指定”的字段按未知处理：给出所有可能动作，以及是否可能落空 / 冲突，并展开完整见证</span>
+    </div>
+    <div id="partial-form" class="partial-form"></div>
+    <div id="partial-status" class="partial-status" role="alert"></div>
+    <div id="partial-result"></div>
+  </section>
+
+  <!-- 枚举核对 -->
+  <section class="card crosscheck-card" aria-label="独立枚举核对">
+    <div class="card-head">
+      <h2>独立小域枚举核对</h2>
+      <span class="hint">区域分析穷尽规则划分的区域；另有两套独立暴力枚举（Go 内核内 + 浏览器 JS）逐配置核对</span>
+    </div>
+    <div id="crosscheck-panel"></div>
+  </section>
+
+  <!-- 方法说明 -->
+  <section class="card method-card" aria-label="分析方法">
+    <details>
+      <summary>分析方法与正确性边界（点击展开）</summary>
+      <div class="method-body">
+        <p>每个整数字段收集所有行区间的端点与 <code>右端点+1</code>，加上域边界，得到排序断点；相邻断点构成原子闭段，段内每一行条件的命中情况完全一致。枚举字段每个值本身是一个原子段。所有字段原子段做笛卡尔积，得到规则划分出的全部区域（最多 25<sup>4</sup>≈39 万区域，而非百万尺度完整笛卡尔积），逐区域判定：无行命中＝覆盖漏洞；命中行出现 ≥2 种动作＝冲突；多行同动作重叠允许。</p>
+        <p>区域按字段 ID 的 ASCII 顺序、段按最小取值排序做字典序 DFS，因此第一个缺口 / 冲突区域的左下角就是<strong>按字段顺序最小的完整配置</strong>。见证展开后显示该配置下实际命中的行。</p>
+        <p>当完整域配置数 ≤ 200,000 时，Go 用独立的逐值笛卡尔枚举复核最小见证与问题配置计数；浏览器端 <code>enumcheck.js</code> 再用一套独立标量求值复核同一结果。大域时枚举核对自动跳过并明示，穷尽性由区域划分保证，绝不使用随机采样宣布无问题。</p>
+      </div>
+    </details>
+  </section>
+
+  <footer class="footer">
+    <span>rule-review · 本地判定表审阅 · 数据：<code>materials/table.json</code> 及 <code>web/examples/*.json</code></span>
+  </footer>
+</main>
+
+<script src="enumcheck.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

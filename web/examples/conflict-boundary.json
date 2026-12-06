@@ -1,0 +1,14 @@
+{
+  "title": "区间边界 · 重叠导致动作冲突",
+  "description": "LOW 覆盖 [0,6]，HIGH 覆盖 [5,9]：在边界重叠段 [5,6] 上两行同时命中且动作不同。最小冲突见证是 x=5（重叠段的最小整数），点见证可看到 LOW 与 HIGH 两行。",
+  "table": {
+    "fields": [
+      { "id": "x", "kind": "integer", "min": 0, "max": 9 }
+    ],
+    "rows": [
+      { "id": "overlap-low", "action": "LOW", "conditions": { "x": [0, 6] } },
+      { "id": "overlap-high", "action": "HIGH", "conditions": { "x": [5, 9] } }
+    ]
+  },
+  "partial": {}
+}

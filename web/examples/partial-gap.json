@@ -1,0 +1,14 @@
+{
+  "title": "部分输入 · 未知字段可能落空",
+  "description": "LOW 覆盖 [0,3]，HIGH 覆盖 [5,9]，中间 x=4 没有任何行命中。部分输入留空（字段未知）时，可能动作是 HIGH 与 LOW 的并集，且可能落空；展开缺口见证可见最小完整配置 x=4。在下方试配器中填入 x=4 可看到无行命中，填入 x=2 则只有 LOW。",
+  "table": {
+    "fields": [
+      { "id": "x", "kind": "integer", "min": 0, "max": 9 }
+    ],
+    "rows": [
+      { "id": "gap-low", "action": "LOW", "conditions": { "x": [0, 3] } },
+      { "id": "gap-high", "action": "HIGH", "conditions": { "x": [5, 9] } }
+    ]
+  },
+  "partial": {}
+}
