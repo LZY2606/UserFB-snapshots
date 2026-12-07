@@ -1,0 +1,9 @@
+# 编译产物
+build/
+
+# 运行时临时文件
+data/*.tmp
+
+# 系统 / 编辑器
+.DS_Store
+*.log

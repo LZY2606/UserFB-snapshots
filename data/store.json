@@ -1,0 +1,160 @@
+{
+  "components": [
+    {
+      "id": "cmp-button",
+      "name": "主按钮（Button）",
+      "rootId": "btn-root",
+      "nodes": {
+        "btn-root": {
+          "id": "btn-root",
+          "name": "按钮容器",
+          "kind": "button",
+          "props": {
+            "text": "确认提交",
+            "color": "#ffffff",
+            "background": "#2563eb",
+            "fontSize": 15,
+            "fontWeight": 600,
+            "radius": 8,
+            "padding": "10px 20px"
+          },
+          "children": [
+            "btn-label",
+            "btn-check"
+          ]
+        },
+        "btn-label": {
+          "id": "btn-label",
+          "name": "按钮文案",
+          "kind": "text",
+          "props": {
+            "text": "确认提交",
+            "color": "#ffffff",
+            "fontSize": 15,
+            "fontWeight": 600
+          },
+          "children": []
+        },
+        "btn-check": {
+          "id": "btn-check",
+          "name": "勾选图标",
+          "kind": "icon",
+          "props": {
+            "glyph": "✓",
+            "color": "#ffffff",
+            "fontSize": 16
+          },
+          "children": []
+        }
+      }
+    },
+    {
+      "id": "cmp-card",
+      "name": "信息卡片（Card）",
+      "rootId": "card-root",
+      "nodes": {
+        "card-root": {
+          "id": "card-root",
+          "name": "卡片容器",
+          "kind": "box",
+          "props": {
+            "background": "#ffffff",
+            "radius": 12,
+            "padding": 16,
+            "border": "1px solid #e5e7eb",
+            "gap": 12
+          },
+          "children": [
+            "card-title",
+            "card-body",
+            "card-btn"
+          ]
+        },
+        "card-title": {
+          "id": "card-title",
+          "name": "卡片标题",
+          "kind": "text",
+          "props": {
+            "text": "订单详情",
+            "color": "#111827",
+            "fontSize": 18,
+            "fontWeight": 700
+          },
+          "children": []
+        },
+        "card-body": {
+          "id": "card-body",
+          "name": "卡片正文",
+          "kind": "text",
+          "props": {
+            "text": "请核对收货信息后再提交。",
+            "color": "#6b7280",
+            "fontSize": 13
+          },
+          "children": []
+        },
+        "card-btn": {
+          "id": "card-btn",
+          "name": "卡片按钮",
+          "kind": "button",
+          "props": {
+            "text": "去支付",
+            "color": "#ffffff",
+            "background": "#16a34a",
+            "fontSize": 14,
+            "radius": 8,
+            "padding": "8px 14px"
+          },
+          "children": []
+        }
+      }
+    }
+  ],
+  "instances": [
+    {
+      "id": "ins-buy",
+      "name": "首页 · 立即购买按钮",
+      "masterId": "cmp-button",
+      "overrides": {
+        "btn-root": {
+          "background": "#0d9488"
+        },
+        "btn-label": {
+          "text": "立即购买",
+          "color": "#fef3c7"
+        },
+        "btn-check": {
+          "color": "#fde68a"
+        }
+      }
+    },
+    {
+      "id": "ins-delete",
+      "name": "列表 · 删除按钮",
+      "masterId": "cmp-button",
+      "overrides": {
+        "btn-root": {
+          "background": "#dc2626"
+        },
+        "btn-label": {
+          "text": "删除"
+        }
+      }
+    },
+    {
+      "id": "ins-legacy",
+      "name": "旧版 · 含孤立覆写",
+      "masterId": "cmp-button",
+      "overrides": {
+        "btn-label": {
+          "text": "旧版文案"
+        },
+        "btn-badge": {
+          "text": "限时",
+          "background": "#f59e0b",
+          "color": "#111827"
+        }
+      }
+    }
+  ]
+}

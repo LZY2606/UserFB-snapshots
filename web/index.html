@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>组件树编辑台 · 身份稳定的实例覆写</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">🧩</span>
+        <div class="brand-text">
+          <h1>组件树编辑台</h1>
+          <p class="brand-sub">Java 本地服务存组件与实例 · 原生 JS 树与预览 · 节点身份（id）与显示名称（name）分离</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span id="save-status" class="save-status" data-testid="save-status">正在连接本地服务…</span>
+        <button id="btn-save" class="btn" data-testid="save-btn" type="button">💾 保存</button>
+        <button id="btn-undo" class="btn btn-primary" data-testid="undo-btn" type="button" disabled>↶ 撤销</button>
+        <button id="btn-reset" class="btn btn-ghost" data-testid="reset-btn" type="button">重置演示</button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <aside class="sidebar" id="sidebar" data-testid="sidebar" aria-label="组件与实例列表"></aside>
+
+      <main class="workspace">
+        <section class="panel tree-panel" id="tree-panel" data-testid="tree-panel">
+          <div class="panel-head">
+            <div class="panel-title">
+              结构树
+              <span class="panel-hint" id="tree-context-hint"></span>
+            </div>
+            <div class="panel-actions" id="tree-toolbar" data-testid="tree-toolbar"></div>
+          </div>
+          <div class="tree-create" id="tree-create"></div>
+          <div class="tree-scroll" id="tree" data-testid="tree" role="tree"></div>
+          <div class="orphan-banner" id="orphan-banner" data-testid="orphan-banner" hidden></div>
+        </section>
+
+        <section class="panel preview-panel" id="preview-panel">
+          <div class="panel-head">
+            <div class="panel-title">
+              预览
+              <span class="panel-hint">仅普通 HTML 控件 · 点击预览元素可选中对应节点</span>
+            </div>
+            <div class="panel-actions">
+              <button id="btn-toggle-json" class="btn btn-small" data-testid="toggle-json-btn" type="button">查看有效结果 JSON</button>
+            </div>
+          </div>
+          <div class="preview-scroll">
+            <div class="preview-canvas" id="preview-canvas" data-testid="preview"></div>
+            <pre class="resolved-json" id="resolved-json" data-testid="resolved-json" hidden></pre>
+          </div>
+        </section>
+      </main>
+
+      <aside class="inspector" id="inspector" data-testid="inspector" aria-label="属性检查器"></aside>
+    </div>
+
+    <div id="toast" class="toast" data-testid="toast" role="status" hidden></div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
