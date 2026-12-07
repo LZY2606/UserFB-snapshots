@@ -216,7 +216,8 @@ MPACK_STATIC_INLINE size_t mpack_tree_parser_stack_capacity(mpack_tree_t* tree) 
     #endif
 }
 
-static bool mpack_tree_push_stack(mpack_tree_t* tree, mpack_node_data_t* first_child, size_t total) {
+static bool mpack_tree_push_stack(mpack_tree_t* tree, mpack_node_data_t* first_child,
+        size_t total, size_t depth) {
     mpack_tree_parser_t* parser = &tree->parser;
     mpack_assert(parser->state == mpack_tree_parse_state_in_progress);
 
@@ -262,6 +263,7 @@ static bool mpack_tree_push_stack(mpack_tree_t* tree, mpack_node_data_t* first_c
     ++parser->level;
     parser->stack[parser->level].child = first_child;
     parser->stack[parser->level].left = total;
+    parser->stack[parser->level].depth = depth;
     return true;
 }
 
@@ -271,6 +273,21 @@ static bool mpack_tree_parse_children(mpack_tree_t* tree, mpack_node_data_t* nod
 
     mpack_type_t type = node->type;
     size_t total = node->len;
+
+    // Enforce the opt-in nesting depth limit before doing anything that is
+    // only needed for this container's children: before counting/reserving
+    // child bytes, before allocating child node storage and before growing
+    // the parsing stack or reading any child values. The source stack level
+    // belongs to this container's parent (the root slot is a virtual parent
+    // at depth 0), so this container's depth is one more than its depth.
+    // Empty containers reach this too, so they count as a level as required.
+    size_t container_depth = parser->stack[parser->level].depth + 1;
+    if (container_depth > tree->max_depth) {
+        mpack_log("container depth %i exceeds limit %i\n",
+                (int)container_depth, (int)tree->max_depth);
+        mpack_tree_flag_error(tree, mpack_error_too_big);
+        return false;
+    }
 
     // Calculate total elements to read
     if (type == mpack_type_map) {
@@ -363,7 +380,7 @@ static bool mpack_tree_parse_children(mpack_tree_t* tree, mpack_node_data_t* nod
         #endif
     }
 
-    return mpack_tree_push_stack(tree, node->value.children, total);
+    return mpack_tree_push_stack(tree, node->value.children, total, container_depth);
 }
 
 static bool mpack_tree_parse_bytes(mpack_tree_t* tree, mpack_node_data_t* node) {
@@ -937,6 +954,7 @@ static bool mpack_tree_parse_start(mpack_tree_t* tree) {
     parser->level = 0;
     parser->stack[0].child = tree->root;
     parser->stack[0].left = 1;
+    parser->stack[0].depth = 0;
 
     return true;
 }
@@ -1018,6 +1036,7 @@ static void mpack_tree_init_clear(mpack_tree_t* tree) {
     tree->missing_node.type = mpack_type_missing;
     tree->max_size = SIZE_MAX;
     tree->max_nodes = SIZE_MAX;
+    tree->max_depth = SIZE_MAX;
 }
 
 #ifdef MPACK_MALLOC
@@ -1096,6 +1115,19 @@ void mpack_tree_set_limits(mpack_tree_t* tree, size_t max_message_size, size_t m
     mpack_assert(max_message_nodes > 0);
     tree->max_size = max_message_size;
     tree->max_nodes = max_message_nodes;
+}
+
+bool mpack_tree_set_depth_limit(mpack_tree_t* tree, size_t max_depth) {
+    // The depth counter and parsing stack belong to the message currently in
+    // progress. A limit change mid-message would mix two configurations in
+    // one parse, so refuse it and leave the previous limit untouched. The
+    // limit can be configured after initialization (state not_started) or
+    // between messages (state parsed).
+    if (tree->parser.state == mpack_tree_parse_state_in_progress)
+        return false;
+
+    tree->max_depth = max_depth;
+    return true;
 }
 
 #if MPACK_STDIO
