@@ -35,6 +35,20 @@ export const computePosition = (
 
 export {autoUpdate} from './autoUpdate';
 export {
+  computeBatchPosition,
+  batchComputePosition,
+  computeBatchPositions,
+  computePositions,
+  applyBatchLayout,
+  updateBatchLayout,
+} from './batch';
+export type {
+  AppliedBatchPosition,
+  ApplyBatchLayoutOptions,
+  ComputeDomBatchPositionConfig,
+  DomBatchItem,
+} from './batch';
+export {
   arrow,
   autoPlacement,
   detectOverflow,
@@ -74,7 +88,21 @@ export type {
   AlignedPlacement,
   Alignment,
   Axis,
+  BatchCandidate,
+  BatchCandidateFailure,
+  BatchConflictEntry,
+  BatchItem,
+  BatchItemResult,
+  BatchItemStatus,
+  BatchLayoutAssignment,
+  BatchLayoutResult,
+  BatchOverflowReport,
+  BatchOverlapPair,
+  BatchProtectionConflict,
+  BatchSearchStrategy,
   ClientRectObject,
+  ComputeBatchPositionConfig,
+  ComputeBatchPositionConfigWithItems,
   ComputePositionReturn,
   Coords,
   Dimensions,

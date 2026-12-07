@@ -8,6 +8,7 @@ const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const aliases = {
   'tabbable': 'vendor/tabbable.mjs',
   '@floating-ui/core': 'packages/core/src/index.ts',
+  '@floating-ui/dom': 'packages/dom/src/index.ts',
   '@floating-ui/utils': 'packages/utils/src/index.ts',
   '@floating-ui/utils/dom': 'packages/utils/src/dom.ts',
   'linkifyjs': 'packages/linkifyjs/src/linkify.mjs'
@@ -24,7 +25,10 @@ registerHooks({
   return nextResolve(specifier,context);
  },
  load(url,context,nextLoad) {
-  if(url.startsWith('file:')&&/\.(?:ts|js)$/.test(url)&&!url.includes('/vendor/')) {
+  // Third-party packages (e.g. the isolated jsdom environment used by the
+  // contracts) keep their own module format; only the workspace TypeScript
+  // sources are transpiled here.
+  if(url.startsWith('file:')&&/\.(?:ts|js)$/.test(url)&&!url.includes('/vendor/')&&!url.includes('/node_modules/')) {
    const p=fileURLToPath(url);const text=readFileSync(p,'utf8');
    return {format:'module',source:ts.transpileModule(text,{fileName:p.replace(/\.js$/,'.ts'),compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext,esModuleInterop:true,allowJs:true}}).outputText,shortCircuit:true};
   }

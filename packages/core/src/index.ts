@@ -1,4 +1,26 @@
 export {computePosition} from './computePosition';
+export {
+  computeBatchPosition,
+  batchComputePosition,
+  computeBatchPositions,
+  batchIntersectionArea,
+} from './batch';
+export type {
+  BatchCandidate,
+  BatchCandidateFailure,
+  BatchConflictEntry,
+  BatchItem,
+  BatchItemResult,
+  BatchItemStatus,
+  BatchLayoutAssignment,
+  BatchLayoutResult,
+  BatchOverflowReport,
+  BatchOverlapPair,
+  BatchProtectionConflict,
+  BatchSearchStrategy,
+  ComputeBatchPositionConfig,
+  ComputeBatchPositionConfigWithItems,
+} from './batch';
 export type {DetectOverflowOptions} from './detectOverflow';
 export {detectOverflow} from './detectOverflow';
 export type {ArrowOptions} from './middleware/arrow';

@@ -1,0 +1,10 @@
+{
+  "name": "task-contracts-domenv",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Isolated DOM implementation for task_support/contracts.mjs real DOM-platform checks",
+  "dependencies": {
+    "jsdom": "^26.0.0",
+    "typescript": "^5.6.3"
+  }
+}
