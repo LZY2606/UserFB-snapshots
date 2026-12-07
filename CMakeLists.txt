@@ -231,6 +231,7 @@ target_sources("Zydis"
         "${CMAKE_CURRENT_LIST_DIR}/include/Zydis/ShortString.h"
         "${CMAKE_CURRENT_LIST_DIR}/include/Zydis/Status.h"
         "${CMAKE_CURRENT_LIST_DIR}/include/Zydis/Utils.h"
+        "${CMAKE_CURRENT_LIST_DIR}/include/Zydis/Sfi.h"
         "${CMAKE_CURRENT_LIST_DIR}/include/Zydis/Zydis.h"
         "${CMAKE_CURRENT_LIST_DIR}/include/Zydis/Internal/SharedData.h"
         "${CMAKE_CURRENT_LIST_DIR}/include/Zydis/Internal/String.h"
@@ -249,7 +250,9 @@ if (ZYDIS_FEATURE_DECODER)
             "${CMAKE_CURRENT_LIST_DIR}/include/Zydis/DecoderTypes.h"
             "${CMAKE_CURRENT_LIST_DIR}/include/Zydis/Internal/DecoderData.h"
             "src/Decoder.c"
-            "src/DecoderData.c")
+            "src/DecoderData.c"
+            "src/SfiGraph.c"
+            "src/SfiFlow.c")
     if (ZYDIS_FEATURE_ENCODER)
         target_sources("Zydis"
             PRIVATE

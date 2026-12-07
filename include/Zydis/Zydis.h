@@ -52,6 +52,8 @@
 #   include <Zydis/Segment.h>
 #endif
 
+#include <Zydis/Sfi.h>
+
 #if !defined(ZYDIS_DISABLE_DECODER) && !defined(ZYDIS_DISABLE_FORMATTER)
 #   include <Zydis/Disassembler.h>
 #endif
