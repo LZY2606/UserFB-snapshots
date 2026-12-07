@@ -71,6 +71,13 @@ public class AudioEvent {
 	private int bytesProcessing;
 
 	/**
+	 * The position of this buffer in the original stream, in absolute sample
+	 * frames. Only set when the dispatcher works on an explicit frame range,
+	 * otherwise it remains null.
+	 */
+	private FrameSpan frameSpan;
+
+	/**
 	 * Creates a new audio event with a certain audio format
 	 * @param format The format to use to convert from bytes to floats.
 	 */
@@ -278,7 +285,29 @@ public class AudioEvent {
 	 */
 	public void setBytesProcessing(int bytesProcessing) {
 		this.bytesProcessing = bytesProcessing;
-		
+
 	}
-	
+
+	/**
+	 * The position of this buffer in the original stream, in absolute sample
+	 * frames. Only available when the dispatcher was configured with an
+	 * explicit frame range, otherwise null is returned.
+	 *
+	 * @return The frame span of this event, or null when no frame range is in
+	 *         use.
+	 */
+	public FrameSpan getFrameSpan(){
+		return frameSpan;
+	}
+
+	/**
+	 * Set the frame span of this event. Called by the dispatcher for every
+	 * buffer when an explicit frame range is in use.
+	 *
+	 * @param frameSpan The frame span describing this buffer.
+	 */
+	public void setFrameSpan(FrameSpan frameSpan){
+		this.frameSpan = frameSpan;
+	}
+
 }

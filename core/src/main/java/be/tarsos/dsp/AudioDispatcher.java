@@ -135,6 +135,45 @@ public class AudioDispatcher implements Runnable {
 	private boolean zeroPadLastBuffer;
 
 	/**
+	 * If true the dispatcher only processes the explicit frame range
+	 * [frameRangeStart, frameRangeEnd) and leaves the underlying stream open
+	 * when finished.
+	 */
+	private boolean frameRangeEnabled;
+
+	/**
+	 * The absolute sample frame where the selected range starts (inclusive).
+	 */
+	private long frameRangeStart;
+
+	/**
+	 * The absolute sample frame where the selected range ends (exclusive).
+	 */
+	private long frameRangeEnd;
+
+	/**
+	 * The number of frames read from the input since the start of the selected
+	 * range. Overlap carried over from a previous buffer is not counted.
+	 */
+	private long frameRangeFramesRead;
+
+	/**
+	 * The absolute source frame that corresponds to the first position of the
+	 * current buffer.
+	 */
+	private long frameRangeWindowStart;
+
+	/**
+	 * True while the first buffer of the selected range has not been read yet.
+	 */
+	private boolean frameRangeFirstWindow;
+
+	/**
+	 * True once run() has been called. Used to reject late configuration.
+	 */
+	private boolean started;
+
+	/**
 	 * Create a new dispatcher from a stream.
 	 * 
 	 * @param stream
@@ -176,7 +215,44 @@ public class AudioDispatcher implements Runnable {
 	 * @param seconds The number of seconds to skip
 	 */
 	public void skip(double seconds){
-		bytesToSkip = Math.round(seconds * format.getSampleRate()) * format.getFrameSize(); 
+		if(frameRangeEnabled){
+			throw new IllegalStateException("skip() and setFrameRange() are mutually exclusive: a frame range is already set.");
+		}
+		bytesToSkip = Math.round(seconds * format.getSampleRate()) * format.getFrameSize();
+	}
+
+	/**
+	 * Limit processing to an explicit range of absolute sample frames
+	 * [start, end). The windows are laid out from the start of the range, the
+	 * zero pad settings keep determining the shape of the first and last
+	 * buffer. Every dispatched AudioEvent carries a FrameSpan that maps the
+	 * buffer contents to absolute source frames.
+	 *
+	 * In this mode the underlying stream is not closed when processing
+	 * finishes: the caller keeps ownership and can continue reading the frames
+	 * after the range.
+	 *
+	 * Currently only mono fixed frame size PCM streams are supported.
+	 *
+	 * @param start The absolute sample frame where the range starts (inclusive).
+	 * @param end The absolute sample frame where the range ends (exclusive).
+	 */
+	public void setFrameRange(long start, long end){
+		if(started){
+			throw new IllegalStateException("setFrameRange() must be called before run().");
+		}
+		if(bytesToSkip != 0){
+			throw new IllegalStateException("setFrameRange() and skip() are mutually exclusive: skip() was already called.");
+		}
+		if(start < 0 || end < start){
+			throw new IllegalArgumentException(String.format("Invalid frame range [%d, %d).", start, end));
+		}
+		if(format.getChannels() != 1 || format.getFrameSize() <= 0){
+			throw new IllegalStateException("Frame ranges are only supported for mono fixed frame size PCM streams.");
+		}
+		frameRangeEnabled = true;
+		frameRangeStart = start;
+		frameRangeEnd = end;
 	}
 	
 	/**
@@ -246,9 +322,19 @@ public class AudioDispatcher implements Runnable {
 	}
 
 	public void run() {
-		
+
+		started = true;
+
 		int bytesRead = 0;
-		
+
+		if(frameRangeEnabled){
+			// Position the stream at the start of the range and lay out the
+			// windows from there.
+			bytesToSkip = frameRangeStart * format.getFrameSize();
+			frameRangeFramesRead = 0;
+			frameRangeFirstWindow = true;
+		}
+
 		if(bytesToSkip!=0){
 			skipToStart();
 		}
@@ -303,6 +389,10 @@ public class AudioDispatcher implements Runnable {
 	
 	
 	private void skipToStart() {
+		if(frameRangeEnabled){
+			skipToRangeStart();
+			return;
+		}
 		long skipped = 0l;
 		try{
 			skipped = audioInputStream.skip(bytesToSkip);
@@ -311,7 +401,40 @@ public class AudioDispatcher implements Runnable {
 			}
 			bytesProcessed += bytesToSkip;
 		}catch(IOException e){
-			String message=String.format("Did not skip the expected amount of bytes,  %d skipped, %d expected!", skipped,bytesToSkip);	
+			String message=String.format("Did not skip the expected amount of bytes,  %d skipped, %d expected!", skipped,bytesToSkip);
+			LOG.warning(message);
+			throw new Error(message);
+		}
+	}
+
+	/**
+	 * Skips to the start of the selected frame range. Unlike skipToStart()
+	 * this tolerates a stream that ends before the start of the range: no
+	 * buffers are dispatched then, processing simply ends at the actual end
+	 * of the input.
+	 */
+	private void skipToRangeStart() {
+		long remaining = bytesToSkip;
+		try{
+			while(remaining > 0){
+				long skipped = audioInputStream.skip(remaining);
+				if(skipped > 0){
+					bytesProcessed += skipped;
+					remaining -= skipped;
+				}else{
+					// Some streams skip less than requested without being at
+					// the end: read a single byte to make progress.
+					int read = audioInputStream.read(audioByteBuffer, 0, 1);
+					if(read == -1){
+						// The stream ends before the start of the range.
+						break;
+					}
+					bytesProcessed += read;
+					remaining -= read;
+				}
+			}
+		}catch(IOException e){
+			String message="Error while skipping to the start of the frame range: " + e.getMessage();
 			LOG.warning(message);
 			throw new Error(message);
 		}
@@ -325,10 +448,14 @@ public class AudioDispatcher implements Runnable {
 		for (final AudioProcessor processor : audioProcessors) {
 			processor.processingFinished();
 		}
-		try {
-			audioInputStream.close();
-		} catch (IOException e) {
-			LOG.log(Level.SEVERE, "Closing audio stream error.", e);
+		if(!frameRangeEnabled){
+			// In frame range mode the caller keeps ownership of the stream:
+			// it is left open so the frames after the range can be read.
+			try {
+				audioInputStream.close();
+			} catch (IOException e) {
+				LOG.log(Level.SEVERE, "Closing audio stream error.", e);
+			}
 		}
 	}
 
@@ -349,15 +476,25 @@ public class AudioDispatcher implements Runnable {
 	 */
 	private int readNextAudioBlock() throws IOException {
 		assert floatOverlap < audioFloatBuffer.length;
-		
+
+		// In frame range mode, stop when every frame of the range has been read.
+		long selectionRemainingBytes = 0;
+		if(frameRangeEnabled){
+			long remainingFrames = frameRangeEnd - frameRangeStart - frameRangeFramesRead;
+			if(remainingFrames <= 0){
+				return 0;
+			}
+			selectionRemainingBytes = remainingFrames * format.getFrameSize();
+		}
+
 		// Is this the first buffer?
 		boolean isFirstBuffer = (bytesProcessed ==0 || bytesProcessed == bytesToSkip);
-		
+
 		final int offsetInBytes;
-		
+
 		final int offsetInSamples;
-		
-		final int bytesToRead;
+
+		int bytesToRead;
 		//Determine the amount of bytes to read from the stream
 		if(isFirstBuffer && !zeroPadFirstBuffer){
 			//If this is the first buffer and we do not want to zero pad the
@@ -371,6 +508,14 @@ public class AudioDispatcher implements Runnable {
 			bytesToRead = byteStepSize;
 			offsetInBytes = byteOverlap;
 			offsetInSamples = floatOverlap;
+		}
+
+		// In frame range mode never read past the end of the range: the caller
+		// continues reading the stream after the range.
+		boolean selectionEndReached = false;
+		if(frameRangeEnabled && bytesToRead > selectionRemainingBytes){
+			bytesToRead = (int) selectionRemainingBytes;
+			selectionEndReached = true;
 		}
 		
 		//Shift the audio information using array copy since it is probably faster than manually shifting it.
@@ -411,7 +556,13 @@ public class AudioDispatcher implements Runnable {
 			}
 		}
 		
-		if(endOfStream){
+		if(frameRangeEnabled && totalBytesRead % format.getFrameSize() != 0){
+			// A block that does not contain a whole number of PCM frames is an
+			// input error, not a short tail.
+			throw new IOException(String.format("The number of bytes read (%d) does not contain a whole number of PCM frames of %d bytes.", totalBytesRead, format.getFrameSize()));
+		}
+
+		if(endOfStream || selectionEndReached){
 			// Could not read a full buffer from the stream, there are two options:
 			if(zeroPadLastBuffer){
 				//Make sure the last buffer has the same length as all other buffers and pad with zeros
@@ -450,8 +601,25 @@ public class AudioDispatcher implements Runnable {
 		// Makes sure AudioEvent contains correct info.
 		audioEvent.setFloatBuffer(audioFloatBuffer);
 		audioEvent.setOverlap(offsetInSamples);
-		
-		return totalBytesRead; 
+
+		if(frameRangeEnabled){
+			// Map the buffer contents to absolute source frames.
+			final int samplesRead = totalBytesRead / format.getFrameSize();
+			if(frameRangeFirstWindow){
+				frameRangeWindowStart = zeroPadFirstBuffer ? frameRangeStart - floatOverlap : frameRangeStart;
+				frameRangeFirstWindow = false;
+			}
+			final long newFrom = frameRangeStart + frameRangeFramesRead;
+			final long newTo = newFrom + samplesRead;
+			// The part of the buffer before the start of the range is zero
+			// padding, not real input.
+			final long validFrom = Math.max(frameRangeWindowStart, frameRangeStart);
+			audioEvent.setFrameSpan(new FrameSpan(frameRangeWindowStart, validFrom, newTo, newFrom, newTo));
+			frameRangeFramesRead += samplesRead;
+			frameRangeWindowStart += floatStepSize;
+		}
+
+		return totalBytesRead;
 	}
 
 	/**
