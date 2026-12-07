@@ -9,11 +9,82 @@
 #ifndef	PRIVATE_H
 #define	PRIVATE_H
 
-typedef short			word;		/* 16 bit signed int	*/
-typedef long			longword;	/* 32 bit signed int	*/
+#include <stdint.h>
 
-typedef unsigned short		uword;		/* unsigned word	*/
-typedef unsigned long		ulongword;	/* unsigned longword	*/
+/*
+ *  GSM fixed-point word widths.
+ *
+ *  The original reference code spelled these as `short` and `long` and
+ *  implicitly relied on `short` being 16 bits and `long` being the 32-bit
+ *  GSM accumulator word.  The supported target is an 8-bit-byte, 16-bit
+ *  short, 32-bit int, two's-complement machine on which `long` may be
+ *  either 32 or 64 bits.  The GSM algorithm's words are therefore named
+ *  with explicit-width types here, so the integer chain behaves the same
+ *  on both `long` widths and every shift below has a defined meaning.
+ */
+typedef int16_t			word;		/* 16 bit signed GSM word (Q15)	*/
+typedef int32_t			longword;	/* 32 bit signed GSM accumulator	*/
+
+typedef uint16_t		uword;		/* unsigned word	*/
+typedef uint32_t		ulongword;	/* unsigned longword	*/
+
+/*
+ *  Defined fixed-width shift primitives.
+ *
+ *  Plain C left shifts of a negative signed value are undefined (and
+ *  left shifts whose result cannot be represented are undefined), and a
+ *  right shift of a negative signed value is implementation-defined.
+ *  These helpers implement the exact two's-complement rules the GSM
+ *  fixed-point chain was written against:
+ *
+ *    gsm_shl16/gsm_shl32 -- left shift of an N-bit word keeping the low
+ *                           N bits (the intentional low-bit truncation
+ *                           rule of the 16/32-bit GSM word);
+ *    gsm_sar16/gsm_sar32 -- arithmetic right shift that rounds toward
+ *                           negative infinity (floor(x / 2^n)), for
+ *                           0 <= n < N.
+ *
+ *  The guarded gsm_asl/gsm_L_asl/gsm_asr/gsm_L_asr functions in add.c
+ *  retain the historical behaviour for counts at/beyond the word width
+ *  and for negative counts (which reverse the shift direction).
+ *
+ *  The primitives are `static inline` under C99 and plain `static`
+ *  definitions under strict C89 (the shipped Makefile uses `gcc -ansi`),
+ *  so the header remains includable by the old build as well.
+ */
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L
+#	define	GSM_FIXED_INLINE	static inline
+#else
+#	define	GSM_FIXED_INLINE	static
+#endif
+
+GSM_FIXED_INLINE word gsm_shl16(word a, int n)
+{
+	return (word)(uint16_t)((uint32_t)(uint16_t)a << n);
+}
+
+GSM_FIXED_INLINE longword gsm_shl32(longword a, int n)
+{
+	return (longword)((ulongword)a << n);
+}
+
+GSM_FIXED_INLINE word gsm_sar16(word a, int n)
+{
+	uword u = (uword)a;
+	uword r = (uword)(u >> n);
+	if (a < 0 && n > 0)
+		r = (uword)(r | (uword)(0xFFFFu << (16 - n)));
+	return (word)r;
+}
+
+GSM_FIXED_INLINE longword gsm_sar32(longword a, int n)
+{
+	ulongword u = (ulongword)a;
+	ulongword r = u >> n;
+	if (a < 0 && n > 0)
+		r |= (ulongword)(0xFFFFFFFFuL << (32 - n));
+	return (longword)r;
+}
 
 struct gsm_state {
 
@@ -48,12 +119,25 @@ struct gsm_state {
 #define	MIN_LONGWORD	(-2147483647 - 1)
 #define	MAX_LONGWORD	  2147483647
 
-#ifdef	SASR		/* flag: >> is a signed arithmetic shift right */
+/*
+ *  SASR(x, by) is the GSM "signed arithmetic right shift".
+ *
+ *  It is defined here as a floor division by 2**by for every signed
+ *  operand type used in the chain (16-bit word after promotion, or the
+ *  explicit 32-bit longword): non-negative operands shift logically, and
+ *  for negative x the identity  floor(x/2^n) = ~((-x - 1) >> n)  is
+ *  evaluated with only non-negative right shifts.  Unlike a bare C `>>`
+ *  on a negative value this does not depend on the compiler's arithmetic
+ *  shift behaviour and is UndefinedBehaviorSanitizer-clean.
+ *
+ *  The historical -DSASR compile switch (native `>>` spelling) is still
+ *  accepted by devcheck/build.sh's four-combination matrix, but both
+ *  configurations now use this same defined implementation, so the
+ *  O0/O2 and SASR/no-SASR builds cannot diverge in shift semantics.
+ */
 #undef	SASR
-#define	SASR(x, by)	((x) >> (by))
-#else
-#define	SASR(x, by)	((x) >= 0 ? (x) >> (by) : (~(-((x) + 1) >> (by))))
-#endif	/* SASR */
+#define	SASR(x, by)	\
+	(((x) >= 0) ? ((x) >> (by)) : (~(-((x) + 1) >> (by))))
 
 #include "proto.h"
 

@@ -55,7 +55,7 @@ static void Autocorrelation P2((s, L_ACF),
 	if (smax == 0) scalauto = 0;
 	else {
 		assert(smax > 0);
-		scalauto = 4 - gsm_norm( (longword)smax << 16 );/* sub(4,..) */
+		scalauto = 4 - gsm_norm( gsm_shl32( (longword)smax, 16 ) );/* sub(4,..) */
 	}
 
 	/*  Scaling of the array s[0...159]
@@ -133,14 +133,17 @@ static void Autocorrelation P2((s, L_ACF),
 		STEP(5); STEP(6); STEP(7); STEP(8);
 	}
 
-	for (k = 9; k--; L_ACF[k] <<= 1) ; 
+	for (k = 9; k--; L_ACF[k] = gsm_shl32( L_ACF[k], 1 )) ;
 
 	}
 	/*   Rescaling of the array s[0..159]
 	 */
 	if (scalauto > 0) {
-		assert(scalauto <= 4); 
-		for (k = 160; k--; *s++ <<= scalauto) ;
+		assert(scalauto <= 4);
+		for (k = 160; k--; ) {
+			*s = gsm_shl16( *s, scalauto );
+			s++;
+		}
 	}
 }
 
@@ -200,7 +203,8 @@ static void Reflection_coefficients P2( (L_ACF, r),
 	assert(temp >= 0 && temp < 32);
 
 	/* ? overflow ? */
-	for (i = 0; i <= 8; i++) ACF[i] = SASR( L_ACF[i] << temp, 16 );
+	for (i = 0; i <= 8; i++)
+		ACF[i] = (word)gsm_sar32( gsm_shl32( L_ACF[i], temp ), 16 );
 
 	/*   Initialize array P[..] and K[..] for the recursion.
 	 */

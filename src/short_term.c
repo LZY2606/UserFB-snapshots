@@ -25,7 +25,7 @@ static void Decoding_of_the_coded_Log_Area_Ratios P2((LARc,LARpp),
 	word	* LARpp)	/* out: decoded ..			*/
 {
 	register word	temp1 /* , temp2 */;
-	register long	ltmp;	/* for GSM_ADD */
+	register longword	ltmp;	/* for GSM_ADD */
 
 	/*  This procedure requires for efficient implementation
 	 *  two tables.
@@ -50,9 +50,14 @@ static void Decoding_of_the_coded_Log_Area_Ratios P2((LARc,LARpp),
 	 *	}
 	 */
 
+	/*  The (LARc + MIC) sum is always non-positive for a legal coded
+	 *  LAR field; the << 10 scales it into the 16-bit LARpp word with
+	 *  the low-16-bit truncation rule (gsm_shl16), so a negative sum
+	 *  is shifted through a defined unsigned word operation.
+	 */
 #undef	STEP
 #define	STEP( B_TIMES_TWO, MIC, INVA )	\
-		temp1    = GSM_ADD( *LARc++, MIC ) << 10;	\
+		temp1    = gsm_shl16( GSM_ADD( *LARc++, MIC ), 10 );	\
 		temp1    = GSM_SUB( temp1, B_TIMES_TWO );	\
 		temp1    = GSM_MULT_R( INVA, temp1 );		\
 		*LARpp++ = GSM_ADD( temp1, temp1 );
@@ -280,22 +285,19 @@ static void Short_term_synthesis_filtering P5((S,rrp,k,wt,sr),
 		for (i = 8; i--;) {
 
 			/* sri = GSM_SUB( sri, gsm_mult_r( rrp[i], v[i] ) );
+			 *
+			 *  gsm_mult_r implements the same rounded Q15 product,
+			 *  low-16-bit mask and MIN_WORD*MIN_WORD rule as the
+			 *  hand-written expression formerly inlined here, but
+			 *  with a defined arithmetic shift.
 			 */
-			tmp1 = rrp[i];
-			tmp2 = v[i];
-			tmp2 =  ( tmp1 == MIN_WORD && tmp2 == MIN_WORD
-				? MAX_WORD
-				: 0x0FFFF & (( (longword)tmp1 * (longword)tmp2
-					     + 16384) >> 15)) ;
+			tmp2 = gsm_mult_r( rrp[i], v[i] );
 
 			sri  = GSM_SUB( sri, tmp2 );
 
 			/* v[i+1] = GSM_ADD( v[i], gsm_mult_r( rrp[i], sri ) );
 			 */
-			tmp1  = ( tmp1 == MIN_WORD && sri == MIN_WORD
-				? MAX_WORD
-				: 0x0FFFF & (( (longword)tmp1 * (longword)sri
-					     + 16384) >> 15)) ;
+			tmp1 = gsm_mult_r( rrp[i], sri );
 
 			v[i+1] = GSM_ADD( v[i], tmp1);
 		}

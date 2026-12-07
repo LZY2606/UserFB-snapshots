@@ -43,20 +43,20 @@ word gsm_mult_r P2((a,b), word a, word b)
 	if (b == MIN_WORD && a == MIN_WORD) return MAX_WORD;
 	else {
 		longword prod = (longword)a * (longword)b + 16384;
-		prod >>= 15;
-		return prod & 0xFFFF;
+		prod = gsm_sar32( prod, 15 );
+		return (word)( prod & 0xFFFF );
 	}
 }
 
 word gsm_abs P1((a), word a)
 {
-	return a < 0 ? (a == MIN_WORD ? MAX_WORD : -a) : a;
+	return a < 0 ? (a == MIN_WORD ? MAX_WORD : (word)-a) : a;
 }
 
 longword gsm_L_mult P2((a,b),word a, word b)
 {
 	assert( a != MIN_WORD || b != MIN_WORD );
-	return ((longword)a * (longword)b) << 1;
+	return gsm_shl32( (longword)a * (longword)b, 1 );
 }
 
 longword gsm_L_add P2((a,b), longword a, longword b)
@@ -152,10 +152,14 @@ word gsm_norm P1((a), longword a )
 
 longword gsm_L_asl P2((a,n), longword a, int n)
 {
+	/* The guards and reverse-direction behaviour below are the
+	 * historical gsm_L_asl contract; the in-range shift keeps the
+	 * low 32 bits of the GSM longword (see gsm_shl32 in private.h).
+	 */
 	if (n >= 32) return 0;
 	if (n <= -32) return -(a < 0);
 	if (n < 0) return gsm_L_asr(a, -n);
-	return a << n;
+	return gsm_shl32(a, n);
 }
 
 word gsm_asl P2((a,n), word a, int n)
@@ -163,35 +167,23 @@ word gsm_asl P2((a,n), word a, int n)
 	if (n >= 16) return 0;
 	if (n <= -16) return -(a < 0);
 	if (n < 0) return gsm_asr(a, -n);
-	return a << n;
+	return gsm_shl16(a, n);
 }
 
 longword gsm_L_asr P2((a,n), longword a, int n)
 {
 	if (n >= 32) return -(a < 0);
 	if (n <= -32) return 0;
-	if (n < 0) return a << -n;
-
-#	ifdef	SASR
-		return a >> n;
-#	else
-		if (a >= 0) return a >> n;
-		else return -(longword)( -(ulongword)a >> n );
-#	endif
+	if (n < 0) return gsm_L_asl(a, -n);
+	return gsm_sar32(a, n);
 }
 
 word gsm_asr P2((a,n), word a, int n)
 {
 	if (n >= 16) return -(a < 0);
 	if (n <= -16) return 0;
-	if (n < 0) return a << -n;
-
-#	ifdef	SASR
-		return a >> n;
-#	else
-		if (a >= 0) return a >> n;
-		else return -(word)( -(uword)a >> n );
-#	endif
+	if (n < 0) return gsm_asl(a, -n);
+	return gsm_sar16(a, n);
 }
 
 /* 
