@@ -72,6 +72,13 @@ private:
     void OutputExpression(HLSLExpression* expression, const HLSLType* dstType = NULL);
     void OutputIdentifier(const char* name);
     void OutputArguments(HLSLArgument* argument);
+
+    /** Emits a float RxC matrix constructor with row-major components reordered
+        into the column-major order expected by the GLSL matCxR type. */
+    void OutputMatrixConstructor(HLSLConstructorExpression* constructor);
+
+    /** Emits the overloaded helper functions used to lower every legal matrix mul. */
+    void OutputMatrixMulHelpers();
     
     /**
      * If the statements are part of a function, then returnType can be used to specify the type

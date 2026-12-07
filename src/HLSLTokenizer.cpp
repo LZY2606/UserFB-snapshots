@@ -25,6 +25,10 @@ static const char* _reservedWords[] =
         "float4x4",
         "float4x3",
         "float4x2",
+        "float2x3",
+        "float2x4",
+        "float3x2",
+        "float3x4",
         "half",
         "half2",
         "half3",
@@ -554,7 +558,26 @@ void HLSLTokenizer::Error(const char* format, ...)
     va_end(args);
 
     Log_Error("%s(%d) : %s\n", m_fileName, m_lineNumber, buffer);
-} 
+}
+
+void HLSLTokenizer::ErrorAt(int lineNumber, const char* format, ...)
+{
+    // Only the first error is reported, matching Error().
+    if (m_error)
+    {
+        return;
+    }
+    m_error = true;
+
+    char buffer[1024];
+    va_list args;
+    va_start(args, format);
+    int result = vsnprintf(buffer, sizeof(buffer) - 1, format, args);
+    va_end(args);
+
+    (void)result;
+    Log_Error("%s(%d) : %s\n", m_fileName, lineNumber, buffer);
+}
 
 void HLSLTokenizer::GetTokenName(char buffer[s_maxIdentifier]) const
 {

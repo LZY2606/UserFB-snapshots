@@ -117,6 +117,15 @@ private:
 
     bool CheckTypeCast(const HLSLType& srcType, const HLSLType& dstType);
 
+    /** Validates the argument components of a float RxC matrix constructor. */
+    bool ValidateMatrixConstructor(HLSLConstructorExpression* constructor);
+
+    /** Validates that a matrix row index is a side-effect-free integer expression. */
+    bool ValidateMatrixRowIndex(HLSLArrayAccess* arrayAccess);
+
+    /** Enforces exact matrix dimension matching for mul/transpose calls. */
+    bool CheckMatrixIntrinsicCall(const char* name, const HLSLFunctionCall* functionCall);
+
     const char* GetFileName();
     int GetLineNumber() const;
 

@@ -50,6 +50,14 @@ static const char* GetTypeName(const HLSLType& type)
 	case HLSLBaseType_Float2x2:     return "mat2";
     case HLSLBaseType_Float3x3:     return "mat3";
     case HLSLBaseType_Float4x4:     return "mat4";
+    // HLSL floatRxC is R rows x C columns; GLSL names matrices as matCxR
+    // (first number = columns, second = rows) with default column-major storage.
+    case HLSLBaseType_Float2x3:     return "mat3x2";
+    case HLSLBaseType_Float2x4:     return "mat4x2";
+    case HLSLBaseType_Float3x2:     return "mat2x3";
+    case HLSLBaseType_Float3x4:     return "mat4x3";
+    case HLSLBaseType_Float4x3:     return "mat3x4";
+    case HLSLBaseType_Float4x2:     return "mat2x4";
     case HLSLBaseType_Half:         return "float";
     case HLSLBaseType_Half2:        return "vec2";
     case HLSLBaseType_Half3:        return "vec3";
@@ -57,6 +65,8 @@ static const char* GetTypeName(const HLSLType& type)
 	case HLSLBaseType_Half2x2:      return "mat2";
     case HLSLBaseType_Half3x3:      return "mat3";
     case HLSLBaseType_Half4x4:      return "mat4";
+    case HLSLBaseType_Half4x3:      return "mat3x4";
+    case HLSLBaseType_Half4x2:      return "mat2x4";
     case HLSLBaseType_Bool:         return "bool";
 	case HLSLBaseType_Bool2:        return "bvec2";
 	case HLSLBaseType_Bool3:        return "bvec3";
@@ -84,6 +94,87 @@ static const char* GetTypeName(const HLSLType& type)
 static bool GetCanImplicitCast(const HLSLType& srcType, const HLSLType& dstType)
 {
     return srcType.baseType == dstType.baseType;
+}
+
+// Describes the GLSL 140 representation of every supported float matrix shape.
+// HLSL floatRxC has R rows and C columns and row-major constructor data;
+// GLSL matCxR stores C columns of R elements (column-major).
+struct GLSLMatrixShape
+{
+    HLSLBaseType    baseType;
+    int             rows;   // R (HLSL rows / GLSL second dimension)
+    int             cols;  // C (HLSL columns / GLSL first dimension)
+    const char*     glslType;
+    const char*     rowVectorType; // vecC: the type of HLSL m[r]
+};
+
+static const GLSLMatrixShape kGLSLMatrixShapes[] =
+{
+    { HLSLBaseType_Float2x2, 2, 2, "mat2",   "vec2" },
+    { HLSLBaseType_Float2x3, 2, 3, "mat3x2",  "vec3" },
+    { HLSLBaseType_Float2x4, 2, 4, "mat4x2", "vec4" },
+    { HLSLBaseType_Float3x2, 3, 2, "mat2x3", "vec2" },
+    { HLSLBaseType_Float3x3, 3, 3, "mat3",   "vec3" },
+    { HLSLBaseType_Float3x4, 3, 4, "mat4x3", "vec4" },
+    { HLSLBaseType_Float4x2, 4, 2, "mat2x4", "vec2" },
+    { HLSLBaseType_Float4x3, 4, 3, "mat3x4", "vec3" },
+    { HLSLBaseType_Float4x4, 4, 4, "mat4",   "vec4" },
+};
+
+static const int kNumGLSLMatrixShapes = sizeof(kGLSLMatrixShapes) / sizeof(kGLSLMatrixShapes[0]);
+
+static const GLSLMatrixShape* FindGLSLMatrixShape(HLSLBaseType baseType)
+{
+    for (int i = 0; i < kNumGLSLMatrixShapes; ++i)
+    {
+        if (kGLSLMatrixShapes[i].baseType == baseType)
+            return &kGLSLMatrixShapes[i];
+    }
+    return NULL;
+}
+
+static const GLSLMatrixShape* FindGLSLMatrixShapeBySize(int rows, int cols)
+{
+    for (int i = 0; i < kNumGLSLMatrixShapes; ++i)
+    {
+        if (kGLSLMatrixShapes[i].rows == rows && kGLSLMatrixShapes[i].cols == cols)
+            return &kGLSLMatrixShapes[i];
+    }
+    return NULL;
+}
+
+/** Component count of a scalar/vector expression type (0 for matrices). */
+static int GetExpressionComponentCount(const HLSLExpression* expression)
+{
+    switch (expression->expressionType.baseType)
+    {
+    case HLSLBaseType_Float:
+    case HLSLBaseType_Half:
+    case HLSLBaseType_Bool:
+    case HLSLBaseType_Int:
+    case HLSLBaseType_Uint:
+        return 1;
+    case HLSLBaseType_Float2:
+    case HLSLBaseType_Half2:
+    case HLSLBaseType_Bool2:
+    case HLSLBaseType_Int2:
+    case HLSLBaseType_Uint2:
+        return 2;
+    case HLSLBaseType_Float3:
+    case HLSLBaseType_Half3:
+    case HLSLBaseType_Bool3:
+    case HLSLBaseType_Int3:
+    case HLSLBaseType_Uint3:
+        return 3;
+    case HLSLBaseType_Float4:
+    case HLSLBaseType_Half4:
+    case HLSLBaseType_Bool4:
+    case HLSLBaseType_Int4:
+    case HLSLBaseType_Uint4:
+        return 4;
+    default:
+        return 0;
+    }
 }
 
 static int GetFunctionArguments(HLSLFunctionCall* functionCall, HLSLExpression* expression[], int maxArguments)
@@ -187,6 +278,32 @@ bool GLSLGenerator::Generate(HLSLTree* tree, Target target, Version version, con
         return false;
     }
 
+    // Constant-buffer emulation and row-major packing are not extended to the
+    // new asymmetric float matrices; reject those combinations explicitly
+    // instead of emitting incorrect or unmapped GLSL.
+    if ((m_options.flags & (Flag_EmulateConstantBuffer | Flag_PackMatrixRowMajor)) != 0)
+    {
+        struct NonSquareMatrixTypeVisitor : HLSLTreeVisitor
+        {
+            bool found;
+            NonSquareMatrixTypeVisitor() : found(false) {}
+            virtual void VisitType(HLSLType& type)
+            {
+                if (IsAsymmetricFloatMatrixType(type.baseType))
+                    found = true;
+            }
+        } visitor;
+        visitor.VisitRoot(root);
+        if (visitor.found)
+        {
+            if ((m_options.flags & Flag_PackMatrixRowMajor) != 0)
+                Error("Non-square float matrices (floatRxC with R != C) are not supported with Flag_PackMatrixRowMajor");
+            else
+                Error("Non-square float matrices (floatRxC with R != C) are not supported with Flag_EmulateConstantBuffer");
+            return false;
+        }
+    }
+
     if (m_version == Version_110)
     {
         m_writer.WriteLine(0, "#version 110");
@@ -223,9 +340,23 @@ bool GLSLGenerator::Generate(HLSLTree* tree, Target target, Version version, con
         return false;
     }
 
-    // Output the special function used to access rows in a matrix.
-    m_writer.WriteLine(0, "vec3 %s(mat3 m, int i) { return vec3( m[0][i], m[1][i], m[2][i] ); }", m_matrixRowFunction);
-    m_writer.WriteLine(0, "vec4 %s(mat4 m, int i) { return vec4( m[0][i], m[1][i], m[2][i], m[3][i] ); }", m_matrixRowFunction);
+    // Output the special functions used to access rows in a matrix.
+    // GLSL indexes matrices as m[column][row] while HLSL m[r] selects row r;
+    // these overloads return the C components of HLSL row r for every shape.
+    for (int shapeIndex = 0; shapeIndex < kNumGLSLMatrixShapes; ++shapeIndex)
+    {
+        const GLSLMatrixShape& shape = kGLSLMatrixShapes[shapeIndex];
+        char indices[256];
+        int offset = 0;
+        for (int c = 0; c < shape.cols; ++c)
+        {
+            offset += String_Printf(indices + offset, (int)sizeof(indices) - offset,
+                                     "%s m[%d][i]", c == 0 ? "" : ", ", c);
+        }
+        m_writer.WriteLine(0, "%s %s(%s m, int i) { return %s( %s ); }",
+                           shape.rowVectorType, m_matrixRowFunction, shape.glslType,
+                           shape.rowVectorType, indices);
+    }
 
     // Output the special function used to do matrix cast for OpenGL 2.0
     if (m_version == Version_110)
@@ -234,15 +365,11 @@ bool GLSLGenerator::Generate(HLSLTree* tree, Target target, Version version, con
     }
 
     // Output the special functions used for matrix multiplication lowering
-    // They make sure glsl-optimizer can fold expressions better
+    // They make sure glsl-optimizer can fold expressions better. The overload
+    // set covers every legal float RxC x vector / RxC x RxC combination.
     if (m_tree->NeedsFunction("mul") && (m_options.flags & Flag_LowerMatrixMultiplication))
     {
-        m_writer.WriteLine(0, "vec2 %s(mat2 m, vec2 v) { return m[0] * v.x + m[1] * v.y; }", m_matrixMulFunction);
-        m_writer.WriteLine(0, "vec2 %s(vec2 v, mat2 m) { return vec2(dot(m[0], v), dot(m[1], v)); }", m_matrixMulFunction);
-        m_writer.WriteLine(0, "vec3 %s(mat3 m, vec3 v) { return m[0] * v.x + m[1] * v.y + m[2] * v.z; }", m_matrixMulFunction);
-        m_writer.WriteLine(0, "vec3 %s(vec3 v, mat3 m) { return vec3(dot(m[0], v), dot(m[1], v), dot(m[2], v)); }", m_matrixMulFunction);
-        m_writer.WriteLine(0, "vec4 %s(mat4 m, vec4 v) { return m[0] * v.x + m[1] * v.y + m[2] * v.z + m[3] * v.w; }", m_matrixMulFunction);
-        m_writer.WriteLine(0, "vec4 %s(vec4 v, mat4 m) { return vec4(dot(m[0], v), dot(m[1], v), dot(m[2], v), dot(m[3], v)); }", m_matrixMulFunction);
+        OutputMatrixMulHelpers();
     }
 
     // Output the special function used to emulate HLSL clip.
@@ -496,9 +623,16 @@ void GLSLGenerator::OutputExpression(HLSLExpression* expression, const HLSLType*
     else if (expression->nodeType == HLSLNodeType_ConstructorExpression)
     {
         HLSLConstructorExpression* constructorExpression = static_cast<HLSLConstructorExpression*>(expression);
-        m_writer.Write("%s(", GetTypeName(constructorExpression->type));
-        OutputExpressionList(constructorExpression->argument);
-        m_writer.Write(")");
+        if (IsAsymmetricFloatMatrixType(constructorExpression->type.baseType))
+        {
+            OutputMatrixConstructor(constructorExpression);
+        }
+        else
+        {
+            m_writer.Write("%s(", GetTypeName(constructorExpression->type));
+            OutputExpressionList(constructorExpression->argument);
+            m_writer.Write(")");
+        }
     }
     else if (expression->nodeType == HLSLNodeType_CastingExpression)
     {
@@ -692,14 +826,9 @@ void GLSLGenerator::OutputExpression(HLSLExpression* expression, const HLSLType*
             OutputExpression(memberAccess->object);
             m_writer.Write(")");
 
-			if( memberAccess->object->expressionType.baseType == HLSLBaseType_Float2x2 ||
-				memberAccess->object->expressionType.baseType == HLSLBaseType_Float3x3 ||
-                memberAccess->object->expressionType.baseType == HLSLBaseType_Float4x4 ||
-				memberAccess->object->expressionType.baseType == HLSLBaseType_Half2x2 ||
-				memberAccess->object->expressionType.baseType == HLSLBaseType_Half3x3 ||
-				memberAccess->object->expressionType.baseType == HLSLBaseType_Half4x4 )
+			if( IsMatrixType(memberAccess->object->expressionType.baseType) )
             {
-                // Handle HLSL matrix "swizzling".
+                // Handle HLSL matrix "swizzling" (_mRC / _RC element selects).
                 // TODO: Properly handle multiple element selection such as _m00_m12
                 const char* n = memberAccess->field;
                 while (n[0] != 0)
@@ -741,12 +870,7 @@ void GLSLGenerator::OutputExpression(HLSLExpression* expression, const HLSLType*
         HLSLArrayAccess* arrayAccess = static_cast<HLSLArrayAccess*>(expression);
 
         if (!arrayAccess->array->expressionType.array &&
-			(arrayAccess->array->expressionType.baseType == HLSLBaseType_Float2x2 ||
-			 arrayAccess->array->expressionType.baseType == HLSLBaseType_Float3x3 ||
-             arrayAccess->array->expressionType.baseType == HLSLBaseType_Float4x4 ||
-			 arrayAccess->array->expressionType.baseType == HLSLBaseType_Half2x2 ||
-			 arrayAccess->array->expressionType.baseType == HLSLBaseType_Half3x3 ||
-			 arrayAccess->array->expressionType.baseType == HLSLBaseType_Half4x4 ) )
+            IsMatrixType(arrayAccess->array->expressionType.baseType) )
         {
             // GLSL access a matrix as m[c][r] while HLSL is m[r][c], so use our
             // special row access function to convert.
@@ -1826,6 +1950,179 @@ void GLSLGenerator::OutputCast(const HLSLType& type)
         m_writer.Write("%s", m_matrixCtorFunction);
     else
         OutputDeclaration(type, "");
+}
+
+static const char* GetVectorGLSLName(int components)
+{
+    switch (components)
+    {
+    case 2:  return "vec2";
+    case 3:  return "vec3";
+    case 4:  return "vec4";
+    default: return "vec1";
+    }
+}
+
+void GLSLGenerator::OutputMatrixConstructor(HLSLConstructorExpression* constructor)
+{
+    const GLSLMatrixShape* shape = FindGLSLMatrixShape(constructor->type.baseType);
+    if (shape == NULL)
+    {
+        // Defensive fallback: the caller only routes asymmetric float matrices here.
+        m_writer.Write("%s(", GetTypeName(constructor->type));
+        OutputExpressionList(constructor->argument);
+        m_writer.Write(")");
+        return;
+    }
+
+    struct ComponentSlot
+    {
+        HLSLExpression* expression;
+        int             swizzle; // -1 for a scalar argument, otherwise component index 0..3
+    };
+
+    ComponentSlot slots[16];
+    int slotCount = 0;
+
+    for (HLSLExpression* argument = constructor->argument; argument != NULL; argument = argument->nextExpression)
+    {
+        int components = GetExpressionComponentCount(argument);
+        if (components <= 0 || slotCount + components > 16)
+        {
+            Error("Matrix constructor '%s' expects scalar or vector components", GetTypeName(constructor->type));
+            return;
+        }
+        for (int i = 0; i < components; ++i)
+        {
+            slots[slotCount].expression = argument;
+            slots[slotCount].swizzle = (components == 1) ? -1 : i;
+            ++slotCount;
+        }
+    }
+
+    const int expectedComponents = shape->rows * shape->cols;
+    if (slotCount != expectedComponents)
+    {
+        Error("Matrix constructor '%s' expects exactly %d components but got %d",
+              GetTypeName(constructor->type), expectedComponents, slotCount);
+        return;
+    }
+
+    m_writer.Write("%s(", shape->glslType);
+
+    bool first = true;
+    // The flattened slots are in HLSL row-major order (slot = row*cols + col).
+    // The GLSL matCxR constructor consumes scalars column-major, so emit column
+    // by column; this keeps asymmetric row/column data in the correct place.
+    for (int col = 0; col < shape->cols; ++col)
+    {
+        for (int row = 0; row < shape->rows; ++row)
+        {
+            const ComponentSlot& slot = slots[row * shape->cols + col];
+            if (!first)
+                m_writer.Write(", ");
+            first = false;
+
+            if (slot.swizzle < 0)
+            {
+                OutputExpression(slot.expression);
+            }
+            else
+            {
+                m_writer.Write("(");
+                OutputExpression(slot.expression);
+                m_writer.Write(").%c", "xyzw"[slot.swizzle]);
+            }
+        }
+    }
+
+    m_writer.Write(")");
+}
+
+void GLSLGenerator::OutputMatrixMulHelpers()
+{
+    char tmp[256];
+    const char* swizzle = "xyzw";
+
+    // Vector x matrix (row vector) and matrix x vector (column vector) overloads.
+    for (int i = 0; i < kNumGLSLMatrixShapes; ++i)
+    {
+        const GLSLMatrixShape& shape = kGLSLMatrixShapes[i];
+        const char* vecRows = GetVectorGLSLName(shape.rows);
+
+        // vecR mul(matCxR m, vecC v): m * v, summing over columns of m.
+        std::string line;
+        String_Printf(tmp, sizeof(tmp), "%s %s(%s m, %s v) { return %s(",
+                      vecRows, m_matrixMulFunction, shape.glslType, shape.rowVectorType, vecRows);
+        line += tmp;
+        for (int c = 0; c < shape.cols; ++c)
+        {
+            if (c > 0) line += " + ";
+            String_Printf(tmp, sizeof(tmp), "m[%d] * v.%c", c, swizzle[c]);
+            line += tmp;
+        }
+        line += "); }";
+        m_writer.WriteLine(0, "%s", line.c_str());
+
+        // vecC mul(vecR v, matCxR m): v * m, result component c = dot(m[c], v).
+        line.clear();
+        String_Printf(tmp, sizeof(tmp), "%s %s(%s v, %s m) { return %s(",
+                      shape.rowVectorType, m_matrixMulFunction, vecRows, shape.glslType, shape.rowVectorType);
+        line += tmp;
+        for (int c = 0; c < shape.cols; ++c)
+        {
+            if (c > 0) line += ", ";
+            String_Printf(tmp, sizeof(tmp), "dot(m[%d], v)", c);
+            line += tmp;
+        }
+        line += "); }";
+        m_writer.WriteLine(0, "%s", line.c_str());
+    }
+
+    // Matrix x matrix overloads for every legal pair:
+    // mul(M1(R1xC1), M2(R2xC2)) requires C1 == R2 and yields M(R1xC2) = matC2xR1.
+    for (int i1 = 0; i1 < kNumGLSLMatrixShapes; ++i1)
+    {
+        const GLSLMatrixShape& a = kGLSLMatrixShapes[i1];
+        for (int i2 = 0; i2 < kNumGLSLMatrixShapes; ++i2)
+        {
+            const GLSLMatrixShape& b = kGLSLMatrixShapes[i2];
+            if (a.cols != b.rows)
+                continue;
+
+            const GLSLMatrixShape* result = FindGLSLMatrixShapeBySize(a.rows, b.cols);
+            if (result == NULL)
+                continue;
+
+            std::string line;
+            String_Printf(tmp, sizeof(tmp), "%s %s(%s m1, %s m2) { return %s(",
+                          result->glslType, m_matrixMulFunction, a.glslType, b.glslType, result->glslType);
+            line += tmp;
+
+            // Build the C2 result columns, each a vecR1 with explicit dot products.
+            for (int c2 = 0; c2 < b.cols; ++c2)
+            {
+                if (c2 > 0) line += ", ";
+                String_Printf(tmp, sizeof(tmp), "%s(", GetVectorGLSLName(a.rows));
+                line += tmp;
+
+                for (int r1 = 0; r1 < a.rows; ++r1)
+                {
+                    if (r1 > 0) line += ", ";
+                    for (int k = 0; k < a.cols; ++k)
+                    {
+                        if (k > 0) line += " + ";
+                        String_Printf(tmp, sizeof(tmp), "m1[%d][%d] * m2[%d][%d]", k, r1, c2, k);
+                        line += tmp;
+                    }
+                }
+                line += ")";
+            }
+
+            line += "); }";
+            m_writer.WriteLine(0, "%s", line.c_str());
+        }
+    }
 }
 
 void GLSLGenerator::Error(const char* format, ...)

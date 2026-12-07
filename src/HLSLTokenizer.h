@@ -18,6 +18,10 @@ enum HLSLToken
     HLSLToken_Float4x4,
     HLSLToken_Float4x3,
     HLSLToken_Float4x2,
+    HLSLToken_Float2x3,
+    HLSLToken_Float2x4,
+    HLSLToken_Float3x2,
+    HLSLToken_Float3x4,
     HLSLToken_Half,
     HLSLToken_Half2,
     HLSLToken_Half3,
@@ -138,6 +142,9 @@ public:
     /** Reports an error using printf style formatting. The current line number
     is included. Only the first error reported will be output. */
     void Error(const char* format, ...);
+
+    /** Like Error(), but reports the error at an explicit source line. */
+    void ErrorAt(int lineNumber, const char* format, ...);
 
     /** Gets a human readable text description of the specified token. */
     static void GetTokenName(int token, char buffer[s_maxIdentifier]);

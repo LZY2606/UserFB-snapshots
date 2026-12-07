@@ -44,6 +44,10 @@ namespace M4
         case HLSLBaseType_Float4x4:         return "float4x4";
         case HLSLBaseType_Float4x3:         return "float3x4";
         case HLSLBaseType_Float4x2:         return "float2x4";
+        case HLSLBaseType_Float2x3:         return "float3x2";
+        case HLSLBaseType_Float2x4:         return "float4x2";
+        case HLSLBaseType_Float3x2:         return "float2x3";
+        case HLSLBaseType_Float3x4:         return "float4x3";
         case HLSLBaseType_Half:             return "half";
         case HLSLBaseType_Half2:            return "half2";
         case HLSLBaseType_Half3:            return "half3";

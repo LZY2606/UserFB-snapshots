@@ -40,6 +40,10 @@ const HLSLTypeDimension BaseTypeDimension[HLSLBaseType_Count] =
     HLSLTypeDimension_Vector2,  // HLSLBaseType_Uint2,
     HLSLTypeDimension_Vector3,  // HLSLBaseType_Uint3,
     HLSLTypeDimension_Vector4,  // HLSLBaseType_Uint4,
+    HLSLTypeDimension_Matrix2x3,// HLSLBaseType_Float2x3,
+    HLSLTypeDimension_Matrix2x4,// HLSLBaseType_Float2x4,
+    HLSLTypeDimension_Matrix3x2,// HLSLBaseType_Float3x2,
+    HLSLTypeDimension_Matrix3x4,// HLSLBaseType_Float3x4,
     HLSLTypeDimension_None,     // HLSLBaseType_Texture,
     HLSLTypeDimension_None,     // HLSLBaseType_Sampler,           // @@ use type inference to determine sampler type.
     HLSLTypeDimension_None,     // HLSLBaseType_Sampler2D,
@@ -86,6 +90,10 @@ const HLSLBaseType ScalarBaseType[HLSLBaseType_Count] = {
     HLSLBaseType_Uint,          // HLSLBaseType_Uint2,
     HLSLBaseType_Uint,          // HLSLBaseType_Uint3,
     HLSLBaseType_Uint,          // HLSLBaseType_Uint4,
+    HLSLBaseType_Float,         // HLSLBaseType_Float2x3,
+    HLSLBaseType_Float,         // HLSLBaseType_Float2x4,
+    HLSLBaseType_Float,         // HLSLBaseType_Float3x2,
+    HLSLBaseType_Float,         // HLSLBaseType_Float3x4,
     HLSLBaseType_Unknown,       // HLSLBaseType_Texture,
     HLSLBaseType_Unknown,       // HLSLBaseType_Sampler,           // @@ use type inference to determine sampler type.
     HLSLBaseType_Unknown,       // HLSLBaseType_Sampler2D,

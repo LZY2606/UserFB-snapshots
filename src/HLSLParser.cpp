@@ -537,9 +537,64 @@ const Intrinsic _intrinsic[] =
         Intrinsic( "mul", HLSLBaseType_Float3, HLSLBaseType_Float4, HLSLBaseType_Float4x3 ),
         Intrinsic( "mul", HLSLBaseType_Float2, HLSLBaseType_Float4, HLSLBaseType_Float4x2 ),
 
+        // Complete float RxC grid: vector x matrix (row vector) and matrix x vector (column).
+        // Each signature encodes the exact inner dimension; the overload resolver must not
+        // truncate a longer vector to match these. For M = floatRxC:
+        //   mul(M, floatC) -> floatR   (matrix times column vector)
+        //   mul(floatR, M) -> floatC   (row vector times matrix)
+        Intrinsic( "mul", HLSLBaseType_Float2, HLSLBaseType_Float2x3, HLSLBaseType_Float3 ),
+        Intrinsic( "mul", HLSLBaseType_Float3, HLSLBaseType_Float2,   HLSLBaseType_Float2x3 ),
+        Intrinsic( "mul", HLSLBaseType_Float2, HLSLBaseType_Float2x4, HLSLBaseType_Float4 ),
+        Intrinsic( "mul", HLSLBaseType_Float4, HLSLBaseType_Float2,   HLSLBaseType_Float2x4 ),
+        Intrinsic( "mul", HLSLBaseType_Float3, HLSLBaseType_Float3x2, HLSLBaseType_Float2 ),
+        Intrinsic( "mul", HLSLBaseType_Float2, HLSLBaseType_Float3,   HLSLBaseType_Float3x2 ),
+        Intrinsic( "mul", HLSLBaseType_Float3, HLSLBaseType_Float3x4, HLSLBaseType_Float4 ),
+        Intrinsic( "mul", HLSLBaseType_Float4, HLSLBaseType_Float3,   HLSLBaseType_Float3x4 ),
+        Intrinsic( "mul", HLSLBaseType_Float4, HLSLBaseType_Float4x3, HLSLBaseType_Float3 ),
+        Intrinsic( "mul", HLSLBaseType_Float4, HLSLBaseType_Float4x2, HLSLBaseType_Float2 ),
+
+        // Matrix x matrix: mul(M(R1xC1), M(R2xC2)) requires C1 == R2 and yields M(R1xC2).
+        // C1 == 2.
+        Intrinsic( "mul", HLSLBaseType_Float2x2, HLSLBaseType_Float2x2, HLSLBaseType_Float2x2 ),
+        Intrinsic( "mul", HLSLBaseType_Float2x3, HLSLBaseType_Float2x2, HLSLBaseType_Float2x3 ),
+        Intrinsic( "mul", HLSLBaseType_Float2x4, HLSLBaseType_Float2x2, HLSLBaseType_Float2x4 ),
+        Intrinsic( "mul", HLSLBaseType_Float3x2, HLSLBaseType_Float3x2, HLSLBaseType_Float2x2 ),
+        Intrinsic( "mul", HLSLBaseType_Float3x3, HLSLBaseType_Float3x2, HLSLBaseType_Float2x3 ),
+        Intrinsic( "mul", HLSLBaseType_Float3x4, HLSLBaseType_Float3x2, HLSLBaseType_Float2x4 ),
+        Intrinsic( "mul", HLSLBaseType_Float4x2, HLSLBaseType_Float4x2, HLSLBaseType_Float2x2 ),
+        Intrinsic( "mul", HLSLBaseType_Float4x3, HLSLBaseType_Float4x2, HLSLBaseType_Float2x3 ),
+        Intrinsic( "mul", HLSLBaseType_Float4x4, HLSLBaseType_Float4x2, HLSLBaseType_Float2x4 ),
+        // C1 == 3.
+        Intrinsic( "mul", HLSLBaseType_Float2x2, HLSLBaseType_Float2x3, HLSLBaseType_Float3x2 ),
+        Intrinsic( "mul", HLSLBaseType_Float2x3, HLSLBaseType_Float2x3, HLSLBaseType_Float3x3 ),
+        Intrinsic( "mul", HLSLBaseType_Float2x4, HLSLBaseType_Float2x3, HLSLBaseType_Float3x4 ),
+        Intrinsic( "mul", HLSLBaseType_Float3x2, HLSLBaseType_Float3x3, HLSLBaseType_Float3x2 ),
+        Intrinsic( "mul", HLSLBaseType_Float3x3, HLSLBaseType_Float3x3, HLSLBaseType_Float3x3 ),
+        Intrinsic( "mul", HLSLBaseType_Float3x4, HLSLBaseType_Float3x3, HLSLBaseType_Float3x4 ),
+        Intrinsic( "mul", HLSLBaseType_Float4x2, HLSLBaseType_Float4x3, HLSLBaseType_Float3x2 ),
+        Intrinsic( "mul", HLSLBaseType_Float4x3, HLSLBaseType_Float4x3, HLSLBaseType_Float3x3 ),
+        Intrinsic( "mul", HLSLBaseType_Float4x4, HLSLBaseType_Float4x3, HLSLBaseType_Float3x4 ),
+        // C1 == 4.
+        Intrinsic( "mul", HLSLBaseType_Float2x2, HLSLBaseType_Float2x4, HLSLBaseType_Float4x2 ),
+        Intrinsic( "mul", HLSLBaseType_Float2x3, HLSLBaseType_Float2x4, HLSLBaseType_Float4x3 ),
+        Intrinsic( "mul", HLSLBaseType_Float2x4, HLSLBaseType_Float2x4, HLSLBaseType_Float4x4 ),
+        Intrinsic( "mul", HLSLBaseType_Float3x2, HLSLBaseType_Float3x4, HLSLBaseType_Float4x2 ),
+        Intrinsic( "mul", HLSLBaseType_Float3x3, HLSLBaseType_Float3x4, HLSLBaseType_Float4x3 ),
+        Intrinsic( "mul", HLSLBaseType_Float3x4, HLSLBaseType_Float3x4, HLSLBaseType_Float4x4 ),
+        Intrinsic( "mul", HLSLBaseType_Float4x2, HLSLBaseType_Float4x4, HLSLBaseType_Float4x2 ),
+        Intrinsic( "mul", HLSLBaseType_Float4x3, HLSLBaseType_Float4x4, HLSLBaseType_Float4x3 ),
+        Intrinsic( "mul", HLSLBaseType_Float4x4, HLSLBaseType_Float4x4, HLSLBaseType_Float4x4 ),
+
 		Intrinsic( "transpose", HLSLBaseType_Float2x2, HLSLBaseType_Float2x2 ),
         Intrinsic( "transpose", HLSLBaseType_Float3x3, HLSLBaseType_Float3x3 ),
         Intrinsic( "transpose", HLSLBaseType_Float4x4, HLSLBaseType_Float4x4 ),
+        // Asymmetric float grid: transpose swaps rows and columns.
+        Intrinsic( "transpose", HLSLBaseType_Float3x2, HLSLBaseType_Float2x3 ),
+        Intrinsic( "transpose", HLSLBaseType_Float4x2, HLSLBaseType_Float2x4 ),
+        Intrinsic( "transpose", HLSLBaseType_Float2x3, HLSLBaseType_Float3x2 ),
+        Intrinsic( "transpose", HLSLBaseType_Float4x3, HLSLBaseType_Float3x4 ),
+        Intrinsic( "transpose", HLSLBaseType_Float3x4, HLSLBaseType_Float4x3 ),
+        Intrinsic( "transpose", HLSLBaseType_Float2x4, HLSLBaseType_Float4x2 ),
         Intrinsic( "transpose", HLSLBaseType_Half2x2, HLSLBaseType_Half2x2 ),
         Intrinsic( "transpose", HLSLBaseType_Half3x3, HLSLBaseType_Half3x3 ),
         Intrinsic( "transpose", HLSLBaseType_Half4x4, HLSLBaseType_Half4x4 ),
@@ -672,6 +727,12 @@ const BaseTypeDescription _baseTypeDescriptions[HLSLBaseType_Count] =
         { "uint2",              NumericType_Uint,       2, 1, 1,  2 },      // HLSLBaseType_Uint2
         { "uint3",              NumericType_Uint,       3, 1, 1,  2 },      // HLSLBaseType_Uint3
         { "uint4",              NumericType_Uint,       4, 1, 1,  2 },      // HLSLBaseType_Uint4
+
+        // Full float RxC grid (numComponents = R rows, height = C columns).
+        { "float2x3",           NumericType_Float,      2, 2, 3,  0 },      // HLSLBaseType_Float2x3
+        { "float2x4",           NumericType_Float,      2, 2, 4,  0 },      // HLSLBaseType_Float2x4
+        { "float3x2",           NumericType_Float,      3, 2, 2,  0 },      // HLSLBaseType_Float3x2
+        { "float3x4",           NumericType_Float,      3, 2, 4,  0 },      // HLSLBaseType_Float3x4
 
         { "texture",            NumericType_NaN,        1, 0, 0, -1 },      // HLSLBaseType_Texture
         { "sampler",            NumericType_NaN,        1, 0, 0, -1 },      // HLSLBaseType_Sampler
@@ -914,6 +975,156 @@ static const char* GetTypeName(const HLSLType& type)
     else
     {
         return _baseTypeDescriptions[type.baseType].typeName;
+    }
+}
+
+/** Number of scalar components produced by an expression's type (0 for matrices/user types). */
+static int GetExpressionComponentCount(const HLSLExpression* expression)
+{
+    switch (expression->expressionType.baseType)
+    {
+    case HLSLBaseType_Float:
+    case HLSLBaseType_Half:
+    case HLSLBaseType_Bool:
+    case HLSLBaseType_Int:
+    case HLSLBaseType_Uint:
+        return 1;
+    case HLSLBaseType_Float2:
+    case HLSLBaseType_Half2:
+    case HLSLBaseType_Bool2:
+    case HLSLBaseType_Int2:
+    case HLSLBaseType_Uint2:
+        return 2;
+    case HLSLBaseType_Float3:
+    case HLSLBaseType_Half3:
+    case HLSLBaseType_Bool3:
+    case HLSLBaseType_Int3:
+    case HLSLBaseType_Uint3:
+        return 3;
+    case HLSLBaseType_Float4:
+    case HLSLBaseType_Half4:
+    case HLSLBaseType_Bool4:
+    case HLSLBaseType_Int4:
+    case HLSLBaseType_Uint4:
+        return 4;
+    default:
+        return 0;
+    }
+}
+
+/**
+ * Returns true if the expression cannot modify state when evaluated.
+ * Matrix constructor components and matrix row indices are required to be
+ * side-effect-free so that component reordering/lowering stays semantics-preserving.
+ */
+static bool IsSideEffectFreeExpression(const HLSLExpression* expression)
+{
+    if (expression == NULL)
+        return false;
+
+    switch (expression->nodeType)
+    {
+    case HLSLNodeType_LiteralExpression:
+    case HLSLNodeType_IdentifierExpression:
+        return true;
+
+    case HLSLNodeType_UnaryExpression:
+        {
+            const HLSLUnaryExpression* unary = static_cast<const HLSLUnaryExpression*>(expression);
+            switch (unary->unaryOp)
+            {
+            case HLSLUnaryOp_Negative:
+            case HLSLUnaryOp_Positive:
+            case HLSLUnaryOp_Not:
+            case HLSLUnaryOp_BitNot:
+                return IsSideEffectFreeExpression(unary->expression);
+            default:
+                // ++ / -- modify their operand.
+                return false;
+            }
+        }
+
+    case HLSLNodeType_BinaryExpression:
+        {
+            const HLSLBinaryExpression* binary = static_cast<const HLSLBinaryExpression*>(expression);
+            if (IsAssignOp(binary->binaryOp))
+                return false;
+            return IsSideEffectFreeExpression(binary->expression1) &&
+                   IsSideEffectFreeExpression(binary->expression2);
+        }
+
+    case HLSLNodeType_ConditionalExpression:
+        {
+            const HLSLConditionalExpression* conditional = static_cast<const HLSLConditionalExpression*>(expression);
+            return IsSideEffectFreeExpression(conditional->condition) &&
+                   IsSideEffectFreeExpression(conditional->trueExpression) &&
+                   IsSideEffectFreeExpression(conditional->falseExpression);
+        }
+
+    case HLSLNodeType_CastingExpression:
+        return IsSideEffectFreeExpression(static_cast<const HLSLCastingExpression*>(expression)->expression);
+
+    case HLSLNodeType_ConstructorExpression:
+        {
+            const HLSLConstructorExpression* constructor = static_cast<const HLSLConstructorExpression*>(expression);
+            for (const HLSLExpression* argument = constructor->argument; argument != NULL; argument = argument->nextExpression)
+            {
+                if (!IsSideEffectFreeExpression(argument))
+                    return false;
+            }
+            return true;
+        }
+
+    case HLSLNodeType_MemberAccess:
+        return IsSideEffectFreeExpression(static_cast<const HLSLMemberAccess*>(expression)->object);
+
+    case HLSLNodeType_ArrayAccess:
+        {
+            const HLSLArrayAccess* arrayAccess = static_cast<const HLSLArrayAccess*>(expression);
+            return IsSideEffectFreeExpression(arrayAccess->array) &&
+                   IsSideEffectFreeExpression(arrayAccess->index);
+        }
+
+    case HLSLNodeType_FunctionCall:
+        // User functions and intrinsics may have side effects in general; be conservative.
+        return false;
+
+    default:
+        return false;
+    }
+}
+
+/** Dimension (vector length) of a non-matrix numeric type, or 0. */
+static int GetVectorTypeDimension(HLSLBaseType baseType)
+{
+    switch (baseType)
+    {
+    case HLSLBaseType_Float:
+    case HLSLBaseType_Half:
+    case HLSLBaseType_Bool:
+    case HLSLBaseType_Int:
+    case HLSLBaseType_Uint:
+        return 1;
+    case HLSLBaseType_Float2:
+    case HLSLBaseType_Half2:
+    case HLSLBaseType_Bool2:
+    case HLSLBaseType_Int2:
+    case HLSLBaseType_Uint2:
+        return 2;
+    case HLSLBaseType_Float3:
+    case HLSLBaseType_Half3:
+    case HLSLBaseType_Bool3:
+    case HLSLBaseType_Int3:
+    case HLSLBaseType_Uint3:
+        return 3;
+    case HLSLBaseType_Float4:
+    case HLSLBaseType_Half4:
+    case HLSLBaseType_Bool4:
+    case HLSLBaseType_Int4:
+    case HLSLBaseType_Uint4:
+        return 4;
+    default:
+        return 0;
     }
 }
 
@@ -2197,6 +2408,10 @@ bool HLSLParser::ParsePartialConstructor(HLSLExpression*& expression, HLSLBaseTy
     }    
     constructorExpression->expressionType = constructorExpression->type;
     constructorExpression->expressionType.flags = HLSLTypeFlag_Const;
+    if (!ValidateMatrixConstructor(constructorExpression))
+    {
+        return false;
+    }
     expression = constructorExpression;
     return true;
 }
@@ -2460,6 +2675,19 @@ bool HLSLParser::ParseTerminalExpression(HLSLExpression*& expression, bool& need
                 case HLSLBaseType_Float4x2:
                     arrayAccess->expressionType.baseType = HLSLBaseType_Float2;
                     break;
+                case HLSLBaseType_Float2x3:
+                    // m[r] reads row r of a 2x3 matrix: 3 components.
+                    arrayAccess->expressionType.baseType = HLSLBaseType_Float3;
+                    break;
+                case HLSLBaseType_Float2x4:
+                    arrayAccess->expressionType.baseType = HLSLBaseType_Float4;
+                    break;
+                case HLSLBaseType_Float3x2:
+                    arrayAccess->expressionType.baseType = HLSLBaseType_Float2;
+                    break;
+                case HLSLBaseType_Float3x4:
+                    arrayAccess->expressionType.baseType = HLSLBaseType_Float4;
+                    break;
                 case HLSLBaseType_Half2:
                 case HLSLBaseType_Half3:
                 case HLSLBaseType_Half4:
@@ -2496,6 +2724,16 @@ bool HLSLParser::ParseTerminalExpression(HLSLExpression*& expression, bool& need
                 }
             }
 
+            // A float matrix indexed directly is a row read (m[r] -> floatC);
+            // the row index must be a side-effect-free integer expression.
+            if (!expression->expressionType.array && IsFloatMatrixType(expression->expressionType.baseType))
+            {
+                if (!ValidateMatrixRowIndex(arrayAccess))
+                {
+                    return false;
+                }
+            }
+
             expression = arrayAccess;
             done = false;
         }
@@ -2527,6 +2765,14 @@ bool HLSLParser::ParseTerminalExpression(HLSLExpression*& expression, bool& need
 
             functionCall->function = function;
             functionCall->expressionType = function->returnType;
+
+            // Enforce exact matrix dimension rules independently of the generic
+            // overload conversion ranks (which can truncate long vectors).
+            if (!CheckMatrixIntrinsicCall(identifierExpression->name, functionCall))
+            {
+                return false;
+            }
+
             expression = functionCall;
         }
 
@@ -3329,6 +3575,18 @@ bool HLSLParser::AcceptType(bool allowVoid, HLSLType& type/*, bool acceptFlags*/
     case HLSLToken_Float4x2:
         type.baseType = HLSLBaseType_Float4x2;
         break;
+    case HLSLToken_Float2x3:
+        type.baseType = HLSLBaseType_Float2x3;
+        break;
+    case HLSLToken_Float2x4:
+        type.baseType = HLSLBaseType_Float2x4;
+        break;
+    case HLSLToken_Float3x2:
+        type.baseType = HLSLBaseType_Float3x2;
+        break;
+    case HLSLToken_Float3x4:
+        type.baseType = HLSLBaseType_Float3x4;
+        break;
     case HLSLToken_Half:
         type.baseType = HLSLBaseType_Half;
         break;
@@ -3742,6 +4000,184 @@ const HLSLFunction* HLSLParser::MatchFunctionCall(const HLSLFunctionCall* functi
     return matchedFunction;
 }
 
+bool HLSLParser::ValidateMatrixConstructor(HLSLConstructorExpression* constructor)
+{
+    const HLSLBaseType target = constructor->type.baseType;
+
+    // Only the asymmetric float grid uses the strict row-component contract;
+    // square matrices and half types keep the historical permissive behavior.
+    int rows = 0, cols = 0;
+    if (!GetFloatMatrixShape(target, rows, cols) || rows == cols)
+    {
+        return true;
+    }
+
+    const int expectedComponents = rows * cols;
+    int totalComponents = 0;
+    for (HLSLExpression* argument = constructor->argument; argument != NULL; argument = argument->nextExpression)
+    {
+        int components = GetExpressionComponentCount(argument);
+        if (components == 0)
+        {
+            m_tokenizer.ErrorAt(constructor->line,
+                "matrix constructor '%s' expects scalar or vector components arranged by row",
+                GetTypeName(constructor->type));
+            return false;
+        }
+        if (!IsSideEffectFreeExpression(argument))
+        {
+            m_tokenizer.ErrorAt(constructor->line,
+                "components of matrix constructor '%s' must be side-effect-free expressions",
+                GetTypeName(constructor->type));
+            return false;
+        }
+        totalComponents += components;
+    }
+
+    if (totalComponents != expectedComponents)
+    {
+        m_tokenizer.ErrorAt(constructor->line,
+            "matrix constructor '%s' expects exactly %d scalar components (%d rows x %d columns, arranged by row), but got %d",
+            GetTypeName(constructor->type), expectedComponents, rows, cols, totalComponents);
+        return false;
+    }
+
+    return true;
+}
+
+bool HLSLParser::ValidateMatrixRowIndex(HLSLArrayAccess* arrayAccess)
+{
+    const HLSLExpression* index = arrayAccess->index;
+
+    if (index->expressionType.baseType != HLSLBaseType_Int &&
+        index->expressionType.baseType != HLSLBaseType_Uint)
+    {
+        m_tokenizer.ErrorAt(arrayAccess->line,
+            "matrix row index must be an integer expression (got '%s')",
+            GetTypeName(index->expressionType));
+        return false;
+    }
+
+    if (!IsSideEffectFreeExpression(index))
+    {
+        m_tokenizer.ErrorAt(arrayAccess->line,
+            "matrix row index must be a side-effect-free expression");
+        return false;
+    }
+
+    return true;
+}
+
+static bool GetCallArgumentShape(const HLSLExpression* expression, int& kind, int& dimOrRows, int& cols)
+{
+    kind = 0; // 0 = scalar, 1 = vector, 2 = matrix
+    dimOrRows = 0;
+    cols = 0;
+
+    int rows = 0, columns = 0;
+    if (GetMatrixShape(expression->expressionType.baseType, rows, columns))
+    {
+        kind = 2;
+        dimOrRows = rows;
+        cols = columns;
+        return true;
+    }
+
+    int dimension = GetVectorTypeDimension(expression->expressionType.baseType);
+    if (dimension > 0)
+    {
+        kind = (dimension == 1) ? 0 : 1;
+        dimOrRows = dimension;
+        return true;
+    }
+
+    return false;
+}
+
+bool HLSLParser::CheckMatrixIntrinsicCall(const char* name, const HLSLFunctionCall* functionCall)
+{
+    if (String_Equal(name, "transpose"))
+    {
+        if (functionCall->numArguments != 1 || functionCall->argument == NULL)
+            return true; // Overload resolution already reported the problem.
+
+        const HLSLExpression* argument = functionCall->argument;
+        int kind = 0, a = 0, b = 0;
+        GetCallArgumentShape(argument, kind, a, b);
+        if (kind == 2)
+        {
+            // Every matrix shape in the supported grid has a transpose overload.
+            // The matched intrinsic already determines the result type; nothing
+            // else to enforce here beyond the shape being a known matrix.
+            return true;
+        }
+        return true;
+    }
+
+    if (!String_Equal(name, "mul"))
+        return true;
+
+    if (functionCall->numArguments != 2 || functionCall->argument == NULL || functionCall->argument->nextExpression == NULL)
+        return true; // Overload resolution / GLSL generation handles arity errors.
+
+    const HLSLExpression* first  = functionCall->argument;
+    const HLSLExpression* second = functionCall->argument->nextExpression;
+
+    int kind1 = 0, n1 = 0, c1 = 0;
+    int kind2 = 0, n2 = 0, c2 = 0;
+    GetCallArgumentShape(first,  kind1, n1, c1);
+    GetCallArgumentShape(second, kind2, n2, c2);
+
+    const bool involvesMatrix = (kind1 == 2 || kind2 == 2);
+    if (!involvesMatrix)
+        return true; // Scalar/vector mul keeps the existing implicit conversions.
+
+    bool valid = false;
+    const char* description = "";
+
+    if (kind1 == 2 && kind2 == 2)
+    {
+        // mul(M(R1xC1), M(R2xC2)) requires C1 == R2; result is R1 x C2.
+        valid = (c1 == n2);
+        if (!valid)
+        {
+            description = "matrix inner dimensions do not match";
+        }
+    }
+    else if (kind1 == 2 && kind2 == 1)
+    {
+        // mul(M(RxC), v(C)): matrix times column vector.
+        valid = (c1 == n2);
+        if (!valid)
+            description = "matrix column count does not match vector length";
+    }
+    else if (kind1 == 1 && kind2 == 2)
+    {
+        // mul(v(R), M(RxC)): row vector times matrix.
+        valid = (n1 == n2);
+        if (!valid)
+            description = "vector length does not match matrix row count";
+    }
+    else
+    {
+        description = "mul with a matrix requires a vector or matrix argument";
+    }
+
+    if (!valid)
+    {
+        char type1[64];
+        char type2[64];
+        String_Printf(type1, sizeof(type1), "%s", GetTypeName(first->expressionType));
+        String_Printf(type2, sizeof(type2), "%s", GetTypeName(second->expressionType));
+        m_tokenizer.ErrorAt(functionCall->line,
+            "mul: incompatible matrix dimensions (%s and %s): %s; dimensions must match exactly (no vector truncation)",
+            type1, type2, description);
+        return false;
+    }
+
+    return true;
+}
+
 bool HLSLParser::GetMemberType(const HLSLType& objectType, HLSLMemberAccess * memberAccess)
 {
     const char* fieldName = memberAccess->field;
@@ -3810,8 +4246,9 @@ bool HLSLParser::GetMemberType(const HLSLType& objectType, HLSLMemberAccess * me
 
             int r = (n[0] - '0') - base;
             int c = (n[1] - '0') - base;
-            if (r >= _baseTypeDescriptions[objectType.baseType].height ||
-                c >= _baseTypeDescriptions[objectType.baseType].numComponents)
+            int matrixRows = 0, matrixCols = 0;
+            if (!GetMatrixShape(objectType.baseType, matrixRows, matrixCols) ||
+                r >= matrixRows || c >= matrixCols)
             {
                 return false;
             }

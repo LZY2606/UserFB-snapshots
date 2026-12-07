@@ -58,7 +58,11 @@ enum HLSLTypeDimension
     HLSLTypeDimension_Matrix3x3,
     HLSLTypeDimension_Matrix4x4,
     HLSLTypeDimension_Matrix4x3,
-    HLSLTypeDimension_Matrix4x2
+    HLSLTypeDimension_Matrix4x2,
+    HLSLTypeDimension_Matrix2x3,
+    HLSLTypeDimension_Matrix2x4,
+    HLSLTypeDimension_Matrix3x2,
+    HLSLTypeDimension_Matrix3x4
 };
     
 enum HLSLBaseType
@@ -107,6 +111,12 @@ enum HLSLBaseType
     HLSLBaseType_Ushort4,*/
     HLSLBaseType_LastInteger = HLSLBaseType_Uint4,
     HLSLBaseType_LastNumeric = HLSLBaseType_Uint4,
+    // Full float RxC grid for R,C in 2..4 (floatRxC has R rows and C columns).
+    // Appended after the numeric range so the legacy binary-op lookup table stays aligned.
+    HLSLBaseType_Float2x3,
+    HLSLBaseType_Float2x4,
+    HLSLBaseType_Float3x2,
+    HLSLBaseType_Float3x4,
     HLSLBaseType_Texture,
     HLSLBaseType_Sampler,           // @@ use type inference to determine sampler type.
     HLSLBaseType_Sampler2D,
@@ -139,8 +149,96 @@ inline bool IsSamplerType(HLSLBaseType baseType)
 
 inline bool IsMatrixType(HLSLBaseType baseType)
 {
-    return baseType == HLSLBaseType_Float3x3 || baseType == HLSLBaseType_Float4x4 || baseType == HLSLBaseType_Float4x3 || baseType == HLSLBaseType_Float4x2 ||
-        baseType == HLSLBaseType_Half3x3 || baseType == HLSLBaseType_Half4x4 || baseType == HLSLBaseType_Half4x3 || baseType == HLSLBaseType_Half4x2;
+    return baseType == HLSLBaseType_Float2x2 || baseType == HLSLBaseType_Float3x3 || baseType == HLSLBaseType_Float4x4 || baseType == HLSLBaseType_Float4x3 || baseType == HLSLBaseType_Float4x2 ||
+        baseType == HLSLBaseType_Float2x3 || baseType == HLSLBaseType_Float2x4 || baseType == HLSLBaseType_Float3x2 || baseType == HLSLBaseType_Float3x4 ||
+        baseType == HLSLBaseType_Half2x2 || baseType == HLSLBaseType_Half3x3 || baseType == HLSLBaseType_Half4x4 || baseType == HLSLBaseType_Half4x3 || baseType == HLSLBaseType_Half4x2;
+}
+
+/**
+ * Returns the row/column shape of a supported float matrix type.
+ * In HLSL, floatRxC has R rows and C columns; m[r] is a floatC row vector.
+ * Returns false for non-float (including half) and non-matrix types.
+ */
+inline bool GetFloatMatrixShape(HLSLBaseType baseType, int& rows, int& cols)
+{
+    switch (baseType)
+    {
+    case HLSLBaseType_Float2x2: rows = 2; cols = 2; return true;
+    case HLSLBaseType_Float2x3: rows = 2; cols = 3; return true;
+    case HLSLBaseType_Float2x4: rows = 2; cols = 4; return true;
+    case HLSLBaseType_Float3x2: rows = 3; cols = 2; return true;
+    case HLSLBaseType_Float3x3: rows = 3; cols = 3; return true;
+    case HLSLBaseType_Float3x4: rows = 3; cols = 4; return true;
+    case HLSLBaseType_Float4x2: rows = 4; cols = 2; return true;
+    case HLSLBaseType_Float4x3: rows = 4; cols = 3; return true;
+    case HLSLBaseType_Float4x4: rows = 4; cols = 4; return true;
+    default:                     return false;
+    }
+}
+
+inline bool IsFloatMatrixType(HLSLBaseType baseType)
+{
+    int rows, cols;
+    return GetFloatMatrixShape(baseType, rows, cols);
+}
+
+/** True for the asymmetric (R != C) float matrix shapes added/completed by this feature. */
+inline bool IsAsymmetricFloatMatrixType(HLSLBaseType baseType)
+{
+    int rows, cols;
+    return GetFloatMatrixShape(baseType, rows, cols) && rows != cols;
+}
+
+/** Returns the float vector base type with the requested number of components (2..4). */
+inline HLSLBaseType GetFloatVectorBaseType(int components)
+{
+    switch (components)
+    {
+    case 2:  return HLSLBaseType_Float2;
+    case 3:  return HLSLBaseType_Float3;
+    case 4:  return HLSLBaseType_Float4;
+    default: return HLSLBaseType_Unknown;
+    }
+}
+
+/** Returns the float matrix base type for the given R rows / C columns (R,C in 2..4). */
+inline HLSLBaseType GetFloatMatrixBaseType(int rows, int cols)
+{
+    if (rows == 2)
+    {
+        if (cols == 2) return HLSLBaseType_Float2x2;
+        if (cols == 3) return HLSLBaseType_Float2x3;
+        if (cols == 4) return HLSLBaseType_Float2x4;
+    }
+    else if (rows == 3)
+    {
+        if (cols == 2) return HLSLBaseType_Float3x2;
+        if (cols == 3) return HLSLBaseType_Float3x3;
+        if (cols == 4) return HLSLBaseType_Float3x4;
+    }
+    else if (rows == 4)
+    {
+        if (cols == 2) return HLSLBaseType_Float4x2;
+        if (cols == 3) return HLSLBaseType_Float4x3;
+        if (cols == 4) return HLSLBaseType_Float4x4;
+    }
+    return HLSLBaseType_Unknown;
+}
+
+/** Shape of any matrix type known to the parser (float grid plus the legacy half matrices). */
+inline bool GetMatrixShape(HLSLBaseType baseType, int& rows, int& cols)
+{
+    if (GetFloatMatrixShape(baseType, rows, cols))
+        return true;
+    switch (baseType)
+    {
+    case HLSLBaseType_Half2x2: rows = 2; cols = 2; return true;
+    case HLSLBaseType_Half3x3: rows = 3; cols = 3; return true;
+    case HLSLBaseType_Half4x4: rows = 4; cols = 4; return true;
+    case HLSLBaseType_Half4x3: rows = 4; cols = 3; return true;
+    case HLSLBaseType_Half4x2: rows = 4; cols = 2; return true;
+    default:                   return false;
+    }
 }
 
 inline bool IsScalarType( HLSLBaseType baseType )
