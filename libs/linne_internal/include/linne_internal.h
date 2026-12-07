@@ -8,6 +8,8 @@
 #define LINNE_MEMORY_ALIGNMENT 16
 /* ブロック先頭の同期コード */
 #define LINNE_BLOCK_SYNC_CODE 0xFFFF
+/* ブロックヘッダサイズ: 同期2 + ブロックサイズ4 + CRC2 + タイプ1 + サンプル数2 */
+#define LINNE_BLOCK_HEADER_SIZE 11
 
 /* 内部エンコードパラメータ */
 /* プリエンファシスの係数シフト量 */

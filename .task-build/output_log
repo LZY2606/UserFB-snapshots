@@ -1,0 +1,22 @@
+CASE precision extremes_none checks=4213
+CASE precision extremes_ms checks=8413
+CASE precision smooth_cross24 checks=8413
+CASE precision all_presets checks=32104
+CASE precision short_tail checks=1623
+CASE precision block_bounds checks=8756
+CASE precision input_immutable checks=1027
+GROUP precision cases=7 checks=64549 COMPLETE
+CASE entropy real_compressed_block checks=4104
+CASE entropy synthetic_codec checks=519
+CASE entropy synthetic_k63 checks=517
+CASE entropy bad_partition checks=4
+CASE entropy truncated checks=6
+CASE entropy bad_block_length checks=6
+GROUP entropy cases=6 checks=5156 COMPLETE
+CASE compatibility legacy_bytes checks=7
+CASE compatibility legacy_depths checks=3620
+CASE compatibility block_vs_whole checks=2058
+CASE compatibility external_work_sentinels checks=1038
+CASE compatibility two_instances_interleave checks=3220
+GROUP compatibility cases=5 checks=9943 COMPLETE
+TARGET_COMPLETE cases=18

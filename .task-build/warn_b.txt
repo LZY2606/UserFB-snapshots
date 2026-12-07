@@ -1,0 +1,7 @@
+Undefined symbols for architecture arm64:
+  "_LINNELPC_Predict", referenced from:
+      _LINNEEncoder_EncodeBlock in linne_encoder-33a10c.o
+  "_LINNELPC_Synthesize", referenced from:
+      _LINNEDecoder_DecodeCompressData in linne_decoder-24b0d3.o
+ld: symbol(s) not found for architecture arm64
+clang: error: linker command failed with exit code 1 (use -v to see invocation)

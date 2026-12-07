@@ -8,6 +8,14 @@
 
 /* コーデックバージョン */
 #define LINNE_CODEC_VERSION         2
+/* 32bitロスレス拡張コーデックバージョン */
+#define LINNE_CODEC_VERSION_WIDE    3
+
+/* v3（32bitロスレス）で対応するビット深度/チャンネル/ブロックサイズ */
+#define LINNE_WIDE_BITS_PER_SAMPLE  32
+#define LINNE_WIDE_MIN_NUM_SAMPLES_PER_BLOCK 256
+#define LINNE_WIDE_MAX_NUM_SAMPLES_PER_BLOCK 4096
+#define LINNE_WIDE_SAMPLING_RATE    48000
 
 /* ヘッダサイズ */
 #define LINNE_HEADER_SIZE           30

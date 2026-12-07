@@ -5,6 +5,7 @@
 #include "linne_lpc_synthesize.h"
 #include "linne_internal.h"
 #include "linne_utility.h"
+#include "linne_wide.h"
 #include "linne_coder.h"
 #include "byte_array.h"
 #include "bit_stream.h"
@@ -31,6 +32,9 @@ struct LINNEDecoder {
     int32_t ***params_int; /* LPC係数(int) */
     uint32_t **num_units; /* 各層のユニット数 */
     uint32_t **rshifts; /* 各層のLPC係数右シフト量 */
+    /* v3（32bitロスレス）用64bit作業領域 */
+    struct LINNEWidePreemphasisFilter **wide_de_emphasis; /* 64bitデエンファシス */
+    int64_t **wide_buffer; /* 64bit信号/残差バッファ */
     const struct LINNEParameterPreset *parameter_preset; /* パラメータプリセット */
     struct StaticHuffmanTree coef_tree; /* 係数ハフマン木 */
     uint8_t status_flags; /* 内部状態フラグ */
@@ -141,9 +145,29 @@ static LINNEError LINNEDecoder_CheckHeaderFormat(const struct LINNEHeader *heade
     if (header->format_version != LINNE_FORMAT_VERSION) {
         return LINNE_ERROR_INVALID_FORMAT;
     }
-    /* コーデックバージョン */
-    /* 補足）今のところは不一致なら無条件でエラー */
-    if (header->codec_version != LINNE_CODEC_VERSION) {
+    /* コーデックバージョン: v2（8/16/24bit）とv3（32bitロスレス）を許可 */
+    if ((header->codec_version != LINNE_CODEC_VERSION)
+            && (header->codec_version != LINNE_CODEC_VERSION_WIDE)) {
+        return LINNE_ERROR_INVALID_FORMAT;
+    }
+    /* v2/v3とビット深度の整合性 */
+    if (header->codec_version == LINNE_CODEC_VERSION_WIDE) {
+        if (header->bits_per_sample != LINNE_WIDE_BITS_PER_SAMPLE) {
+            return LINNE_ERROR_INVALID_FORMAT;
+        }
+        if ((header->num_channels != 1) && (header->num_channels != 2)) {
+            return LINNE_ERROR_INVALID_FORMAT;
+        }
+        if (header->sampling_rate != LINNE_WIDE_SAMPLING_RATE) {
+            return LINNE_ERROR_INVALID_FORMAT;
+        }
+        if ((header->num_samples_per_block < LINNE_WIDE_MIN_NUM_SAMPLES_PER_BLOCK)
+                || (header->num_samples_per_block > LINNE_WIDE_MAX_NUM_SAMPLES_PER_BLOCK)) {
+            return LINNE_ERROR_INVALID_FORMAT;
+        }
+    } else if ((header->bits_per_sample != 8)
+            && (header->bits_per_sample != 16)
+            && (header->bits_per_sample != 24)) {
         return LINNE_ERROR_INVALID_FORMAT;
     }
     /* チャンネル数 */
@@ -211,6 +235,10 @@ int32_t LINNEDecoder_CalculateWorkSize(const struct LINNEDecoderConfig *config)
     work_size += LINNE_CALCULATE_2DIMARRAY_WORKSIZE(uint32_t, config->max_num_channels, config->max_num_layers);
     /* 各層のLPC係数右シフト量 */
     work_size += LINNE_CALCULATE_2DIMARRAY_WORKSIZE(uint32_t, config->max_num_channels, config->max_num_layers);
+
+    /* v3（32bitロスレス）用64bit作業領域。ブロック長は仕様上の最大値4096を見込む */
+    work_size += LINNE_CALCULATE_2DIMARRAY_WORKSIZE(struct LINNEWidePreemphasisFilter, config->max_num_channels, LINNE_NUM_PREEMPHASIS_FILTERS);
+    work_size += LINNE_CALCULATE_2DIMARRAY_WORKSIZE(int64_t, config->max_num_channels, LINNE_WIDE_MAX_NUM_SAMPLES_PER_BLOCK);
 
     return work_size;
 }
@@ -281,6 +309,12 @@ struct LINNEDecoder *LINNEDecoder_Create(const struct LINNEDecoderConfig *config
     LINNE_ALLOCATE_2DIMARRAY(decoder->rshifts,
             work_ptr, uint32_t, config->max_num_channels, config->max_num_layers);
 
+    /* v3（32bitロスレス）用64bit作業領域 */
+    LINNE_ALLOCATE_2DIMARRAY(decoder->wide_de_emphasis,
+            work_ptr, struct LINNEWidePreemphasisFilter, config->max_num_channels, LINNE_NUM_PREEMPHASIS_FILTERS);
+    LINNE_ALLOCATE_2DIMARRAY(decoder->wide_buffer,
+            work_ptr, int64_t, config->max_num_channels, LINNE_WIDE_MAX_NUM_SAMPLES_PER_BLOCK);
+
     /* バッファオーバーランチェック */
     /* 補足）既にメモリを破壊している可能性があるので、チェックに失敗したら落とす */
     LINNE_ASSERT((work_ptr - (uint8_t *)work) <= work_size);
@@ -289,6 +323,7 @@ struct LINNEDecoder *LINNEDecoder_Create(const struct LINNEDecoderConfig *config
     for (ch = 0; ch < config->max_num_channels; ch++) {
         for (l = 0; l < LINNE_NUM_PREEMPHASIS_FILTERS; l++) {
             LINNEPreemphasisFilter_Initialize(&decoder->de_emphasis[ch][l]);
+            LINNEWidePreemphasisFilter_Initialize(&decoder->wide_de_emphasis[ch][l]);
         }
     }
 
@@ -422,6 +457,205 @@ static LINNEApiResult LINNEDecoder_DecodeRawData(
 
     /* 読み取りサイズ取得 */
     (*decode_size) = (uint32_t)(read_ptr - data);
+
+    return LINNE_APIRESULT_OK;
+}
+
+/* v3（32bitロスレス）生データブロックデコード */
+static LINNEApiResult LINNEDecoder_DecodeWideRawData(
+        struct LINNEDecoder *decoder,
+        const uint8_t *data, uint32_t payload_size,
+        int32_t **buffer, uint32_t num_channels, uint32_t num_decode_samples,
+        uint32_t *decode_size)
+{
+    uint32_t ch, smpl;
+    const struct LINNEHeader *header;
+    const uint8_t *read_ptr;
+    const uint32_t expect_size = 4U * num_decode_samples * num_channels;
+
+    LINNE_ASSERT(decoder != NULL);
+    LINNE_ASSERT(data != NULL);
+    LINNE_ASSERT(buffer != NULL);
+    LINNE_ASSERT(decode_size != NULL);
+    header = &(decoder->header);
+    LINNE_ASSERT(header->codec_version == LINNE_CODEC_VERSION_WIDE);
+    LINNE_ASSERT(num_channels >= header->num_channels);
+
+    /* 宣言されたブロック長に対して過不足があってはならない */
+    if (payload_size != expect_size) {
+        return LINNE_APIRESULT_DETECT_DATA_CORRUPTION;
+    }
+
+    read_ptr = data;
+    for (smpl = 0; smpl < num_decode_samples; smpl++) {
+        for (ch = 0; ch < header->num_channels; ch++) {
+            uint32_t uval;
+            ByteArray_GetUint32BE(read_ptr, &uval);
+            buffer[ch][smpl] = LINNEUTILITY_UINT32_TO_SINT32(uval);
+            LINNE_ASSERT((uint32_t)(read_ptr - data) <= payload_size);
+        }
+    }
+
+    (*decode_size) = (uint32_t)(read_ptr - data);
+    return LINNE_APIRESULT_OK;
+}
+
+/* ハフマン木を辿ってシンボルを1つ取得（広域ビットリーダ使用） */
+static LINNEApiResult LINNEDecoder_WideGetHuffmanSymbol(
+        const struct StaticHuffmanTree *tree, struct LINNEWideBitReader *reader, uint32_t *symbol)
+{
+    uint32_t node = tree->root_node;
+    uint32_t bit;
+
+    LINNE_ASSERT(tree != NULL);
+    LINNE_ASSERT(reader != NULL);
+    LINNE_ASSERT(symbol != NULL);
+
+    do {
+        if (LINNEWideReader_GetBit(reader, &bit) != 0) {
+            return LINNE_APIRESULT_DETECT_DATA_CORRUPTION;
+        }
+        node = (bit == 0) ? tree->nodes[node].node_0 : tree->nodes[node].node_1;
+        if (node >= 2U * STATICHUFFMAN_MAX_NUM_SYMBOLS) {
+            return LINNE_APIRESULT_DETECT_DATA_CORRUPTION;
+        }
+    } while (node >= tree->num_symbols);
+
+    *symbol = node;
+    return LINNE_APIRESULT_OK;
+}
+
+/* v3（32bitロスレス）圧縮データブロックデコード */
+static LINNEApiResult LINNEDecoder_DecodeWideCompressData(
+        struct LINNEDecoder *decoder,
+        const uint8_t *data, uint32_t payload_size,
+        int32_t **buffer, uint32_t num_channels, uint32_t num_decode_samples,
+        uint32_t *decode_size)
+{
+    uint32_t ch;
+    int32_t l;
+    struct LINNEWideBitReader reader;
+    const struct LINNEHeader *header;
+    LINNEApiResult ret;
+
+    LINNE_ASSERT(decoder != NULL);
+    LINNE_ASSERT(data != NULL);
+    LINNE_ASSERT(buffer != NULL);
+    LINNE_ASSERT(decode_size != NULL);
+    header = &(decoder->header);
+    LINNE_ASSERT(header->codec_version == LINNE_CODEC_VERSION_WIDE);
+    LINNE_ASSERT(num_channels >= header->num_channels);
+
+    if (num_decode_samples > LINNE_WIDE_MAX_NUM_SAMPLES_PER_BLOCK) {
+        return LINNE_APIRESULT_DETECT_DATA_CORRUPTION;
+    }
+
+    /* 宣言されたブロック長のみを読み取り範囲とする（後続ブロックは借用しない） */
+    LINNEWideReader_Open(&reader, data, payload_size);
+
+    /* プリエンファシスパラメータ復号 */
+    for (ch = 0; ch < header->num_channels; ch++) {
+        uint64_t uval;
+        for (l = 0; l < LINNE_NUM_PREEMPHASIS_FILTERS; l++) {
+            if (LINNEWideReader_GetBits(&reader, 64, &uval) != 0) {
+                return LINNE_APIRESULT_DETECT_DATA_CORRUPTION;
+            }
+            decoder->wide_de_emphasis[ch][l].prev = LINNEWide_UInt64ToSInt64(uval);
+            if (LINNEWideReader_GetBits(&reader, LINNE_PREEMPHASIS_COEF_SHIFT - 1, &uval) != 0) {
+                return LINNE_APIRESULT_DETECT_DATA_CORRUPTION;
+            }
+            decoder->wide_de_emphasis[ch][l].coef = (int32_t)uval;
+        }
+    }
+
+    /* 層パラメータ復号（v2と同一フィールド順・幅） */
+    for (ch = 0; ch < header->num_channels; ch++) {
+        for (l = 0; l < (int32_t)decoder->parameter_preset->num_layers; l++) {
+            uint32_t i;
+            uint64_t uval64;
+            if (LINNEWideReader_GetBits(&reader, LINNE_LOG2_NUM_UNITS_BITWIDTH, &uval64) != 0) {
+                return LINNE_APIRESULT_DETECT_DATA_CORRUPTION;
+            }
+            decoder->num_units[ch][l] = (1U << (uint32_t)uval64);
+            if (LINNEWideReader_GetBits(&reader, LINNE_RSHIFT_LPC_COEFFICIENT_BITWIDTH, &uval64) != 0) {
+                return LINNE_APIRESULT_DETECT_DATA_CORRUPTION;
+            }
+            decoder->rshifts[ch][l] = (uint32_t)uval64;
+            for (i = 0; i < decoder->parameter_preset->layer_num_params_list[l]; i++) {
+                uint32_t symbol;
+                ret = LINNEDecoder_WideGetHuffmanSymbol(&decoder->coef_tree, &reader, &symbol);
+                if (ret != LINNE_APIRESULT_OK) {
+                    return ret;
+                }
+                decoder->params_int[ch][l][i] = LINNEUTILITY_UINT32_TO_SINT32(symbol);
+            }
+        }
+    }
+
+    /* 残差復号（各チャンネル連続） */
+    for (ch = 0; ch < header->num_channels; ch++) {
+        if (LINNEWideCoder_ReadChannel(&reader, decoder->wide_buffer[ch], num_decode_samples) != 0) {
+            return LINNE_APIRESULT_DETECT_DATA_CORRUPTION;
+        }
+    }
+
+    /* バイト境界への詰め物を読み捨て、残余は0埋めでなければならない */
+    {
+        uint32_t used_bytes, tail;
+        /* リーダのビット位置から消費バイト数を得る（部分バイトは切り上げ） */
+        used_bytes = reader.byte_pos;
+        if (reader.bit_count > 0) {
+            /* 現在のバッファに残ったビットは詰め物。0であることを確認 */
+            if ((reader.bit_buffer & ((1ULL << reader.bit_count) - 1ULL)) != 0) {
+                return LINNE_APIRESULT_DETECT_DATA_CORRUPTION;
+            }
+        }
+        if (used_bytes > payload_size) {
+            return LINNE_APIRESULT_DETECT_DATA_CORRUPTION;
+        }
+        for (tail = used_bytes; tail < payload_size; tail++) {
+            if (data[tail] != 0) {
+                return LINNE_APIRESULT_DETECT_DATA_CORRUPTION;
+            }
+        }
+        (*decode_size) = payload_size;
+    }
+
+    /* チャンネル毎に合成（64bit域） */
+    for (ch = 0; ch < header->num_channels; ch++) {
+        for (l = (int32_t)decoder->parameter_preset->num_layers - 1; l >= 0; l--) {
+            if (LINNEWideLPC_Synthesize(decoder->wide_buffer[ch], num_decode_samples,
+                        decoder->params_int[ch][l], decoder->parameter_preset->layer_num_params_list[l],
+                        decoder->rshifts[ch][l], decoder->num_units[ch][l]) != 0) {
+                return LINNE_APIRESULT_DETECT_DATA_CORRUPTION;
+            }
+        }
+        if (LINNEWidePreemphasisFilter_MultiStageDeemphasis(
+                    decoder->wide_de_emphasis[ch], LINNE_NUM_PREEMPHASIS_FILTERS,
+                    decoder->wide_buffer[ch], num_decode_samples) != 0) {
+            return LINNE_APIRESULT_DETECT_DATA_CORRUPTION;
+        }
+    }
+
+    /* MS -> LR（64bit域） */
+    if (header->ch_process_method == LINNE_CH_PROCESS_METHOD_MS) {
+        if (header->num_channels < 2) {
+            return LINNE_APIRESULT_INVALID_FORMAT;
+        }
+        LINNEWide_LRConversion(decoder->wide_buffer, num_decode_samples);
+    }
+
+    /* int64 -> int32 出力。範囲外は破損とみなす */
+    for (ch = 0; ch < header->num_channels; ch++) {
+        uint32_t smpl;
+        for (smpl = 0; smpl < num_decode_samples; smpl++) {
+            const int64_t v = decoder->wide_buffer[ch][smpl];
+            if ((v < INT32_MIN) || (v > INT32_MAX)) {
+                return LINNE_APIRESULT_DETECT_DATA_CORRUPTION;
+            }
+            buffer[ch][smpl] = (int32_t)v;
+        }
+    }
 
     return LINNE_APIRESULT_OK;
 }
@@ -571,7 +805,7 @@ LINNEApiResult LINNEDecoder_DecodeBlock(
     uint16_t buf16;
     uint32_t buf32;
     uint16_t num_block_samples;
-    uint32_t block_header_size, block_data_size;
+    uint32_t block_header_size, block_data_size, block_payload_size;
     LINNEApiResult ret;
     LINNEBlockDataType block_type;
     const struct LINNEHeader *header;
@@ -631,8 +865,46 @@ LINNEApiResult LINNEDecoder_DecodeBlock(
     if (num_block_samples > buffer_num_samples) {
         return LINNE_APIRESULT_INSUFFICIENT_BUFFER;
     }
+    if (num_block_samples == 0) {
+        return LINNE_APIRESULT_INVALID_FORMAT;
+    }
     /* ブロックヘッダサイズ */
     block_header_size = (uint32_t)(read_ptr - data);
+
+    /* ブロック長フィールドが示す実データバイト数（CRC2+タイプ1+サンプル数2=5を除く） */
+    if (buf32 < 5U) {
+        return LINNE_APIRESULT_INVALID_FORMAT;
+    }
+    block_payload_size = buf32 - 5U;
+
+    /* v3（32bitロスレス）専用デコード。宣言ブロック長のみを読み取り範囲とする */
+    if (header->codec_version == LINNE_CODEC_VERSION_WIDE) {
+        if (num_block_samples > header->num_samples_per_block) {
+            return LINNE_APIRESULT_DETECT_DATA_CORRUPTION;
+        }
+        switch (block_type) {
+        case LINNE_BLOCK_DATA_TYPE_RAWDATA:
+            ret = LINNEDecoder_DecodeWideRawData(decoder,
+                    read_ptr, block_payload_size, buffer, header->num_channels, num_block_samples, &block_data_size);
+            break;
+        case LINNE_BLOCK_DATA_TYPE_COMPRESSDATA:
+            ret = LINNEDecoder_DecodeWideCompressData(decoder,
+                    read_ptr, block_payload_size, buffer, header->num_channels, num_block_samples, &block_data_size);
+            break;
+        case LINNE_BLOCK_DATA_TYPE_SILENT:
+            ret = LINNEDecoder_DecodeSilentData(decoder,
+                    read_ptr, block_payload_size, buffer, header->num_channels, num_block_samples, &block_data_size);
+            break;
+        default:
+            return LINNE_APIRESULT_INVALID_FORMAT;
+        }
+        if (ret != LINNE_APIRESULT_OK) {
+            return ret;
+        }
+        (*decode_size) = block_header_size + block_data_size;
+        (*num_decode_samples) = num_block_samples;
+        return LINNE_APIRESULT_OK;
+    }
 
     /* データ部のデコード */
     switch (block_type) {
