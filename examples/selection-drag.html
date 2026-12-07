@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EaselJS SelectionDrag example</title>
+<style>
+	html, body { margin: 0; padding: 0; background: #20242a; color: #d8dee9; font: 13px/1.4 -apple-system, Segoe UI, Roboto, sans-serif; }
+	#wrap { display: flex; min-height: 100vh; }
+	#stageWrap { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px; }
+	#canvas { background: #2b3139; border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.35); cursor: default; }
+	#panel { width: 280px; padding: 20px; background: #171a1f; border-left: 1px solid #2e343d; }
+	#panel h1 { margin: 0 0 4px; font-size: 16px; }
+	#panel p { margin: 0 0 14px; color: #8d98a8; }
+	#panel .buttons { display: flex; gap: 8px; margin-bottom: 16px; }
+	#panel button { flex: 1; padding: 7px 10px; border: 1px solid #3a424d; border-radius: 6px; background: #23282f; color: #d8dee9; cursor: pointer; }
+	#panel button:hover { background: #2c323a; }
+	#panel button:active { background: #333b45; }
+	#state { white-space: pre; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: #a8b3c2; background: #11141a; border: 1px solid #2a3039; border-radius: 6px; padding: 10px 12px; }
+	#hint { margin-top: 14px; color: #7c8796; font-size: 12px; }
+	#hint kbd { background: #2b3139; border-radius: 4px; padding: 1px 5px; color: #d8dee9; }
+</style>
+</head>
+<body>
+<div id="wrap">
+	<div id="stageWrap"><canvas id="canvas" width="720" height="460"></canvas></div>
+	<div id="panel">
+		<h1>SelectionDrag</h1>
+		<p>Drag a group. Its bounds snap to the dashed guide lines; the readout shows the current lock.</p>
+		<div class="buttons">
+			<button id="undo">Undo</button>
+			<button id="redo">Redo</button>
+			<button id="cancel">Cancel</button>
+		</div>
+		<div id="state"></div>
+		<div id="hint">
+			Click a group to select, drag anywhere on it to move. Press <kbd>Esc</kbd> to cancel a drag.
+			Each drag is one undo step; a drag that never moves is not recorded.
+		</div>
+	</div>
+</div>
+<script src="../src/createjs/utils/extend.js"></script>
+<script src="../src/createjs/utils/promote.js"></script>
+<script src="../src/createjs/utils/indexOf.js"></script>
+<script src="../src/createjs/utils/deprecate.js"></script>
+<script src="../src/easeljs/utils/UID.js"></script>
+<script src="../src/createjs/events/Event.js"></script>
+<script src="../src/createjs/events/EventDispatcher.js"></script>
+<script src="../src/easeljs/events/MouseEvent.js"></script>
+<script src="../src/easeljs/geom/Matrix2D.js"></script>
+<script src="../src/easeljs/geom/DisplayProps.js"></script>
+<script src="../src/easeljs/geom/Point.js"></script>
+<script src="../src/easeljs/geom/Rectangle.js"></script>
+<script src="../src/easeljs/display/Shadow.js"></script>
+<script src="../src/easeljs/display/Graphics.js"></script>
+<script src="../src/easeljs/display/DisplayObject.js"></script>
+<script src="../src/easeljs/display/Container.js"></script>
+<script src="../src/easeljs/display/Stage.js"></script>
+<script src="../src/easeljs/display/Shape.js"></script>
+<script src="../src/easeljs/display/Text.js"></script>
+<script src="../src/easeljs/ui/SelectionDrag.js"></script>
+<script>
+/* global createjs, requestAnimationFrame */
+(function() {
+	'use strict';
+
+	var capture = 4, release = 9;
+	var stage = new createjs.Stage('canvas');
+	stage.mouseMoveOutside = true;
+
+	var selectionDrag = new createjs.SelectionDrag(stage, {capture: capture, release: release});
+
+	// ---- guides -------------------------------------------------------------
+	var guideLayer = new createjs.Container();
+	guideLayer.mouseEnabled = false;
+	guideLayer.mouseChildren = false;
+	stage.addChild(guideLayer);
+
+	function makeGuide(x, y, width, height, name) {
+		var guide = new createjs.Shape();
+		guide.setBounds(0, 0, width, height);
+		guide.x = x;
+		guide.y = y;
+		guide.name = name;
+		guide.mouseEnabled = false;
+		guide.graphics.beginFill('rgba(94, 200, 255, 0.16)').drawRect(0, 0, Math.max(width, 1), Math.max(height, 1));
+		guide.graphics.beginStroke('#5ec8ff').setStrokeStyle(1).drawRect(0, 0, Math.max(width, 1), Math.max(height, 1));
+		guideLayer.addChild(guide);
+		return guide;
+	}
+
+	// Guides are real display objects with bounds. They are visible helpers here, but the
+	// controller also understands hidden or off-stage guides and skips them.
+	var guides = [
+		makeGuide(180, 60, 0, 340, 'left'),
+		makeGuide(360, 60, 0, 340, 'center-v'),
+		makeGuide(540, 60, 0, 340, 'right'),
+		makeGuide(120, 120, 0, 0, 'dot-a'),
+		makeGuide(200, 360, 0, 0, 'dot-b'),
+		makeGuide(460, 120, 0, 0, 'dot-c')
+	];
+
+	// A guide can be a horizontal line too; its min/center/max y features snap on the y axis.
+	var horizontal = new createjs.Shape();
+	horizontal.setBounds(0, 0, 520, 0);
+	horizontal.x = 100;
+	horizontal.y = 240;
+	horizontal.name = 'horizontal';
+	horizontal.mouseEnabled = false;
+	horizontal.graphics.beginFill('rgba(255, 170, 90, 0.14)').drawRect(0, -1, 520, 2);
+	horizontal.graphics.beginStroke('#ffaa5a').setStrokeStyle(1).drawRect(0, -1, 520, 2);
+	guideLayer.addChild(horizontal);
+	guides.push(horizontal);
+
+	selectionDrag.setGuides(guides);
+
+	// ---- draggable objects --------------------------------------------------
+	function addSelectionMarker(group, bounds) {
+		var marker = new createjs.Shape();
+		marker.graphics.beginStroke('rgba(255,255,255,0.55)').setStrokeStyle(1).drawRect(
+			bounds.x - 6, bounds.y - 6, bounds.width + 12, bounds.height + 12
+		);
+		marker.visible = false;
+		group.addChild(marker);
+		group.selectionMarker = marker;
+	}
+
+	function makeGroup(x, y, rotation, color) {
+		var group = new createjs.Container();
+		group.setTransform(x, y, 1, 1, rotation, 0, 0, 0, 0);
+		group.name = 'group-' + color;
+
+		var body = new createjs.Shape();
+		body.graphics.beginFill(color).setStrokeStyle(2).beginStroke('#ffffff').drawRoundRect(-40, -30, 80, 60, 8);
+		body.graphics.beginFill('rgba(255,255,255,0.25)').drawCircle(0, 0, 12);
+		group.addChild(body);
+		group.setBounds(-40, -30, 80, 60);
+		addSelectionMarker(group, {x:-40, y:-30, width:80, height:60});
+
+		// A nested child that is part of the group; selecting the group moves the child too.
+		var child = new createjs.Shape();
+		child.graphics.beginFill('rgba(0,0,0,0.35)').drawRect(18, -22, 16, 16);
+		child.x = 18;
+		child.y = -22;
+		child.name = 'child';
+		group.addChild(child);
+		return group;
+	}
+
+	var groupA = makeGroup(220, 170, -12, '#e0716b');
+	var groupB = makeGroup(430, 280, 18, '#7fb36a');
+	stage.addChild(groupA, groupB);
+
+	// groupC uses a transformMatrix instead of the usual x/y properties, to show that the
+	// controller only changes its tx/ty and keeps the matrix representation.
+	var groupC = new createjs.Container();
+	groupC.name = 'matrix-group';
+	groupC.transformMatrix = new createjs.Matrix2D(1, 0.12, -0.12, 1, 300, 120);
+	var bodyC = new createjs.Shape();
+	bodyC.graphics.beginFill('#7d8fd4').setStrokeStyle(2).beginStroke('#ffffff').drawRoundRect(-45, -30, 90, 60, 8);
+	bodyC.graphics.beginFill('rgba(255,255,255,0.25)').drawRect(-8, -8, 16, 16);
+	groupC.addChild(bodyC);
+	groupC.setBounds(-45, -30, 90, 60);
+	addSelectionMarker(groupC, {x:-45, y:-30, width:90, height:60});
+	stage.addChild(groupC);
+
+	// ---- selection ----------------------------------------------------------
+	var draggableGroups = [groupA, groupB, groupC];
+	var selection = [groupA];
+
+	function selectGroup(group) {
+		selection = [group];
+		selectionDrag.setSelection(selection);
+		renderSelection();
+	}
+
+	function renderSelection() {
+		for (var i=0; i<draggableGroups.length; i++) {
+			var group = draggableGroups[i];
+			group.selectionMarker.visible = selection.indexOf(group) >= 0;
+		}
+	}
+
+	selectGroup(groupA);
+
+	// ---- input hooks --------------------------------------------------------
+	// Capture-phase listeners run before SelectionDrag's stage listener, so pressing a group
+	// selects it and the same press can start the drag.
+	draggableGroups.forEach(function(group) {
+		group.addEventListener('mousedown', function(evt) {
+			if (group !== selection[0]) { selectGroup(group); }
+		}, true);
+	});
+
+	// ---- readout -----------------------------------------------------------
+	var stateEl = document.getElementById('state');
+	function updateReadout() {
+		var snap = selectionDrag.snapshot();
+		var lockLines = [];
+		['x', 'y'].forEach(function(axis) {
+			var lock = snap.locks[axis];
+			if (lock) {
+				lockLines.push('  ' + axis + ' lock: guide=' + lock.guide.name +
+					' guide.' + lock.guideFeature + ' -> selection.' + lock.selectionFeature);
+			} else {
+				lockLines.push('  ' + axis + ' lock: none');
+			}
+		});
+		stateEl.textContent =
+			'active   ' + snap.active + '\n' +
+			'delta    x=' + snap.delta.x.toFixed(2) + ' y=' + snap.delta.y.toFixed(2) + '\n' +
+			lockLines.join('\n') + '\n' +
+			'undo     ' + snap.undoDepth + '\n' +
+			'redo     ' + snap.redoDepth;
+	}
+
+	function tick() {
+		updateReadout();
+		stage.update();
+		requestAnimationFrame(tick);
+	}
+	requestAnimationFrame(tick);
+
+	// ---- buttons -----------------------------------------------------------
+	document.getElementById('undo').addEventListener('click', function() { selectionDrag.undo(); stage.update(); });
+	document.getElementById('redo').addEventListener('click', function() { selectionDrag.redo(); stage.update(); });
+	document.getElementById('cancel').addEventListener('click', function() { selectionDrag.cancel(); stage.update(); });
+
+	// ---- debug handles -----------------------------------------------------
+	window.example = {
+		stage: stage,
+		selectionDrag: selectionDrag,
+		groups: [groupA, groupB, groupC],
+		guides: guides
+	};
+}());
+</script>
+</body>
+</html>
