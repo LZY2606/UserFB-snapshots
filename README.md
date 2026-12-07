@@ -89,9 +89,87 @@ A `JSMpeg.Player` instance supports the following methods and properties:
 - `.destroy()` – stops playback, disconnects the source and cleans up WebGL and WebAudio state. The player can not be used afterwards. If the player created the canvas element it is removed from the document.
 
 
+## MPEG-1 B-frames (`decodeBFrames`)
+
+The standalone `JSMpeg.Decoder.MPEG1Video` decoder has an opt-in B-picture
+path. Pass `decodeBFrames: true` when constructing the decoder:
+
+```javascript
+var decoder = new JSMpeg.Decoder.MPEG1Video({
+	decodeFirstFrame: false,   // feed the complete material, then pull frames
+	decodeBFrames: true,       // enable real B macroblock decoding + reorder
+	onVideoDecode: function(decoder, elapsedSeconds) { /* one call per frame */ }
+});
+decoder.connect(renderer);     // renderer.render(y, cr, cb) as usual
+decoder.write(pts, mpeg1Bytes); // one write() with the complete elementary stream
+decoder.finish();              // mark input end; this does NOT render a frame
+while (decoder.decode()) {
+	// exactly one display-order frame was delivered per successful call
+}
+```
+
+What the mode provides:
+
+- **Real B reconstruction.** Forward, backward and bidirectional prediction
+  are decoded through the normal macroblock/block pipeline, including each
+  direction's `full_pel` flag and `f_code`, motion-differential residual
+  expansion and predictor wrap, luma/chroma half-pel interpolation, the
+  `(a + b + 1) >> 1` bidirectional combine (both sides interpolated first;
+  residuals are added once), B intra macroblocks, quantizer-scale updates,
+  coded-block patterns with or without residuals, and `address_increment`
+  skipped macroblocks. Skipped B macroblocks inherit the prediction direction
+  and vectors of the previous valid inter macroblock (the P-picture
+  zero-vector reset rule is not applied); slice and intra predictor resets
+  follow the format.
+- **Display order, not decode order.** The stream is decoded in decode order
+  (e.g. `I0/P3/B1/B2/P6/B4/B5/...`) but frames are delivered to the existing
+  renderer and `onVideoDecode` in display order (`I0/B1/B2/P3/...`). A
+  `decode()` call may decode the later reference a B frame needs first; each
+  successful `decode()` still delivers exactly one frame and returns `true`,
+  and a call with no deliverable frame returns `false`. After `n` successful
+  deliveries `decoder.currentTime` equals the first PTS plus `n / frameRate`;
+  the first PTS is the display-time origin. Advancement and callbacks are
+  identical with or without a renderer connected (one callback per frame).
+- **Reference memory.** B pictures never enter the I/P reference chain. The
+  decoder keeps at most three complete Y/Cr/Cb plane sets plus the original
+  64-entry block workspace; a reconstructed reference that is waiting for
+  display shares its plane set with the reorder queue and is not overwritten
+  by the next picture.
+- **`finish()` and draining.** `finish()` only marks the input finished and
+  never renders or advances time. Continue calling `decode()` afterwards:
+  the last delayed reference picture (for example the P that follows a run of
+  B frames) is delivered exactly once. Calling `finish()` again or calling
+  `decode()` after the queue is drained returns `false`, does not republish a
+  frame or callback, and leaves `currentTime` unchanged. Any `write()` after
+  `finish()` throws an explicit error.
+- **Compatibility.** With `decodeBFrames` omitted or `false` (the default),
+  the original I/P decoding path, pixels, callbacks and timing are
+  unchanged; B pictures are skipped exactly as before. I/P-only material in
+  the new mode delivers the same complete I/P pixels.
+
+The supported test material is a complete progressive 4:2:0 MPEG-1
+elementary stream that starts with an I frame, has fixed dimensions and frame
+rate, no open GOP and no D pictures; byte-level continuation across multiple
+`write()` calls is not required.
+
+The B-frame test registry (`tests/bframes.cjs`, groups `prediction`,
+`reorder`, `compatibility`) constructs small streams with the Node standard
+library and checks pixels against an independently implemented prediction
+oracle; `examples/bframes.cjs` decodes the attached 48×32 `fixtures/bframes.m1v`
+against the independent `fixtures/bframes.yuv` reference. Everything runs
+without npm packages, a browser or FFmpeg:
+
+```sh
+bash task_support/run.sh target      # all three test groups + fixed consumer + example + I/P baseline
+node task_support/target-driver.cjs  # run only the tests/bframes.cjs registry
+node task_support/consumer.cjs       # fixed 12-frame B-frame consumer check
+node examples/bframes.cjs            # prints BFRAMES_DEMO_OK on success
+```
+
+
 ## Encoding Video/Audio for JSMpeg
 
-JSMpeg only supports playback of MPEG-TS containers with the MPEG1 Video Codec and the MP2 Audio Codec. The Video Decoder does not handle B-Frames correctly (though no modern encoder seems to use these by default anyway) and the width of the video has to be a multiple of 2.
+JSMpeg only supports playback of MPEG-TS containers with the MPEG1 Video Codec and the MP2 Audio Codec. The default video path decodes I/P pictures and skips B pictures; the standalone `JSMpeg.Decoder.MPEG1Video` decoder additionally offers an opt-in `decodeBFrames: true` mode with full B-picture reconstruction and display-order reordering (see [MPEG-1 B-frames (`decodeBFrames`)](#mpeg-1-b-frames-decodebframes) below). The width of the video has to be a multiple of 2.
 
 You can encode a suitable video using [ffmpeg](https://ffmpeg.org/) like this:
 
