@@ -31,5 +31,14 @@ struct anim_graph_player_context final {
 
   // Phase given by a parent node to be used in sync mode.
   std::optional<float> sync_phase;
+
+  // `True` when the graph is driven by the state machine's event clock:
+  // the player splits a play call into exact segments at phase breakpoints
+  // and transition boundaries and drives every segment with its own dt.
+  // In this mode a node that is played for the first time still consumes
+  // the segment dt from phase zero, instead of being pinned to phase zero.
+  // The legacy one-shot update (including the very first initialization
+  // play and graphs whose root is not a state machine) leaves this false.
+  bool event_clock = false;
 };
 }  // namespace eely::internal

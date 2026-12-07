@@ -15,6 +15,29 @@ The current version includes:
 * Layering animations with different masks
 * Animation graphs. Graphs describe the logic of how a final pose is calculated and consist of nodes that perform different operations such as playing a single clip, combining clips, blending poses with different weights, running state machines, and others
 
+### Event clock for state machines
+
+The runtime state machine advances time on an explicit event clock instead of applying one `dt` to the whole graph. A `play(dt, params, pose)` call is split into exact segments at phase breakpoints and transition boundaries, so the result no longer depends on how the timeline is chunked into calls (one advance and arbitrary splits agree within the `1e-4` pose scale; no fixed-step approximation is used).
+
+The rules implemented for the forward-playback path are:
+
+* A phase condition triggers at the real moment the state phase first reaches its breakpoint inside the traversed interval. Several edges satisfying at the same moment are selected in the original array order.
+* The source pose is sampled at that event moment and frozen (the existing frozen-fade save/restore/blend definition is kept). The destination action starts at phase zero and keeps playing for the time consumed by the transition.
+* When a transition ends, the destination state keeps the phase/time it accumulated; the remaining `dt` continues and is used to check the destination's outgoing edges. Breakpoints the destination already crossed while transitioning are checked immediately at transition end, starting the next transition on the current pose (the clock never jumps back to a past breakpoint to capture a source).
+* At the beginning of every `play` call the current phase is checked first, so a parameter that only satisfies a transition later starts it on the current pose. Parameters are fixed for the duration of one `play` call.
+* A single call can cross multiple states, transitions and state-machine cycles. Zero-duration transitions are hard cuts; zero-duration edges are guaranteed not to form cycles.
+* The first `play` is the existing initialization and does not consume `dt`; afterwards `dt == 0` re-evaluates the current clock without advancing time.
+
+Supported scope of the new clock: the graph root is a state machine; each state pose is a clip or a plain tree of blend/sum nodes; `dt` is a finite non-negative value; transitions are non-reversible. The legacy synchronized graph path, plain clip/blend/sum playback, the cooked asset format and shared cooked projects (multiple players stay independent) remain compatible.
+
+`examples/event_time.cpp` is a windowless demo that cooks a three-state action chain with non-commutative parent/child rotations and compares one advance against unequal step sequences; it prints `EVENT_TIME_DEMO_OK` on success. `tests/event_time.cpp` registers `boundaries`, `chains` and `pipeline` cases through `task_support/check.h` (no `main`). Run the whole task verification with:
+
+```sh
+bash task_support/run.sh target
+```
+
+It rebuilds every core production translation unit, runs the fixed production consumer, the event-time test harness and the example, and keeps the normal state-path regression.
+
 Work in progress:
 * Inverse kinematics with joint constraints
 

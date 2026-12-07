@@ -60,10 +60,28 @@ public:
   // This might differ from original destination if transition was reversed.
   [[nodiscard]] anim_graph_player_node_state* get_current_destination_state_node();
 
+  // Event-clock lifecycle: begin a forward (non-reversible) transition
+  // from `source` at the normalized phase the source had at the event
+  // moment. The source pose at this phase is captured and frozen on the
+  // first event segment; the destination starts from phase zero.
+  void begin_event_forward(anim_graph_player_node_state* source, float source_event_phase);
+
+  // Return `true` if this transition was started through the event clock
+  // and its event segment state is owned by the clock driver.
+  [[nodiscard]] bool event_lifecycle_active() const;
+
 protected:
   void compute_impl(const anim_graph_player_context& context, std::any& out_result) override;
 
 private:
+  // Event-clock version of `compute_impl`: advances the transition by the
+  // exact segment dt and captures the frozen source pose once.
+  void compute_event_clock(const anim_graph_player_context& context, std::any& out_result);
+
+  // Legacy one-shot version used by the first initialization play and by
+  // any path that does not go through the state machine event clock.
+  void compute_legacy(const anim_graph_player_context& context, std::any& out_result);
+
   [[maybe_unused]] transition_type _type;  // Will be used once other transition types are added
   bool _reversible;
   anim_graph_player_node_base* _condition_node{nullptr};
@@ -72,6 +90,11 @@ private:
   bool _reversed{false};
   anim_graph_player_node_state* _current_source{nullptr};
   anim_graph_player_node_state* _current_destination{nullptr};
+
+  // Event-clock lifecycle state.
+  bool _event_lifecycle{false};
+  bool _event_source_captured{false};
+  float _event_source_phase{0.0F};
 
   bool _saved_pose_slots_acquired{false};
   std::array<gsl::index, 2> _saved_pose_slots;

@@ -1,0 +1,33 @@
+EVENT_TIME_CONSUMER_OK
+clang++: warning: treating 'c' input as 'c++' when in C++ mode, this behavior is deprecated [-Wdeprecated]
+event_time demo: three-state chain A->B->C, total dt=1.25s
+  one-shot root object x = 20.449949
+  chunked  root object x = 20.449949 (steps 0.37/0.23/0.11/0.29/0.25)
+  aligned  root object x = 20.449949 (steps 0.5/0.2/0.1/0.3/0.15)
+  max local TRS diff   one-shot vs chunked: 0.000e+00
+  max object TRS diff  one-shot vs chunked: 0.000e+00
+  max object TRS diff  one-shot vs aligned: 1.192e-07
+EVENT_TIME_DEMO_OK
+  headline coarse=5.299980 split=5.299979 normal=0.250000
+CASE boundaries headline_numbers checks=6
+CASE boundaries nonzero_phase_crossing checks=10
+CASE boundaries exact_completion checks=6
+CASE boundaries dt_zero_holds_clock checks=9
+GROUP boundaries cases=4 checks=31 COMPLETE
+CASE chains multiple_positive_transitions checks=5
+  passed-bp mid=12.662452 expected~12.6625
+CASE chains destination_breakpoint_passed checks=5
+CASE chains hardcut_zero_duration_chain checks=5
+CASE chains cycles_and_loops checks=10
+GROUP chains cases=4 checks=25 COMPLETE
+  param-delayed mid=5.199979 expected~5.2
+CASE pipeline param_delayed_satisfaction checks=5
+CASE pipeline param_satisfied_at_init checks=6
+  rotation pipeline diffs local=1.91e-06/5.96e-08/0.00e+00 object=1.91e-06/3.58e-07/0.00e+00
+CASE pipeline rotation_blend_sum_pipeline checks=10
+  sync blend diffs object=0.00e+00 local=5.96e-08
+CASE pipeline sync_blend_regression checks=6
+CASE pipeline shared_project_independent_players checks=9
+GROUP pipeline cases=5 checks=36 COMPLETE
+TARGET_COMPLETE cases=13
+EELY_STATE_NORMAL_OK x=0.250000

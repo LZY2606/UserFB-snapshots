@@ -5,6 +5,8 @@
 #include "eely/anim_graph/anim_graph_player_node_base.h"
 #include "eely/base/assert.h"
 
+#include <cmath>
+
 namespace eely::internal {
 // Base class for graph nodes that produce pose jobs.
 // Pose nodes can be seen as animations, thus they have duration and phase.
@@ -30,6 +32,18 @@ public:
   // thus state machine can move to the state it is transitioning into without any extra work.
   float get_next_phase_unwrapped(const anim_graph_player_context& context) const;
 
+  // Set this node's normalized phase directly.
+  // Used by the state machine event clock to force a boundary
+  // (e.g. a zero-duration transition or a transition that ends on a segment).
+  void set_phase(float phase);
+
+  // Reset this node's phase clock back to zero.
+  // Called when a state is entered through a transition: the destination
+  // action always starts from phase zero, even if the same state was
+  // visited earlier (e.g. in a state machine cycle).
+  // Pose trees override this to reset their children as well.
+  virtual void reset_phase_clock();
+
 protected:
   // Describes how phase is changed during this node's work.
   enum phase_rules {
@@ -54,7 +68,7 @@ protected:
   // Set this node's duration in seconds.
   void set_duration_s(float duration_s);
 
-  // Applies normalized value from `get_next_phase`,
+  // Apply normalized value from `get_next_phase`,
   // i.e. calculates and applies phase based on specified rules for this node.
   void apply_next_phase(const anim_graph_player_context& context);
 
@@ -96,6 +110,18 @@ inline void anim_graph_player_node_pose_base::set_duration_s(const float duratio
 {
   EXPECTS(duration_s >= 0.0F);
   _duration_s = duration_s;
+}
+
+inline void anim_graph_player_node_pose_base::set_phase(const float phase)
+{
+  EXPECTS(std::isfinite(phase));
+  EXPECTS(phase >= 0.0F && phase <= 1.0F);
+  _phase = phase;
+}
+
+inline void anim_graph_player_node_pose_base::reset_phase_clock()
+{
+  _phase = 0.0F;
 }
 
 inline void anim_graph_player_node_pose_base::set_phase_copy_source(

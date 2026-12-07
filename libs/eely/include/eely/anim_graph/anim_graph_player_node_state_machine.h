@@ -4,6 +4,7 @@
 #include "eely/anim_graph/anim_graph_player_node_base.h"
 #include "eely/anim_graph/anim_graph_player_node_pose_base.h"
 #include "eely/anim_graph/anim_graph_player_node_state.h"
+#include "eely/skeleton/skeleton_pose.h"
 
 #include <any>
 #include <stack>
@@ -41,6 +42,16 @@ public:
   // This is needed because there can be multiple sources for a transition.
   [[nodiscard]] anim_graph_player_node_state* get_transition_source() const;
 
+  // Advance the state machine through one `play` call using the event clock:
+  // the remaining dt is split into exact segments at phase breakpoints and
+  // transition boundaries; every segment is computed and its job queue is
+  // executed immediately so that frozen poses are captured at the right
+  // event and reused mutable jobs are never queued twice.
+  // Supported scope: forward playback, non-reversible transitions,
+  // finite non-negative dt, parameters fixed for the call.
+  void advance_event_clock(const anim_graph_player_context& context, float dt_s,
+                           skeleton_pose& out_pose);
+
 protected:
   void compute_impl(const anim_graph_player_context& context, std::any& out_result) override;
 
@@ -50,6 +61,23 @@ private:
   bool update_state(const anim_graph_player_context& context, float pending_phase);
 
   void update_phase_copy_source();
+
+  // Evaluate outgoing transitions of `state` in original array order with
+  // the candidate phase set to `candidate_phase`; start the first one whose
+  // conditions are satisfied. Return `true` if a transition was started.
+  bool select_transition_at_phase(const anim_graph_player_context& context,
+                                  anim_graph_player_node_state* state, float candidate_phase);
+
+  // Run one clock segment: give the active node the exact segment dt,
+  // compute its jobs and execute the queue into `out_pose`.
+  void run_clock_segment(const anim_graph_player_context& context, float segment_dt_s,
+                         skeleton_pose& out_pose);
+
+  // Find the next breakpoint occurrence strictly ahead of `state`'s current
+  // phase and return the normalized breakpoint phase and the seconds needed
+  // to reach it. Return `false` if the state has no breakpoints.
+  bool find_next_breakpoint(const anim_graph_player_node_state* state, float& out_phase,
+                            float& out_time_s) const;
 
   // Contains pointer to a state machine being updated.
   // Stack is needed because state machines can be nested.

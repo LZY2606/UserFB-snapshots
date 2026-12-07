@@ -1,0 +1,15 @@
+#!/bin/sh
+# Local verification shim: the agent Seatbelt sandbox denies writes to the
+# system /var/folders temp that bare /usr/bin/mktemp resolves to here.
+# Only used to exercise task_support/run.sh end-to-end in this session;
+# not part of the deliverable and not referenced by the task scripts.
+dir="${MKTEMP_SHIM_DIR:-.task-build/tmp}"
+mkdir -p "$dir" || exit 1
+name="runsh_$$_$RANDOM.$$"
+path="$dir/$name"
+if [ "$1" = "-d" ]; then
+  mkdir -p "$path" && printf '%s\n' "$path"
+else
+  : > "$path" || exit 1
+  printf '%s\n' "$path"
+fi

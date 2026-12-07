@@ -118,6 +118,25 @@ void anim_graph_player::play(float dt_s, const params& params, skeleton_pose& ou
   anim_graph_player_context context{
       .job_queue = _job_queue, .params = params, .play_counter = _play_counter, .dt_s = dt_s};
 
+  // The first play is the existing initialization: runtime nodes are put
+  // into their initial phase-zero state and dt is not consumed.
+  if (_play_counter == 1) {
+    _root_node->compute(context);
+    _job_queue.execute(out_pose);
+    return;
+  }
+
+  // A state machine root is advanced with the exact event clock: dt is
+  // consumed segment by segment by states, transitions and successor
+  // states, so one advance and arbitrarily chunked advances agree.
+  if (_root_node->get_type() == anim_graph_node_type::state_machine) {
+    auto* state_machine{polymorphic_downcast<anim_graph_player_node_state_machine*>(_root_node)};
+    state_machine->advance_event_clock(context, dt_s, out_pose);
+    return;
+  }
+
+  // Plain clip / blend / sum graphs and any other root keep the original
+  // one-shot update path.
   _root_node->compute(context);
 
   _job_queue.execute(out_pose);

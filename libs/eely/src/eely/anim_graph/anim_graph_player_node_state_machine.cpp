@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <any>
+#include <cmath>
+#include <limits>
 #include <stack>
 #include <vector>
 
@@ -239,6 +241,224 @@ void anim_graph_player_node_state_machine::update_phase_copy_source()
   }
   else {
     set_phase_copy_source(_current_node);
+  }
+}
+
+bool anim_graph_player_node_state_machine::select_transition_at_phase(
+    const anim_graph_player_context& context,
+    anim_graph_player_node_state* state,
+    const float candidate_phase)
+{
+  EXPECTS(state != nullptr);
+
+  _transition_source_candidate = state;
+  _transition_source_candidate_phase = candidate_phase;
+
+  // Edges are tested in the original array order; the first one whose
+  // conditions are satisfied at this moment wins.
+  for (anim_graph_player_node_state_transition* transition : state->get_out_transitions()) {
+    EXPECTS(transition != nullptr);
+
+    if (!transition->conditions_are_satisfied(context)) {
+      continue;
+    }
+
+    _transition_source = state;
+    _current_node = transition;
+
+    // The source pose is the state's pose at the event phase and is frozen
+    // by the transition. The destination action restarts from phase zero.
+    transition->begin_event_forward(state, candidate_phase);
+    transition->get_current_destination_state_node()->reset_phase_clock();
+
+    return true;
+  }
+
+  return false;
+}
+
+void anim_graph_player_node_state_machine::run_clock_segment(
+    const anim_graph_player_context& context,
+    const float segment_dt_s,
+    skeleton_pose& out_pose)
+{
+  EXPECTS(std::isfinite(segment_dt_s) && segment_dt_s >= 0.0F);
+
+  anim_graph_player_context segment_context{context};
+  segment_context.dt_s = segment_dt_s;
+  segment_context.event_clock = true;
+
+  // Refresh duration data for the active node with this segment context.
+  _current_node->update_duration(segment_context);
+
+  // Compute the segment's job graph and execute it immediately.
+  // Flushing per segment is what makes save/restore jobs run on the pose
+  // of the exact event and keeps reused mutable job objects from being
+  // referenced several times by one deferred queue.
+  (void)_current_node->compute(segment_context);
+
+  context.job_queue.execute(out_pose);
+}
+
+bool anim_graph_player_node_state_machine::find_next_breakpoint(
+    const anim_graph_player_node_state* state,
+    float& out_phase,
+    float& out_time_s) const
+{
+  const std::vector<float>& breakpoints{state->get_breakpoints()};
+  if (breakpoints.empty()) {
+    return false;
+  }
+
+  const float current_phase{state->get_phase()};
+  const float duration_s{state->get_duration_s()};
+  EXPECTS(duration_s > 0.0F);
+
+  // Breakpoints are normalized phases in [0, 1] and recur once per clip
+  // loop. Find the smallest occurrence strictly ahead of the current phase.
+  constexpr float phase_ahead_epsilon{1.0e-7F};
+  float best_target{std::numeric_limits<float>::infinity()};
+  float best_breakpoint{0.0F};
+
+  for (const float breakpoint : breakpoints) {
+    const float target{
+        (breakpoint > current_phase + phase_ahead_epsilon) ? breakpoint : breakpoint + 1.0F};
+
+    if (target < best_target) {
+      best_target = target;
+      best_breakpoint = breakpoint;
+    }
+  }
+
+  out_phase = best_breakpoint;
+  out_time_s = (best_target - current_phase) * duration_s;
+
+  return true;
+}
+
+void anim_graph_player_node_state_machine::advance_event_clock(
+    const anim_graph_player_context& context,
+    const float dt_s,
+    skeleton_pose& out_pose)
+{
+  EXPECTS(std::isfinite(dt_s) && dt_s >= 0.0F);
+
+  // Condition nodes and transition nodes query the current state machine
+  // through this stack while the clock is running.
+  active_state_machines_stack.push(this);
+
+  struct stack_guard final {
+    ~stack_guard() { anim_graph_player_node_state_machine::active_state_machines_stack.pop(); }
+  } stack_guard;
+
+  // If the legacy first-play initialization left the machine inside a
+  // transition, adopt that transition into the event-clock lifecycle.
+  if (_current_node->get_type() == anim_graph_node_type::state_transition) {
+    auto* current_transition{
+        polymorphic_downcast<anim_graph_player_node_state_transition*>(_current_node)};
+
+    if (!current_transition->event_lifecycle_active()) {
+      anim_graph_player_node_state* source{
+          _transition_source != nullptr ? _transition_source : _state_nodes.front()};
+
+      current_transition->begin_event_forward(source, _transition_source_candidate_phase);
+      current_transition->get_current_destination_state_node()->reset_phase_clock();
+    }
+  }
+
+  float remaining_s{dt_s};
+
+  // Each iteration consumes a positive-length state interval or one
+  // transition segment. Zero-length segments only happen at exact event
+  // boundaries / dt == 0, and zero-duration edges are guaranteed not to
+  // form cycles, so the loop always makes progress in consumed time.
+  constexpr int max_segments_per_play{100000};
+  int segment_count{0};
+
+  while (true) {
+    EXPECTS(++segment_count <= max_segments_per_play);
+
+    if (_current_node->get_type() == anim_graph_node_type::state) {
+      auto* current_state{polymorphic_downcast<anim_graph_player_node_state*>(_current_node)};
+
+      // Opening check at the current phase. This runs at the start of every
+      // play call and immediately after a transition lands in a state:
+      // conditions already satisfied at the current phase (including
+      // breakpoints the destination crossed while transitioning) start a
+      // transition on the current pose, without jumping back to a past
+      // breakpoint to capture the source.
+      if (select_transition_at_phase(context, current_state, current_state->get_phase())) {
+        continue;
+      }
+
+      float breakpoint_phase{0.0F};
+      float time_to_breakpoint_s{0.0F};
+      const bool has_breakpoint{
+          find_next_breakpoint(current_state, breakpoint_phase, time_to_breakpoint_s)};
+
+      float segment_dt_s;
+      bool reaches_breakpoint{false};
+
+      if (!has_breakpoint) {
+        segment_dt_s = remaining_s;
+      }
+      else if (time_to_breakpoint_s <= remaining_s) {
+        // The interval reaches the breakpoint within this call: split the
+        // dt exactly at the event moment.
+        segment_dt_s = time_to_breakpoint_s;
+        reaches_breakpoint = true;
+      }
+      else {
+        segment_dt_s = remaining_s;
+      }
+
+      run_clock_segment(context, segment_dt_s, out_pose);
+      remaining_s = std::max(0.0F, remaining_s - segment_dt_s);
+
+      if (reaches_breakpoint) {
+        // Trigger at the real breakpoint moment; simultaneously satisfied
+        // outgoing edges were already selected in array order inside
+        // `select_transition_at_phase`.
+        if (select_transition_at_phase(context, current_state, breakpoint_phase)) {
+          continue;
+        }
+      }
+
+      if (remaining_s <= 0.0F) {
+        break;
+      }
+    }
+    else {
+      auto* current_transition{
+          polymorphic_downcast<anim_graph_player_node_state_transition*>(_current_node)};
+
+      const float transition_phase{current_transition->get_phase()};
+      const float transition_duration_s{current_transition->get_duration_s()};
+
+      const float time_left_s{transition_duration_s > 0.0F
+                                   ? std::max(0.0F, (1.0F - transition_phase) * transition_duration_s)
+                                   : 0.0F};
+
+      const bool transition_completes{transition_duration_s <= 0.0F || time_left_s <= remaining_s};
+      const float segment_dt_s{
+          transition_duration_s <= 0.0F ? 0.0F : std::min(remaining_s, time_left_s)};
+
+      run_clock_segment(context, segment_dt_s, out_pose);
+      remaining_s = std::max(0.0F, remaining_s - segment_dt_s);
+
+      if (transition_completes) {
+        // Transition finished: the destination keeps the phase/time it
+        // accumulated while playing as the blend destination. Move to it
+        // and let the loop check its outgoing edges immediately.
+        current_transition->set_phase(1.0F);
+        _current_node = current_transition->get_current_destination_state_node();
+        continue;
+      }
+
+      // Call budget exhausted somewhere inside the transition; its phase
+      // and the frozen source slot persist for the next play call.
+      break;
+    }
   }
 }
 }  // namespace eely::internal

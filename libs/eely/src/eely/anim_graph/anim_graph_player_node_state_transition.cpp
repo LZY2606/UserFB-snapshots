@@ -153,8 +153,124 @@ anim_graph_player_node_state_transition::get_current_destination_state_node()
   return _current_destination;
 }
 
-void anim_graph_player_node_state_transition::compute_impl(const anim_graph_player_context& context,
-                                                           std::any& out_result)
+void anim_graph_player_node_state_transition::begin_event_forward(
+    anim_graph_player_node_state* source, const float source_event_phase)
+{
+  EXPECTS(source != nullptr);
+  EXPECTS(_destination_state_node != nullptr);
+
+  _event_lifecycle = true;
+  _event_source_captured = false;
+  _event_source_phase = std::clamp(source_event_phase, 0.0F, 1.0F);
+
+  // Forward (non-reversible in the supported event-clock scope) transition:
+  // blend from the frozen source pose captured at the event moment
+  // towards the destination, whose clock starts at phase zero.
+  _reversed = false;
+  _current_source = source;
+  _current_destination = _destination_state_node;
+
+  _saved_pose_source_slot_index = 0;
+  _saved_pose_source_phase = 0.0F;
+
+  set_phase(0.0F);
+  set_phase_rule(phase_rules::reversed, false);
+}
+
+bool anim_graph_player_node_state_transition::event_lifecycle_active() const
+{
+  return _event_lifecycle;
+}
+
+void anim_graph_player_node_state_transition::compute_impl(
+    const anim_graph_player_context& context, std::any& out_result)
+{
+  if (context.event_clock) {
+    compute_event_clock(context, out_result);
+  }
+  else {
+    compute_legacy(context, out_result);
+  }
+}
+
+void anim_graph_player_node_state_transition::compute_event_clock(
+    const anim_graph_player_context& context, std::any& out_result)
+{
+  anim_graph_player_node_pose_base::compute_impl(context, out_result);
+
+  // Acquire pose indices once per player (slots stay owned by the job queue).
+  if (!_saved_pose_slots_acquired) {
+    _saved_pose_slots_acquired = true;
+    for (gsl::index i{0}; i < std::ssize(_saved_pose_slots); ++i) {
+      _saved_pose_slots.at(i) = context.job_queue.acquire_saved_pose_slot();
+    }
+  }
+
+  const gsl::index saved_pose_source_slot{_saved_pose_slots.at(_saved_pose_source_slot_index)};
+  const gsl::index saved_pose_transition_slot{
+      _saved_pose_source_slot_index == 0 ? _saved_pose_slots[1] : _saved_pose_slots[0]};
+
+  const auto* const state_machine = anim_graph_player_node_state_machine::get_current();
+  EXPECTS(state_machine != nullptr);
+
+  // Capture the source pose at the exact event moment, once per activation.
+  // The source is computed with a forced phase so that the sampled pose is
+  // the one at the breakpoint/current phase, regardless of segment history.
+  if (!_event_source_captured) {
+    _event_source_captured = true;
+
+    anim_graph_player_context context_pass_on{context};
+    context_pass_on.sync_enabled = true;
+    context_pass_on.sync_phase = _event_source_phase;
+
+    const auto source_job{std::any_cast<gsl::index>(_current_source->compute(context_pass_on))};
+
+    _save_source_state_job.set_saved_job_index(source_job);
+    _save_source_state_job.set_saved_pose_index(saved_pose_source_slot);
+    context.job_queue.add_job(_save_source_state_job);
+  }
+
+  // Advance the transition progress by this exact segment dt.
+  // With event_clock set, the first activation is not pinned to phase zero.
+  apply_next_phase(context);
+
+  // Restore the frozen source pose (used as a blend source).
+  _restore_job.set_saved_pose_index(saved_pose_source_slot);
+  const gsl::index restore_job_index{context.job_queue.add_job(_restore_job)};
+
+  // Compute destination pose. The destination clock was reset to zero when
+  // the transition started and accumulates the time consumed by the
+  // transition segments.
+  const gsl::index destination_job_index{
+      std::any_cast<gsl::index>(_current_destination->compute(context))};
+
+  // Setup blending job.
+  _blend_job.set_first_job_index(restore_job_index);
+  _blend_job.set_second_job_index(destination_job_index);
+
+  const float blend_phase_current{get_phase()};
+  const float blend_phase_from{_saved_pose_source_phase};
+  const float blend_phase_duration{_reversed ? _saved_pose_source_phase
+                                             : 1.0F - _saved_pose_source_phase};
+  if (blend_phase_duration == 0.0F) {
+    _blend_job.set_weight(1.0F);
+  }
+  else {
+    _blend_job.set_weight(std::abs(blend_phase_current - blend_phase_from) / blend_phase_duration);
+  }
+
+  const gsl::index blend_job_index{context.job_queue.add_job(_blend_job)};
+
+  // Remember transition pose resulted from this segment update.
+  _save_transition_job.set_saved_job_index(blend_job_index);
+  _save_transition_job.set_saved_pose_index(saved_pose_transition_slot);
+  context.job_queue.add_job(_save_transition_job);
+
+  out_result = blend_job_index;
+}
+
+void anim_graph_player_node_state_transition::compute_legacy(
+    const anim_graph_player_context& context, std::any& out_result)
 {
   anim_graph_player_node_pose_base::compute_impl(context, out_result);
 

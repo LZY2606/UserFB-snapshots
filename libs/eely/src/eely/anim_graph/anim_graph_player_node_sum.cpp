@@ -42,6 +42,19 @@ void anim_graph_player_node_sum::collect_descendants(
   }
 }
 
+void anim_graph_player_node_sum::reset_phase_clock()
+{
+  anim_graph_player_node_pose_base::reset_phase_clock();
+
+  if (_first_node != nullptr) {
+    _first_node->reset_phase_clock();
+  }
+
+  if (_second_node != nullptr) {
+    _second_node->reset_phase_clock();
+  }
+}
+
 anim_graph_player_node_pose_base* anim_graph_player_node_sum::get_first_node() const
 {
   return _first_node;

@@ -51,6 +51,15 @@ void anim_graph_player_node_blend::collect_descendants(
   }
 }
 
+void anim_graph_player_node_blend::reset_phase_clock()
+{
+  anim_graph_player_node_pose_base::reset_phase_clock();
+
+  for (pose_node_data& pose_node : _pose_nodes) {
+    pose_node.node.reset_phase_clock();
+  }
+}
+
 const std::vector<anim_graph_player_node_blend::pose_node_data>&
 anim_graph_player_node_blend::get_pose_nodes() const
 {

@@ -40,7 +40,11 @@ float anim_graph_player_node_pose_base::get_next_phase_unwrapped(
     return 1.0F;
   }
 
-  if (is_first_play(context)) {
+  // In the legacy one-shot path the first play is the initialization and
+  // must not consume dt (phases stay at zero). The event clock drives
+  // exact segments itself, so a node's first segment must advance from
+  // zero by the segment dt like any other segment.
+  if (is_first_play(context) && !context.event_clock) {
     return 0.0F;
   }
 

@@ -1,0 +1,21 @@
+  headline coarse=5.299980 split=5.299979 normal=0.250000
+CASE boundaries headline_numbers checks=6
+CASE boundaries nonzero_phase_crossing checks=10
+CASE boundaries exact_completion checks=6
+CASE boundaries dt_zero_holds_clock checks=9
+GROUP boundaries cases=4 checks=31 COMPLETE
+CASE chains multiple_positive_transitions checks=5
+  passed-bp mid=12.662452 expected~12.6625
+CASE chains destination_breakpoint_passed checks=5
+CASE chains hardcut_zero_duration_chain checks=5
+CASE chains cycles_and_loops checks=10
+GROUP chains cases=4 checks=25 COMPLETE
+  param-delayed mid=5.199979 expected~5.2
+CASE pipeline param_delayed_satisfaction checks=5
+  rotation pipeline diffs local=1.91e-06/5.96e-08/0.00e+00 object=1.91e-06/3.58e-07/0.00e+00
+CASE pipeline rotation_blend_sum_pipeline checks=10
+  sync blend diffs object=0.00e+00 local=5.96e-08
+CASE pipeline sync_blend_regression checks=6
+CASE pipeline shared_project_independent_players checks=9
+GROUP pipeline cases=4 checks=30 COMPLETE
+TARGET_COMPLETE cases=12
