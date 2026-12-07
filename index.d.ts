@@ -24,6 +24,16 @@ export interface RedomComponent {
     onunmount?(): void;
 }
 
+export interface RouterScope {
+    defer(cleanup: () => void | Promise<void>): void;
+}
+
+export interface RouterView extends RedomComponent {
+    prepare?(data: any, scope: RouterScope): void | Promise<void>;
+
+    leave?(): void | Promise<void>;
+}
+
 export interface RedomComponentClass {
     new (): RedomComponent;
 }
@@ -65,9 +75,17 @@ export class Place implements RedomComponent {
 export class Router implements RedomComponent {
     el: HTMLElement | SVGElement;
 
+    route: string | undefined;
+
+    view: RouterView | Node | undefined;
+
     constructor(parent: RedomQuery, Views: RouterDictionary, initData?: any);
 
     update(route: string, data?: any): void;
+
+    updateAsync(route: string, data?: any): Promise<void>;
+
+    dispose(): Promise<void>;
 }
 
 export interface RouterDictionary {
