@@ -6,6 +6,7 @@ package sessions
 
 import (
 	"encoding/base32"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -106,13 +107,34 @@ func (s *CookieStore) New(r *http.Request, name string) (*Session, error) {
 // Save adds a single session to the response.
 func (s *CookieStore) Save(r *http.Request, w http.ResponseWriter,
 	session *Session) error {
-	encoded, err := securecookie.EncodeMulti(session.Name(), session.Values,
-		s.Codecs...)
+	cookie, err := s.PrepareSave(r, session)
 	if err != nil {
 		return err
 	}
-	http.SetCookie(w, NewCookie(session.Name(), encoded, session.Options))
+	http.SetCookie(w, cookie)
 	return nil
+}
+
+// PrepareSave encodes the session and returns the cookie that Save would
+// write, without touching the response or any other external state. It
+// implements PreparableStore, so CookieStore sessions can be saved
+// atomically through SaveAll.
+func (s *CookieStore) PrepareSave(r *http.Request,
+	session *Session) (*http.Cookie, error) {
+	if !isCookieNameValid(session.Name()) {
+		return nil, fmt.Errorf("sessions: invalid character in cookie name: %s",
+			session.Name())
+	}
+	encoded, err := securecookie.EncodeMulti(session.Name(), session.Values,
+		s.Codecs...)
+	if err != nil {
+		return nil, err
+	}
+	cookie := NewCookie(session.Name(), encoded, session.Options)
+	if err := validateCookie(cookie); err != nil {
+		return nil, err
+	}
+	return cookie, nil
 }
 
 // MaxAge sets the maximum age for the store and the underlying cookie

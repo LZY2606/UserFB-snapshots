@@ -38,6 +38,9 @@ type Session struct {
 	IsNew   bool
 	store   Store
 	name    string
+	// flashViews records the flash batches read through ViewFlashes, keyed
+	// by flash key, so they can be dequeued by a later atomic save.
+	flashViews map[string][]interface{}
 }
 
 // Flashes returns a slice of flash messages from the session.
@@ -72,6 +75,83 @@ func (s *Session) AddFlash(value interface{}, vars ...string) {
 		flashes = v.([]interface{})
 	}
 	s.Values[key] = append(flashes, value)
+}
+
+// ViewFlashes returns a view of the flash messages stored in the session
+// without removing them yet.
+//
+// A single variadic argument is accepted, and it is optional: it defines
+// the flash key. If not defined "_flash" is used by default.
+//
+// Unlike Flashes, the batch is not dequeued immediately: it is recorded and
+// only removed when the session is saved through SaveAll (or the SaveAtomic
+// helpers). If that save fails, the session values are left untouched and a
+// retry within the same request still returns the original batch. Flashes
+// added with AddFlash after the view was taken are not part of the batch and
+// survive the save. Calling ViewFlashes again for the same session and key
+// returns the same batch and never dequeues twice.
+func (s *Session) ViewFlashes(vars ...string) []interface{} {
+	key := flashesKey
+	if len(vars) > 0 {
+		key = vars[0]
+	}
+	if batch, ok := s.flashViews[key]; ok {
+		return batch
+	}
+	var batch []interface{}
+	if v, ok := s.Values[key]; ok {
+		batch, _ = v.([]interface{})
+	}
+	if s.flashViews == nil {
+		s.flashViews = make(map[string][]interface{})
+	}
+	s.flashViews[key] = batch
+	return batch
+}
+
+// dequeueViewedFlashes removes the flash batches previously read through
+// ViewFlashes from Values, keeping flashes appended after each view was
+// taken. It returns a restore function that puts the original values back,
+// used when an atomic save fails.
+func (s *Session) dequeueViewedFlashes() (restore func()) {
+	if len(s.flashViews) == 0 {
+		return func() {}
+	}
+	type backup struct {
+		key   string
+		value interface{}
+		ok    bool
+	}
+	backups := make([]backup, 0, len(s.flashViews))
+	for key, batch := range s.flashViews {
+		current, ok := s.Values[key]
+		backups = append(backups, backup{key, current, ok})
+		flashes, _ := current.([]interface{})
+		var rest []interface{}
+		if len(batch) < len(flashes) {
+			rest = flashes[len(batch):]
+		}
+		if len(rest) == 0 {
+			delete(s.Values, key)
+		} else {
+			s.Values[key] = rest
+		}
+	}
+	return func() {
+		for _, b := range backups {
+			if b.ok {
+				s.Values[b.key] = b.value
+			} else {
+				delete(s.Values, b.key)
+			}
+		}
+	}
+}
+
+// commitViewedFlashes drops the record of viewed flash batches after they
+// have been dequeued by a successful atomic save.
+func (s *Session) commitViewedFlashes() {
+	s.flashViews = nil
 }
 
 // Save is a convenience method to save this session. It is the same as calling
