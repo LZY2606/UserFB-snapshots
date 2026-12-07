@@ -33,12 +33,44 @@ export interface RouteContext<C extends Context, R = any> extends ResolveContext
 
 export type Result<T> = T | Promise<T | void> | void
 
+export interface LoadContext<C extends Context = Context> extends Context {
+  pathname: string
+  route: Route<C>
+  baseUrl: string
+  path: string
+  params: QueryParams
+  data: any[]
+}
+
+export interface LoadMatch<C extends Context = Context, D = any> {
+  route: Route<C>
+  params: QueryParams
+  data: D
+}
+
+export interface LoadResult<C extends Context = Context, D = any> {
+  pathname: string
+  matches: Array<LoadMatch<C, D>>
+}
+
+export interface RedirectMarker {
+  to: string
+}
+
+export function redirect(to: string): RedirectMarker
+
+export type ChildrenFactory<C extends Context = Context, R = any> = (
+  context: LoadContext<C> & C,
+  params: QueryParams,
+) => Routes<C, R> | Promise<Routes<C, R>>
+
 export interface Route<C extends Context = any, R = any> {
   path?: string | RegExp | Array<string | RegExp>
   name?: string
   parent?: Route<C, R> | null
-  children?: Routes<C, R> | null
+  children?: Routes<C, R> | ChildrenFactory<C, R> | null
   action?: (context: RouteContext<C, R> & C, params: QueryParams) => Result<R>
+  load?: (context: LoadContext<C> & C, params: QueryParams) => any | Promise<any>
 }
 
 export type Routes<C extends Context = Context, R = any> = Array<Route<C, R>>
@@ -62,12 +94,15 @@ export interface Options<C extends Context = Context, R = any> {
 
 export default class UniversalRouter<C extends Context = Context, R = any> {
   static pathToRegexp: typeof pathToRegexp
+  static redirect: typeof redirect
   baseUrl: string
   errorHandler?: ErrorHandler<C, R>
   resolveRoute: ResolveRoute<C, R>
   context: C & { router: UniversalRouter<C, R> }
   root: Route<C, R>
+  topLevelRoutes: Routes<C, R>
   routesByName?: Map<string, Route<C, R>>
   constructor(routes: Route<C, R> | Routes<C, R>, options?: Options<C, R>)
   resolve(pathnameOrContext: string | ResolveContext): Promise<R>
+  load(pathnameOrContext: string | ResolveContext): Promise<LoadResult<C>>
 }

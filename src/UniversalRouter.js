@@ -11,6 +11,7 @@ import pathToRegexp from 'path-to-regexp'
 import matchRoute from './matchRoute'
 import resolveRoute from './resolveRoute'
 import isChildRoute from './isChildRoute'
+import loadNavigation, { redirect } from './loadNavigation'
 
 class UniversalRouter {
   constructor(routes, options = {}) {
@@ -24,6 +25,19 @@ class UniversalRouter {
     this.context = { router: this, ...options.context }
     this.root = Array.isArray(routes) ? { path: '', children: routes, parent: null } : routes
     this.root.parent = null
+    // Routes actually declared by the caller; the array form gets a
+    // constructor-generated virtual root (`this.root`) that is never part
+    // of `load()` matches.
+    this.topLevelRoutes = Array.isArray(routes) ? routes : [routes]
+  }
+
+  /**
+   * Resolve page data for a pathname without invoking any `action`.
+   * Returns `{ pathname, matches }`; see loadNavigation for the full contract
+   * (async `load` hooks, async `children` factories and `redirect()`).
+   */
+  load(pathnameOrContext) {
+    return loadNavigation(this, pathnameOrContext)
   }
 
   resolve(pathnameOrContext) {
@@ -87,5 +101,7 @@ class UniversalRouter {
 }
 
 UniversalRouter.pathToRegexp = pathToRegexp
+UniversalRouter.redirect = redirect
 
+export { redirect }
 export default UniversalRouter
