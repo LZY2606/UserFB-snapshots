@@ -35,6 +35,7 @@ can use one of the many wrappers available on npm, like
   - [Server broadcast](#server-broadcast)
   - [Round-trip time](#round-trip-time)
   - [Use the Node.js streams API](#use-the-nodejs-streams-api)
+  - [Multiplexing channels over a single connection](#multiplexing-channels-over-a-single-connection)
   - [Other examples](#other-examples)
 - [FAQ](#faq)
   - [How to get the IP address of the client?](#how-to-get-the-ip-address-of-the-client)
@@ -399,6 +400,102 @@ duplex.on('error', console.error);
 duplex.pipe(process.stdout);
 process.stdin.pipe(duplex);
 ```
+
+### Multiplexing channels over a single connection
+
+A single WebSocket connection can carry several independent logical byte
+streams. `createMultiplexer(ws, options)` wraps a `WebSocket` and
+`openChannel()` returns a `Duplex` stream for each logical stream. The peer
+receives the matching stream through the `'channel'` event. All messages are
+sent as complete binary WebSocket messages; neither the RFC 6455 framing nor
+the number of connections is changed, and `createWebSocketStream()` keeps
+working as before.
+
+```js
+import WebSocket, { createMultiplexer } from 'ws';
+
+const ws = new WebSocket('ws://localhost:8080');
+
+const mux = createMultiplexer(ws);
+
+mux.on('error', console.error);
+
+const fileChannel = mux.openChannel();
+const logChannel = mux.openChannel();
+
+fileChannel.pipe(fs.createWriteStream('download.bin'));
+logChannel.on('data', (chunk) => console.log(chunk.toString()));
+
+// On the peer:
+
+const peerMux = createMultiplexer(peerWs);
+
+peerMux.on('channel', (channel) => {
+  // `channel.channelId` identifies the logical stream.
+  if (channel.channelId === 1) fs.createReadStream('download.bin').pipe(channel);
+});
+```
+
+The `options` are:
+
+- `initialWindow`: the initial receive window of each channel, in bytes.
+  Defaults to `32768`.
+- `initiator`: whether this peer allocates odd channel ids. Defaults to `true`
+  on a client and `false` on a server. Only set this explicitly when both
+  peers use the same role, for example when two clients are connected to each
+  other.
+
+The channel ids of the initiator are `1`, `3`, `5`, ... and those of the other
+peer are `0`, `2`, `4`, ... . Ids are never reused while the connection is
+alive. A channel that is opened by the peer is announced with the `'channel'`
+event, which receives the `Duplex`; its `channelId` property is the id used on
+the wire.
+
+Each channel uses a credit based flow control scheme. The `initialWindow`
+option defines how many bytes the peer may send on a channel before it has to
+wait for credit. When the consumer of a channel reads bytes, only the bytes it
+actually read are returned to the peer with a `CREDIT` message. A large write
+is split into chunks of at most 16384 bytes and a channel can have at most one
+chunk being written at a time. Channels are served in round-robin order, so a
+channel that is out of credit, slow to consume, or waiting for its previous
+chunk to be written cannot block the other channels.
+
+Calling `channel.end()` sends a `CLOSE` message. Data that was already sent
+can still be read by the peer. Data that could not be sent fails with an error
+passed to the write callback, once. Failed writes also surface as an `'error'`
+event on the channel.
+
+The multiplexer emits:
+
+- `'channel'` with a `Duplex` when the peer opens a channel.
+- `'channelError'` with an `Error` and a channel id when a well-formed message
+  refers to an unknown, duplicate or closed channel. The rest of the
+  connection keeps working.
+- `'error'` when a message breaks the protocol, or when the underlying
+  connection fails.
+- `'close'` with the close code of the underlying connection.
+
+If the physical connection is lost, channels stop accepting new writes. Their
+readable sides still deliver every byte that was received before the loss and
+then end. Bytes that were already sent before the loss can still be read.
+
+#### Message format
+
+A protocol message is a single complete binary WebSocket message. The first
+byte is the message type, followed by the four byte big endian channel id.
+The remaining bytes depend on the type:
+
+| Type         | Value | Layout                                       |
+| ------------ | ----- | -------------------------------------------- |
+| `OPEN`       | `1`   | `[1][channel id: u32][window: u32]`          |
+| `DATA`       | `2`   | `[2][channel id: u32][data...]`              |
+| `CREDIT`     | `3`   | `[3][channel id: u32][amount: u32]`          |
+| `CLOSE`      | `4`   | `[4][channel id: u32][code: u16]`            |
+
+For `OPEN` and `CREDIT` the window is the number of bytes the sender is willing
+to receive on that channel before it has to send more credit. `CLOSE` is sent
+when the writable side of a channel ends; code `1000` is a normal close. An
+empty `DATA` message carries no data and is ignored.
 
 ### Other examples
 

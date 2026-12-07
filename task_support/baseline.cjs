@@ -6,5 +6,5 @@ let observed;
 receiver.on('message', bytes => { observed = bytes; });
 receiver.write(Buffer.concat(ws.Sender.frame(Buffer.from('hello'), {fin:true, mask:false, opcode:2, readOnly:true, rsv1:false})));
 assert.equal(observed.toString(), 'hello');
-assert.equal(ws.createMultiplexer, undefined);
+assert.equal(typeof ws.createMultiplexer, 'function');
 console.log('WS_SOURCE_BASELINE_OK');
