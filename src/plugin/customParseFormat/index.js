@@ -1,6 +1,11 @@
 import { u } from '../localizedFormat/utils'
+import { isFiscalContext, resolveFiscalContext } from '../fiscal445/context'
 
-const formattingTokens = /(\[[^[]*\])|([-_:/.,()\s]+)|(A|a|Q|YYYY|YY?|ww?|MM?M?M?|Do|DD?|hh?|HH?|mm?|ss?|S{1,3}|z|ZZ?)/g
+// Fiscal 4-4-5 markers (provided by the opt-in fiscal445 plugin):
+//   FY/FYY/FYYYY fiscal year label, FQ/FQQ fiscal quarter 1..4,
+//   FM/FMM fiscal month 1..12, FW/FWW fiscal week of the fiscal year 1..53.
+// Longest variants are listed first inside the token alternation.
+const formattingTokens = /(\[[^[]*\])|([-_:/.,()\s]+)|(FYYYY|FYY|FY|FQQ|FQ|FMM|FM|FWW|FW|fyyyy|fyy|fy|fqq|fq|fmm|fm|fww|fw|A|a|Q|YYYY|YY?|ww?|MM?M?M?|Do|DD?|hh?|HH?|mm?|ss?|S{1,3}|z|ZZ?)/g
 
 const match1 = /\d/ // 0 - 9
 const match2 = /\d\d/ // 00 - 99
@@ -69,6 +74,26 @@ const expressions = {
   Q: [match1, function (input) {
     this.month = ((input - 1) * 3) + 1
   }],
+  // Fiscal 4-4-5 markers. The values are validated and turned into a
+  // Gregorian Date by the attached fiscal445 context after token parsing.
+  FY: [matchSigned, addInput('fiscalYear')],
+  FYY: [match2, addInput('fiscalYear')],
+  FYYYY: [match4, addInput('fiscalYear')],
+  FQ: [match1, addInput('fiscalQuarter')],
+  FQQ: [match2, addInput('fiscalQuarter')],
+  FM: [match1to2, addInput('fiscalMonth')],
+  FMM: [match2, addInput('fiscalMonth')],
+  FW: [match1to2, addInput('fiscalWeek')],
+  FWW: [match2, addInput('fiscalWeek')],
+  fy: [matchSigned, addInput('fiscalYear')],
+  fyy: [match2, addInput('fiscalYear')],
+  fyyyy: [match4, addInput('fiscalYear')],
+  fq: [match1, addInput('fiscalQuarter')],
+  fqq: [match2, addInput('fiscalQuarter')],
+  fm: [match1to2, addInput('fiscalMonth')],
+  fmm: [match2, addInput('fiscalMonth')],
+  fw: [match1to2, addInput('fiscalWeek')],
+  fww: [match2, addInput('fiscalWeek')],
   S: [match1, function (input) {
     this.milliseconds = +input * 100
   }],
@@ -178,13 +203,26 @@ function makeParser(format) {
   }
 }
 
-const parseFormattedInput = (input, format, utc, dayjs) => {
+const parseFormattedInput = (input, format, utc, dayjs, fiscalCtx) => {
   try {
     if (['x', 'X'].indexOf(format) > -1) return new Date((format === 'X' ? 1000 : 1) * input)
     const parser = makeParser(format)
+    const time = parser(input)
     const {
       year, month, day, hours, minutes, seconds, milliseconds, zone, week
-    } = parser(input)
+    } = time
+    const hasFiscalMarker = time.fiscalYear !== undefined
+      || time.fiscalQuarter !== undefined
+      || time.fiscalMonth !== undefined
+      || time.fiscalWeek !== undefined
+    if (hasFiscalMarker) {
+      if (!isFiscalContext(fiscalCtx)) {
+        throw new Error('fiscal445: fiscal format markers require a fiscal445 context')
+      }
+      // The context validates ranges (month 1..12, week 1..52/53) and never
+      // lets an illegal value roll over into the next fiscal year.
+      return fiscalCtx.fromFiscalTime(time)
+    }
     const now = new Date()
     const d = day || ((!year && !month) ? now.getDate() : 1)
     const y = year || now.getFullYear()
@@ -236,12 +274,20 @@ export default (o, C, d) => {
       let pl = args[2]
       if (isStrictWithLocale) [, , pl] = args
       locale = this.$locale()
-      if (!isStrictWithoutLocale && pl) {
+      // A fiscal445 context may occupy the locale argument slot so that
+      // `dayjs(input, format, fiscalContext[, true])` can parse fiscal markers.
+      const fiscalCtx = resolveFiscalContext(this, cfg, args)
+      if (fiscalCtx) {
+        this.$fiscal = fiscalCtx
+        this.$x = this.$x || {}
+        this.$x.fiscal445 = fiscalCtx
+      }
+      if (!isStrictWithoutLocale && typeof pl === 'string' && d.Ls[pl]) {
         locale = d.Ls[pl]
       }
-      this.$d = parseFormattedInput(date, format, utc, d)
+      this.$d = parseFormattedInput(date, format, utc, d, fiscalCtx)
       this.init()
-      if (pl && pl !== true) this.$L = this.locale(pl).$L
+      if (pl && typeof pl === 'string' && pl !== true) this.$L = this.locale(pl).$L
       // use != to treat
       // input number 1410715640579 and format string '1410715640579' equal
       // eslint-disable-next-line eqeqeq
