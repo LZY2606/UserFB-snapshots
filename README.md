@@ -206,6 +206,82 @@ If you're making changes to the project and want pull requests accepted easier, 
 appreciate if there would be no test suite regressions. If you are implementing a
 feature, it would be cool to add tests to cover it as well!
 
+Shared-memory compaction (`kGlslOptionCompactShared`)
+-----------------------------------------------------
+
+The optimize option `kGlslOptionCompactShared` (option bit `1<<1`) compacts the
+fixed-length shared memory of an OpenGL **compute** shader onto one backing
+array, reusing backing words across execution stages that cannot be live at the
+same time.
+
+Scope of the first version (everything outside this scope makes the compile
+fail explicitly with a diagnostic while the option is enabled):
+
+- OpenGL target only, desktop GLSL 430 or newer compute shaders. OpenGLES and
+  Metal targets, and non-compute stages, are rejected.
+- Only one-dimensional, fixed-length, scalar `shared uint name[N]` arrays.
+  Other element types, vectors, structs, multi-dimensional and runtime-sized
+  arrays are rejected. Function-local variables that happen to share a name are
+  not confused with shared objects (matching is by NIR variable identity).
+- Dynamic indices are kept exactly: every access becomes
+  `backing[offset + originalIndex]`, including `atomicAdd` / `atomicExchange` /
+  `atomicCompSwap`, whose return values are preserved.
+
+Reuse is decided from a phase graph built on the production NIR, not from
+source line ranges or per-lane liveness:
+
+1. A workgroup-uniformity analysis proves which SSA values are identical for
+   every invocation (constants, default uniforms, `gl_WorkGroupID`,
+   `gl_NumWorkGroups`, pure scalar/vector ALU, phi selection and loop-carried
+   values). `gl_LocalInvocationID`/`gl_GlobalInvocationID`, shared/SSBO/image
+   reads and atomic results are divergent.
+2. A `barrier()` is a cut only when it is a workgroup-scope execution barrier
+   with shared-memory AcquireRelease semantics on proven uniform control flow.
+   A lone `memoryBarrierShared()` is never a cut, and a barrier inside a
+   divergent branch or loop is conservatively kept in one phase.
+3. The instruction-level CFG is cut at each valid barrier; phases are the
+   undirected connected components that remain. An object occupies its access
+   phases plus every phase on a directed path between two accesses, including
+   non-empty cycles, so loop back edges correctly widen occupancy.
+4. Objects are placed first-fit at the lowest free offset, in words-descending
+   then name-ascending order.
+
+The generated shader contains exactly one `shared uint` backing array; the
+original shared declarations do not remain. Generated GLSL compiles again
+through the library, and local size, image bindings, barriers and other
+side effects are unchanged. With the option off, the pipeline and its output
+are byte-for-byte the normal behavior.
+
+Result ownership and queries:
+
+- `glslopt_shader_get_shared_count`, `glslopt_shader_get_shared_desc` and
+  `glslopt_shader_get_shared_stats` return the original object catalog (sorted
+  by name), per-object words/offset and the totals/cut count. The names and
+  numbers are owned by the shader result and stay valid after the optimizer
+  context is released, until `glslopt_shader_delete`.
+- When the option is off, compilation fails, or the shader has no shared
+  objects, the count is 0, the stats are a zeroed struct and out-of-range
+  descriptor indices return NULL.
+
+Task entry points:
+
+```sh
+# Full build, fixed API probe, executed example and phased check groups,
+# then the normal no-option baseline.
+bash task_support/run.sh target
+
+# Normal build/probe without any compaction behavior.
+bash task_support/run.sh baseline
+```
+
+The checks in `task_tests/shared.cpp` cover phase/layout decisions, and run the
+GLSL produced by the library through a small cooperative multi-invocation
+interpreter (`task_tests/exec_bridge.h`) that rendezvous at every barrier under
+three lane schedules, comparing image texels, SSBO contents and atomic return
+values before and after compaction. `examples/shared_compaction.cpp` performs
+the real compaction on `task_support/sample.h`, executes it, and writes the
+resulting 2x1 RGBA image consumed by `task_support/check_example`.
+
 AI Usage
 --------
 

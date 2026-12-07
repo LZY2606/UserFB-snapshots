@@ -32,6 +32,11 @@ enum glslopt_shader_type {
 // Options flags for glsl_optimize
 enum glslopt_options {
    kGlslOptionSkipPreprocessor = (1<<0), // Skip preprocessing shader source. Saves some time if you know you don't need it.
+   // Compact fixed-length `shared uint` arrays of GLSL 430 compute shaders
+   // onto one backing array, reusing words across proven workgroup barrier
+   // cuts. See src/glsl/shared_compaction.h for the scope; unsupported
+   // shaders fail explicitly instead of silently skipping objects.
+   kGlslOptionCompactShared = (1<<1),
 };
 
 // Optimizer target language
@@ -151,6 +156,27 @@ const glslopt_buffer_member_desc* glslopt_shader_get_buffer_member_desc(glslopt_
 // Get *very* approximate shader stats:
 // Number of math, texture and flow control instructions.
 void glslopt_shader_get_stats (glslopt_shader* shader, int* approxMath, int* approxTex, int* approxFlow);
+
+// Shared-memory compaction results (kGlslOptionCompactShared).  Names and
+// numbers are owned by the shader result and stay valid after the context is
+// released, until glslopt_shader_delete.  When the option was not enabled,
+// compilation failed, or the shader has no shared objects, the count is 0,
+// get_shared_stats still returns a zeroed struct, and out-of-range descriptor
+// queries return NULL.
+struct glslopt_shared_desc {
+   const char* name;   // original variable name, sorted by byte order
+   int words;          // original length in 32-bit words
+   int offset;         // first backing word used by the object
+};
+struct glslopt_shared_stats {
+   int originalWords;  // sum of original lengths
+   int packedWords;    // length of the generated backing array
+   int objectCount;    // number of original shared objects
+   int cutCount;       // statically proven valid barrier cuts
+};
+int glslopt_shader_get_shared_count(glslopt_shader* shader);
+const glslopt_shared_desc* glslopt_shader_get_shared_desc(glslopt_shader* shader, int index);
+const glslopt_shared_stats* glslopt_shader_get_shared_stats(glslopt_shader* shader);
 
 
 #endif /* GLSL_OPTIMIZER_H */

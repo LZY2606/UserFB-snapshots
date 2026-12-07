@@ -1,6 +1,7 @@
 #include "glsl_optimizer.h"
 #include "nir_optimize.h"
 #include "nir_printer.h"
+#include "shared_compaction.h"
 #include "buffer_layout.h"
 #include "image_formats.h"
 #include "main/mtypes.h"
@@ -181,6 +182,9 @@ struct glslopt_shader {
    char* optimizedOutput = nullptr;
    const char* infoLog = "Shader not compiled yet";
    bool status = false;
+
+   // Owned shared-compaction result; stays valid after the context is gone.
+   glslopt_shared_result sharedResult;
 
    const char* strdup(const char* s) { return s ? ralloc_strdup(mem_ctx, s) : nullptr; }
    void fail(const char* msg) { infoLog = ralloc_strdup(mem_ctx, msg); }
@@ -814,6 +818,13 @@ glslopt_shader* glslopt_optimize(glslopt_ctx* ctx, glslopt_shader_type type, con
       return result;
    }
    glslopt_lower_nir(nir);
+   if (options & kGlslOptionCompactShared) {
+      if (const char* error = glslopt_compact_shared(nir, ctx->target, info.version, info.es,
+                                                      &result->sharedResult)) {
+         result->fail(error);
+         return result;
+      }
+   }
    if (metal) {
       if (const char* error = validate_metal(nir)) {
          result->fail(error);
@@ -954,4 +965,31 @@ void glslopt_shader_get_stats(glslopt_shader* shader, int* approxMath, int* appr
    *approxMath = shader->statsMath;
    *approxTex = shader->statsTex;
    *approxFlow = shader->statsFlow;
+}
+
+// ---------------------------------------------------------------------------
+// shared compaction queries
+
+int glslopt_shader_get_shared_count(glslopt_shader* shader)
+{
+   if (!shader || !shader->status || !shader->sharedResult.active)
+      return 0;
+   return (int)shader->sharedResult.descs.size();
+}
+
+const glslopt_shared_desc* glslopt_shader_get_shared_desc(glslopt_shader* shader, int index)
+{
+   if (!shader || !shader->status || !shader->sharedResult.active)
+      return nullptr;
+   if (index < 0 || index >= (int)shader->sharedResult.descs.size())
+      return nullptr;
+   return &shader->sharedResult.descs[index];
+}
+
+const glslopt_shared_stats* glslopt_shader_get_shared_stats(glslopt_shader* shader)
+{
+   static const glslopt_shared_stats zero = {};
+   if (!shader || !shader->status || !shader->sharedResult.active)
+      return &zero;
+   return &shader->sharedResult.stats;
 }
