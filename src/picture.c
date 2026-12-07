@@ -203,6 +203,8 @@ int dav1d_thread_picture_alloc(Dav1dContext *const c, Dav1dFrameContext *const f
 
     p->visible = f->frame_hdr->show_frame;
     p->showable = f->frame_hdr->showable_frame;
+    p->show_existing = 0;
+    p->row_id = 0;
 
     if (p->visible) {
         // Only add HDR10+ and T35 metadata when show frame flag is enabled
@@ -281,6 +283,8 @@ void dav1d_thread_picture_ref(Dav1dThreadPicture *const dst,
     dav1d_picture_ref(&dst->p, &src->p);
     dst->visible = src->visible;
     dst->showable = src->showable;
+    dst->show_existing = src->show_existing;
+    dst->row_id = src->row_id;
     dst->progress = src->progress;
     dst->flags = src->flags;
 }
@@ -291,6 +295,8 @@ void dav1d_thread_picture_move_ref(Dav1dThreadPicture *const dst,
     dav1d_picture_move_ref(&dst->p, &src->p);
     dst->visible = src->visible;
     dst->showable = src->showable;
+    dst->show_existing = src->show_existing;
+    dst->row_id = src->row_id;
     dst->progress = src->progress;
     dst->flags = src->flags;
     memset(src, 0, sizeof(*src));

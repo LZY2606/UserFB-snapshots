@@ -47,6 +47,7 @@
 #include "src/qm.h"
 #include "src/recon.h"
 #include "src/ref.h"
+#include "src/row_event.h"
 #include "src/tables.h"
 #include "src/thread_task.h"
 #include "src/warpmv.h"
@@ -3282,7 +3283,19 @@ int dav1d_decode_frame_main(Dav1dFrameContext *const f) {
             }
 
             // loopfilter + cdef + restoration
+            if (dav1d_row_test_hook)
+                dav1d_row_test_hook(f, sby, f->sbh);
             f->bd_fn.filter_sbrow(f, sby);
+
+            /* The whole post-filter pipeline (deblock, CDEF, super-resolution
+             * and loop restoration) for superblock rows 0..sby is done now;
+             * like the reference progress signalling, rows are only final
+             * with an 8 row filter lag, except at the bottom of the frame. */
+            if (c->row_callback) {
+                const int stable = sby + 1 == f->sbh ? f->sr_cur.p.p.h :
+                                   (sby + 1) * f->sb_step * 4 - 8;
+                dav1d_row_event_progress(f, stable);
+            }
         }
     }
 
@@ -3313,6 +3326,18 @@ void dav1d_decode_frame_exit(Dav1dFrameContext *const f, int retval) {
             dav1d_thread_picture_unref(&f->refp[i]);
         }
         dav1d_ref_dec(&f->ref_mvs_ref[i]);
+    }
+
+    /* deliver row events before the picture buffers are released below;
+     * retval is final at this point */
+    if (c->row_callback) {
+        if (retval)
+            dav1d_row_event_abort(f, retval);
+        else if (!atomic_load(c->flush))
+            // safety net: successful frames already emitted DAV1D_ROW_END
+            // when their stable row prefix reached the full height; a frame
+            // completing after a flush was requested is abandoned instead
+            dav1d_row_event_progress(f, f->row.pic.p.h);
     }
 
     dav1d_picture_unref_internal(&f->cur);
@@ -3418,6 +3443,8 @@ int dav1d_submit_frame(Dav1dContext *const c) {
             {
                 dav1d_thread_picture_ref(&c->out, out_delayed);
                 c->event_flags |= dav1d_picture_get_event_flags(out_delayed);
+                if (out_delayed->show_existing)
+                    dav1d_row_event_show_existing(c, &c->out);
             }
             dav1d_thread_picture_unref(out_delayed);
         }
@@ -3744,6 +3771,17 @@ int dav1d_submit_frame(Dav1dContext *const c) {
             }
             memcpy(c->refs[i].refpoc, f->refpoc, sizeof(f->refpoc));
         }
+    }
+
+    /* The output picture is allocated and all frame state is set up; the
+     * frame is about to start decoding. Announce the display occurrence
+     * before any post-filter progress can be signalled for it. Hidden
+     * reference frames get no events; if they are displayed later through
+     * show_existing_frame, a fresh event sequence is emitted there. */
+    if (c->row_callback &&
+        (f->frame_hdr->show_frame || c->output_invisible_frames))
+    {
+        dav1d_row_event_begin(c, f);
     }
 
     if (c->n_fc == 1) {

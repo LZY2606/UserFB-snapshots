@@ -43,6 +43,7 @@
 #include "src/log.h"
 #include "src/obu.h"
 #include "src/ref.h"
+#include "src/row_event.h"
 #include "src/thread_task.h"
 
 static int check_trailing_bits(GetBits *const gb,
@@ -1582,6 +1583,9 @@ ptrdiff_t dav1d_parse_obus(Dav1dContext *const c, Dav1dData *const in) {
                 c->itut_t35 = NULL;
                 c->n_itut_t35 = 0;
                 c->event_flags |= dav1d_picture_get_event_flags(&c->refs[c->frame_hdr->existing_frame_idx].p);
+                // a show_existing_frame display is a new display occurrence
+                c->out.row_id = dav1d_row_event_reserve_id(c);
+                dav1d_row_event_show_existing(c, &c->out);
             } else {
                 pthread_mutex_lock(&c->task_thread.lock);
                 // need to append this to the frame output queue
@@ -1620,12 +1624,19 @@ ptrdiff_t dav1d_parse_obus(Dav1dContext *const c, Dav1dData *const in) {
                     {
                         dav1d_thread_picture_ref(&c->out, out_delayed);
                         c->event_flags |= dav1d_picture_get_event_flags(out_delayed);
+                        if (out_delayed->show_existing)
+                            dav1d_row_event_show_existing(c, &c->out);
                     }
                     dav1d_thread_picture_unref(out_delayed);
                 }
                 dav1d_thread_picture_ref(out_delayed,
                                          &c->refs[c->frame_hdr->existing_frame_idx].p);
                 out_delayed->visible = 1;
+                out_delayed->show_existing = 1;
+                /* reserve the display occurrence number now (display order),
+                 * but only emit the events when this slot is consumed for
+                 * output, when the referenced picture is fully decoded */
+                out_delayed->row_id = dav1d_row_event_reserve_id(c);
                 dav1d_picture_copy_props(&out_delayed->p,
                                          c->content_light, c->content_light_ref,
                                          c->mastering_display, c->mastering_display_ref,

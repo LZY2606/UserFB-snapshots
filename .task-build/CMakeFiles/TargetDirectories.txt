@@ -1,0 +1,6 @@
+/Users/lzy/pro/UserFB/workspace/RE20261207V3021/attempts/20261207T160155951740Z/repo/.task-build/CMakeFiles/pixel8.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207V3021/attempts/20261207T160155951740Z/repo/.task-build/CMakeFiles/pixel16.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207V3021/attempts/20261207T160155951740Z/repo/.task-build/CMakeFiles/taskdav1d.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207V3021/attempts/20261207T160155951740Z/repo/.task-build/CMakeFiles/baseline.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207V3021/attempts/20261207T160155951740Z/repo/.task-build/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207V3021/attempts/20261207T160155951740Z/repo/.task-build/CMakeFiles/rebuild_cache.dir

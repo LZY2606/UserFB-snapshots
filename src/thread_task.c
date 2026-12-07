@@ -31,6 +31,7 @@
 
 #include "src/thread_task.h"
 #include "src/fg_apply.h"
+#include "src/row_event.h"
 
 // This function resets the cur pointer to the first frame theoretically
 // executable after a task completed (ie. each time we update some progress or
@@ -697,6 +698,11 @@ void *dav1d_worker_task(void *data) {
         // run it
         tc->f = f;
         int sby = t->sby;
+        if (dav1d_row_test_hook && t->type >= DAV1D_TASK_TYPE_DEBLOCK_COLS &&
+            t->type <= DAV1D_TASK_TYPE_RECONSTRUCTION_PROGRESS)
+        {
+            dav1d_row_test_hook(f, sby, f->sbh);
+        }
         switch (t->type) {
         case DAV1D_TASK_TYPE_INIT: {
             assert(c->n_fc > 1);
@@ -895,6 +901,17 @@ void *dav1d_worker_task(void *data) {
         if (c->n_fc > 1 && f->sr_cur.p.data[0] /* upon flush, this can be free'ed already */)
             atomic_store(&f->sr_cur.progress[1], error ? FRAME_ERROR : y);
         pthread_mutex_unlock(&f->task_thread.lock);
+        /* The post-filter chains of superblock rows 0..sby have all completed
+         * (possibly out of order; only the continuous prefix counts). Publish
+         * the newly stable rows, keeping the same 8 row filter lag as the
+         * reference progress signalling above. Once a flush was requested the
+         * picture is being abandoned; it will receive DAV1D_ROW_ABORT from
+         * dav1d_decode_frame_exit() instead of further rows. */
+        if (c->row_callback && !error && !atomic_load(c->flush)) {
+            const int stable = sby + 1 == sbh ? f->sr_cur.p.p.h :
+                               (sby + 1) * sbsz - 8;
+            dav1d_row_event_progress(f, stable);
+        }
         if (sby + 1 == sbh)
             atomic_store(&f->task_thread.done[0], 1);
         pthread_mutex_lock(&ttd->lock);

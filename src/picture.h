@@ -56,6 +56,12 @@ typedef struct Dav1dThreadPicture {
     // keyframes that have not yet been made visible using the show-existing-frame
     // mechanism.
     int showable;
+    // This output slot is a show_existing_frame display of an already
+    // decoded reference picture (frame threading output queue only).
+    int show_existing;
+    // display occurrence number reserved for the row event sequence of a
+    // show_existing_frame display (ids must follow display order)
+    uint64_t row_id;
     enum PictureFlags flags;
     // [0] block data (including segmentation map and motion vectors)
     // [1] pixel data

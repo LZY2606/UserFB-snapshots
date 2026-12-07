@@ -75,6 +75,82 @@ enum Dav1dDecodeFrameType {
     DAV1D_DECODEFRAMETYPE_KEY   = 3, ///< decode and return keyframes only
 };
 
+/**
+ * Type of a row delivery event, see Dav1dRowCallback.
+ */
+enum Dav1dRowEventType {
+    DAV1D_ROW_BEGIN = 0, ///< a new display occurrence started decoding
+    DAV1D_ROW_PIXELS = 1,///< a new band of final, stable pixel rows is available
+    DAV1D_ROW_END = 2,   ///< the picture decoded successfully
+    DAV1D_ROW_ABORT = 3, ///< the picture was aborted by an error or a flush
+};
+
+/**
+ * Row delivery event passed to Dav1dRowCallback.
+ *
+ * Row events let a caller consume stable horizontal bands of a picture while
+ * it is still being decoded, instead of waiting for the complete picture to
+ * be returned by dav1d_get_picture().
+ *
+ * For each displayed picture the decoder emits, in order, exactly one
+ * DAV1D_ROW_BEGIN event, one or more DAV1D_ROW_PIXELS events, and finally
+ * exactly one DAV1D_ROW_END or DAV1D_ROW_ABORT event. Events of different
+ * pictures may be interleaved when frame threading is in use, but events of
+ * any single picture are never delivered concurrently.
+ *
+ * Row coordinates (y0, y1) are always expressed in luma rows of the final
+ * output image, i.e. after super-resolution upscaling (super-resolution only
+ * scales horizontally, so row numbers are unaffected) and they refer to the
+ * full output width. A DAV1D_ROW_PIXELS event publishes the half-open
+ * interval [y0, y1); successive events of one picture start at row 0, are
+ * contiguous, never overlap, never leave holes, and jointly cover the full
+ * picture height by the time DAV1D_ROW_END is delivered. Non-final band
+ * boundaries are aligned to the chroma vertical subsampling, so the covered
+ * chroma rows are [y0 >> ss_ver, (y1 + (1 << ss_ver) - 1) >> ss_ver) for each
+ * chroma plane. Once published, rows never change again: bands copied out
+ * during the callbacks concatenate byte-for-byte to the valid image of the
+ * Dav1dPicture that dav1d_get_picture() returns for the same display
+ * occurrence under identical settings.
+ *
+ * The picture pointer and the pixel memory it references are only valid for
+ * the duration of the callback; copy anything that must outlive the call.
+ * Only rows inside the published interval may be read. DAV1D_ROW_BEGIN
+ * carries the picture parameters and the original input attributes
+ * (Dav1dDataProps) with an empty row interval. DAV1D_ROW_END carries status 0
+ * and is always delivered before the corresponding complete picture can be
+ * returned by dav1d_get_picture(). DAV1D_ROW_ABORT carries a negative
+ * DAV1D_ERR code; rows copied out before it remain valid but must not be
+ * mistaken for a complete picture, and no further events are emitted for
+ * that display occurrence. Hidden reference pictures produce no events; a
+ * show_existing_frame display gets its own new picture_id and may publish
+ * the whole referenced picture in a single band.
+ *
+ * picture_id is a per-decoder-instance, monotonically increasing display
+ * occurrence number; it is not derived from the (possibly repeating) input
+ * timestamps.
+ */
+typedef struct Dav1dRowEvent {
+    enum Dav1dRowEventType type; ///< event type
+    uint64_t picture_id;   ///< per-instance display occurrence number
+    const Dav1dPicture *picture; ///< picture parameters/attributes and pixel
+                                 ///< pointers; read-only, valid only during
+                                 ///< the callback
+    int y0, y1;            ///< half-open luma row interval [y0, y1) of this
+                           ///< event (empty for BEGIN/END/ABORT)
+    int status;            ///< 0 for BEGIN/PIXELS/END, a negative DAV1D_ERR
+                           ///< code for ABORT
+} Dav1dRowEvent;
+
+/**
+ * Row delivery callback. May be invoked on an internal worker thread, so the
+ * implementation must provide its own synchronization for state shared
+ * across pictures, and must not call back into any dav1d API function.
+ *
+ * @param cookie Custom pointer passed to all calls (Dav1dSettings.row_cookie).
+ * @param event  The event; the pointer is only valid during the call.
+ */
+typedef void (*Dav1dRowCallback)(void *cookie, const Dav1dRowEvent *event);
+
 typedef struct Dav1dSettings {
     int n_threads; ///< number of threads (0 = number of logical cores in host system, default 0)
     int max_frame_delay; ///< Set to 1 for low-latency decoding (0 = ceil(sqrt(n_threads)), default 0)
@@ -95,6 +171,11 @@ typedef struct Dav1dSettings {
                                                ///< DAV1D_INLOOPFILTER_ALL)
     enum Dav1dDecodeFrameType decode_frame_type; ///< frame types to decode (default
                                                  ///< DAV1D_DECODEFRAMETYPE_ALL)
+    Dav1dRowCallback row_callback; ///< Optional row delivery callback (default
+                                   ///< NULL = disabled). Requires apply_grain
+                                   ///< to be 0; dav1d_open() fails with
+                                   ///< DAV1D_ERR(EINVAL) otherwise.
+    void *row_cookie; ///< Custom data passed to the row callback.
     uint8_t reserved[16]; ///< reserved for future use
 } Dav1dSettings;
 
@@ -261,6 +342,13 @@ DAV1D_API void dav1d_close(Dav1dContext **c_out);
  *
  * @note Decoding will start only after a valid sequence header OBU is
  *       delivered to dav1d_send_data().
+ * @note If a row callback is installed, every picture that received
+ *       DAV1D_ROW_BEGIN but no DAV1D_ROW_END yet is aborted with a single
+ *       DAV1D_ROW_ABORT event before this function returns, and no further
+ *       row events for those pictures are delivered afterwards. The same
+ *       applies to dav1d_close(). Neither function returns while a row
+ *       callback is still executing, and pixel memory being read inside a
+ *       callback is not released underneath it.
  *
  */
 DAV1D_API void dav1d_flush(Dav1dContext *c);

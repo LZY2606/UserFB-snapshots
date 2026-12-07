@@ -47,6 +47,7 @@
 #include "src/obu.h"
 #include "src/qm.h"
 #include "src/ref.h"
+#include "src/row_event.h"
 #include "src/thread_task.h"
 #include "src/wedge.h"
 
@@ -84,6 +85,8 @@ COLD void dav1d_default_settings(Dav1dSettings *const s) {
     s->output_invisible_frames = 0;
     s->inloop_filters = DAV1D_INLOOPFILTER_ALL;
     s->decode_frame_type = DAV1D_DECODEFRAMETYPE_ALL;
+    s->row_callback = NULL;
+    s->row_cookie = NULL;
 }
 
 static void close_internal(Dav1dContext **const c_out, int flush);
@@ -155,6 +158,11 @@ COLD int dav1d_open(Dav1dContext **const c_out, const Dav1dSettings *const s) {
                           s->operating_point <= 31, DAV1D_ERR(EINVAL));
     validate_input_or_ret(s->decode_frame_type >= DAV1D_DECODEFRAMETYPE_ALL &&
                           s->decode_frame_type <= DAV1D_DECODEFRAMETYPE_KEY, DAV1D_ERR(EINVAL));
+    /* row events deliver the final filtered pixels of the output picture
+     * itself, which is incompatible with film grain synthesis applied on
+     * output */
+    validate_input_or_ret(!s->row_callback || !s->apply_grain,
+                          DAV1D_ERR(EINVAL));
 
     pthread_attr_t thread_attr;
     if (pthread_attr_init(&thread_attr)) return DAV1D_ERR(ENOMEM);
@@ -176,6 +184,10 @@ COLD int dav1d_open(Dav1dContext **const c_out, const Dav1dSettings *const s) {
     c->output_invisible_frames = s->output_invisible_frames;
     c->inloop_filters = s->inloop_filters;
     c->decode_frame_type = s->decode_frame_type;
+    c->row_callback = s->row_callback;
+    c->row_cookie = s->row_cookie;
+    if (pthread_mutex_init(&c->row_lock, NULL)) goto error;
+    c->row_lock_inited = 1;
 
     dav1d_data_props_set_defaults(&c->cached_error_props);
 
@@ -397,6 +409,8 @@ static int drain_picture(Dav1dContext *const c, Dav1dPicture *const out) {
             {
                 dav1d_thread_picture_ref(&c->out, out_delayed);
                 c->event_flags |= dav1d_picture_get_event_flags(out_delayed);
+                if (out_delayed->show_existing)
+                    dav1d_row_event_show_existing(c, &c->out);
             }
             dav1d_thread_picture_unref(out_delayed);
             if (output_picture_ready(c, 0))
@@ -701,6 +715,9 @@ static COLD void close_internal(Dav1dContext **const c_out, int flush) {
     dav1d_mem_pool_end(c->cdf_pool);
     dav1d_mem_pool_end(c->picture_pool);
     dav1d_mem_pool_end(c->pic_ctx_pool);
+
+    if (c->row_lock_inited)
+        pthread_mutex_destroy(&c->row_lock);
 
     dav1d_freep_aligned(c_out);
 }

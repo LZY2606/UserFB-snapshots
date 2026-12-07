@@ -30,6 +30,7 @@
 
 #include <stdatomic.h>
 
+#include "dav1d/dav1d.h"
 #include "dav1d/data.h"
 
 typedef struct Dav1dFrameContext Dav1dFrameContext;
@@ -198,6 +199,17 @@ struct Dav1dContext {
 
     Dav1dLogger logger;
 
+    // optional row delivery callback (see Dav1dRowEvent in dav1d.h)
+    Dav1dRowCallback row_callback;
+    void *row_cookie;
+    uint64_t row_next_id; // next per-instance display occurrence number
+    pthread_mutex_t row_lock; // serializes row callback invocation
+    int row_lock_inited;
+    struct {
+        Dav1dPicture pic; // snapshot handed to events (not a reference)
+        uint64_t id;
+    } row_show; // scratch state for show_existing_frame displays
+
     Dav1dMemPool *picture_pool;
     Dav1dMemPool *pic_ctx_pool;
 };
@@ -350,6 +362,15 @@ struct Dav1dFrameContext {
         int (*lowest_pixel_mem)[7][2];
         int lowest_pixel_mem_sz;
     } tile_thread;
+
+    // row delivery state for the frame currently occupying this slot;
+    // protected by c->row_lock
+    struct {
+        Dav1dPicture pic; // snapshot handed to events (not a reference)
+        uint64_t id;      // display occurrence number
+        int state;        // 0 = idle, 1 = active (BEGIN sent), 2 = finished
+        int next_y;       // next luma row to publish
+    } row;
 };
 
 struct Dav1dTileState {
