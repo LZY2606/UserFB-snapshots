@@ -285,6 +285,9 @@
     <ClCompile Include="..\..\..\..\src\libsodium\sodium\utils.c">
       <Filter>sodium</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\..\..\src\libsodium\sodium\secure_buffer.c">
+      <Filter>sodium</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\..\..\src\libsodium\sodium\version.c">
       <Filter>sodium</Filter>
     </ClCompile>
@@ -507,6 +510,9 @@
       <Filter>include\sodium</Filter>
     </ClInclude>
     <ClInclude Include="..\..\..\..\src\libsodium\include\sodium\utils.h">
+      <Filter>include\sodium</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\..\..\src\libsodium\include\sodium\secure_buffer.h">
       <Filter>include\sodium</Filter>
     </ClInclude>
     <ClInclude Include="..\..\..\..\src\libsodium\include\sodium\crypto_core_hchacha20.h">

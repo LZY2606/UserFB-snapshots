@@ -177,6 +177,9 @@ int sodium_unpad(size_t *unpadded_buflen_p, const unsigned char *buf, size_t pad
 
 int _sodium_alloc_init(void);
 
+/* 1 when sodium_malloc() regions support real page-level protection. */
+int _sodium_page_protection_available(void);
+
 #ifdef __cplusplus
 }
 #endif

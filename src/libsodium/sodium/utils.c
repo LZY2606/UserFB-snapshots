@@ -752,6 +752,16 @@ sodium_mprotect_readwrite(void *ptr)
 }
 
 int
+_sodium_page_protection_available(void)
+{
+#ifdef HAVE_PAGE_PROTECTION
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+int
 sodium_pad(size_t *padded_buflen_p, unsigned char *buf,
            size_t unpadded_buflen, size_t blocksize, size_t max_buflen)
 {

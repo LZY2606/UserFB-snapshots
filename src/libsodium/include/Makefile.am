@@ -75,6 +75,7 @@ SODIUM_EXPORT = \
 	sodium/randombytes_internal_random.h \
 	sodium/randombytes_sysrandom.h \
 	sodium/runtime.h \
+	sodium/secure_buffer.h \
 	sodium/utils.h
 
 EXTRA_SRC = $(SODIUM_EXPORT) \

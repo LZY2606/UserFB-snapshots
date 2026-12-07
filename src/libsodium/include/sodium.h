@@ -66,6 +66,7 @@
 #include "sodium/randombytes_internal_random.h"
 #include "sodium/randombytes_sysrandom.h"
 #include "sodium/runtime.h"
+#include "sodium/secure_buffer.h"
 #include "sodium/utils.h"
 
 #ifndef SODIUM_LIBRARY_MINIMAL
