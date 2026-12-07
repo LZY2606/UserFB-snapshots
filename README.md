@@ -47,6 +47,39 @@ int main()
 }
 ```
 
+## Intrinsic Edge-Flip Field Transfer
+
+Editing tools that paint continuous piecewise linear scalar fields (such as
+a sculpted thickness) often need to re-triangulate a surface without losing
+the field. `pmp::IntrinsicTransfer` keeps an editable copy of a triangle
+mesh and performs edge flips on its **intrinsic metric**: the metric is the
+edge length defined by the initial three-dimensional vertex positions. When an
+edge is flipped, the two adjacent triangles are unfolded into the plane, the
+diagonal is rotated inside the strictly convex unfolded quadrilateral, and
+the edge's new length is the unfolded distance — never the ambient chord.
+Vertex positions, identities and all custom properties are left untouched.
+
+A scalar field is defined once on the **initial** surface by one value per
+initial vertex. It is transferred to the current connectivity through an L2
+projection with a consistent mass matrix:
+
+```cpp
+#include <pmp/algorithms/intrinsic_transfer.h>
+
+pmp::IntrinsicTransfer session(mesh);            // deep copy, metric snapshot
+session.flip(mesh.find_edge(v0, v1));            // intrinsic edge flip
+auto transferred = session.project(field_values); // L2 projection, no drift
+```
+
+`project()` solves `M u = b`, where `M_ij = ∫ φ_i φ_j` and
+`b_i = ∫ φ_i f` are integrated on the intrinsic triangles. Source and current
+triangulations are unfolded to a common plane, clipped into convex pieces,
+and the quadratic integrands are evaluated exactly from the two sets of
+barycentric coordinates. The field always refers to the initial surface, so
+repeated projections do not accumulate and flipping an edge back restores the
+original field. Constants are preserved and the field's integral is conserved
+on every face-bearing connected component.
+
 ## Read the Docs
 
 The [user guide](https://www.pmp-library.org/guide.html) contains all you need to get started using PMP, including a [tutorial](https://www.pmp-library.org/tutorial.html) covering mesh processing basics.
