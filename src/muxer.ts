@@ -120,6 +120,10 @@ export class Muxer<T extends Target> {
 
 	#finalized = false;
 
+	// Track endings declared via endTrack(), only relevant for fragmented MP4:
+	#videoTrackEnded = false;
+	#audioTrackEnded = false;
+
 	constructor(options: Mp4MuxerOptions<T>) {
 		this.#validateOptions(options);
 
@@ -460,6 +464,7 @@ export class Muxer<T extends Target> {
 
 		this.#ensureNotFinalized();
 		if (!this.#options.video) throw new Error('No video track declared.');
+		if (this.#videoTrackEnded) throw new Error('Cannot add new video chunks after the video track has been ended via endTrack().');
 
 		if (
 			typeof this.#options.fastStart === 'object' &&
@@ -485,8 +490,9 @@ export class Muxer<T extends Target> {
 				this.#addSampleToTrack(this.#audioTrack, audioSample);
 			}
 
-			// Depending on the last audio sample, either add the video sample to the file or enqueue it
-			if (videoSample.decodeTimestamp <= this.#audioTrack.lastDecodeTimestamp) {
+			// Depending on the last audio sample, either add the video sample to the file or enqueue it. If the audio
+			// track has permanently ended, nothing can interleave this sample anymore, so it goes straight in.
+			if (this.#audioTrackEnded || videoSample.decodeTimestamp <= this.#audioTrack.lastDecodeTimestamp) {
 				this.#addSampleToTrack(this.#videoTrack, videoSample);
 			} else {
 				this.#videoSampleQueue.push(videoSample);
@@ -540,6 +546,7 @@ export class Muxer<T extends Target> {
 
 		this.#ensureNotFinalized();
 		if (!this.#options.audio) throw new Error('No audio track declared.');
+		if (this.#audioTrackEnded) throw new Error('Cannot add new audio chunks after the audio track has been ended via endTrack().');
 
 		if (
 			typeof this.#options.fastStart === 'object' &&
@@ -563,8 +570,10 @@ export class Muxer<T extends Target> {
 				this.#addSampleToTrack(this.#videoTrack, videoSample);
 			}
 
-			// Depending on the last video sample, either add the audio sample to the file or enqueue it
-			if (audioSample.decodeTimestamp <= this.#videoTrack.lastDecodeTimestamp) {
+			// Depending on the last video sample, either add the audio sample to the file or enqueue it. If the video
+			// track has permanently ended, any remaining queued video samples were just drained and nothing further
+			// can interleave this audio sample, so it goes straight in.
+			if (this.#videoTrackEnded || audioSample.decodeTimestamp <= this.#videoTrack.lastDecodeTimestamp) {
 				this.#addSampleToTrack(this.#audioTrack, audioSample);
 			} else {
 				this.#audioSampleQueue.push(audioSample);
@@ -687,7 +696,16 @@ export class Muxer<T extends Target> {
 			if (this.#options.fastStart === 'fragmented') {
 				let mostImportantTrack = this.#videoTrack ?? this.#audioTrack;
 				const chunkDuration = this.#options.minFragmentDuration ?? 1;
-				if (track === mostImportantTrack && sample.type === 'key' && currentChunkDuration >= chunkDuration) {
+				const otherTrack = track === this.#videoTrack ? this.#audioTrack : this.#videoTrack;
+				const otherTrackEnded = !otherTrack || this.#isTrackEnded(otherTrack);
+				// While both tracks are active, only a key sample of the most important track may cut a fragment so
+				// the interleaving order is preserved. Once the other track has ended, this track is the only one
+				// still receiving samples and may cut fragments on its own key samples.
+				if (
+					(track === mostImportantTrack || otherTrackEnded) &&
+					sample.type === 'key' &&
+					currentChunkDuration >= chunkDuration
+				) {
 					beginNewChunk = true;
 					this.#finalizeFragment();
 				}
@@ -880,6 +898,48 @@ export class Muxer<T extends Target> {
 		}
 	}
 
+	#isTrackEnded(track: Track) {
+		return track === this.#videoTrack ? this.#videoTrackEnded : this.#audioTrackEnded;
+	}
+
+	/**
+	 * Permanently ends a track in a fragmented MP4. The track is closed off at the duration declared by its last
+	 * sample without generating silence or empty frames, and subsequent fragments are only written for the tracks
+	 * that still receive samples. Only available when 'fastStart' is set to 'fragmented'; ending an already-ended
+	 * track is a safe no-op, while any further sample submitted to it throws.
+	 */
+	endTrack(kind: 'audio' | 'video') {
+		this.#ensureNotFinalized();
+
+		if (this.#options.fastStart !== 'fragmented') {
+			throw new Error("endTrack() is only supported when 'fastStart' is set to 'fragmented'.");
+		}
+		if (kind !== 'audio' && kind !== 'video') {
+			throw new TypeError(`Invalid track kind '${kind}': expected 'audio' or 'video'.`);
+		}
+
+		let track = kind === 'video' ? this.#videoTrack : this.#audioTrack;
+		if (!track) throw new Error(`No ${kind} track declared.`);
+
+		let alreadyEnded = kind === 'video' ? this.#videoTrackEnded : this.#audioTrackEnded;
+		if (alreadyEnded) return; // Repeated endings are safe retries without side effects
+
+		if (kind === 'video') {
+			this.#videoTrackEnded = true;
+		} else {
+			this.#audioTrackEnded = true;
+		}
+
+		// Commit every sample still held back waiting for an interleaving point. The ended track's own pending
+		// samples form its tail and must not wait for the other track anymore. The other track's queue can no
+		// longer be drained by the ended track, so committing it now keeps its later (short-circuited) additions
+		// in decode order instead of jumping ahead of the samples still waiting here.
+		for (let sample of this.#videoSampleQueue) this.#addSampleToTrack(this.#videoTrack, sample);
+		this.#videoSampleQueue.length = 0;
+		for (let sample of this.#audioSampleQueue) this.#addSampleToTrack(this.#audioTrack, sample);
+		this.#audioSampleQueue.length = 0;
+	}
+
 	/** Finalizes the file, making it ready for use. Must be called after all video and audio chunks have been added. */
 	finalize() {
 		if (this.#finalized) {
@@ -940,9 +1000,13 @@ export class Muxer<T extends Target> {
 				}
 			}
 		} else if (this.#options.fastStart === 'fragmented') {
+			// Only tracks that actually appeared in fragments belong in the mfra. A track that was ended before ever
+			// writing a fragment was already omitted from the moov and must not get a random-access entry either.
+			let fragmentedTracks = tracks.filter(track => track.finalizedChunks.length > 0);
+
 			// Append the mfra box to the end of the file for better random access
 			let startPos = this.#writer.pos;
-			let mfraBox = mfra(tracks);
+			let mfraBox = mfra(fragmentedTracks);
 			this.#writer.writeBox(mfraBox);
 
 			// Patch the 'size' field of the mfro box at the end of the mfra box now that we know its actual size
