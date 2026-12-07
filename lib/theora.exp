@@ -30,6 +30,7 @@ _th_version_string
 _th_version_number
 _th_decode_headerin
 _th_decode_alloc
+_th_decode_fork
 _th_setup_free
 _th_decode_ctl
 _th_decode_packetin

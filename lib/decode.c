@@ -411,6 +411,9 @@ static int oc_dec_init(oc_dec_ctx *_dec,const th_info *_info,
    sizeof(_dec->state.loop_filter_limits));
   oc_dec_accel_init(_dec);
   _dec->pp_level=OC_PP_LEVEL_DISABLED;
+  /*Decoders are allocated (not calloc'd), so explicitly start outside any
+     fork reference-store family.*/
+  _dec->ref_store=NULL;
   _dec->dc_qis=NULL;
   _dec->variances=NULL;
   _dec->pp_frame_data=NULL;
@@ -435,6 +438,15 @@ static void oc_dec_clear(oc_dec_ctx *_dec){
   _ogg_free(_dec->dc_qis);
   _ogg_free(_dec->dct_tokens);
   oc_huff_trees_clear(_dec->huff_tables);
+  /*Release the shared reference store first; when this was the last holder
+     the pixel block and fragment offset table are reclaimed there.
+    In store mode the state's own ref_frame_handle is NULL and its
+     frag_buf_offs points into store-owned storage, so drop that pointer
+     before the generic state cleanup frees the per-context arrays.*/
+  if(_dec->ref_store!=NULL){
+    oc_dec_ref_store_release(_dec);
+    _dec->state.frag_buf_offs=NULL;
+  }
   oc_state_clear(&_dec->state);
 }
 
@@ -2758,6 +2770,9 @@ int th_decode_packetin(th_dec_ctx *_dec,const ogg_packet *_op,
   if(_dec->state.frame_type!=OC_INTRA_FRAME&&
    (_dec->state.ref_frame_idx[OC_FRAME_GOLD]<0||
    _dec->state.ref_frame_idx[OC_FRAME_PREV]<0)){
+    /*The dummy frame is written into a reference buffer, so make sure doing
+       so cannot clobber an image a forked sibling still depends on.*/
+    if(oc_dec_ref_store_detach(_dec)<0)return TH_EFAULT;
     oc_dec_init_dummy_frame(_dec);
   }
   /*If this was an inter frame with no coded blocks...*/
@@ -2787,6 +2802,11 @@ int th_decode_packetin(th_dec_ctx *_dec,const ogg_packet *_op,
      _dec->telemetry_qi||_dec->telemetry_bits;
 #endif
     /*Select a free buffer to use for the reconstructed version of this frame.*/
+    /*We are about to write a new frame into a reference buffer slot.
+      If the buffers are still shared with forked sibling contexts, take a
+       private, pixel-for-pixel copy first so the siblings' references remain
+       valid and read-only.*/
+    if(oc_dec_ref_store_detach(_dec)<0)return TH_EFAULT;
     for(refi=0;refi==_dec->state.ref_frame_idx[OC_FRAME_GOLD]||
      refi==_dec->state.ref_frame_idx[OC_FRAME_PREV];refi++);
     _dec->state.ref_frame_idx[OC_FRAME_SELF]=refi;

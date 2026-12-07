@@ -27,6 +27,7 @@
 typedef struct th_setup_info         oc_setup_info;
 typedef struct oc_dec_opt_vtable     oc_dec_opt_vtable;
 typedef struct oc_dec_pipeline_state oc_dec_pipeline_state;
+typedef struct oc_dec_ref_store      oc_dec_ref_store;
 typedef struct th_dec_ctx            oc_dec_ctx;
 
 
@@ -112,6 +113,27 @@ struct oc_dec_pipeline_state{
 };
 
 
+/*Shared, reference-counted storage for the reconstructed frame buffers.
+  A family of forked decoder contexts starts out sharing a single store, so
+   that their reference images have identical data addresses without copying
+   any pixels.
+  When a context needs to overwrite one of the shared buffers, it gives itself
+   a private copy of the store first (see oc_dec_ref_store_detach()); after
+   that, the remaining contexts keep sharing the original images read-only.*/
+struct oc_dec_ref_store{
+  /*Reference count; the store is destroyed when it drops to zero.*/
+  int                 nrefs;
+  /*The actual buffers used for the reference frames.*/
+  th_ycbcr_buffer     ref_frame_bufs[6];
+  /*The handle used to allocate the reference frame buffers.*/
+  unsigned char      *ref_frame_handle;
+  /*The per-fragment offsets into the frame buffers, shared by all contexts
+     with the same image dimensions.*/
+  ptrdiff_t          *frag_buf_offs;
+};
+
+
+
 struct th_dec_ctx{
   /*Shared encoder/decoder state.*/
   oc_theora_state        state;
@@ -156,6 +178,9 @@ struct th_dec_ctx{
   /*The striped decode callback function.*/
   th_stripe_callback     stripe_cb;
   oc_dec_pipeline_state  pipe;
+  /*Shared reference frame storage; NULL for contexts not participating in a
+     fork family (the normal unforked allocation path).*/
+  oc_dec_ref_store      *ref_store;
 # if defined(OC_DEC_USE_VTABLE)
   /*Table for decoder acceleration functions.*/
   oc_dec_opt_vtable      opt_vtable;
@@ -181,5 +206,20 @@ void oc_dec_accel_init_c(oc_dec_ctx *_dec);
 
 void oc_dec_dc_unpredict_mcu_plane_c(oc_dec_ctx *_dec,
  oc_dec_pipeline_state *_pipe,int _pli);
+
+/*Fork support.*/
+/*Wraps the reference frame storage of a freshly initialized context into a
+   shareable, reference-counted store.*/
+int oc_dec_ref_store_attach(oc_dec_ctx *_dec);
+/*Gives _dec a private, pixel-for-pixel copy of its shared reference store if
+   it is still shared with another context.
+  This must be called before any reference buffer used by another context is
+   overwritten.*/
+int oc_dec_ref_store_detach(oc_dec_ctx *_dec);
+/*Drops one reference to the shared store, freeing it when the last holder
+   goes away.*/
+void oc_dec_ref_store_release(oc_dec_ctx *_dec);
+/*Creates an independent decoder context sharing _src's reference images.*/
+th_dec_ctx *th_decode_fork(const th_dec_ctx *_src);
 
 #endif

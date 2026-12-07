@@ -207,6 +207,7 @@ decoder_sources = \
 	decapiwrapper.c \
 	decinfo.c \
 	decode.c \
+	decfork.c \
 	dequant.c \
 	fragment.c \
 	huffdec.c \

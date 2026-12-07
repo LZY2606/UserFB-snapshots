@@ -257,6 +257,55 @@ extern int th_decode_headerin(th_info *_info,th_comment *_tc,
  * \retval NULL If the decoding parameters were invalid.*/
 extern th_dec_ctx *th_decode_alloc(const th_info *_info,
  const th_setup_info *_setup);
+/**Creates an independent copy of a decoder context for speculative decoding.
+ * The fork shares the source's current reference images read-only; no
+ *  reference frame pixels are copied, and no compressed packet history is
+ *  retained.
+ * The returned context accepts the same calls as one from th_decode_alloc()
+ *  (th_decode_packetin(), th_decode_ycbcr_out(), th_decode_ctl(), and
+ *  th_decode_free()), and does not require the header packets or any
+ *  previously submitted video packets to be replayed.
+ * Header configuration, quantization, and Huffman table information are
+ *  copied into the fork, so the #th_setup_info may be freed beforehand.
+ * The memory backing any borrowed \a ogg_packet is only referenced for the
+ *  duration of the th_decode_packetin() call that consumes it, exactly as in
+ *  the unforked case; packets are not retained for later replay.
+ *
+ * If the source has already decoded a frame, th_decode_ycbcr_out() on the
+ *  fork and the source initially returns the same image, with identical
+ *  plane data addresses and granule timing.
+ * After either context decodes another packet, it receives a private copy of
+ *  the shared reference buffers before writing the new frame, so the two
+ *  branches advance independently and can never corrupt each other.
+ * Plain, continuous (unforked) decoding never reallocates the reference
+ *  buffers per packet.
+ * Contexts may be freed in any order; each reference image is reclaimed when
+ *  its last holder is freed.
+ *
+ * Only contexts with post-processing disabled are supported: if the source has
+ *  a non-zero post-processing level (set via #TH_DECCTL_SET_PPLEVEL) or a
+ *  striped decode callback installed (via #TH_DECCTL_SET_STRIPE_CB), this
+ *  function returns <tt>NULL</tt> and leaves the source usable.
+ * Concurrent access to a single context from multiple threads remains
+ *  unsupported.
+ *
+ * The image pointers returned by th_decode_ycbcr_out() keep their existing
+ *  lifetime rules: they remain borrowed from the decoder and may be freed or
+ *  overwritten without notification when that same decoder processes its next
+ *  frame.
+ * They do not stay valid merely because another forked context still
+ *  references the underlying image; each context must finish using a returned
+ *  buffer before its next th_decode_packetin() call.
+ *
+ * \param _src The decoder context to fork.
+ *             This may be called immediately after a successful
+ *              th_decode_packetin() call, or before the first video packet
+ *              has been submitted.
+ * \return A new, independent #th_dec_ctx handle.
+ * \retval NULL \a _src was <tt>NULL</tt>, post-processing or a striped decode
+ *               callback was enabled on it, or memory could not be
+ *               allocated.*/
+extern th_dec_ctx *th_decode_fork(const th_dec_ctx *_src);
 /**Releases all storage used for the decoder setup information.
  * This should be called after you no longer want to create any decoders for
  *  a stream whose headers you have parsed with th_decode_headerin().
