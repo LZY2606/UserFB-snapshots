@@ -184,21 +184,28 @@ static void parse_ltc(LTCDecoder *d, unsigned char bit, ltc_off_t offset, ltc_of
 				d->queue_write_off = 0;
 			}
 
-			memcpy( &d->queue[d->queue_write_off].ltc,
-				&d->ltc_frame,
-				sizeof(LTCFrame));
+			{
+				const int qslot = d->queue_write_off;
+				LTCFrameExt * const qext = &d->queue[qslot].ext;
 
-			for(bc = 0; bc < LTC_FRAME_BIT_COUNT; ++bc) {
-				const int btc = (d->biphase_tic + bc ) % LTC_FRAME_BIT_COUNT;
-				d->queue[d->queue_write_off].biphase_tics[bc] = d->biphase_tics[btc];
+				memcpy( &qext->ltc,
+					&d->ltc_frame,
+					sizeof(LTCFrame));
+
+				for(bc = 0; bc < LTC_FRAME_BIT_COUNT; ++bc) {
+					const int btc = (d->biphase_tic + bc ) % LTC_FRAME_BIT_COUNT;
+					qext->biphase_tics[bc] = d->biphase_tics[btc];
+				}
+
+				qext->off_start = d->frame_start_off;
+				qext->off_end = posinfo + (ltc_off_t) offset - 1LL;
+				qext->reverse = 0;
+				qext->volume = calc_volume_db(d);
+				qext->sample_min = d->snd_to_biphase_min;
+				qext->sample_max = d->snd_to_biphase_max;
+
+				ltc_clock_build(d, &d->queue[qslot].clock, &qext->ltc, 0);
 			}
-
-			d->queue[d->queue_write_off].off_start = d->frame_start_off;
-			d->queue[d->queue_write_off].off_end = posinfo + (ltc_off_t) offset - 1LL;
-			d->queue[d->queue_write_off].reverse = 0;
-			d->queue[d->queue_write_off].volume = calc_volume_db(d);
-			d->queue[d->queue_write_off].sample_min = d->snd_to_biphase_min;
-			d->queue[d->queue_write_off].sample_max = d->snd_to_biphase_max;
 
 			d->queue_write_off++;
 
@@ -240,21 +247,31 @@ static void parse_ltc(LTCDecoder *d, unsigned char bit, ltc_off_t offset, ltc_of
 				d->queue_write_off = 0;
 			}
 
-			memcpy( &d->queue[d->queue_write_off].ltc,
-				&d->ltc_frame,
-				sizeof(LTCFrame));
+			{
+				const int qslot = d->queue_write_off;
+				LTCFrameExt * const qext = &d->queue[qslot].ext;
 
-			for(bc = 0; bc < LTC_FRAME_BIT_COUNT; ++bc) {
-				const int btc = (d->biphase_tic + bc ) % LTC_FRAME_BIT_COUNT;
-				d->queue[d->queue_write_off].biphase_tics[bc] = d->biphase_tics[btc];
+				memcpy( &qext->ltc,
+					&d->ltc_frame,
+					sizeof(LTCFrame));
+
+				for(bc = 0; bc < LTC_FRAME_BIT_COUNT; ++bc) {
+					const int btc = (d->biphase_tic + bc ) % LTC_FRAME_BIT_COUNT;
+					qext->biphase_tics[bc] = d->biphase_tics[btc];
+				}
+
+				qext->off_start = d->frame_start_off - 16 * d->snd_to_biphase_period;
+				qext->off_end = posinfo + (ltc_off_t) offset - 1LL - 16 * d->snd_to_biphase_period;
+				qext->reverse = (LTC_FRAME_BIT_COUNT >> 3) * 8 * d->snd_to_biphase_period;
+				qext->volume = calc_volume_db(d);
+				qext->sample_min = d->snd_to_biphase_min;
+				qext->sample_max = d->snd_to_biphase_max;
+
+				/* The reverse match is only completed when the following
+				 * segment's sync word arrives; reconstruct the grid of the
+				 * tag itself (recording order), excluding that extra 16 bits. */
+				ltc_clock_build(d, &d->queue[qslot].clock, &qext->ltc, 1);
 			}
-
-			d->queue[d->queue_write_off].off_start = d->frame_start_off - 16 * d->snd_to_biphase_period;
-			d->queue[d->queue_write_off].off_end = posinfo + (ltc_off_t) offset - 1LL - 16 * d->snd_to_biphase_period;
-			d->queue[d->queue_write_off].reverse = (LTC_FRAME_BIT_COUNT >> 3) * 8 * d->snd_to_biphase_period;
-			d->queue[d->queue_write_off].volume = calc_volume_db(d);
-			d->queue[d->queue_write_off].sample_min = d->snd_to_biphase_min;
-			d->queue[d->queue_write_off].sample_max = d->snd_to_biphase_max;
 
 			d->queue_write_off++;
 		}
@@ -305,6 +322,10 @@ void decode_ltc(LTCDecoder *d, ltcsnd_sample_t *sound, size_t size, ltc_off_t po
 			   (  d->snd_to_biphase_state && (sound[i] > max_threshold) )
 			|| ( !d->snd_to_biphase_state && (sound[i] < min_threshold) )
 		   ) {
+			/* Exact measured transition on the recording sample axis.  This is
+			 * the first sample of the new level; the clock grid is built from
+			 * these positions, never from the smoothed biphase period. */
+			ltc_clock_note_edge(d, posinfo + (ltc_off_t)i, sound[i]);
 
 			/* If the sample count has risen above the biphase length limit */
 			if (d->snd_to_biphase_cnt > d->snd_to_biphase_lmt) {

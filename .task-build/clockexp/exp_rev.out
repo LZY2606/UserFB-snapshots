@@ -1,0 +1,12 @@
+FRAME 0 tag=5 u1=10 u8=11 off_start=8589934924 off_end=8589936843 reverse=1959
+FRAME 1 tag=4 u1=10 u8=11 off_start=8589936844 off_end=8589938763 reverse=1959
+FRAME 2 tag=3 u1=10 u8=11 off_start=8589938764 off_end=8589940683 reverse=1959
+FRAME 3 tag=2 u1=10 u8=11 off_start=8589940684 off_end=8589942603 reverse=1959
+FRAME 4 tag=1 u1=10 u8=11 off_start=8589942604 off_end=8589944523 reverse=1959
+total=11546 frames=5
+FWD tag 0 E0=0 E80=1920 sh=1
+FWD tag 1 E0=1920 E80=3840 sh=1
+FWD tag 2 E0=3840 E80=5760 sh=1
+FWD tag 3 E0=5760 E80=7680 sh=1
+FWD tag 4 E0=7680 E80=9600 sh=1
+FWD tag 5 E0=9600 E80=11520 sh=1

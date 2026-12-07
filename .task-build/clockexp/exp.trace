@@ -1,0 +1,1608 @@
+EDGE abs=8589934931 local=22 cnt=22 lmt=18 period=24.000 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=0 off=22 pos=8589934907 fso=0 prev=-1
+AFTERPARSE bit=0 bc_now=1 sync=0000
+PARSE bit=0 bit_cnt=1 off=22 pos=8589934907 fso=8589934883 prev=8589934929
+AFTERPARSE bit=0 bc_now=2 sync=0000
+EDGE abs=8589934955 local=46 cnt=24 lmt=17 period=23.500 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=2 off=46 pos=8589934909 fso=8589934883 prev=8589934929
+AFTERPARSE bit=0 bc_now=3 sync=0000
+EDGE abs=8589934981 local=72 cnt=26 lmt=17 period=23.625 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=3 off=72 pos=8589934911 fso=8589934883 prev=8589934955
+AFTERPARSE bit=0 bc_now=4 sync=0000
+EDGE abs=8589935005 local=96 cnt=24 lmt=18 period=24.219 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=4 off=96 pos=8589934908 fso=8589934883 prev=8589934983
+AFTERPARSE bit=0 bc_now=5 sync=0000
+EDGE abs=8589935027 local=118 cnt=22 lmt=18 period=24.164 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=5 off=118 pos=8589934906 fso=8589934883 prev=8589935004
+AFTERPARSE bit=0 bc_now=6 sync=0000
+EDGE abs=8589935039 local=130 cnt=12 lmt=17 period=23.623 sound=218 state=1 long=0
+EDGE abs=8589935051 local=142 cnt=12 lmt=17 period=23.717 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=6 off=142 pos=8589934909 fso=8589934883 prev=8589935024
+AFTERPARSE bit=1 bc_now=7 sync=0001
+EDGE abs=8589935077 local=168 cnt=26 lmt=17 period=23.788 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=7 off=168 pos=8589934911 fso=8589934883 prev=8589935051
+AFTERPARSE bit=0 bc_now=8 sync=0002
+EDGE abs=8589935089 local=180 cnt=12 lmt=18 period=24.341 sound=38 state=0 long=0
+EDGE abs=8589935101 local=192 cnt=12 lmt=18 period=24.256 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=8 off=192 pos=8589934908 fso=8589934883 prev=8589935079
+AFTERPARSE bit=1 bc_now=9 sync=0005
+EDGE abs=8589935123 local=214 cnt=22 lmt=18 period=24.192 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=9 off=214 pos=8589934906 fso=8589934883 prev=8589935100
+AFTERPARSE bit=0 bc_now=10 sync=000a
+EDGE abs=8589935147 local=238 cnt=24 lmt=17 period=23.644 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=10 off=238 pos=8589934909 fso=8589934883 prev=8589935120
+AFTERPARSE bit=0 bc_now=11 sync=0014
+EDGE abs=8589935173 local=264 cnt=26 lmt=17 period=23.733 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=11 off=264 pos=8589934911 fso=8589934883 prev=8589935147
+AFTERPARSE bit=0 bc_now=12 sync=0028
+EDGE abs=8589935197 local=288 cnt=24 lmt=18 period=24.300 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=12 off=288 pos=8589934908 fso=8589934883 prev=8589935175
+AFTERPARSE bit=0 bc_now=13 sync=0050
+EDGE abs=8589935208 local=299 cnt=11 lmt=18 period=24.225 sound=38 state=0 long=0
+EDGE abs=8589935219 local=310 cnt=11 lmt=17 period=23.669 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=13 off=310 pos=8589934907 fso=8589934883 prev=8589935196
+AFTERPARSE bit=1 bc_now=14 sync=00a1
+EDGE abs=8589935243 local=17 cnt=24 lmt=17 period=23.251 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=14 off=17 pos=8589935226 fso=8589934883 prev=8589935217
+AFTERPARSE bit=0 bc_now=15 sync=0142
+EDGE abs=8589935256 local=30 cnt=13 lmt=17 period=23.439 sound=218 state=1 long=0
+EDGE abs=8589935269 local=43 cnt=13 lmt=18 period=24.079 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=15 off=43 pos=8589935227 fso=8589934883 prev=8589935243
+AFTERPARSE bit=1 bc_now=16 sync=0285
+EDGE abs=8589935293 local=67 cnt=24 lmt=18 period=24.559 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=16 off=67 pos=8589935225 fso=8589934883 prev=8589935270
+AFTERPARSE bit=0 bc_now=17 sync=050a
+EDGE abs=8589935315 local=89 cnt=22 lmt=18 period=24.419 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=17 off=89 pos=8589935223 fso=8589934883 prev=8589935292
+AFTERPARSE bit=0 bc_now=18 sync=0a14
+EDGE abs=8589935339 local=113 cnt=24 lmt=17 period=23.815 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=18 off=113 pos=8589935226 fso=8589934883 prev=8589935312
+AFTERPARSE bit=0 bc_now=19 sync=1428
+EDGE abs=8589935365 local=139 cnt=26 lmt=17 period=23.861 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=19 off=139 pos=8589935228 fso=8589934883 prev=8589935339
+AFTERPARSE bit=0 bc_now=20 sync=2850
+EDGE abs=8589935389 local=163 cnt=24 lmt=18 period=24.396 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=20 off=163 pos=8589935225 fso=8589934883 prev=8589935367
+AFTERPARSE bit=0 bc_now=21 sync=50a0
+EDGE abs=8589935411 local=185 cnt=22 lmt=18 period=24.297 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=21 off=185 pos=8589935223 fso=8589934883 prev=8589935388
+AFTERPARSE bit=0 bc_now=22 sync=a140
+EDGE abs=8589935435 local=209 cnt=24 lmt=17 period=23.723 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=22 off=209 pos=8589935226 fso=8589934883 prev=8589935408
+AFTERPARSE bit=0 bc_now=23 sync=4280
+EDGE abs=8589935448 local=222 cnt=13 lmt=17 period=23.792 sound=38 state=0 long=0
+EDGE abs=8589935461 local=235 cnt=13 lmt=18 period=24.344 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=23 off=235 pos=8589935227 fso=8589934883 prev=8589935435
+AFTERPARSE bit=1 bc_now=24 sync=8501
+EDGE abs=8589935485 local=259 cnt=24 lmt=18 period=24.758 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=24 off=259 pos=8589935225 fso=8589934883 prev=8589935462
+AFTERPARSE bit=0 bc_now=25 sync=0a02
+EDGE abs=8589935507 local=281 cnt=22 lmt=18 period=24.568 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=25 off=281 pos=8589935223 fso=8589934883 prev=8589935484
+AFTERPARSE bit=0 bc_now=26 sync=1404
+EDGE abs=8589935531 local=305 cnt=24 lmt=17 period=23.926 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=26 off=305 pos=8589935226 fso=8589934883 prev=8589935504
+AFTERPARSE bit=0 bc_now=27 sync=2808
+EDGE abs=8589935557 local=14 cnt=26 lmt=17 period=23.945 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=27 off=14 pos=8589935545 fso=8589934883 prev=8589935531
+AFTERPARSE bit=0 bc_now=28 sync=5010
+EDGE abs=8589935569 local=26 cnt=12 lmt=18 period=24.459 sound=38 state=0 long=0
+EDGE abs=8589935581 local=38 cnt=12 lmt=18 period=24.344 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=28 off=38 pos=8589935542 fso=8589934883 prev=8589935559
+AFTERPARSE bit=1 bc_now=29 sync=a021
+EDGE abs=8589935592 local=49 cnt=11 lmt=18 period=24.258 sound=38 state=0 long=0
+EDGE abs=8589935603 local=60 cnt=11 lmt=17 period=23.693 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=29 off=60 pos=8589935541 fso=8589934883 prev=8589935580
+AFTERPARSE bit=1 bc_now=30 sync=4043
+EDGE abs=8589935615 local=72 cnt=12 lmt=17 period=23.270 sound=38 state=0 long=0
+EDGE abs=8589935627 local=84 cnt=12 lmt=17 period=23.453 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=30 off=84 pos=8589935543 fso=8589934883 prev=8589935601
+AFTERPARSE bit=1 bc_now=31 sync=8087
+EDGE abs=8589935653 local=110 cnt=26 lmt=17 period=23.589 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=31 off=110 pos=8589935545 fso=8589934883 prev=8589935627
+AFTERPARSE bit=0 bc_now=32 sync=010e
+EDGE abs=8589935677 local=134 cnt=24 lmt=18 period=24.192 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=32 off=134 pos=8589935542 fso=8589934883 prev=8589935655
+AFTERPARSE bit=0 bc_now=33 sync=021c
+EDGE abs=8589935699 local=156 cnt=22 lmt=18 period=24.144 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=33 off=156 pos=8589935540 fso=8589934883 prev=8589935676
+AFTERPARSE bit=0 bc_now=34 sync=0438
+EDGE abs=8589935723 local=180 cnt=24 lmt=17 period=23.608 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=34 off=180 pos=8589935543 fso=8589934883 prev=8589935696
+AFTERPARSE bit=0 bc_now=35 sync=0870
+EDGE abs=8589935749 local=206 cnt=26 lmt=17 period=23.706 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=35 off=206 pos=8589935545 fso=8589934883 prev=8589935723
+AFTERPARSE bit=0 bc_now=36 sync=10e0
+EDGE abs=8589935773 local=230 cnt=24 lmt=18 period=24.280 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=36 off=230 pos=8589935542 fso=8589934883 prev=8589935751
+AFTERPARSE bit=0 bc_now=37 sync=21c0
+EDGE abs=8589935795 local=252 cnt=22 lmt=18 period=24.210 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=37 off=252 pos=8589935540 fso=8589934883 prev=8589935772
+AFTERPARSE bit=0 bc_now=38 sync=4380
+EDGE abs=8589935807 local=264 cnt=12 lmt=17 period=23.657 sound=218 state=1 long=0
+EDGE abs=8589935819 local=276 cnt=12 lmt=17 period=23.743 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=38 off=276 pos=8589935543 fso=8589934883 prev=8589935792
+AFTERPARSE bit=1 bc_now=39 sync=8701
+EDGE abs=8589935845 local=302 cnt=26 lmt=17 period=23.807 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=39 off=302 pos=8589935545 fso=8589934883 prev=8589935819
+AFTERPARSE bit=0 bc_now=40 sync=0e02
+EDGE abs=8589935869 local=9 cnt=24 lmt=18 period=24.355 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=40 off=9 pos=8589935859 fso=8589934883 prev=8589935847
+AFTERPARSE bit=0 bc_now=41 sync=1c04
+EDGE abs=8589935891 local=31 cnt=22 lmt=18 period=24.267 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=41 off=31 pos=8589935857 fso=8589934883 prev=8589935868
+AFTERPARSE bit=0 bc_now=42 sync=3808
+EDGE abs=8589935915 local=55 cnt=24 lmt=17 period=23.700 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=42 off=55 pos=8589935860 fso=8589934883 prev=8589935888
+AFTERPARSE bit=0 bc_now=43 sync=7010
+EDGE abs=8589935941 local=81 cnt=26 lmt=17 period=23.775 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=43 off=81 pos=8589935862 fso=8589934883 prev=8589935915
+AFTERPARSE bit=0 bc_now=44 sync=e020
+EDGE abs=8589935965 local=105 cnt=24 lmt=18 period=24.331 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=44 off=105 pos=8589935859 fso=8589934883 prev=8589935943
+AFTERPARSE bit=0 bc_now=45 sync=c040
+EDGE abs=8589935976 local=116 cnt=11 lmt=18 period=24.248 sound=218 state=1 long=0
+EDGE abs=8589935987 local=127 cnt=11 lmt=17 period=23.686 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=45 off=127 pos=8589935858 fso=8589934883 prev=8589935964
+AFTERPARSE bit=1 bc_now=46 sync=8081
+EDGE abs=8589936011 local=151 cnt=24 lmt=17 period=23.265 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=46 off=151 pos=8589935860 fso=8589934883 prev=8589935985
+AFTERPARSE bit=0 bc_now=47 sync=0102
+EDGE abs=8589936037 local=177 cnt=26 lmt=17 period=23.449 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=47 off=177 pos=8589935862 fso=8589934883 prev=8589936011
+AFTERPARSE bit=0 bc_now=48 sync=0204
+EDGE abs=8589936061 local=201 cnt=24 lmt=18 period=24.086 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=48 off=201 pos=8589935859 fso=8589934883 prev=8589936039
+AFTERPARSE bit=0 bc_now=49 sync=0408
+EDGE abs=8589936083 local=223 cnt=22 lmt=18 period=24.065 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=49 off=223 pos=8589935857 fso=8589934883 prev=8589936060
+AFTERPARSE bit=0 bc_now=50 sync=0810
+EDGE abs=8589936107 local=247 cnt=24 lmt=17 period=23.549 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=50 off=247 pos=8589935860 fso=8589934883 prev=8589936080
+AFTERPARSE bit=0 bc_now=51 sync=1020
+EDGE abs=8589936133 local=273 cnt=26 lmt=17 period=23.661 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=51 off=273 pos=8589935862 fso=8589934883 prev=8589936107
+AFTERPARSE bit=0 bc_now=52 sync=2040
+EDGE abs=8589936157 local=297 cnt=24 lmt=18 period=24.246 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=52 off=297 pos=8589935859 fso=8589934883 prev=8589936135
+AFTERPARSE bit=0 bc_now=53 sync=4080
+EDGE abs=8589936179 local=2 cnt=22 lmt=18 period=24.185 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=53 off=2 pos=8589936174 fso=8589934883 prev=8589936156
+AFTERPARSE bit=0 bc_now=54 sync=8100
+EDGE abs=8589936203 local=26 cnt=24 lmt=17 period=23.638 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=54 off=26 pos=8589936177 fso=8589934883 prev=8589936176
+AFTERPARSE bit=0 bc_now=55 sync=0200
+EDGE abs=8589936229 local=52 cnt=26 lmt=17 period=23.729 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=55 off=52 pos=8589936179 fso=8589934883 prev=8589936203
+AFTERPARSE bit=0 bc_now=56 sync=0400
+EDGE abs=8589936253 local=76 cnt=24 lmt=18 period=24.297 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=56 off=76 pos=8589936176 fso=8589934883 prev=8589936231
+AFTERPARSE bit=0 bc_now=57 sync=0800
+EDGE abs=8589936275 local=98 cnt=22 lmt=18 period=24.222 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=57 off=98 pos=8589936174 fso=8589934883 prev=8589936252
+AFTERPARSE bit=0 bc_now=58 sync=1000
+EDGE abs=8589936299 local=122 cnt=24 lmt=17 period=23.667 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=58 off=122 pos=8589936177 fso=8589934883 prev=8589936272
+AFTERPARSE bit=0 bc_now=59 sync=2000
+EDGE abs=8589936325 local=148 cnt=26 lmt=17 period=23.750 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=59 off=148 pos=8589936179 fso=8589934883 prev=8589936299
+AFTERPARSE bit=0 bc_now=60 sync=4000
+EDGE abs=8589936349 local=172 cnt=24 lmt=18 period=24.313 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=60 off=172 pos=8589936176 fso=8589934883 prev=8589936327
+AFTERPARSE bit=0 bc_now=61 sync=8000
+EDGE abs=8589936360 local=183 cnt=11 lmt=18 period=24.234 sound=38 state=0 long=0
+EDGE abs=8589936371 local=194 cnt=11 lmt=17 period=23.676 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=61 off=194 pos=8589936175 fso=8589934883 prev=8589936348
+AFTERPARSE bit=1 bc_now=62 sync=0001
+EDGE abs=8589936383 local=206 cnt=12 lmt=17 period=23.257 sound=38 state=0 long=0
+EDGE abs=8589936395 local=218 cnt=12 lmt=17 period=23.443 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=62 off=218 pos=8589936177 fso=8589934883 prev=8589936369
+AFTERPARSE bit=1 bc_now=63 sync=0003
+EDGE abs=8589936421 local=244 cnt=26 lmt=17 period=23.582 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=63 off=244 pos=8589936179 fso=8589934883 prev=8589936395
+AFTERPARSE bit=0 bc_now=64 sync=0006
+EDGE abs=8589936433 local=256 cnt=12 lmt=18 period=24.186 sound=218 state=1 long=0
+EDGE abs=8589936445 local=268 cnt=12 lmt=18 period=24.140 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=64 off=268 pos=8589936176 fso=8589934883 prev=8589936423
+AFTERPARSE bit=1 bc_now=65 sync=000d
+EDGE abs=8589936467 local=290 cnt=22 lmt=18 period=24.105 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=65 off=290 pos=8589936174 fso=8589934883 prev=8589936444
+AFTERPARSE bit=0 bc_now=66 sync=001a
+EDGE abs=8589936491 local=314 cnt=24 lmt=17 period=23.579 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=66 off=314 pos=8589936177 fso=8589934883 prev=8589936464
+AFTERPARSE bit=0 bc_now=67 sync=0034
+EDGE abs=8589936504 local=10 cnt=13 lmt=17 period=23.684 sound=218 state=1 long=0
+EDGE abs=8589936517 local=23 cnt=13 lmt=18 period=24.263 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=67 off=23 pos=8589936495 fso=8589934883 prev=8589936491
+AFTERPARSE bit=1 bc_now=68 sync=0069
+EDGE abs=8589936529 local=35 cnt=12 lmt=18 period=24.697 sound=218 state=1 long=0
+EDGE abs=8589936541 local=47 cnt=12 lmt=18 period=24.523 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=68 off=47 pos=8589936493 fso=8589934883 prev=8589936518
+AFTERPARSE bit=1 bc_now=69 sync=00d3
+EDGE abs=8589936552 local=58 cnt=11 lmt=18 period=24.392 sound=218 state=1 long=0
+EDGE abs=8589936563 local=69 cnt=11 lmt=17 period=23.794 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=69 off=69 pos=8589936492 fso=8589934883 prev=8589936540
+AFTERPARSE bit=1 bc_now=70 sync=01a7
+EDGE abs=8589936575 local=81 cnt=12 lmt=17 period=23.346 sound=218 state=1 long=0
+EDGE abs=8589936587 local=93 cnt=12 lmt=17 period=23.509 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=70 off=93 pos=8589936494 fso=8589934883 prev=8589936561
+AFTERPARSE bit=1 bc_now=71 sync=034f
+EDGE abs=8589936600 local=106 cnt=13 lmt=17 period=23.632 sound=218 state=1 long=0
+EDGE abs=8589936613 local=119 cnt=13 lmt=18 period=24.224 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=71 off=119 pos=8589936495 fso=8589934883 prev=8589936587
+AFTERPARSE bit=1 bc_now=72 sync=069f
+EDGE abs=8589936625 local=131 cnt=12 lmt=18 period=24.668 sound=218 state=1 long=0
+EDGE abs=8589936637 local=143 cnt=12 lmt=18 period=24.501 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=72 off=143 pos=8589936493 fso=8589934883 prev=8589936614
+AFTERPARSE bit=1 bc_now=73 sync=0d3f
+EDGE abs=8589936648 local=154 cnt=11 lmt=18 period=24.376 sound=218 state=1 long=0
+EDGE abs=8589936659 local=165 cnt=11 lmt=17 period=23.782 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=73 off=165 pos=8589936492 fso=8589934883 prev=8589936636
+AFTERPARSE bit=1 bc_now=74 sync=1a7f
+EDGE abs=8589936671 local=177 cnt=12 lmt=17 period=23.336 sound=218 state=1 long=0
+EDGE abs=8589936683 local=189 cnt=12 lmt=17 period=23.502 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=74 off=189 pos=8589936494 fso=8589934883 prev=8589936657
+AFTERPARSE bit=1 bc_now=75 sync=34ff
+EDGE abs=8589936696 local=202 cnt=13 lmt=17 period=23.627 sound=218 state=1 long=0
+EDGE abs=8589936709 local=215 cnt=13 lmt=18 period=24.220 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=75 off=215 pos=8589936495 fso=8589934883 prev=8589936683
+AFTERPARSE bit=1 bc_now=76 sync=69ff
+EDGE abs=8589936721 local=227 cnt=12 lmt=18 period=24.665 sound=218 state=1 long=0
+EDGE abs=8589936733 local=239 cnt=12 lmt=18 period=24.499 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=76 off=239 pos=8589936493 fso=8589934883 prev=8589936710
+AFTERPARSE bit=1 bc_now=77 sync=d3ff
+EDGE abs=8589936744 local=250 cnt=11 lmt=18 period=24.374 sound=218 state=1 long=0
+EDGE abs=8589936755 local=261 cnt=11 lmt=17 period=23.781 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=77 off=261 pos=8589936492 fso=8589934883 prev=8589936732
+AFTERPARSE bit=1 bc_now=78 sync=a7ff
+EDGE abs=8589936767 local=273 cnt=12 lmt=17 period=23.335 sound=218 state=1 long=0
+EDGE abs=8589936779 local=285 cnt=12 lmt=17 period=23.502 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=78 off=285 pos=8589936494 fso=8589934883 prev=8589936753
+AFTERPARSE bit=1 bc_now=79 sync=4fff
+EDGE abs=8589936805 local=311 cnt=26 lmt=17 period=23.626 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=79 off=311 pos=8589936496 fso=8589934883 prev=8589936779
+AFTERPARSE bit=0 bc_now=80 sync=9ffe
+EDGE abs=8589936817 local=6 cnt=12 lmt=18 period=24.220 sound=38 state=0 long=0
+EDGE abs=8589936829 local=18 cnt=12 lmt=18 period=24.165 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=80 off=18 pos=8589936810 fso=8589934883 prev=8589936807
+AFTERPARSE bit=1 bc_now=80 sync=3ffd
+QUEUE_FWD at off=18 pos=8589936810
+EDGE abs=8589936840 local=29 cnt=11 lmt=18 period=24.124 sound=38 state=0 long=0
+EDGE abs=8589936851 local=40 cnt=11 lmt=17 period=23.593 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=0 off=40 pos=8589936809 fso=8589934908 prev=8589936828
+AFTERPARSE bit=1 bc_now=1 sync=7ffb
+EDGE abs=8589936875 local=64 cnt=24 lmt=17 period=23.194 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=1 off=64 pos=8589936811 fso=8589936828 prev=8589936849
+AFTERPARSE bit=0 bc_now=2 sync=fff6
+EDGE abs=8589936901 local=90 cnt=26 lmt=17 period=23.396 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=2 off=90 pos=8589936813 fso=8589936828 prev=8589936875
+AFTERPARSE bit=0 bc_now=3 sync=ffec
+EDGE abs=8589936925 local=114 cnt=24 lmt=18 period=24.047 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=3 off=114 pos=8589936810 fso=8589936828 prev=8589936903
+AFTERPARSE bit=0 bc_now=4 sync=ffd8
+EDGE abs=8589936947 local=136 cnt=22 lmt=18 period=24.035 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=4 off=136 pos=8589936808 fso=8589936828 prev=8589936924
+AFTERPARSE bit=0 bc_now=5 sync=ffb0
+EDGE abs=8589936959 local=148 cnt=12 lmt=17 period=23.526 sound=38 state=0 long=0
+EDGE abs=8589936971 local=160 cnt=12 lmt=17 period=23.645 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=5 off=160 pos=8589936811 fso=8589936828 prev=8589936944
+AFTERPARSE bit=1 bc_now=6 sync=ff61
+EDGE abs=8589936997 local=186 cnt=26 lmt=17 period=23.734 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=6 off=186 pos=8589936813 fso=8589936828 prev=8589936971
+AFTERPARSE bit=0 bc_now=7 sync=fec2
+EDGE abs=8589937009 local=198 cnt=12 lmt=18 period=24.300 sound=218 state=1 long=0
+EDGE abs=8589937021 local=210 cnt=12 lmt=18 period=24.225 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=7 off=210 pos=8589936810 fso=8589936828 prev=8589936999
+AFTERPARSE bit=1 bc_now=8 sync=fd85
+EDGE abs=8589937043 local=232 cnt=22 lmt=18 period=24.169 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=8 off=232 pos=8589936808 fso=8589936828 prev=8589937020
+AFTERPARSE bit=0 bc_now=9 sync=fb0a
+EDGE abs=8589937067 local=256 cnt=24 lmt=17 period=23.627 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=9 off=256 pos=8589936811 fso=8589936828 prev=8589937040
+AFTERPARSE bit=0 bc_now=10 sync=f614
+EDGE abs=8589937093 local=282 cnt=26 lmt=17 period=23.720 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=10 off=282 pos=8589936813 fso=8589936828 prev=8589937067
+AFTERPARSE bit=0 bc_now=11 sync=ec28
+EDGE abs=8589937117 local=306 cnt=24 lmt=18 period=24.290 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=11 off=306 pos=8589936810 fso=8589936828 prev=8589937095
+AFTERPARSE bit=0 bc_now=12 sync=d850
+EDGE abs=8589937128 local=0 cnt=11 lmt=18 period=24.217 sound=218 state=1 long=0
+EDGE abs=8589937139 local=11 cnt=11 lmt=17 period=23.663 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=12 off=11 pos=8589937126 fso=8589936828 prev=8589937116
+AFTERPARSE bit=1 bc_now=13 sync=b0a1
+EDGE abs=8589937163 local=35 cnt=24 lmt=17 period=23.247 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=13 off=35 pos=8589937128 fso=8589936828 prev=8589937137
+AFTERPARSE bit=0 bc_now=14 sync=6142
+EDGE abs=8589937176 local=48 cnt=13 lmt=17 period=23.436 sound=38 state=0 long=0
+EDGE abs=8589937189 local=61 cnt=13 lmt=18 period=24.077 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=14 off=61 pos=8589937129 fso=8589936828 prev=8589937163
+AFTERPARSE bit=1 bc_now=15 sync=c285
+EDGE abs=8589937213 local=85 cnt=24 lmt=18 period=24.557 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=15 off=85 pos=8589937127 fso=8589936828 prev=8589937190
+AFTERPARSE bit=0 bc_now=16 sync=850a
+EDGE abs=8589937235 local=107 cnt=22 lmt=18 period=24.418 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=16 off=107 pos=8589937125 fso=8589936828 prev=8589937212
+AFTERPARSE bit=0 bc_now=17 sync=0a14
+EDGE abs=8589937259 local=131 cnt=24 lmt=17 period=23.814 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=17 off=131 pos=8589937128 fso=8589936828 prev=8589937232
+AFTERPARSE bit=0 bc_now=18 sync=1428
+EDGE abs=8589937285 local=157 cnt=26 lmt=17 period=23.860 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=18 off=157 pos=8589937130 fso=8589936828 prev=8589937259
+AFTERPARSE bit=0 bc_now=19 sync=2850
+EDGE abs=8589937309 local=181 cnt=24 lmt=18 period=24.395 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=19 off=181 pos=8589937127 fso=8589936828 prev=8589937287
+AFTERPARSE bit=0 bc_now=20 sync=50a0
+EDGE abs=8589937331 local=203 cnt=22 lmt=18 period=24.296 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=20 off=203 pos=8589937125 fso=8589936828 prev=8589937308
+AFTERPARSE bit=0 bc_now=21 sync=a140
+EDGE abs=8589937355 local=227 cnt=24 lmt=17 period=23.722 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=21 off=227 pos=8589937128 fso=8589936828 prev=8589937328
+AFTERPARSE bit=0 bc_now=22 sync=4280
+EDGE abs=8589937368 local=240 cnt=13 lmt=17 period=23.792 sound=218 state=1 long=0
+EDGE abs=8589937381 local=253 cnt=13 lmt=18 period=24.344 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=22 off=253 pos=8589937129 fso=8589936828 prev=8589937355
+AFTERPARSE bit=1 bc_now=23 sync=8501
+EDGE abs=8589937405 local=277 cnt=24 lmt=18 period=24.758 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=23 off=277 pos=8589937127 fso=8589936828 prev=8589937382
+AFTERPARSE bit=0 bc_now=24 sync=0a02
+EDGE abs=8589937427 local=299 cnt=22 lmt=18 period=24.568 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=24 off=299 pos=8589937125 fso=8589936828 prev=8589937404
+AFTERPARSE bit=0 bc_now=25 sync=1404
+EDGE abs=8589937451 local=6 cnt=24 lmt=17 period=23.926 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=25 off=6 pos=8589937445 fso=8589936828 prev=8589937424
+AFTERPARSE bit=0 bc_now=26 sync=2808
+EDGE abs=8589937477 local=32 cnt=26 lmt=17 period=23.945 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=26 off=32 pos=8589937447 fso=8589936828 prev=8589937451
+AFTERPARSE bit=0 bc_now=27 sync=5010
+EDGE abs=8589937501 local=56 cnt=24 lmt=18 period=24.459 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=27 off=56 pos=8589937444 fso=8589936828 prev=8589937479
+AFTERPARSE bit=0 bc_now=28 sync=a020
+EDGE abs=8589937512 local=67 cnt=11 lmt=18 period=24.344 sound=38 state=0 long=0
+EDGE abs=8589937523 local=78 cnt=11 lmt=17 period=23.758 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=28 off=78 pos=8589937443 fso=8589936828 prev=8589937500
+AFTERPARSE bit=1 bc_now=29 sync=4041
+EDGE abs=8589937535 local=90 cnt=12 lmt=17 period=23.318 sound=38 state=0 long=0
+EDGE abs=8589937547 local=102 cnt=12 lmt=17 period=23.489 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=29 off=102 pos=8589937445 fso=8589936828 prev=8589937521
+AFTERPARSE bit=1 bc_now=30 sync=8083
+EDGE abs=8589937573 local=128 cnt=26 lmt=17 period=23.617 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=30 off=128 pos=8589937447 fso=8589936828 prev=8589937547
+AFTERPARSE bit=0 bc_now=31 sync=0106
+EDGE abs=8589937597 local=152 cnt=24 lmt=18 period=24.212 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=31 off=152 pos=8589937444 fso=8589936828 prev=8589937575
+AFTERPARSE bit=0 bc_now=32 sync=020c
+EDGE abs=8589937619 local=174 cnt=22 lmt=18 period=24.159 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=32 off=174 pos=8589937442 fso=8589936828 prev=8589937596
+AFTERPARSE bit=0 bc_now=33 sync=0418
+EDGE abs=8589937643 local=198 cnt=24 lmt=17 period=23.620 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=33 off=198 pos=8589937445 fso=8589936828 prev=8589937616
+AFTERPARSE bit=0 bc_now=34 sync=0830
+EDGE abs=8589937669 local=224 cnt=26 lmt=17 period=23.715 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=34 off=224 pos=8589937447 fso=8589936828 prev=8589937643
+AFTERPARSE bit=0 bc_now=35 sync=1060
+EDGE abs=8589937693 local=248 cnt=24 lmt=18 period=24.286 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=35 off=248 pos=8589937444 fso=8589936828 prev=8589937671
+AFTERPARSE bit=0 bc_now=36 sync=20c0
+EDGE abs=8589937715 local=270 cnt=22 lmt=18 period=24.214 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=36 off=270 pos=8589937442 fso=8589936828 prev=8589937692
+AFTERPARSE bit=0 bc_now=37 sync=4180
+EDGE abs=8589937727 local=282 cnt=12 lmt=17 period=23.661 sound=218 state=1 long=0
+EDGE abs=8589937739 local=294 cnt=12 lmt=17 period=23.746 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=37 off=294 pos=8589937445 fso=8589936828 prev=8589937712
+AFTERPARSE bit=1 bc_now=38 sync=8301
+EDGE abs=8589937765 local=3 cnt=26 lmt=17 period=23.809 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=38 off=3 pos=8589937764 fso=8589936828 prev=8589937739
+AFTERPARSE bit=0 bc_now=39 sync=0602
+EDGE abs=8589937789 local=27 cnt=24 lmt=18 period=24.357 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=39 off=27 pos=8589937761 fso=8589936828 prev=8589937767
+AFTERPARSE bit=0 bc_now=40 sync=0c04
+EDGE abs=8589937811 local=49 cnt=22 lmt=18 period=24.268 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=40 off=49 pos=8589937759 fso=8589936828 prev=8589937788
+AFTERPARSE bit=0 bc_now=41 sync=1808
+EDGE abs=8589937835 local=73 cnt=24 lmt=17 period=23.701 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=41 off=73 pos=8589937762 fso=8589936828 prev=8589937808
+AFTERPARSE bit=0 bc_now=42 sync=3010
+EDGE abs=8589937861 local=99 cnt=26 lmt=17 period=23.776 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=42 off=99 pos=8589937764 fso=8589936828 prev=8589937835
+AFTERPARSE bit=0 bc_now=43 sync=6020
+EDGE abs=8589937885 local=123 cnt=24 lmt=18 period=24.332 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=43 off=123 pos=8589937761 fso=8589936828 prev=8589937863
+AFTERPARSE bit=0 bc_now=44 sync=c040
+EDGE abs=8589937896 local=134 cnt=11 lmt=18 period=24.249 sound=218 state=1 long=0
+EDGE abs=8589937907 local=145 cnt=11 lmt=17 period=23.687 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=44 off=145 pos=8589937760 fso=8589936828 prev=8589937884
+AFTERPARSE bit=1 bc_now=45 sync=8081
+EDGE abs=8589937931 local=169 cnt=24 lmt=17 period=23.265 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=45 off=169 pos=8589937762 fso=8589936828 prev=8589937905
+AFTERPARSE bit=0 bc_now=46 sync=0102
+EDGE abs=8589937957 local=195 cnt=26 lmt=17 period=23.449 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=46 off=195 pos=8589937764 fso=8589936828 prev=8589937931
+AFTERPARSE bit=0 bc_now=47 sync=0204
+EDGE abs=8589937981 local=219 cnt=24 lmt=18 period=24.087 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=47 off=219 pos=8589937761 fso=8589936828 prev=8589937959
+AFTERPARSE bit=0 bc_now=48 sync=0408
+EDGE abs=8589938003 local=241 cnt=22 lmt=18 period=24.065 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=48 off=241 pos=8589937759 fso=8589936828 prev=8589937980
+AFTERPARSE bit=0 bc_now=49 sync=0810
+EDGE abs=8589938027 local=265 cnt=24 lmt=17 period=23.549 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=49 off=265 pos=8589937762 fso=8589936828 prev=8589938000
+AFTERPARSE bit=0 bc_now=50 sync=1020
+EDGE abs=8589938053 local=291 cnt=26 lmt=17 period=23.662 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=50 off=291 pos=8589937764 fso=8589936828 prev=8589938027
+AFTERPARSE bit=0 bc_now=51 sync=2040
+EDGE abs=8589938077 local=315 cnt=24 lmt=18 period=24.246 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=51 off=315 pos=8589937761 fso=8589936828 prev=8589938055
+AFTERPARSE bit=0 bc_now=52 sync=4080
+EDGE abs=8589938099 local=20 cnt=22 lmt=18 period=24.185 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=52 off=20 pos=8589938076 fso=8589936828 prev=8589938076
+AFTERPARSE bit=0 bc_now=53 sync=8100
+EDGE abs=8589938123 local=44 cnt=24 lmt=17 period=23.638 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=53 off=44 pos=8589938079 fso=8589936828 prev=8589938096
+AFTERPARSE bit=0 bc_now=54 sync=0200
+EDGE abs=8589938149 local=70 cnt=26 lmt=17 period=23.729 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=54 off=70 pos=8589938081 fso=8589936828 prev=8589938123
+AFTERPARSE bit=0 bc_now=55 sync=0400
+EDGE abs=8589938173 local=94 cnt=24 lmt=18 period=24.297 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=55 off=94 pos=8589938078 fso=8589936828 prev=8589938151
+AFTERPARSE bit=0 bc_now=56 sync=0800
+EDGE abs=8589938195 local=116 cnt=22 lmt=18 period=24.222 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=56 off=116 pos=8589938076 fso=8589936828 prev=8589938172
+AFTERPARSE bit=0 bc_now=57 sync=1000
+EDGE abs=8589938219 local=140 cnt=24 lmt=17 period=23.667 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=57 off=140 pos=8589938079 fso=8589936828 prev=8589938192
+AFTERPARSE bit=0 bc_now=58 sync=2000
+EDGE abs=8589938245 local=166 cnt=26 lmt=17 period=23.750 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=58 off=166 pos=8589938081 fso=8589936828 prev=8589938219
+AFTERPARSE bit=0 bc_now=59 sync=4000
+EDGE abs=8589938269 local=190 cnt=24 lmt=18 period=24.313 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=59 off=190 pos=8589938078 fso=8589936828 prev=8589938247
+AFTERPARSE bit=0 bc_now=60 sync=8000
+EDGE abs=8589938280 local=201 cnt=11 lmt=18 period=24.234 sound=38 state=0 long=0
+EDGE abs=8589938291 local=212 cnt=11 lmt=17 period=23.676 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=60 off=212 pos=8589938077 fso=8589936828 prev=8589938268
+AFTERPARSE bit=1 bc_now=61 sync=0001
+EDGE abs=8589938303 local=224 cnt=12 lmt=17 period=23.257 sound=38 state=0 long=0
+EDGE abs=8589938315 local=236 cnt=12 lmt=17 period=23.443 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=61 off=236 pos=8589938079 fso=8589936828 prev=8589938289
+AFTERPARSE bit=1 bc_now=62 sync=0003
+EDGE abs=8589938341 local=262 cnt=26 lmt=17 period=23.582 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=62 off=262 pos=8589938081 fso=8589936828 prev=8589938315
+AFTERPARSE bit=0 bc_now=63 sync=0006
+EDGE abs=8589938353 local=274 cnt=12 lmt=18 period=24.186 sound=218 state=1 long=0
+EDGE abs=8589938365 local=286 cnt=12 lmt=18 period=24.140 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=63 off=286 pos=8589938078 fso=8589936828 prev=8589938343
+AFTERPARSE bit=1 bc_now=64 sync=000d
+EDGE abs=8589938387 local=308 cnt=22 lmt=18 period=24.105 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=64 off=308 pos=8589938076 fso=8589936828 prev=8589938364
+AFTERPARSE bit=0 bc_now=65 sync=001a
+EDGE abs=8589938411 local=15 cnt=24 lmt=17 period=23.579 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=65 off=15 pos=8589938396 fso=8589936828 prev=8589938384
+AFTERPARSE bit=0 bc_now=66 sync=0034
+EDGE abs=8589938424 local=28 cnt=13 lmt=17 period=23.684 sound=218 state=1 long=0
+EDGE abs=8589938437 local=41 cnt=13 lmt=18 period=24.263 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=66 off=41 pos=8589938397 fso=8589936828 prev=8589938411
+AFTERPARSE bit=1 bc_now=67 sync=0069
+EDGE abs=8589938449 local=53 cnt=12 lmt=18 period=24.697 sound=218 state=1 long=0
+EDGE abs=8589938461 local=65 cnt=12 lmt=18 period=24.523 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=67 off=65 pos=8589938395 fso=8589936828 prev=8589938438
+AFTERPARSE bit=1 bc_now=68 sync=00d3
+EDGE abs=8589938472 local=76 cnt=11 lmt=18 period=24.392 sound=218 state=1 long=0
+EDGE abs=8589938483 local=87 cnt=11 lmt=17 period=23.794 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=68 off=87 pos=8589938394 fso=8589936828 prev=8589938460
+AFTERPARSE bit=1 bc_now=69 sync=01a7
+EDGE abs=8589938495 local=99 cnt=12 lmt=17 period=23.346 sound=218 state=1 long=0
+EDGE abs=8589938507 local=111 cnt=12 lmt=17 period=23.509 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=69 off=111 pos=8589938396 fso=8589936828 prev=8589938481
+AFTERPARSE bit=1 bc_now=70 sync=034f
+EDGE abs=8589938520 local=124 cnt=13 lmt=17 period=23.632 sound=218 state=1 long=0
+EDGE abs=8589938533 local=137 cnt=13 lmt=18 period=24.224 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=70 off=137 pos=8589938397 fso=8589936828 prev=8589938507
+AFTERPARSE bit=1 bc_now=71 sync=069f
+EDGE abs=8589938545 local=149 cnt=12 lmt=18 period=24.668 sound=218 state=1 long=0
+EDGE abs=8589938557 local=161 cnt=12 lmt=18 period=24.501 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=71 off=161 pos=8589938395 fso=8589936828 prev=8589938534
+AFTERPARSE bit=1 bc_now=72 sync=0d3f
+EDGE abs=8589938568 local=172 cnt=11 lmt=18 period=24.376 sound=218 state=1 long=0
+EDGE abs=8589938579 local=183 cnt=11 lmt=17 period=23.782 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=72 off=183 pos=8589938394 fso=8589936828 prev=8589938556
+AFTERPARSE bit=1 bc_now=73 sync=1a7f
+EDGE abs=8589938591 local=195 cnt=12 lmt=17 period=23.336 sound=218 state=1 long=0
+EDGE abs=8589938603 local=207 cnt=12 lmt=17 period=23.502 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=73 off=207 pos=8589938396 fso=8589936828 prev=8589938577
+AFTERPARSE bit=1 bc_now=74 sync=34ff
+EDGE abs=8589938616 local=220 cnt=13 lmt=17 period=23.627 sound=218 state=1 long=0
+EDGE abs=8589938629 local=233 cnt=13 lmt=18 period=24.220 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=74 off=233 pos=8589938397 fso=8589936828 prev=8589938603
+AFTERPARSE bit=1 bc_now=75 sync=69ff
+EDGE abs=8589938641 local=245 cnt=12 lmt=18 period=24.665 sound=218 state=1 long=0
+EDGE abs=8589938653 local=257 cnt=12 lmt=18 period=24.499 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=75 off=257 pos=8589938395 fso=8589936828 prev=8589938630
+AFTERPARSE bit=1 bc_now=76 sync=d3ff
+EDGE abs=8589938664 local=268 cnt=11 lmt=18 period=24.374 sound=218 state=1 long=0
+EDGE abs=8589938675 local=279 cnt=11 lmt=17 period=23.781 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=76 off=279 pos=8589938394 fso=8589936828 prev=8589938652
+AFTERPARSE bit=1 bc_now=77 sync=a7ff
+EDGE abs=8589938687 local=291 cnt=12 lmt=17 period=23.335 sound=218 state=1 long=0
+EDGE abs=8589938699 local=303 cnt=12 lmt=17 period=23.502 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=77 off=303 pos=8589938396 fso=8589936828 prev=8589938673
+AFTERPARSE bit=1 bc_now=78 sync=4fff
+EDGE abs=8589938725 local=12 cnt=26 lmt=17 period=23.626 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=78 off=12 pos=8589938715 fso=8589936828 prev=8589938699
+AFTERPARSE bit=0 bc_now=79 sync=9ffe
+EDGE abs=8589938737 local=24 cnt=12 lmt=18 period=24.220 sound=38 state=0 long=0
+EDGE abs=8589938749 local=36 cnt=12 lmt=18 period=24.165 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=79 off=36 pos=8589938712 fso=8589936828 prev=8589938727
+AFTERPARSE bit=1 bc_now=80 sync=3ffd
+QUEUE_FWD at off=36 pos=8589938712
+EDGE abs=8589938771 local=58 cnt=22 lmt=18 period=24.124 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=0 off=58 pos=8589938710 fso=8589936828 prev=8589938748
+AFTERPARSE bit=0 bc_now=1 sync=7ffa
+EDGE abs=8589938783 local=70 cnt=12 lmt=17 period=23.593 sound=218 state=1 long=0
+EDGE abs=8589938795 local=82 cnt=12 lmt=17 period=23.694 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=1 off=82 pos=8589938713 fso=8589938748 prev=8589938768
+AFTERPARSE bit=1 bc_now=2 sync=fff5
+EDGE abs=8589938821 local=108 cnt=26 lmt=17 period=23.771 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=2 off=108 pos=8589938715 fso=8589938748 prev=8589938795
+AFTERPARSE bit=0 bc_now=3 sync=ffea
+EDGE abs=8589938845 local=132 cnt=24 lmt=18 period=24.328 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=3 off=132 pos=8589938712 fso=8589938748 prev=8589938823
+AFTERPARSE bit=0 bc_now=4 sync=ffd4
+EDGE abs=8589938867 local=154 cnt=22 lmt=18 period=24.246 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=4 off=154 pos=8589938710 fso=8589938748 prev=8589938844
+AFTERPARSE bit=0 bc_now=5 sync=ffa8
+EDGE abs=8589938879 local=166 cnt=12 lmt=17 period=23.685 sound=38 state=0 long=0
+EDGE abs=8589938891 local=178 cnt=12 lmt=17 period=23.763 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=5 off=178 pos=8589938713 fso=8589938748 prev=8589938864
+AFTERPARSE bit=1 bc_now=6 sync=ff51
+EDGE abs=8589938917 local=204 cnt=26 lmt=17 period=23.823 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=6 off=204 pos=8589938715 fso=8589938748 prev=8589938891
+AFTERPARSE bit=0 bc_now=7 sync=fea2
+EDGE abs=8589938929 local=216 cnt=12 lmt=18 period=24.367 sound=218 state=1 long=0
+EDGE abs=8589938941 local=228 cnt=12 lmt=18 period=24.275 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=7 off=228 pos=8589938712 fso=8589938748 prev=8589938919
+AFTERPARSE bit=1 bc_now=8 sync=fd45
+EDGE abs=8589938963 local=250 cnt=22 lmt=18 period=24.206 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=8 off=250 pos=8589938710 fso=8589938748 prev=8589938940
+AFTERPARSE bit=0 bc_now=9 sync=fa8a
+EDGE abs=8589938987 local=274 cnt=24 lmt=17 period=23.655 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=9 off=274 pos=8589938713 fso=8589938748 prev=8589938960
+AFTERPARSE bit=0 bc_now=10 sync=f514
+EDGE abs=8589939013 local=300 cnt=26 lmt=17 period=23.741 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=10 off=300 pos=8589938715 fso=8589938748 prev=8589938987
+AFTERPARSE bit=0 bc_now=11 sync=ea28
+EDGE abs=8589939037 local=7 cnt=24 lmt=18 period=24.306 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=11 off=7 pos=8589939029 fso=8589938748 prev=8589939015
+AFTERPARSE bit=0 bc_now=12 sync=d450
+EDGE abs=8589939048 local=18 cnt=11 lmt=18 period=24.229 sound=218 state=1 long=0
+EDGE abs=8589939059 local=29 cnt=11 lmt=17 period=23.672 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=12 off=29 pos=8589939028 fso=8589938748 prev=8589939036
+AFTERPARSE bit=1 bc_now=13 sync=a8a1
+EDGE abs=8589939083 local=53 cnt=24 lmt=17 period=23.254 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=13 off=53 pos=8589939030 fso=8589938748 prev=8589939057
+AFTERPARSE bit=0 bc_now=14 sync=5142
+EDGE abs=8589939096 local=66 cnt=13 lmt=17 period=23.441 sound=38 state=0 long=0
+EDGE abs=8589939109 local=79 cnt=13 lmt=18 period=24.080 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=14 off=79 pos=8589939031 fso=8589938748 prev=8589939083
+AFTERPARSE bit=1 bc_now=15 sync=a285
+EDGE abs=8589939133 local=103 cnt=24 lmt=18 period=24.560 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=15 off=103 pos=8589939029 fso=8589938748 prev=8589939110
+AFTERPARSE bit=0 bc_now=16 sync=450a
+EDGE abs=8589939155 local=125 cnt=22 lmt=18 period=24.420 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=16 off=125 pos=8589939027 fso=8589938748 prev=8589939132
+AFTERPARSE bit=0 bc_now=17 sync=8a14
+EDGE abs=8589939179 local=149 cnt=24 lmt=17 period=23.815 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=17 off=149 pos=8589939030 fso=8589938748 prev=8589939152
+AFTERPARSE bit=0 bc_now=18 sync=1428
+EDGE abs=8589939205 local=175 cnt=26 lmt=17 period=23.861 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=18 off=175 pos=8589939032 fso=8589938748 prev=8589939179
+AFTERPARSE bit=0 bc_now=19 sync=2850
+EDGE abs=8589939229 local=199 cnt=24 lmt=18 period=24.396 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=19 off=199 pos=8589939029 fso=8589938748 prev=8589939207
+AFTERPARSE bit=0 bc_now=20 sync=50a0
+EDGE abs=8589939251 local=221 cnt=22 lmt=18 period=24.297 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=20 off=221 pos=8589939027 fso=8589938748 prev=8589939228
+AFTERPARSE bit=0 bc_now=21 sync=a140
+EDGE abs=8589939275 local=245 cnt=24 lmt=17 period=23.723 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=21 off=245 pos=8589939030 fso=8589938748 prev=8589939248
+AFTERPARSE bit=0 bc_now=22 sync=4280
+EDGE abs=8589939288 local=258 cnt=13 lmt=17 period=23.792 sound=218 state=1 long=0
+EDGE abs=8589939301 local=271 cnt=13 lmt=18 period=24.344 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=22 off=271 pos=8589939031 fso=8589938748 prev=8589939275
+AFTERPARSE bit=1 bc_now=23 sync=8501
+EDGE abs=8589939325 local=295 cnt=24 lmt=18 period=24.758 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=23 off=295 pos=8589939029 fso=8589938748 prev=8589939302
+AFTERPARSE bit=0 bc_now=24 sync=0a02
+EDGE abs=8589939347 local=0 cnt=22 lmt=18 period=24.569 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=24 off=0 pos=8589939344 fso=8589938748 prev=8589939324
+AFTERPARSE bit=0 bc_now=25 sync=1404
+EDGE abs=8589939371 local=24 cnt=24 lmt=17 period=23.926 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=25 off=24 pos=8589939347 fso=8589938748 prev=8589939344
+AFTERPARSE bit=0 bc_now=26 sync=2808
+EDGE abs=8589939397 local=50 cnt=26 lmt=17 period=23.945 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=26 off=50 pos=8589939349 fso=8589938748 prev=8589939371
+AFTERPARSE bit=0 bc_now=27 sync=5010
+EDGE abs=8589939421 local=74 cnt=24 lmt=18 period=24.459 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=27 off=74 pos=8589939346 fso=8589938748 prev=8589939399
+AFTERPARSE bit=0 bc_now=28 sync=a020
+EDGE abs=8589939432 local=85 cnt=11 lmt=18 period=24.344 sound=38 state=0 long=0
+EDGE abs=8589939443 local=96 cnt=11 lmt=17 period=23.758 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=28 off=96 pos=8589939345 fso=8589938748 prev=8589939420
+AFTERPARSE bit=1 bc_now=29 sync=4041
+EDGE abs=8589939455 local=108 cnt=12 lmt=17 period=23.318 sound=38 state=0 long=0
+EDGE abs=8589939467 local=120 cnt=12 lmt=17 period=23.489 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=29 off=120 pos=8589939347 fso=8589938748 prev=8589939441
+AFTERPARSE bit=1 bc_now=30 sync=8083
+EDGE abs=8589939493 local=146 cnt=26 lmt=17 period=23.617 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=30 off=146 pos=8589939349 fso=8589938748 prev=8589939467
+AFTERPARSE bit=0 bc_now=31 sync=0106
+EDGE abs=8589939517 local=170 cnt=24 lmt=18 period=24.212 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=31 off=170 pos=8589939346 fso=8589938748 prev=8589939495
+AFTERPARSE bit=0 bc_now=32 sync=020c
+EDGE abs=8589939539 local=192 cnt=22 lmt=18 period=24.159 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=32 off=192 pos=8589939344 fso=8589938748 prev=8589939516
+AFTERPARSE bit=0 bc_now=33 sync=0418
+EDGE abs=8589939563 local=216 cnt=24 lmt=17 period=23.620 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=33 off=216 pos=8589939347 fso=8589938748 prev=8589939536
+AFTERPARSE bit=0 bc_now=34 sync=0830
+EDGE abs=8589939589 local=242 cnt=26 lmt=17 period=23.715 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=34 off=242 pos=8589939349 fso=8589938748 prev=8589939563
+AFTERPARSE bit=0 bc_now=35 sync=1060
+EDGE abs=8589939613 local=266 cnt=24 lmt=18 period=24.286 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=35 off=266 pos=8589939346 fso=8589938748 prev=8589939591
+AFTERPARSE bit=0 bc_now=36 sync=20c0
+EDGE abs=8589939635 local=288 cnt=22 lmt=18 period=24.214 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=36 off=288 pos=8589939344 fso=8589938748 prev=8589939612
+AFTERPARSE bit=0 bc_now=37 sync=4180
+EDGE abs=8589939647 local=300 cnt=12 lmt=17 period=23.661 sound=218 state=1 long=0
+EDGE abs=8589939659 local=312 cnt=12 lmt=17 period=23.746 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=37 off=312 pos=8589939347 fso=8589938748 prev=8589939632
+AFTERPARSE bit=1 bc_now=38 sync=8301
+EDGE abs=8589939685 local=21 cnt=26 lmt=17 period=23.809 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=38 off=21 pos=8589939666 fso=8589938748 prev=8589939659
+AFTERPARSE bit=0 bc_now=39 sync=0602
+EDGE abs=8589939709 local=45 cnt=24 lmt=18 period=24.357 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=39 off=45 pos=8589939663 fso=8589938748 prev=8589939687
+AFTERPARSE bit=0 bc_now=40 sync=0c04
+EDGE abs=8589939731 local=67 cnt=22 lmt=18 period=24.268 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=40 off=67 pos=8589939661 fso=8589938748 prev=8589939708
+AFTERPARSE bit=0 bc_now=41 sync=1808
+EDGE abs=8589939755 local=91 cnt=24 lmt=17 period=23.701 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=41 off=91 pos=8589939664 fso=8589938748 prev=8589939728
+AFTERPARSE bit=0 bc_now=42 sync=3010
+EDGE abs=8589939781 local=117 cnt=26 lmt=17 period=23.776 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=42 off=117 pos=8589939666 fso=8589938748 prev=8589939755
+AFTERPARSE bit=0 bc_now=43 sync=6020
+EDGE abs=8589939805 local=141 cnt=24 lmt=18 period=24.332 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=43 off=141 pos=8589939663 fso=8589938748 prev=8589939783
+AFTERPARSE bit=0 bc_now=44 sync=c040
+EDGE abs=8589939816 local=152 cnt=11 lmt=18 period=24.249 sound=218 state=1 long=0
+EDGE abs=8589939827 local=163 cnt=11 lmt=17 period=23.687 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=44 off=163 pos=8589939662 fso=8589938748 prev=8589939804
+AFTERPARSE bit=1 bc_now=45 sync=8081
+EDGE abs=8589939851 local=187 cnt=24 lmt=17 period=23.265 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=45 off=187 pos=8589939664 fso=8589938748 prev=8589939825
+AFTERPARSE bit=0 bc_now=46 sync=0102
+EDGE abs=8589939877 local=213 cnt=26 lmt=17 period=23.449 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=46 off=213 pos=8589939666 fso=8589938748 prev=8589939851
+AFTERPARSE bit=0 bc_now=47 sync=0204
+EDGE abs=8589939901 local=237 cnt=24 lmt=18 period=24.087 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=47 off=237 pos=8589939663 fso=8589938748 prev=8589939879
+AFTERPARSE bit=0 bc_now=48 sync=0408
+EDGE abs=8589939923 local=259 cnt=22 lmt=18 period=24.065 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=48 off=259 pos=8589939661 fso=8589938748 prev=8589939900
+AFTERPARSE bit=0 bc_now=49 sync=0810
+EDGE abs=8589939947 local=283 cnt=24 lmt=17 period=23.549 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=49 off=283 pos=8589939664 fso=8589938748 prev=8589939920
+AFTERPARSE bit=0 bc_now=50 sync=1020
+EDGE abs=8589939973 local=309 cnt=26 lmt=17 period=23.662 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=50 off=309 pos=8589939666 fso=8589938748 prev=8589939947
+AFTERPARSE bit=0 bc_now=51 sync=2040
+EDGE abs=8589939997 local=16 cnt=24 lmt=18 period=24.246 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=51 off=16 pos=8589939980 fso=8589938748 prev=8589939975
+AFTERPARSE bit=0 bc_now=52 sync=4080
+EDGE abs=8589940019 local=38 cnt=22 lmt=18 period=24.185 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=52 off=38 pos=8589939978 fso=8589938748 prev=8589939996
+AFTERPARSE bit=0 bc_now=53 sync=8100
+EDGE abs=8589940043 local=62 cnt=24 lmt=17 period=23.638 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=53 off=62 pos=8589939981 fso=8589938748 prev=8589940016
+AFTERPARSE bit=0 bc_now=54 sync=0200
+EDGE abs=8589940069 local=88 cnt=26 lmt=17 period=23.729 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=54 off=88 pos=8589939983 fso=8589938748 prev=8589940043
+AFTERPARSE bit=0 bc_now=55 sync=0400
+EDGE abs=8589940093 local=112 cnt=24 lmt=18 period=24.297 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=55 off=112 pos=8589939980 fso=8589938748 prev=8589940071
+AFTERPARSE bit=0 bc_now=56 sync=0800
+EDGE abs=8589940115 local=134 cnt=22 lmt=18 period=24.222 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=56 off=134 pos=8589939978 fso=8589938748 prev=8589940092
+AFTERPARSE bit=0 bc_now=57 sync=1000
+EDGE abs=8589940139 local=158 cnt=24 lmt=17 period=23.667 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=57 off=158 pos=8589939981 fso=8589938748 prev=8589940112
+AFTERPARSE bit=0 bc_now=58 sync=2000
+EDGE abs=8589940165 local=184 cnt=26 lmt=17 period=23.750 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=58 off=184 pos=8589939983 fso=8589938748 prev=8589940139
+AFTERPARSE bit=0 bc_now=59 sync=4000
+EDGE abs=8589940189 local=208 cnt=24 lmt=18 period=24.313 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=59 off=208 pos=8589939980 fso=8589938748 prev=8589940167
+AFTERPARSE bit=0 bc_now=60 sync=8000
+EDGE abs=8589940200 local=219 cnt=11 lmt=18 period=24.234 sound=38 state=0 long=0
+EDGE abs=8589940211 local=230 cnt=11 lmt=17 period=23.676 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=60 off=230 pos=8589939979 fso=8589938748 prev=8589940188
+AFTERPARSE bit=1 bc_now=61 sync=0001
+EDGE abs=8589940223 local=242 cnt=12 lmt=17 period=23.257 sound=38 state=0 long=0
+EDGE abs=8589940235 local=254 cnt=12 lmt=17 period=23.443 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=61 off=254 pos=8589939981 fso=8589938748 prev=8589940209
+AFTERPARSE bit=1 bc_now=62 sync=0003
+EDGE abs=8589940261 local=280 cnt=26 lmt=17 period=23.582 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=62 off=280 pos=8589939983 fso=8589938748 prev=8589940235
+AFTERPARSE bit=0 bc_now=63 sync=0006
+EDGE abs=8589940273 local=292 cnt=12 lmt=18 period=24.186 sound=218 state=1 long=0
+EDGE abs=8589940285 local=304 cnt=12 lmt=18 period=24.140 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=63 off=304 pos=8589939980 fso=8589938748 prev=8589940263
+AFTERPARSE bit=1 bc_now=64 sync=000d
+EDGE abs=8589940307 local=9 cnt=22 lmt=18 period=24.105 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=64 off=9 pos=8589940295 fso=8589938748 prev=8589940284
+AFTERPARSE bit=0 bc_now=65 sync=001a
+EDGE abs=8589940331 local=33 cnt=24 lmt=17 period=23.579 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=65 off=33 pos=8589940298 fso=8589938748 prev=8589940304
+AFTERPARSE bit=0 bc_now=66 sync=0034
+EDGE abs=8589940344 local=46 cnt=13 lmt=17 period=23.684 sound=218 state=1 long=0
+EDGE abs=8589940357 local=59 cnt=13 lmt=18 period=24.263 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=66 off=59 pos=8589940299 fso=8589938748 prev=8589940331
+AFTERPARSE bit=1 bc_now=67 sync=0069
+EDGE abs=8589940369 local=71 cnt=12 lmt=18 period=24.697 sound=218 state=1 long=0
+EDGE abs=8589940381 local=83 cnt=12 lmt=18 period=24.523 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=67 off=83 pos=8589940297 fso=8589938748 prev=8589940358
+AFTERPARSE bit=1 bc_now=68 sync=00d3
+EDGE abs=8589940392 local=94 cnt=11 lmt=18 period=24.392 sound=218 state=1 long=0
+EDGE abs=8589940403 local=105 cnt=11 lmt=17 period=23.794 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=68 off=105 pos=8589940296 fso=8589938748 prev=8589940380
+AFTERPARSE bit=1 bc_now=69 sync=01a7
+EDGE abs=8589940415 local=117 cnt=12 lmt=17 period=23.346 sound=218 state=1 long=0
+EDGE abs=8589940427 local=129 cnt=12 lmt=17 period=23.509 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=69 off=129 pos=8589940298 fso=8589938748 prev=8589940401
+AFTERPARSE bit=1 bc_now=70 sync=034f
+EDGE abs=8589940440 local=142 cnt=13 lmt=17 period=23.632 sound=218 state=1 long=0
+EDGE abs=8589940453 local=155 cnt=13 lmt=18 period=24.224 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=70 off=155 pos=8589940299 fso=8589938748 prev=8589940427
+AFTERPARSE bit=1 bc_now=71 sync=069f
+EDGE abs=8589940465 local=167 cnt=12 lmt=18 period=24.668 sound=218 state=1 long=0
+EDGE abs=8589940477 local=179 cnt=12 lmt=18 period=24.501 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=71 off=179 pos=8589940297 fso=8589938748 prev=8589940454
+AFTERPARSE bit=1 bc_now=72 sync=0d3f
+EDGE abs=8589940488 local=190 cnt=11 lmt=18 period=24.376 sound=218 state=1 long=0
+EDGE abs=8589940499 local=201 cnt=11 lmt=17 period=23.782 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=72 off=201 pos=8589940296 fso=8589938748 prev=8589940476
+AFTERPARSE bit=1 bc_now=73 sync=1a7f
+EDGE abs=8589940511 local=213 cnt=12 lmt=17 period=23.336 sound=218 state=1 long=0
+EDGE abs=8589940523 local=225 cnt=12 lmt=17 period=23.502 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=73 off=225 pos=8589940298 fso=8589938748 prev=8589940497
+AFTERPARSE bit=1 bc_now=74 sync=34ff
+EDGE abs=8589940536 local=238 cnt=13 lmt=17 period=23.627 sound=218 state=1 long=0
+EDGE abs=8589940549 local=251 cnt=13 lmt=18 period=24.220 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=74 off=251 pos=8589940299 fso=8589938748 prev=8589940523
+AFTERPARSE bit=1 bc_now=75 sync=69ff
+EDGE abs=8589940561 local=263 cnt=12 lmt=18 period=24.665 sound=218 state=1 long=0
+EDGE abs=8589940573 local=275 cnt=12 lmt=18 period=24.499 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=75 off=275 pos=8589940297 fso=8589938748 prev=8589940550
+AFTERPARSE bit=1 bc_now=76 sync=d3ff
+EDGE abs=8589940584 local=286 cnt=11 lmt=18 period=24.374 sound=218 state=1 long=0
+EDGE abs=8589940595 local=297 cnt=11 lmt=17 period=23.781 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=76 off=297 pos=8589940296 fso=8589938748 prev=8589940572
+AFTERPARSE bit=1 bc_now=77 sync=a7ff
+EDGE abs=8589940607 local=309 cnt=12 lmt=17 period=23.335 sound=218 state=1 long=0
+EDGE abs=8589940619 local=4 cnt=12 lmt=17 period=23.502 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=77 off=4 pos=8589940615 fso=8589938748 prev=8589940593
+AFTERPARSE bit=1 bc_now=78 sync=4fff
+EDGE abs=8589940645 local=30 cnt=26 lmt=17 period=23.626 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=78 off=30 pos=8589940617 fso=8589938748 prev=8589940619
+AFTERPARSE bit=0 bc_now=79 sync=9ffe
+EDGE abs=8589940657 local=42 cnt=12 lmt=18 period=24.220 sound=38 state=0 long=0
+EDGE abs=8589940669 local=54 cnt=12 lmt=18 period=24.165 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=79 off=54 pos=8589940614 fso=8589938748 prev=8589940647
+AFTERPARSE bit=1 bc_now=80 sync=3ffd
+QUEUE_FWD at off=54 pos=8589940614
+EDGE abs=8589940680 local=65 cnt=11 lmt=18 period=24.124 sound=38 state=0 long=0
+EDGE abs=8589940691 local=76 cnt=11 lmt=17 period=23.593 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=0 off=76 pos=8589940613 fso=8589938748 prev=8589940668
+AFTERPARSE bit=1 bc_now=1 sync=7ffb
+EDGE abs=8589940703 local=88 cnt=12 lmt=17 period=23.194 sound=38 state=0 long=0
+EDGE abs=8589940715 local=100 cnt=12 lmt=17 period=23.396 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=1 off=100 pos=8589940615 fso=8589940668 prev=8589940689
+AFTERPARSE bit=1 bc_now=2 sync=fff7
+EDGE abs=8589940741 local=126 cnt=26 lmt=17 period=23.547 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=2 off=126 pos=8589940617 fso=8589940668 prev=8589940715
+AFTERPARSE bit=0 bc_now=3 sync=ffee
+EDGE abs=8589940765 local=150 cnt=24 lmt=18 period=24.160 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=3 off=150 pos=8589940614 fso=8589940668 prev=8589940743
+AFTERPARSE bit=0 bc_now=4 sync=ffdc
+EDGE abs=8589940787 local=172 cnt=22 lmt=18 period=24.120 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=4 off=172 pos=8589940612 fso=8589940668 prev=8589940764
+AFTERPARSE bit=0 bc_now=5 sync=ffb8
+EDGE abs=8589940799 local=184 cnt=12 lmt=17 period=23.590 sound=218 state=1 long=0
+EDGE abs=8589940811 local=196 cnt=12 lmt=17 period=23.693 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=5 off=196 pos=8589940615 fso=8589940668 prev=8589940784
+AFTERPARSE bit=1 bc_now=6 sync=ff71
+EDGE abs=8589940837 local=222 cnt=26 lmt=17 period=23.769 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=6 off=222 pos=8589940617 fso=8589940668 prev=8589940811
+AFTERPARSE bit=0 bc_now=7 sync=fee2
+EDGE abs=8589940849 local=234 cnt=12 lmt=18 period=24.327 sound=38 state=0 long=0
+EDGE abs=8589940861 local=246 cnt=12 lmt=18 period=24.245 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=7 off=246 pos=8589940614 fso=8589940668 prev=8589940839
+AFTERPARSE bit=1 bc_now=8 sync=fdc5
+EDGE abs=8589940883 local=268 cnt=22 lmt=18 period=24.184 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=8 off=268 pos=8589940612 fso=8589940668 prev=8589940860
+AFTERPARSE bit=0 bc_now=9 sync=fb8a
+EDGE abs=8589940907 local=292 cnt=24 lmt=17 period=23.638 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=9 off=292 pos=8589940615 fso=8589940668 prev=8589940880
+AFTERPARSE bit=0 bc_now=10 sync=f714
+EDGE abs=8589940933 local=1 cnt=26 lmt=17 period=23.728 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=10 off=1 pos=8589940934 fso=8589940668 prev=8589940907
+AFTERPARSE bit=0 bc_now=11 sync=ee28
+EDGE abs=8589940957 local=25 cnt=24 lmt=18 period=24.296 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=11 off=25 pos=8589940931 fso=8589940668 prev=8589940935
+AFTERPARSE bit=0 bc_now=12 sync=dc50
+EDGE abs=8589940968 local=36 cnt=11 lmt=18 period=24.222 sound=38 state=0 long=0
+EDGE abs=8589940979 local=47 cnt=11 lmt=17 period=23.667 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=12 off=47 pos=8589940930 fso=8589940668 prev=8589940956
+AFTERPARSE bit=1 bc_now=13 sync=b8a1
+EDGE abs=8589941003 local=71 cnt=24 lmt=17 period=23.250 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=13 off=71 pos=8589940932 fso=8589940668 prev=8589940977
+AFTERPARSE bit=0 bc_now=14 sync=7142
+EDGE abs=8589941016 local=84 cnt=13 lmt=17 period=23.438 sound=218 state=1 long=0
+EDGE abs=8589941029 local=97 cnt=13 lmt=18 period=24.078 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=14 off=97 pos=8589940933 fso=8589940668 prev=8589941003
+AFTERPARSE bit=1 bc_now=15 sync=e285
+EDGE abs=8589941053 local=121 cnt=24 lmt=18 period=24.559 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=15 off=121 pos=8589940931 fso=8589940668 prev=8589941030
+AFTERPARSE bit=0 bc_now=16 sync=c50a
+EDGE abs=8589941075 local=143 cnt=22 lmt=18 period=24.419 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=16 off=143 pos=8589940929 fso=8589940668 prev=8589941052
+AFTERPARSE bit=0 bc_now=17 sync=8a14
+EDGE abs=8589941099 local=167 cnt=24 lmt=17 period=23.814 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=17 off=167 pos=8589940932 fso=8589940668 prev=8589941072
+AFTERPARSE bit=0 bc_now=18 sync=1428
+EDGE abs=8589941125 local=193 cnt=26 lmt=17 period=23.861 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=18 off=193 pos=8589940934 fso=8589940668 prev=8589941099
+AFTERPARSE bit=0 bc_now=19 sync=2850
+EDGE abs=8589941149 local=217 cnt=24 lmt=18 period=24.395 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=19 off=217 pos=8589940931 fso=8589940668 prev=8589941127
+AFTERPARSE bit=0 bc_now=20 sync=50a0
+EDGE abs=8589941171 local=239 cnt=22 lmt=18 period=24.297 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=20 off=239 pos=8589940929 fso=8589940668 prev=8589941148
+AFTERPARSE bit=0 bc_now=21 sync=a140
+EDGE abs=8589941195 local=263 cnt=24 lmt=17 period=23.722 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=21 off=263 pos=8589940932 fso=8589940668 prev=8589941168
+AFTERPARSE bit=0 bc_now=22 sync=4280
+EDGE abs=8589941208 local=276 cnt=13 lmt=17 period=23.792 sound=38 state=0 long=0
+EDGE abs=8589941221 local=289 cnt=13 lmt=18 period=24.344 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=22 off=289 pos=8589940933 fso=8589940668 prev=8589941195
+AFTERPARSE bit=1 bc_now=23 sync=8501
+EDGE abs=8589941245 local=313 cnt=24 lmt=18 period=24.758 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=23 off=313 pos=8589940931 fso=8589940668 prev=8589941222
+AFTERPARSE bit=0 bc_now=24 sync=0a02
+EDGE abs=8589941267 local=18 cnt=22 lmt=18 period=24.568 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=24 off=18 pos=8589941246 fso=8589940668 prev=8589941244
+AFTERPARSE bit=0 bc_now=25 sync=1404
+EDGE abs=8589941291 local=42 cnt=24 lmt=17 period=23.926 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=25 off=42 pos=8589941249 fso=8589940668 prev=8589941264
+AFTERPARSE bit=0 bc_now=26 sync=2808
+EDGE abs=8589941317 local=68 cnt=26 lmt=17 period=23.945 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=26 off=68 pos=8589941251 fso=8589940668 prev=8589941291
+AFTERPARSE bit=0 bc_now=27 sync=5010
+EDGE abs=8589941329 local=80 cnt=12 lmt=18 period=24.459 sound=38 state=0 long=0
+EDGE abs=8589941341 local=92 cnt=12 lmt=18 period=24.344 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=27 off=92 pos=8589941248 fso=8589940668 prev=8589941319
+AFTERPARSE bit=1 bc_now=28 sync=a021
+EDGE abs=8589941352 local=103 cnt=11 lmt=18 period=24.258 sound=38 state=0 long=0
+EDGE abs=8589941363 local=114 cnt=11 lmt=17 period=23.693 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=28 off=114 pos=8589941247 fso=8589940668 prev=8589941340
+AFTERPARSE bit=1 bc_now=29 sync=4043
+EDGE abs=8589941375 local=126 cnt=12 lmt=17 period=23.270 sound=38 state=0 long=0
+EDGE abs=8589941387 local=138 cnt=12 lmt=17 period=23.453 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=29 off=138 pos=8589941249 fso=8589940668 prev=8589941361
+AFTERPARSE bit=1 bc_now=30 sync=8087
+EDGE abs=8589941413 local=164 cnt=26 lmt=17 period=23.589 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=30 off=164 pos=8589941251 fso=8589940668 prev=8589941387
+AFTERPARSE bit=0 bc_now=31 sync=010e
+EDGE abs=8589941437 local=188 cnt=24 lmt=18 period=24.192 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=31 off=188 pos=8589941248 fso=8589940668 prev=8589941415
+AFTERPARSE bit=0 bc_now=32 sync=021c
+EDGE abs=8589941459 local=210 cnt=22 lmt=18 period=24.144 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=32 off=210 pos=8589941246 fso=8589940668 prev=8589941436
+AFTERPARSE bit=0 bc_now=33 sync=0438
+EDGE abs=8589941483 local=234 cnt=24 lmt=17 period=23.608 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=33 off=234 pos=8589941249 fso=8589940668 prev=8589941456
+AFTERPARSE bit=0 bc_now=34 sync=0870
+EDGE abs=8589941509 local=260 cnt=26 lmt=17 period=23.706 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=34 off=260 pos=8589941251 fso=8589940668 prev=8589941483
+AFTERPARSE bit=0 bc_now=35 sync=10e0
+EDGE abs=8589941533 local=284 cnt=24 lmt=18 period=24.280 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=35 off=284 pos=8589941248 fso=8589940668 prev=8589941511
+AFTERPARSE bit=0 bc_now=36 sync=21c0
+EDGE abs=8589941555 local=306 cnt=22 lmt=18 period=24.210 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=36 off=306 pos=8589941246 fso=8589940668 prev=8589941532
+AFTERPARSE bit=0 bc_now=37 sync=4380
+EDGE abs=8589941567 local=1 cnt=12 lmt=17 period=23.657 sound=218 state=1 long=0
+EDGE abs=8589941579 local=13 cnt=12 lmt=17 period=23.743 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=37 off=13 pos=8589941566 fso=8589940668 prev=8589941552
+AFTERPARSE bit=1 bc_now=38 sync=8701
+EDGE abs=8589941605 local=39 cnt=26 lmt=17 period=23.807 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=38 off=39 pos=8589941568 fso=8589940668 prev=8589941579
+AFTERPARSE bit=0 bc_now=39 sync=0e02
+EDGE abs=8589941629 local=63 cnt=24 lmt=18 period=24.355 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=39 off=63 pos=8589941565 fso=8589940668 prev=8589941607
+AFTERPARSE bit=0 bc_now=40 sync=1c04
+EDGE abs=8589941651 local=85 cnt=22 lmt=18 period=24.267 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=40 off=85 pos=8589941563 fso=8589940668 prev=8589941628
+AFTERPARSE bit=0 bc_now=41 sync=3808
+EDGE abs=8589941675 local=109 cnt=24 lmt=17 period=23.700 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=41 off=109 pos=8589941566 fso=8589940668 prev=8589941648
+AFTERPARSE bit=0 bc_now=42 sync=7010
+EDGE abs=8589941701 local=135 cnt=26 lmt=17 period=23.775 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=42 off=135 pos=8589941568 fso=8589940668 prev=8589941675
+AFTERPARSE bit=0 bc_now=43 sync=e020
+EDGE abs=8589941725 local=159 cnt=24 lmt=18 period=24.331 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=43 off=159 pos=8589941565 fso=8589940668 prev=8589941703
+AFTERPARSE bit=0 bc_now=44 sync=c040
+EDGE abs=8589941736 local=170 cnt=11 lmt=18 period=24.248 sound=218 state=1 long=0
+EDGE abs=8589941747 local=181 cnt=11 lmt=17 period=23.686 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=44 off=181 pos=8589941564 fso=8589940668 prev=8589941724
+AFTERPARSE bit=1 bc_now=45 sync=8081
+EDGE abs=8589941771 local=205 cnt=24 lmt=17 period=23.265 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=45 off=205 pos=8589941566 fso=8589940668 prev=8589941745
+AFTERPARSE bit=0 bc_now=46 sync=0102
+EDGE abs=8589941797 local=231 cnt=26 lmt=17 period=23.449 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=46 off=231 pos=8589941568 fso=8589940668 prev=8589941771
+AFTERPARSE bit=0 bc_now=47 sync=0204
+EDGE abs=8589941821 local=255 cnt=24 lmt=18 period=24.086 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=47 off=255 pos=8589941565 fso=8589940668 prev=8589941799
+AFTERPARSE bit=0 bc_now=48 sync=0408
+EDGE abs=8589941843 local=277 cnt=22 lmt=18 period=24.065 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=48 off=277 pos=8589941563 fso=8589940668 prev=8589941820
+AFTERPARSE bit=0 bc_now=49 sync=0810
+EDGE abs=8589941867 local=301 cnt=24 lmt=17 period=23.549 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=49 off=301 pos=8589941566 fso=8589940668 prev=8589941840
+AFTERPARSE bit=0 bc_now=50 sync=1020
+EDGE abs=8589941893 local=10 cnt=26 lmt=17 period=23.661 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=50 off=10 pos=8589941885 fso=8589940668 prev=8589941867
+AFTERPARSE bit=0 bc_now=51 sync=2040
+EDGE abs=8589941917 local=34 cnt=24 lmt=18 period=24.246 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=51 off=34 pos=8589941882 fso=8589940668 prev=8589941895
+AFTERPARSE bit=0 bc_now=52 sync=4080
+EDGE abs=8589941939 local=56 cnt=22 lmt=18 period=24.185 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=52 off=56 pos=8589941880 fso=8589940668 prev=8589941916
+AFTERPARSE bit=0 bc_now=53 sync=8100
+EDGE abs=8589941963 local=80 cnt=24 lmt=17 period=23.638 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=53 off=80 pos=8589941883 fso=8589940668 prev=8589941936
+AFTERPARSE bit=0 bc_now=54 sync=0200
+EDGE abs=8589941989 local=106 cnt=26 lmt=17 period=23.729 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=54 off=106 pos=8589941885 fso=8589940668 prev=8589941963
+AFTERPARSE bit=0 bc_now=55 sync=0400
+EDGE abs=8589942013 local=130 cnt=24 lmt=18 period=24.297 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=55 off=130 pos=8589941882 fso=8589940668 prev=8589941991
+AFTERPARSE bit=0 bc_now=56 sync=0800
+EDGE abs=8589942035 local=152 cnt=22 lmt=18 period=24.222 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=56 off=152 pos=8589941880 fso=8589940668 prev=8589942012
+AFTERPARSE bit=0 bc_now=57 sync=1000
+EDGE abs=8589942059 local=176 cnt=24 lmt=17 period=23.667 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=57 off=176 pos=8589941883 fso=8589940668 prev=8589942032
+AFTERPARSE bit=0 bc_now=58 sync=2000
+EDGE abs=8589942085 local=202 cnt=26 lmt=17 period=23.750 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=58 off=202 pos=8589941885 fso=8589940668 prev=8589942059
+AFTERPARSE bit=0 bc_now=59 sync=4000
+EDGE abs=8589942109 local=226 cnt=24 lmt=18 period=24.313 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=59 off=226 pos=8589941882 fso=8589940668 prev=8589942087
+AFTERPARSE bit=0 bc_now=60 sync=8000
+EDGE abs=8589942120 local=237 cnt=11 lmt=18 period=24.234 sound=38 state=0 long=0
+EDGE abs=8589942131 local=248 cnt=11 lmt=17 period=23.676 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=60 off=248 pos=8589941881 fso=8589940668 prev=8589942108
+AFTERPARSE bit=1 bc_now=61 sync=0001
+EDGE abs=8589942143 local=260 cnt=12 lmt=17 period=23.257 sound=38 state=0 long=0
+EDGE abs=8589942155 local=272 cnt=12 lmt=17 period=23.443 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=61 off=272 pos=8589941883 fso=8589940668 prev=8589942129
+AFTERPARSE bit=1 bc_now=62 sync=0003
+EDGE abs=8589942181 local=298 cnt=26 lmt=17 period=23.582 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=62 off=298 pos=8589941885 fso=8589940668 prev=8589942155
+AFTERPARSE bit=0 bc_now=63 sync=0006
+EDGE abs=8589942193 local=310 cnt=12 lmt=18 period=24.186 sound=218 state=1 long=0
+EDGE abs=8589942205 local=5 cnt=12 lmt=18 period=24.140 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=63 off=5 pos=8589942199 fso=8589940668 prev=8589942183
+AFTERPARSE bit=1 bc_now=64 sync=000d
+EDGE abs=8589942227 local=27 cnt=22 lmt=18 period=24.105 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=64 off=27 pos=8589942197 fso=8589940668 prev=8589942204
+AFTERPARSE bit=0 bc_now=65 sync=001a
+EDGE abs=8589942251 local=51 cnt=24 lmt=17 period=23.579 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=65 off=51 pos=8589942200 fso=8589940668 prev=8589942224
+AFTERPARSE bit=0 bc_now=66 sync=0034
+EDGE abs=8589942264 local=64 cnt=13 lmt=17 period=23.684 sound=218 state=1 long=0
+EDGE abs=8589942277 local=77 cnt=13 lmt=18 period=24.263 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=66 off=77 pos=8589942201 fso=8589940668 prev=8589942251
+AFTERPARSE bit=1 bc_now=67 sync=0069
+EDGE abs=8589942289 local=89 cnt=12 lmt=18 period=24.697 sound=218 state=1 long=0
+EDGE abs=8589942301 local=101 cnt=12 lmt=18 period=24.523 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=67 off=101 pos=8589942199 fso=8589940668 prev=8589942278
+AFTERPARSE bit=1 bc_now=68 sync=00d3
+EDGE abs=8589942312 local=112 cnt=11 lmt=18 period=24.392 sound=218 state=1 long=0
+EDGE abs=8589942323 local=123 cnt=11 lmt=17 period=23.794 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=68 off=123 pos=8589942198 fso=8589940668 prev=8589942300
+AFTERPARSE bit=1 bc_now=69 sync=01a7
+EDGE abs=8589942335 local=135 cnt=12 lmt=17 period=23.346 sound=218 state=1 long=0
+EDGE abs=8589942347 local=147 cnt=12 lmt=17 period=23.509 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=69 off=147 pos=8589942200 fso=8589940668 prev=8589942321
+AFTERPARSE bit=1 bc_now=70 sync=034f
+EDGE abs=8589942360 local=160 cnt=13 lmt=17 period=23.632 sound=218 state=1 long=0
+EDGE abs=8589942373 local=173 cnt=13 lmt=18 period=24.224 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=70 off=173 pos=8589942201 fso=8589940668 prev=8589942347
+AFTERPARSE bit=1 bc_now=71 sync=069f
+EDGE abs=8589942385 local=185 cnt=12 lmt=18 period=24.668 sound=218 state=1 long=0
+EDGE abs=8589942397 local=197 cnt=12 lmt=18 period=24.501 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=71 off=197 pos=8589942199 fso=8589940668 prev=8589942374
+AFTERPARSE bit=1 bc_now=72 sync=0d3f
+EDGE abs=8589942408 local=208 cnt=11 lmt=18 period=24.376 sound=218 state=1 long=0
+EDGE abs=8589942419 local=219 cnt=11 lmt=17 period=23.782 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=72 off=219 pos=8589942198 fso=8589940668 prev=8589942396
+AFTERPARSE bit=1 bc_now=73 sync=1a7f
+EDGE abs=8589942431 local=231 cnt=12 lmt=17 period=23.336 sound=218 state=1 long=0
+EDGE abs=8589942443 local=243 cnt=12 lmt=17 period=23.502 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=73 off=243 pos=8589942200 fso=8589940668 prev=8589942417
+AFTERPARSE bit=1 bc_now=74 sync=34ff
+EDGE abs=8589942456 local=256 cnt=13 lmt=17 period=23.627 sound=218 state=1 long=0
+EDGE abs=8589942469 local=269 cnt=13 lmt=18 period=24.220 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=74 off=269 pos=8589942201 fso=8589940668 prev=8589942443
+AFTERPARSE bit=1 bc_now=75 sync=69ff
+EDGE abs=8589942481 local=281 cnt=12 lmt=18 period=24.665 sound=218 state=1 long=0
+EDGE abs=8589942493 local=293 cnt=12 lmt=18 period=24.499 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=75 off=293 pos=8589942199 fso=8589940668 prev=8589942470
+AFTERPARSE bit=1 bc_now=76 sync=d3ff
+EDGE abs=8589942504 local=304 cnt=11 lmt=18 period=24.374 sound=218 state=1 long=0
+EDGE abs=8589942515 local=315 cnt=11 lmt=17 period=23.781 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=76 off=315 pos=8589942198 fso=8589940668 prev=8589942492
+AFTERPARSE bit=1 bc_now=77 sync=a7ff
+EDGE abs=8589942527 local=10 cnt=12 lmt=17 period=23.335 sound=218 state=1 long=0
+EDGE abs=8589942539 local=22 cnt=12 lmt=17 period=23.502 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=77 off=22 pos=8589942517 fso=8589940668 prev=8589942513
+AFTERPARSE bit=1 bc_now=78 sync=4fff
+EDGE abs=8589942565 local=48 cnt=26 lmt=17 period=23.626 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=78 off=48 pos=8589942519 fso=8589940668 prev=8589942539
+AFTERPARSE bit=0 bc_now=79 sync=9ffe
+EDGE abs=8589942577 local=60 cnt=12 lmt=18 period=24.220 sound=38 state=0 long=0
+EDGE abs=8589942589 local=72 cnt=12 lmt=18 period=24.165 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=79 off=72 pos=8589942516 fso=8589940668 prev=8589942567
+AFTERPARSE bit=1 bc_now=80 sync=3ffd
+QUEUE_FWD at off=72 pos=8589942516
+EDGE abs=8589942611 local=94 cnt=22 lmt=18 period=24.124 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=0 off=94 pos=8589942514 fso=8589940668 prev=8589942588
+AFTERPARSE bit=0 bc_now=1 sync=7ffa
+EDGE abs=8589942635 local=118 cnt=24 lmt=17 period=23.593 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=1 off=118 pos=8589942517 fso=8589942588 prev=8589942608
+AFTERPARSE bit=0 bc_now=2 sync=fff4
+EDGE abs=8589942648 local=131 cnt=13 lmt=17 period=23.694 sound=38 state=0 long=0
+EDGE abs=8589942661 local=144 cnt=13 lmt=18 period=24.271 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=2 off=144 pos=8589942518 fso=8589942588 prev=8589942635
+AFTERPARSE bit=1 bc_now=3 sync=ffe9
+EDGE abs=8589942685 local=168 cnt=24 lmt=18 period=24.703 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=3 off=168 pos=8589942516 fso=8589942588 prev=8589942662
+AFTERPARSE bit=0 bc_now=4 sync=ffd2
+EDGE abs=8589942707 local=190 cnt=22 lmt=18 period=24.527 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=4 off=190 pos=8589942514 fso=8589942588 prev=8589942684
+AFTERPARSE bit=0 bc_now=5 sync=ffa4
+EDGE abs=8589942719 local=202 cnt=12 lmt=17 period=23.896 sound=38 state=0 long=0
+EDGE abs=8589942731 local=214 cnt=12 lmt=17 period=23.922 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=5 off=214 pos=8589942517 fso=8589942588 prev=8589942704
+AFTERPARSE bit=1 bc_now=6 sync=ff49
+EDGE abs=8589942757 local=240 cnt=26 lmt=17 period=23.941 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=6 off=240 pos=8589942519 fso=8589942588 prev=8589942731
+AFTERPARSE bit=0 bc_now=7 sync=fe92
+EDGE abs=8589942769 local=252 cnt=12 lmt=18 period=24.456 sound=218 state=1 long=0
+EDGE abs=8589942781 local=264 cnt=12 lmt=18 period=24.342 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=7 off=264 pos=8589942516 fso=8589942588 prev=8589942759
+AFTERPARSE bit=1 bc_now=8 sync=fd25
+EDGE abs=8589942803 local=286 cnt=22 lmt=18 period=24.256 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=8 off=286 pos=8589942514 fso=8589942588 prev=8589942780
+AFTERPARSE bit=0 bc_now=9 sync=fa4a
+EDGE abs=8589942827 local=310 cnt=24 lmt=17 period=23.692 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=9 off=310 pos=8589942517 fso=8589942588 prev=8589942800
+AFTERPARSE bit=0 bc_now=10 sync=f494
+EDGE abs=8589942853 local=19 cnt=26 lmt=17 period=23.769 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=10 off=19 pos=8589942836 fso=8589942588 prev=8589942827
+AFTERPARSE bit=0 bc_now=11 sync=e928
+EDGE abs=8589942877 local=43 cnt=24 lmt=18 period=24.327 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=11 off=43 pos=8589942833 fso=8589942588 prev=8589942855
+AFTERPARSE bit=0 bc_now=12 sync=d250
+EDGE abs=8589942888 local=54 cnt=11 lmt=18 period=24.245 sound=218 state=1 long=0
+EDGE abs=8589942899 local=65 cnt=11 lmt=17 period=23.684 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=12 off=65 pos=8589942832 fso=8589942588 prev=8589942876
+AFTERPARSE bit=1 bc_now=13 sync=a4a1
+EDGE abs=8589942923 local=89 cnt=24 lmt=17 period=23.263 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=13 off=89 pos=8589942834 fso=8589942588 prev=8589942897
+AFTERPARSE bit=0 bc_now=14 sync=4942
+EDGE abs=8589942936 local=102 cnt=13 lmt=17 period=23.447 sound=38 state=0 long=0
+EDGE abs=8589942949 local=115 cnt=13 lmt=18 period=24.085 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=14 off=115 pos=8589942835 fso=8589942588 prev=8589942923
+AFTERPARSE bit=1 bc_now=15 sync=9285
+EDGE abs=8589942973 local=139 cnt=24 lmt=18 period=24.564 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=15 off=139 pos=8589942833 fso=8589942588 prev=8589942950
+AFTERPARSE bit=0 bc_now=16 sync=250a
+EDGE abs=8589942995 local=161 cnt=22 lmt=18 period=24.423 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=16 off=161 pos=8589942831 fso=8589942588 prev=8589942972
+AFTERPARSE bit=0 bc_now=17 sync=4a14
+EDGE abs=8589943019 local=185 cnt=24 lmt=17 period=23.817 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=17 off=185 pos=8589942834 fso=8589942588 prev=8589942992
+AFTERPARSE bit=0 bc_now=18 sync=9428
+EDGE abs=8589943045 local=211 cnt=26 lmt=17 period=23.863 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=18 off=211 pos=8589942836 fso=8589942588 prev=8589943019
+AFTERPARSE bit=0 bc_now=19 sync=2850
+EDGE abs=8589943069 local=235 cnt=24 lmt=18 period=24.397 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=19 off=235 pos=8589942833 fso=8589942588 prev=8589943047
+AFTERPARSE bit=0 bc_now=20 sync=50a0
+EDGE abs=8589943091 local=257 cnt=22 lmt=18 period=24.298 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=20 off=257 pos=8589942831 fso=8589942588 prev=8589943068
+AFTERPARSE bit=0 bc_now=21 sync=a140
+EDGE abs=8589943115 local=281 cnt=24 lmt=17 period=23.723 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=21 off=281 pos=8589942834 fso=8589942588 prev=8589943088
+AFTERPARSE bit=0 bc_now=22 sync=4280
+EDGE abs=8589943128 local=294 cnt=13 lmt=17 period=23.793 sound=218 state=1 long=0
+EDGE abs=8589943141 local=307 cnt=13 lmt=18 period=24.344 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=22 off=307 pos=8589942835 fso=8589942588 prev=8589943115
+AFTERPARSE bit=1 bc_now=23 sync=8501
+EDGE abs=8589943165 local=14 cnt=24 lmt=18 period=24.758 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=23 off=14 pos=8589943150 fso=8589942588 prev=8589943142
+AFTERPARSE bit=0 bc_now=24 sync=0a02
+EDGE abs=8589943187 local=36 cnt=22 lmt=18 period=24.569 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=24 off=36 pos=8589943148 fso=8589942588 prev=8589943164
+AFTERPARSE bit=0 bc_now=25 sync=1404
+EDGE abs=8589943211 local=60 cnt=24 lmt=17 period=23.927 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=25 off=60 pos=8589943151 fso=8589942588 prev=8589943184
+AFTERPARSE bit=0 bc_now=26 sync=2808
+EDGE abs=8589943237 local=86 cnt=26 lmt=17 period=23.945 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=26 off=86 pos=8589943153 fso=8589942588 prev=8589943211
+AFTERPARSE bit=0 bc_now=27 sync=5010
+EDGE abs=8589943261 local=110 cnt=24 lmt=18 period=24.459 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=27 off=110 pos=8589943150 fso=8589942588 prev=8589943239
+AFTERPARSE bit=0 bc_now=28 sync=a020
+EDGE abs=8589943272 local=121 cnt=11 lmt=18 period=24.344 sound=38 state=0 long=0
+EDGE abs=8589943283 local=132 cnt=11 lmt=17 period=23.758 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=28 off=132 pos=8589943149 fso=8589942588 prev=8589943260
+AFTERPARSE bit=1 bc_now=29 sync=4041
+EDGE abs=8589943295 local=144 cnt=12 lmt=17 period=23.319 sound=38 state=0 long=0
+EDGE abs=8589943307 local=156 cnt=12 lmt=17 period=23.489 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=29 off=156 pos=8589943151 fso=8589942588 prev=8589943281
+AFTERPARSE bit=1 bc_now=30 sync=8083
+EDGE abs=8589943333 local=182 cnt=26 lmt=17 period=23.617 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=30 off=182 pos=8589943153 fso=8589942588 prev=8589943307
+AFTERPARSE bit=0 bc_now=31 sync=0106
+EDGE abs=8589943357 local=206 cnt=24 lmt=18 period=24.212 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=31 off=206 pos=8589943150 fso=8589942588 prev=8589943335
+AFTERPARSE bit=0 bc_now=32 sync=020c
+EDGE abs=8589943379 local=228 cnt=22 lmt=18 period=24.159 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=32 off=228 pos=8589943148 fso=8589942588 prev=8589943356
+AFTERPARSE bit=0 bc_now=33 sync=0418
+EDGE abs=8589943403 local=252 cnt=24 lmt=17 period=23.620 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=33 off=252 pos=8589943151 fso=8589942588 prev=8589943376
+AFTERPARSE bit=0 bc_now=34 sync=0830
+EDGE abs=8589943429 local=278 cnt=26 lmt=17 period=23.715 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=34 off=278 pos=8589943153 fso=8589942588 prev=8589943403
+AFTERPARSE bit=0 bc_now=35 sync=1060
+EDGE abs=8589943453 local=302 cnt=24 lmt=18 period=24.286 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=35 off=302 pos=8589943150 fso=8589942588 prev=8589943431
+AFTERPARSE bit=0 bc_now=36 sync=20c0
+EDGE abs=8589943475 local=7 cnt=22 lmt=18 period=24.214 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=36 off=7 pos=8589943465 fso=8589942588 prev=8589943452
+AFTERPARSE bit=0 bc_now=37 sync=4180
+EDGE abs=8589943487 local=19 cnt=12 lmt=17 period=23.661 sound=218 state=1 long=0
+EDGE abs=8589943499 local=31 cnt=12 lmt=17 period=23.746 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=37 off=31 pos=8589943468 fso=8589942588 prev=8589943472
+AFTERPARSE bit=1 bc_now=38 sync=8301
+EDGE abs=8589943525 local=57 cnt=26 lmt=17 period=23.809 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=38 off=57 pos=8589943470 fso=8589942588 prev=8589943499
+AFTERPARSE bit=0 bc_now=39 sync=0602
+EDGE abs=8589943549 local=81 cnt=24 lmt=18 period=24.357 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=39 off=81 pos=8589943467 fso=8589942588 prev=8589943527
+AFTERPARSE bit=0 bc_now=40 sync=0c04
+EDGE abs=8589943571 local=103 cnt=22 lmt=18 period=24.268 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=40 off=103 pos=8589943465 fso=8589942588 prev=8589943548
+AFTERPARSE bit=0 bc_now=41 sync=1808
+EDGE abs=8589943595 local=127 cnt=24 lmt=17 period=23.701 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=41 off=127 pos=8589943468 fso=8589942588 prev=8589943568
+AFTERPARSE bit=0 bc_now=42 sync=3010
+EDGE abs=8589943621 local=153 cnt=26 lmt=17 period=23.776 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=42 off=153 pos=8589943470 fso=8589942588 prev=8589943595
+AFTERPARSE bit=0 bc_now=43 sync=6020
+EDGE abs=8589943645 local=177 cnt=24 lmt=18 period=24.332 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=43 off=177 pos=8589943467 fso=8589942588 prev=8589943623
+AFTERPARSE bit=0 bc_now=44 sync=c040
+EDGE abs=8589943656 local=188 cnt=11 lmt=18 period=24.249 sound=218 state=1 long=0
+EDGE abs=8589943667 local=199 cnt=11 lmt=17 period=23.687 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=44 off=199 pos=8589943466 fso=8589942588 prev=8589943644
+AFTERPARSE bit=1 bc_now=45 sync=8081
+EDGE abs=8589943691 local=223 cnt=24 lmt=17 period=23.265 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=45 off=223 pos=8589943468 fso=8589942588 prev=8589943665
+AFTERPARSE bit=0 bc_now=46 sync=0102
+EDGE abs=8589943717 local=249 cnt=26 lmt=17 period=23.449 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=46 off=249 pos=8589943470 fso=8589942588 prev=8589943691
+AFTERPARSE bit=0 bc_now=47 sync=0204
+EDGE abs=8589943741 local=273 cnt=24 lmt=18 period=24.087 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=47 off=273 pos=8589943467 fso=8589942588 prev=8589943719
+AFTERPARSE bit=0 bc_now=48 sync=0408
+EDGE abs=8589943763 local=295 cnt=22 lmt=18 period=24.065 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=48 off=295 pos=8589943465 fso=8589942588 prev=8589943740
+AFTERPARSE bit=0 bc_now=49 sync=0810
+EDGE abs=8589943787 local=2 cnt=24 lmt=17 period=23.549 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=49 off=2 pos=8589943785 fso=8589942588 prev=8589943760
+AFTERPARSE bit=0 bc_now=50 sync=1020
+EDGE abs=8589943813 local=28 cnt=26 lmt=17 period=23.662 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=50 off=28 pos=8589943787 fso=8589942588 prev=8589943787
+AFTERPARSE bit=0 bc_now=51 sync=2040
+EDGE abs=8589943837 local=52 cnt=24 lmt=18 period=24.246 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=51 off=52 pos=8589943784 fso=8589942588 prev=8589943815
+AFTERPARSE bit=0 bc_now=52 sync=4080
+EDGE abs=8589943859 local=74 cnt=22 lmt=18 period=24.185 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=52 off=74 pos=8589943782 fso=8589942588 prev=8589943836
+AFTERPARSE bit=0 bc_now=53 sync=8100
+EDGE abs=8589943883 local=98 cnt=24 lmt=17 period=23.638 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=53 off=98 pos=8589943785 fso=8589942588 prev=8589943856
+AFTERPARSE bit=0 bc_now=54 sync=0200
+EDGE abs=8589943909 local=124 cnt=26 lmt=17 period=23.729 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=54 off=124 pos=8589943787 fso=8589942588 prev=8589943883
+AFTERPARSE bit=0 bc_now=55 sync=0400
+EDGE abs=8589943933 local=148 cnt=24 lmt=18 period=24.297 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=55 off=148 pos=8589943784 fso=8589942588 prev=8589943911
+AFTERPARSE bit=0 bc_now=56 sync=0800
+EDGE abs=8589943955 local=170 cnt=22 lmt=18 period=24.222 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=56 off=170 pos=8589943782 fso=8589942588 prev=8589943932
+AFTERPARSE bit=0 bc_now=57 sync=1000
+EDGE abs=8589943979 local=194 cnt=24 lmt=17 period=23.667 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=57 off=194 pos=8589943785 fso=8589942588 prev=8589943952
+AFTERPARSE bit=0 bc_now=58 sync=2000
+EDGE abs=8589944005 local=220 cnt=26 lmt=17 period=23.750 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=58 off=220 pos=8589943787 fso=8589942588 prev=8589943979
+AFTERPARSE bit=0 bc_now=59 sync=4000
+EDGE abs=8589944029 local=244 cnt=24 lmt=18 period=24.313 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=59 off=244 pos=8589943784 fso=8589942588 prev=8589944007
+AFTERPARSE bit=0 bc_now=60 sync=8000
+EDGE abs=8589944040 local=255 cnt=11 lmt=18 period=24.234 sound=38 state=0 long=0
+EDGE abs=8589944051 local=266 cnt=11 lmt=17 period=23.676 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=60 off=266 pos=8589943783 fso=8589942588 prev=8589944028
+AFTERPARSE bit=1 bc_now=61 sync=0001
+EDGE abs=8589944063 local=278 cnt=12 lmt=17 period=23.257 sound=38 state=0 long=0
+EDGE abs=8589944075 local=290 cnt=12 lmt=17 period=23.443 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=61 off=290 pos=8589943785 fso=8589942588 prev=8589944049
+AFTERPARSE bit=1 bc_now=62 sync=0003
+EDGE abs=8589944101 local=316 cnt=26 lmt=17 period=23.582 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=62 off=316 pos=8589943787 fso=8589942588 prev=8589944075
+AFTERPARSE bit=0 bc_now=63 sync=0006
+EDGE abs=8589944113 local=11 cnt=12 lmt=18 period=24.186 sound=218 state=1 long=0
+EDGE abs=8589944125 local=23 cnt=12 lmt=18 period=24.140 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=63 off=23 pos=8589944101 fso=8589942588 prev=8589944103
+AFTERPARSE bit=1 bc_now=64 sync=000d
+EDGE abs=8589944147 local=45 cnt=22 lmt=18 period=24.105 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=64 off=45 pos=8589944099 fso=8589942588 prev=8589944124
+AFTERPARSE bit=0 bc_now=65 sync=001a
+EDGE abs=8589944171 local=69 cnt=24 lmt=17 period=23.579 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=65 off=69 pos=8589944102 fso=8589942588 prev=8589944144
+AFTERPARSE bit=0 bc_now=66 sync=0034
+EDGE abs=8589944184 local=82 cnt=13 lmt=17 period=23.684 sound=218 state=1 long=0
+EDGE abs=8589944197 local=95 cnt=13 lmt=18 period=24.263 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=66 off=95 pos=8589944103 fso=8589942588 prev=8589944171
+AFTERPARSE bit=1 bc_now=67 sync=0069
+EDGE abs=8589944209 local=107 cnt=12 lmt=18 period=24.697 sound=218 state=1 long=0
+EDGE abs=8589944221 local=119 cnt=12 lmt=18 period=24.523 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=67 off=119 pos=8589944101 fso=8589942588 prev=8589944198
+AFTERPARSE bit=1 bc_now=68 sync=00d3
+EDGE abs=8589944232 local=130 cnt=11 lmt=18 period=24.392 sound=218 state=1 long=0
+EDGE abs=8589944243 local=141 cnt=11 lmt=17 period=23.794 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=68 off=141 pos=8589944100 fso=8589942588 prev=8589944220
+AFTERPARSE bit=1 bc_now=69 sync=01a7
+EDGE abs=8589944255 local=153 cnt=12 lmt=17 period=23.346 sound=218 state=1 long=0
+EDGE abs=8589944267 local=165 cnt=12 lmt=17 period=23.509 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=69 off=165 pos=8589944102 fso=8589942588 prev=8589944241
+AFTERPARSE bit=1 bc_now=70 sync=034f
+EDGE abs=8589944280 local=178 cnt=13 lmt=17 period=23.632 sound=218 state=1 long=0
+EDGE abs=8589944293 local=191 cnt=13 lmt=18 period=24.224 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=70 off=191 pos=8589944103 fso=8589942588 prev=8589944267
+AFTERPARSE bit=1 bc_now=71 sync=069f
+EDGE abs=8589944305 local=203 cnt=12 lmt=18 period=24.668 sound=218 state=1 long=0
+EDGE abs=8589944317 local=215 cnt=12 lmt=18 period=24.501 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=71 off=215 pos=8589944101 fso=8589942588 prev=8589944294
+AFTERPARSE bit=1 bc_now=72 sync=0d3f
+EDGE abs=8589944328 local=226 cnt=11 lmt=18 period=24.376 sound=218 state=1 long=0
+EDGE abs=8589944339 local=237 cnt=11 lmt=17 period=23.782 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=72 off=237 pos=8589944100 fso=8589942588 prev=8589944316
+AFTERPARSE bit=1 bc_now=73 sync=1a7f
+EDGE abs=8589944351 local=249 cnt=12 lmt=17 period=23.336 sound=218 state=1 long=0
+EDGE abs=8589944363 local=261 cnt=12 lmt=17 period=23.502 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=73 off=261 pos=8589944102 fso=8589942588 prev=8589944337
+AFTERPARSE bit=1 bc_now=74 sync=34ff
+EDGE abs=8589944376 local=274 cnt=13 lmt=17 period=23.627 sound=218 state=1 long=0
+EDGE abs=8589944389 local=287 cnt=13 lmt=18 period=24.220 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=74 off=287 pos=8589944103 fso=8589942588 prev=8589944363
+AFTERPARSE bit=1 bc_now=75 sync=69ff
+EDGE abs=8589944401 local=299 cnt=12 lmt=18 period=24.665 sound=218 state=1 long=0
+EDGE abs=8589944413 local=311 cnt=12 lmt=18 period=24.499 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=75 off=311 pos=8589944101 fso=8589942588 prev=8589944390
+AFTERPARSE bit=1 bc_now=76 sync=d3ff
+EDGE abs=8589944424 local=5 cnt=11 lmt=18 period=24.374 sound=218 state=1 long=0
+EDGE abs=8589944435 local=16 cnt=11 lmt=17 period=23.781 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=76 off=16 pos=8589944417 fso=8589942588 prev=8589944412
+AFTERPARSE bit=1 bc_now=77 sync=a7ff
+EDGE abs=8589944447 local=28 cnt=12 lmt=17 period=23.335 sound=218 state=1 long=0
+EDGE abs=8589944459 local=40 cnt=12 lmt=17 period=23.502 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=77 off=40 pos=8589944419 fso=8589942588 prev=8589944433
+AFTERPARSE bit=1 bc_now=78 sync=4fff
+EDGE abs=8589944485 local=66 cnt=26 lmt=17 period=23.626 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=78 off=66 pos=8589944421 fso=8589942588 prev=8589944459
+AFTERPARSE bit=0 bc_now=79 sync=9ffe
+EDGE abs=8589944497 local=78 cnt=12 lmt=18 period=24.220 sound=38 state=0 long=0
+EDGE abs=8589944509 local=90 cnt=12 lmt=18 period=24.165 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=79 off=90 pos=8589944418 fso=8589942588 prev=8589944487
+AFTERPARSE bit=1 bc_now=80 sync=3ffd
+QUEUE_FWD at off=90 pos=8589944418
+EDGE abs=8589944520 local=101 cnt=11 lmt=18 period=24.124 sound=38 state=0 long=0
+EDGE abs=8589944531 local=112 cnt=11 lmt=17 period=23.593 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=0 off=112 pos=8589944417 fso=8589942588 prev=8589944508
+AFTERPARSE bit=1 bc_now=1 sync=7ffb
+EDGE abs=8589944555 local=136 cnt=24 lmt=17 period=23.194 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=1 off=136 pos=8589944419 fso=8589944508 prev=8589944529
+AFTERPARSE bit=0 bc_now=2 sync=fff6
+EDGE abs=8589944568 local=149 cnt=13 lmt=17 period=23.396 sound=218 state=1 long=0
+EDGE abs=8589944581 local=162 cnt=13 lmt=18 period=24.047 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=2 off=162 pos=8589944420 fso=8589944508 prev=8589944555
+AFTERPARSE bit=1 bc_now=3 sync=ffed
+EDGE abs=8589944605 local=186 cnt=24 lmt=18 period=24.535 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=3 off=186 pos=8589944418 fso=8589944508 prev=8589944582
+AFTERPARSE bit=0 bc_now=4 sync=ffda
+EDGE abs=8589944627 local=208 cnt=22 lmt=18 period=24.401 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=4 off=208 pos=8589944416 fso=8589944508 prev=8589944604
+AFTERPARSE bit=0 bc_now=5 sync=ffb4
+EDGE abs=8589944639 local=220 cnt=12 lmt=17 period=23.801 sound=218 state=1 long=0
+EDGE abs=8589944651 local=232 cnt=12 lmt=17 period=23.851 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=5 off=232 pos=8589944419 fso=8589944508 prev=8589944624
+AFTERPARSE bit=1 bc_now=6 sync=ff69
+EDGE abs=8589944677 local=258 cnt=26 lmt=17 period=23.888 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=6 off=258 pos=8589944421 fso=8589944508 prev=8589944651
+AFTERPARSE bit=0 bc_now=7 sync=fed2
+EDGE abs=8589944689 local=270 cnt=12 lmt=18 period=24.416 sound=38 state=0 long=0
+EDGE abs=8589944701 local=282 cnt=12 lmt=18 period=24.312 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=7 off=282 pos=8589944418 fso=8589944508 prev=8589944679
+AFTERPARSE bit=1 bc_now=8 sync=fda5
+EDGE abs=8589944723 local=304 cnt=22 lmt=18 period=24.234 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=8 off=304 pos=8589944416 fso=8589944508 prev=8589944700
+AFTERPARSE bit=0 bc_now=9 sync=fb4a
+EDGE abs=8589944747 local=11 cnt=24 lmt=17 period=23.676 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=9 off=11 pos=8589944736 fso=8589944508 prev=8589944720
+AFTERPARSE bit=0 bc_now=10 sync=f694
+EDGE abs=8589944773 local=37 cnt=26 lmt=17 period=23.757 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=10 off=37 pos=8589944738 fso=8589944508 prev=8589944747
+AFTERPARSE bit=0 bc_now=11 sync=ed28
+EDGE abs=8589944797 local=61 cnt=24 lmt=18 period=24.317 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=11 off=61 pos=8589944735 fso=8589944508 prev=8589944775
+AFTERPARSE bit=0 bc_now=12 sync=da50
+EDGE abs=8589944808 local=72 cnt=11 lmt=18 period=24.238 sound=38 state=0 long=0
+EDGE abs=8589944819 local=83 cnt=11 lmt=17 period=23.679 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=12 off=83 pos=8589944734 fso=8589944508 prev=8589944796
+AFTERPARSE bit=1 bc_now=13 sync=b4a1
+EDGE abs=8589944843 local=107 cnt=24 lmt=17 period=23.259 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=13 off=107 pos=8589944736 fso=8589944508 prev=8589944817
+AFTERPARSE bit=0 bc_now=14 sync=6942
+EDGE abs=8589944856 local=120 cnt=13 lmt=17 period=23.444 sound=218 state=1 long=0
+EDGE abs=8589944869 local=133 cnt=13 lmt=18 period=24.083 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=14 off=133 pos=8589944737 fso=8589944508 prev=8589944843
+AFTERPARSE bit=1 bc_now=15 sync=d285
+EDGE abs=8589944893 local=157 cnt=24 lmt=18 period=24.562 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=15 off=157 pos=8589944735 fso=8589944508 prev=8589944870
+AFTERPARSE bit=0 bc_now=16 sync=a50a
+EDGE abs=8589944915 local=179 cnt=22 lmt=18 period=24.422 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=16 off=179 pos=8589944733 fso=8589944508 prev=8589944892
+AFTERPARSE bit=0 bc_now=17 sync=4a14
+EDGE abs=8589944939 local=203 cnt=24 lmt=17 period=23.816 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=17 off=203 pos=8589944736 fso=8589944508 prev=8589944912
+AFTERPARSE bit=0 bc_now=18 sync=9428
+EDGE abs=8589944965 local=229 cnt=26 lmt=17 period=23.862 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=18 off=229 pos=8589944738 fso=8589944508 prev=8589944939
+AFTERPARSE bit=0 bc_now=19 sync=2850
+EDGE abs=8589944989 local=253 cnt=24 lmt=18 period=24.397 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=19 off=253 pos=8589944735 fso=8589944508 prev=8589944967
+AFTERPARSE bit=0 bc_now=20 sync=50a0
+EDGE abs=8589945011 local=275 cnt=22 lmt=18 period=24.298 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=20 off=275 pos=8589944733 fso=8589944508 prev=8589944988
+AFTERPARSE bit=0 bc_now=21 sync=a140
+EDGE abs=8589945035 local=299 cnt=24 lmt=17 period=23.723 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=21 off=299 pos=8589944736 fso=8589944508 prev=8589945008
+AFTERPARSE bit=0 bc_now=22 sync=4280
+EDGE abs=8589945048 local=312 cnt=13 lmt=17 period=23.792 sound=38 state=0 long=0
+EDGE abs=8589945061 local=8 cnt=13 lmt=18 period=24.344 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=22 off=8 pos=8589945054 fso=8589944508 prev=8589945035
+AFTERPARSE bit=1 bc_now=23 sync=8501
+EDGE abs=8589945085 local=32 cnt=24 lmt=18 period=24.758 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=23 off=32 pos=8589945052 fso=8589944508 prev=8589945062
+AFTERPARSE bit=0 bc_now=24 sync=0a02
+EDGE abs=8589945107 local=54 cnt=22 lmt=18 period=24.569 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=24 off=54 pos=8589945050 fso=8589944508 prev=8589945084
+AFTERPARSE bit=0 bc_now=25 sync=1404
+EDGE abs=8589945131 local=78 cnt=24 lmt=17 period=23.926 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=25 off=78 pos=8589945053 fso=8589944508 prev=8589945104
+AFTERPARSE bit=0 bc_now=26 sync=2808
+EDGE abs=8589945157 local=104 cnt=26 lmt=17 period=23.945 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=26 off=104 pos=8589945055 fso=8589944508 prev=8589945131
+AFTERPARSE bit=0 bc_now=27 sync=5010
+EDGE abs=8589945169 local=116 cnt=12 lmt=18 period=24.459 sound=38 state=0 long=0
+EDGE abs=8589945181 local=128 cnt=12 lmt=18 period=24.344 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=27 off=128 pos=8589945052 fso=8589944508 prev=8589945159
+AFTERPARSE bit=1 bc_now=28 sync=a021
+EDGE abs=8589945192 local=139 cnt=11 lmt=18 period=24.258 sound=38 state=0 long=0
+EDGE abs=8589945203 local=150 cnt=11 lmt=17 period=23.693 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=28 off=150 pos=8589945051 fso=8589944508 prev=8589945180
+AFTERPARSE bit=1 bc_now=29 sync=4043
+EDGE abs=8589945215 local=162 cnt=12 lmt=17 period=23.270 sound=38 state=0 long=0
+EDGE abs=8589945227 local=174 cnt=12 lmt=17 period=23.453 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=29 off=174 pos=8589945053 fso=8589944508 prev=8589945201
+AFTERPARSE bit=1 bc_now=30 sync=8087
+EDGE abs=8589945253 local=200 cnt=26 lmt=17 period=23.589 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=30 off=200 pos=8589945055 fso=8589944508 prev=8589945227
+AFTERPARSE bit=0 bc_now=31 sync=010e
+EDGE abs=8589945277 local=224 cnt=24 lmt=18 period=24.192 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=31 off=224 pos=8589945052 fso=8589944508 prev=8589945255
+AFTERPARSE bit=0 bc_now=32 sync=021c
+EDGE abs=8589945299 local=246 cnt=22 lmt=18 period=24.144 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=32 off=246 pos=8589945050 fso=8589944508 prev=8589945276
+AFTERPARSE bit=0 bc_now=33 sync=0438
+EDGE abs=8589945323 local=270 cnt=24 lmt=17 period=23.608 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=33 off=270 pos=8589945053 fso=8589944508 prev=8589945296
+AFTERPARSE bit=0 bc_now=34 sync=0870
+EDGE abs=8589945349 local=296 cnt=26 lmt=17 period=23.706 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=34 off=296 pos=8589945055 fso=8589944508 prev=8589945323
+AFTERPARSE bit=0 bc_now=35 sync=10e0
+EDGE abs=8589945373 local=3 cnt=24 lmt=18 period=24.280 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=35 off=3 pos=8589945369 fso=8589944508 prev=8589945351
+AFTERPARSE bit=0 bc_now=36 sync=21c0
+EDGE abs=8589945395 local=25 cnt=22 lmt=18 period=24.210 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=36 off=25 pos=8589945367 fso=8589944508 prev=8589945372
+AFTERPARSE bit=0 bc_now=37 sync=4380
+EDGE abs=8589945407 local=37 cnt=12 lmt=17 period=23.657 sound=218 state=1 long=0
+EDGE abs=8589945419 local=49 cnt=12 lmt=17 period=23.743 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=37 off=49 pos=8589945370 fso=8589944508 prev=8589945392
+AFTERPARSE bit=1 bc_now=38 sync=8701
+EDGE abs=8589945445 local=75 cnt=26 lmt=17 period=23.807 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=38 off=75 pos=8589945372 fso=8589944508 prev=8589945419
+AFTERPARSE bit=0 bc_now=39 sync=0e02
+EDGE abs=8589945469 local=99 cnt=24 lmt=18 period=24.355 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=39 off=99 pos=8589945369 fso=8589944508 prev=8589945447
+AFTERPARSE bit=0 bc_now=40 sync=1c04
+EDGE abs=8589945491 local=121 cnt=22 lmt=18 period=24.267 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=40 off=121 pos=8589945367 fso=8589944508 prev=8589945468
+AFTERPARSE bit=0 bc_now=41 sync=3808
+EDGE abs=8589945515 local=145 cnt=24 lmt=17 period=23.700 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=41 off=145 pos=8589945370 fso=8589944508 prev=8589945488
+AFTERPARSE bit=0 bc_now=42 sync=7010
+EDGE abs=8589945541 local=171 cnt=26 lmt=17 period=23.775 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=42 off=171 pos=8589945372 fso=8589944508 prev=8589945515
+AFTERPARSE bit=0 bc_now=43 sync=e020
+EDGE abs=8589945565 local=195 cnt=24 lmt=18 period=24.331 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=43 off=195 pos=8589945369 fso=8589944508 prev=8589945543
+AFTERPARSE bit=0 bc_now=44 sync=c040
+EDGE abs=8589945576 local=206 cnt=11 lmt=18 period=24.248 sound=218 state=1 long=0
+EDGE abs=8589945587 local=217 cnt=11 lmt=17 period=23.686 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=44 off=217 pos=8589945368 fso=8589944508 prev=8589945564
+AFTERPARSE bit=1 bc_now=45 sync=8081
+EDGE abs=8589945611 local=241 cnt=24 lmt=17 period=23.265 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=45 off=241 pos=8589945370 fso=8589944508 prev=8589945585
+AFTERPARSE bit=0 bc_now=46 sync=0102
+EDGE abs=8589945637 local=267 cnt=26 lmt=17 period=23.449 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=46 off=267 pos=8589945372 fso=8589944508 prev=8589945611
+AFTERPARSE bit=0 bc_now=47 sync=0204
+EDGE abs=8589945661 local=291 cnt=24 lmt=18 period=24.086 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=47 off=291 pos=8589945369 fso=8589944508 prev=8589945639
+AFTERPARSE bit=0 bc_now=48 sync=0408
+EDGE abs=8589945683 local=313 cnt=22 lmt=18 period=24.065 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=48 off=313 pos=8589945367 fso=8589944508 prev=8589945660
+AFTERPARSE bit=0 bc_now=49 sync=0810
+EDGE abs=8589945707 local=20 cnt=24 lmt=17 period=23.549 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=49 off=20 pos=8589945687 fso=8589944508 prev=8589945680
+AFTERPARSE bit=0 bc_now=50 sync=1020
+EDGE abs=8589945733 local=46 cnt=26 lmt=17 period=23.661 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=50 off=46 pos=8589945689 fso=8589944508 prev=8589945707
+AFTERPARSE bit=0 bc_now=51 sync=2040
+EDGE abs=8589945757 local=70 cnt=24 lmt=18 period=24.246 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=51 off=70 pos=8589945686 fso=8589944508 prev=8589945735
+AFTERPARSE bit=0 bc_now=52 sync=4080
+EDGE abs=8589945779 local=92 cnt=22 lmt=18 period=24.185 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=52 off=92 pos=8589945684 fso=8589944508 prev=8589945756
+AFTERPARSE bit=0 bc_now=53 sync=8100
+EDGE abs=8589945803 local=116 cnt=24 lmt=17 period=23.638 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=53 off=116 pos=8589945687 fso=8589944508 prev=8589945776
+AFTERPARSE bit=0 bc_now=54 sync=0200
+EDGE abs=8589945829 local=142 cnt=26 lmt=17 period=23.729 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=54 off=142 pos=8589945689 fso=8589944508 prev=8589945803
+AFTERPARSE bit=0 bc_now=55 sync=0400
+EDGE abs=8589945853 local=166 cnt=24 lmt=18 period=24.297 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=55 off=166 pos=8589945686 fso=8589944508 prev=8589945831
+AFTERPARSE bit=0 bc_now=56 sync=0800
+EDGE abs=8589945875 local=188 cnt=22 lmt=18 period=24.222 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=56 off=188 pos=8589945684 fso=8589944508 prev=8589945852
+AFTERPARSE bit=0 bc_now=57 sync=1000
+EDGE abs=8589945899 local=212 cnt=24 lmt=17 period=23.667 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=57 off=212 pos=8589945687 fso=8589944508 prev=8589945872
+AFTERPARSE bit=0 bc_now=58 sync=2000
+EDGE abs=8589945925 local=238 cnt=26 lmt=17 period=23.750 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=58 off=238 pos=8589945689 fso=8589944508 prev=8589945899
+AFTERPARSE bit=0 bc_now=59 sync=4000
+EDGE abs=8589945949 local=262 cnt=24 lmt=18 period=24.313 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=59 off=262 pos=8589945686 fso=8589944508 prev=8589945927
+AFTERPARSE bit=0 bc_now=60 sync=8000
+EDGE abs=8589945960 local=273 cnt=11 lmt=18 period=24.234 sound=38 state=0 long=0
+EDGE abs=8589945971 local=284 cnt=11 lmt=17 period=23.676 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=60 off=284 pos=8589945685 fso=8589944508 prev=8589945948
+AFTERPARSE bit=1 bc_now=61 sync=0001
+EDGE abs=8589945983 local=296 cnt=12 lmt=17 period=23.257 sound=38 state=0 long=0
+EDGE abs=8589945995 local=308 cnt=12 lmt=17 period=23.443 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=61 off=308 pos=8589945687 fso=8589944508 prev=8589945969
+AFTERPARSE bit=1 bc_now=62 sync=0003
+EDGE abs=8589946021 local=17 cnt=26 lmt=17 period=23.582 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=62 off=17 pos=8589946006 fso=8589944508 prev=8589945995
+AFTERPARSE bit=0 bc_now=63 sync=0006
+EDGE abs=8589946033 local=29 cnt=12 lmt=18 period=24.186 sound=218 state=1 long=0
+EDGE abs=8589946045 local=41 cnt=12 lmt=18 period=24.140 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=63 off=41 pos=8589946003 fso=8589944508 prev=8589946023
+AFTERPARSE bit=1 bc_now=64 sync=000d
+EDGE abs=8589946067 local=63 cnt=22 lmt=18 period=24.105 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=64 off=63 pos=8589946001 fso=8589944508 prev=8589946044
+AFTERPARSE bit=0 bc_now=65 sync=001a
+EDGE abs=8589946091 local=87 cnt=24 lmt=17 period=23.579 sound=38 state=0 long=1
+PARSE bit=0 bit_cnt=65 off=87 pos=8589946004 fso=8589944508 prev=8589946064
+AFTERPARSE bit=0 bc_now=66 sync=0034
+EDGE abs=8589946104 local=100 cnt=13 lmt=17 period=23.684 sound=218 state=1 long=0
+EDGE abs=8589946117 local=113 cnt=13 lmt=18 period=24.263 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=66 off=113 pos=8589946005 fso=8589944508 prev=8589946091
+AFTERPARSE bit=1 bc_now=67 sync=0069
+EDGE abs=8589946129 local=125 cnt=12 lmt=18 period=24.697 sound=218 state=1 long=0
+EDGE abs=8589946141 local=137 cnt=12 lmt=18 period=24.523 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=67 off=137 pos=8589946003 fso=8589944508 prev=8589946118
+AFTERPARSE bit=1 bc_now=68 sync=00d3
+EDGE abs=8589946152 local=148 cnt=11 lmt=18 period=24.392 sound=218 state=1 long=0
+EDGE abs=8589946163 local=159 cnt=11 lmt=17 period=23.794 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=68 off=159 pos=8589946002 fso=8589944508 prev=8589946140
+AFTERPARSE bit=1 bc_now=69 sync=01a7
+EDGE abs=8589946175 local=171 cnt=12 lmt=17 period=23.346 sound=218 state=1 long=0
+EDGE abs=8589946187 local=183 cnt=12 lmt=17 period=23.509 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=69 off=183 pos=8589946004 fso=8589944508 prev=8589946161
+AFTERPARSE bit=1 bc_now=70 sync=034f
+EDGE abs=8589946200 local=196 cnt=13 lmt=17 period=23.632 sound=218 state=1 long=0
+EDGE abs=8589946213 local=209 cnt=13 lmt=18 period=24.224 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=70 off=209 pos=8589946005 fso=8589944508 prev=8589946187
+AFTERPARSE bit=1 bc_now=71 sync=069f
+EDGE abs=8589946225 local=221 cnt=12 lmt=18 period=24.668 sound=218 state=1 long=0
+EDGE abs=8589946237 local=233 cnt=12 lmt=18 period=24.501 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=71 off=233 pos=8589946003 fso=8589944508 prev=8589946214
+AFTERPARSE bit=1 bc_now=72 sync=0d3f
+EDGE abs=8589946248 local=244 cnt=11 lmt=18 period=24.376 sound=218 state=1 long=0
+EDGE abs=8589946259 local=255 cnt=11 lmt=17 period=23.782 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=72 off=255 pos=8589946002 fso=8589944508 prev=8589946236
+AFTERPARSE bit=1 bc_now=73 sync=1a7f
+EDGE abs=8589946271 local=267 cnt=12 lmt=17 period=23.336 sound=218 state=1 long=0
+EDGE abs=8589946283 local=279 cnt=12 lmt=17 period=23.502 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=73 off=279 pos=8589946004 fso=8589944508 prev=8589946257
+AFTERPARSE bit=1 bc_now=74 sync=34ff
+EDGE abs=8589946296 local=292 cnt=13 lmt=17 period=23.627 sound=218 state=1 long=0
+EDGE abs=8589946309 local=305 cnt=13 lmt=18 period=24.220 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=74 off=305 pos=8589946005 fso=8589944508 prev=8589946283
+AFTERPARSE bit=1 bc_now=75 sync=69ff
+EDGE abs=8589946321 local=0 cnt=12 lmt=18 period=24.665 sound=218 state=1 long=0
+EDGE abs=8589946333 local=12 cnt=12 lmt=18 period=24.499 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=75 off=12 pos=8589946320 fso=8589944508 prev=8589946310
+AFTERPARSE bit=1 bc_now=76 sync=d3ff
+EDGE abs=8589946344 local=23 cnt=11 lmt=18 period=24.374 sound=218 state=1 long=0
+EDGE abs=8589946355 local=34 cnt=11 lmt=17 period=23.781 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=76 off=34 pos=8589946319 fso=8589944508 prev=8589946332
+AFTERPARSE bit=1 bc_now=77 sync=a7ff
+EDGE abs=8589946367 local=46 cnt=12 lmt=17 period=23.335 sound=218 state=1 long=0
+EDGE abs=8589946379 local=58 cnt=12 lmt=17 period=23.502 sound=38 state=0 long=0
+PARSE bit=1 bit_cnt=77 off=58 pos=8589946321 fso=8589944508 prev=8589946353
+AFTERPARSE bit=1 bc_now=78 sync=4fff
+EDGE abs=8589946405 local=84 cnt=26 lmt=17 period=23.626 sound=218 state=1 long=1
+PARSE bit=0 bit_cnt=78 off=84 pos=8589946323 fso=8589944508 prev=8589946379
+AFTERPARSE bit=0 bc_now=79 sync=9ffe
+EDGE abs=8589946417 local=96 cnt=12 lmt=18 period=24.220 sound=38 state=0 long=0
+EDGE abs=8589946429 local=108 cnt=12 lmt=18 period=24.165 sound=218 state=1 long=0
+PARSE bit=1 bit_cnt=79 off=108 pos=8589946320 fso=8589944508 prev=8589946407
+AFTERPARSE bit=1 bc_now=80 sync=3ffd
+QUEUE_FWD at off=108 pos=8589946320

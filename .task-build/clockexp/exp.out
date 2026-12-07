@@ -1,0 +1,9 @@
+FRAME 0 tag=0 off_start=8589934908 off_end=8589936827 reverse=0
+FRAME 1 tag=1 off_start=8589936828 off_end=8589938747 reverse=0
+FRAME 2 tag=2 off_start=8589938748 off_end=8589940667 reverse=0
+FRAME 3 tag=3 off_start=8589940668 off_end=8589942587 reverse=0
+FRAME 4 tag=4 off_start=8589942588 off_end=8589944507 reverse=0
+FRAME 5 tag=5 off_start=8589944508 off_end=8589946427 reverse=0
+total samples=11546 frames=6
+EXACT tag 0 edge0_abs=8589934909 edge80_abs=8589936829 start_high=1 span=1920
+EXACT tag 1 edge0_abs=8589936829 edge80_abs=8589938749 start_high=1 span=1920

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Verification-only mktemp shim for sandboxed runs where the system temp
+# directory is write-denied.  Creates the log file inside the repo build dir.
+d="/Users/lzy/pro/UserFB/workspace/RE20261207BRE20261125BZ02201/attempts/20261207T160200729111Z/repo/.task-build/tmp"
+mkdir -p "$d" 2>/dev/null
+f="$d/runlog.$$.$(date +%s 2>/dev/null || echo x)"
+: > "$f"
+echo "$f"

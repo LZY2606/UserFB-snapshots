@@ -1,0 +1,16 @@
+CASE measured_grid forward_exact_grid checks=98
+CASE measured_grid chunks_polarity_origin checks=116
+CASE measured_grid reverse_mapped_grid checks=23
+GROUP measured_grid cases=3 checks=237 COMPLETE
+CASE relabel forward_relabel_roundtrip checks=94
+CASE relabel reverse_relabel_roundtrip checks=9
+CASE relabel render_parameter_sentinels checks=203
+GROUP relabel cases=3 checks=306 COMPLETE
+CASE queue_pairing alternating_reads_ring_wrap checks=357
+CASE queue_pairing half_frame_flush checks=509
+GROUP queue_pairing cases=2 checks=866 COMPLETE
+TARGET_COMPLETE cases=8
+LEGACY_PCM frames=6 samples=11521 hash=163c5fcd
+MEASURED_SOURCE frames=8 origin=8589934909 samples=15386 hash=9e55dd65
+OBSERVATION smoothed_grid_max_error=7.507261
+LTC_CLOCK_NORMAL_BASELINE_OK

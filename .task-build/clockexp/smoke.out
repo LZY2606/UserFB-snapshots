@@ -1,0 +1,46 @@
+[fwd-pat317] fwd frame 0 tag=0 valid=0 sh=0 exp_sh=1 maxerr=8589936909 span=0
+[fwd-pat317] fwd frame 1 tag=1 valid=1 sh=1 exp_sh=1 maxerr=0 span=2000
+[fwd-pat317] fwd frame 2 tag=2 valid=1 sh=1 exp_sh=1 maxerr=0 span=2000
+[fwd-pat317] fwd frame 3 tag=3 valid=1 sh=1 exp_sh=1 maxerr=0 span=2000
+[fwd-pat317] fwd frame 4 tag=4 valid=1 sh=1 exp_sh=1 maxerr=0 span=2000
+[fwd-pat317] fwd frame 5 tag=5 valid=1 sh=1 exp_sh=1 maxerr=0 span=2000
+[fwd-pat317] frames=6 bad=1
+[fwd-var1] fwd frame 0 tag=0 valid=0 sh=0 exp_sh=1 maxerr=8589936509 span=0
+[fwd-var1] fwd frame 1 tag=1 valid=1 sh=1 exp_sh=1 maxerr=0 span=1600
+[fwd-var1] fwd frame 2 tag=2 valid=1 sh=1 exp_sh=1 maxerr=0 span=1600
+[fwd-var1] fwd frame 3 tag=3 valid=1 sh=1 exp_sh=1 maxerr=0 span=1600
+[fwd-var1] fwd frame 4 tag=4 valid=1 sh=1 exp_sh=1 maxerr=0 span=1600
+[fwd-var1] fwd frame 5 tag=5 valid=1 sh=1 exp_sh=1 maxerr=0 span=1600
+[fwd-var1] frames=6 bad=1
+[fwd-var1025inv] fwd frame 0 tag=0 valid=0 sh=0 exp_sh=1 maxerr=8589936509 span=0
+[fwd-var1025inv] fwd frame 1 tag=1 valid=1 sh=1 exp_sh=1 maxerr=0 span=1600
+[fwd-var1025inv] fwd frame 2 tag=2 valid=1 sh=1 exp_sh=1 maxerr=0 span=1600
+[fwd-var1025inv] fwd frame 3 tag=3 valid=1 sh=1 exp_sh=1 maxerr=0 span=1600
+[fwd-var1025inv] fwd frame 4 tag=4 valid=1 sh=1 exp_sh=1 maxerr=0 span=1600
+[fwd-var1025inv] fwd frame 5 tag=5 valid=1 sh=1 exp_sh=1 maxerr=0 span=1600
+[fwd-var1025inv] frames=6 bad=1
+[rev317] rev frame 0 tag=5 valid=1 sh=0 exp_sh=0 maxerr=0 e0=8589934935
+[rev317] rev frame 1 tag=4 valid=1 sh=0 exp_sh=0 maxerr=0 e0=8589936935
+[rev317] rev frame 2 tag=3 valid=1 sh=0 exp_sh=0 maxerr=0 e0=8589938935
+[rev317] rev frame 3 tag=2 valid=1 sh=0 exp_sh=0 maxerr=0 e0=8589940935
+[rev317] rev frame 4 tag=1 valid=1 sh=0 exp_sh=0 maxerr=0 e0=8589942935
+[rev317] frames=5 bad=0
+[rev-wvar-317] rev frame 0 tag=5 valid=1 sh=0 exp_sh=0 maxerr=0 e0=8589934935
+[rev-wvar-317] rev frame 1 tag=4 valid=1 sh=0 exp_sh=0 maxerr=0 e0=8589936535
+[rev-wvar-317] rev frame 2 tag=3 valid=1 sh=0 exp_sh=0 maxerr=0 e0=8589938135
+[rev-wvar-317] rev frame 3 tag=2 valid=1 sh=0 exp_sh=0 maxerr=0 e0=8589939735
+[rev-wvar-317] rev frame 4 tag=1 valid=1 sh=0 exp_sh=0 maxerr=0 e0=8589941335
+[rev-wvar-317] frames=5 bad=0
+[rev-w1-1] rev frame 0 tag=5 valid=1 sh=0 exp_sh=0 maxerr=0 e0=8589934935
+[rev-w1-1] rev frame 1 tag=4 valid=1 sh=0 exp_sh=0 maxerr=0 e0=8589936935
+[rev-w1-1] rev frame 2 tag=3 valid=1 sh=0 exp_sh=0 maxerr=0 e0=8589938935
+[rev-w1-1] rev frame 3 tag=2 valid=1 sh=0 exp_sh=0 maxerr=0 e0=8589940935
+[rev-w1-1] rev frame 4 tag=1 valid=1 sh=0 exp_sh=0 maxerr=0 e0=8589942935
+[rev-w1-1] frames=5 bad=0
+[rev-var1] rev frame 0 tag=5 valid=1 sh=0 exp_sh=0 maxerr=0 e0=8589934935
+[rev-var1] rev frame 1 tag=4 valid=1 sh=0 exp_sh=0 maxerr=0 e0=8589936535
+[rev-var1] rev frame 2 tag=3 valid=1 sh=0 exp_sh=0 maxerr=0 e0=8589938135
+[rev-var1] rev frame 3 tag=2 valid=1 sh=0 exp_sh=0 maxerr=0 e0=8589939735
+[rev-var1] rev frame 4 tag=1 valid=1 sh=0 exp_sh=0 maxerr=0 e0=8589941335
+[rev-var1] frames=5 bad=0
+SMOKE_FAIL

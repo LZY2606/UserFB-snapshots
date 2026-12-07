@@ -23,8 +23,24 @@
 #define SAMPLE_CENTER 128 // unsigned 8 bit.
 #endif
 
+/* Bounded sliding window of exact detected BMC transition positions.
+ * It holds raw measured edges only (never smoothed periods), enough to
+ * reconstruct one tag's 81 boundaries plus the reverse-direction sync lag. */
+#define LTC_CLOCK_EDGE_RING 1024
+
+struct ltc_clock_edge {
+	ltc_off_t pos;          /* absolute sample index of the first sample of the new level */
+	unsigned char sample;   /* the sample value at that position */
+};
+
+/* One queued decoded frame together with its measured clock grid. */
+struct LTCDecoderQueueEntry {
+	LTCFrameExt ext;
+	LTCFrameClock clock;
+};
+
 struct LTCDecoder {
-	LTCFrameExt* queue;
+	struct LTCDecoderQueueEntry* queue;
 	int queue_len;
 	int queue_read_off;
 	int queue_write_off;
@@ -48,7 +64,21 @@ struct LTCDecoder {
 
 	float biphase_tics[LTC_FRAME_BIT_COUNT];
 	int biphase_tic;
+
+	/* exact measured-edge ring for LTCFrameClock reconstruction */
+	struct ltc_clock_edge clock_ring[LTC_CLOCK_EDGE_RING];
+	int clock_ring_head;   /* next write slot */
+	int clock_ring_count;  /* number of valid entries (<= LTC_CLOCK_EDGE_RING) */
+	ltc_off_t clock_trigger; /* raw edge position that triggered the current parse event */
 };
 
 
 void decode_ltc(LTCDecoder *d, ltcsnd_sample_t *sound, size_t size, ltc_off_t posinfo);
+
+/* Record one exactly detected sound transition on the recording sample axis. */
+void ltc_clock_note_edge(LTCDecoder *d, ltc_off_t abs_pos, unsigned char sample);
+
+/* Build the measured grid for a just-queued frame from the edge ring.
+ * is_reverse is 0 for a forward sync match and 1 for a reversed one.
+ * On failure the clock is zeroed with valid == 0. */
+void ltc_clock_build(LTCDecoder *d, LTCFrameClock *clock, const LTCFrame *frame, int is_reverse);

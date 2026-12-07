@@ -47,7 +47,7 @@ LTCDecoder* ltc_decoder_create(int apv, int queue_len) {
 	}
 
 	d->queue_len = queue_len;
-	d->queue = (LTCFrameExt*) calloc(d->queue_len, sizeof(LTCFrameExt));
+	d->queue = (struct LTCDecoderQueueEntry*) calloc(d->queue_len, sizeof(struct LTCDecoderQueueEntry));
 	if (!d->queue) {
 		free(d);
 		return NULL;
@@ -109,7 +109,21 @@ int ltc_decoder_read(LTCDecoder* d, LTCFrameExt* frame) {
 		if (d->queue_read_off == d->queue_len) {
 			d->queue_read_off = 0;
 		}
-		memcpy(frame, &d->queue[d->queue_read_off], sizeof(LTCFrameExt));
+		memcpy(frame, &d->queue[d->queue_read_off].ext, sizeof(LTCFrameExt));
+		d->queue_read_off++;
+		return 1;
+	}
+	return 0;
+}
+
+int ltc_decoder_read_clocked(LTCDecoder* d, LTCFrameExt* frame, LTCFrameClock* clock) {
+	if (!d || !frame || !clock) return -1;
+	if (d->queue_read_off != d->queue_write_off) {
+		if (d->queue_read_off == d->queue_len) {
+			d->queue_read_off = 0;
+		}
+		memcpy(frame, &d->queue[d->queue_read_off].ext, sizeof(LTCFrameExt));
+		memcpy(clock, &d->queue[d->queue_read_off].clock, sizeof(LTCFrameClock));
 		d->queue_read_off++;
 		return 1;
 	}
