@@ -57,6 +57,13 @@ void ResamplingAudioSource::prepareToPlay (int samplesPerBlockExpected, double s
     destBuffers.calloc (numChannels);
     createLowPass (ratio);
 
+    filterHistoryStates.assign ((size_t) numChannels * filterHistorySize, FilterState { 0, 0, 0, 0 });
+    filterHistoryFrames.assign ((size_t) numChannels * filterHistorySize, (int64) -1);
+    filterHistoryHead.assign ((size_t) numChannels, 0);
+
+    headSourceFrame = 0;
+    nextInputFrame = 0;
+
     flushBuffers();
 }
 
@@ -69,6 +76,27 @@ void ResamplingAudioSource::flushBuffers()
     sampsInBuffer = 0;
     subSampleOffset = 0.0;
     resetFilters();
+
+    headSourceFrame = 0;
+    nextInputFrame = 0;
+
+    if (! filterHistoryFrames.empty())
+        std::fill (filterHistoryFrames.begin(), filterHistoryFrames.end(), (int64) -1);
+
+    std::fill (filterHistoryHead.begin(), filterHistoryHead.end(), 0);
+}
+
+void ResamplingAudioSource::resetPositionTracking (int64 sourceFrame)
+{
+    const ScopedLock sl (callbackLock);
+
+    headSourceFrame = sourceFrame;
+    nextInputFrame = sourceFrame;
+
+    if (! filterHistoryFrames.empty())
+        std::fill (filterHistoryFrames.begin(), filterHistoryFrames.end(), (int64) -1);
+
+    std::fill (filterHistoryHead.begin(), filterHistoryHead.end(), 0);
 }
 
 void ResamplingAudioSource::releaseResources()
@@ -125,9 +153,11 @@ void ResamplingAudioSource::getNextAudioBlock (const AudioSourceChannelInfo& inf
             // for down-sampling, pre-apply the filter..
 
             for (int i = channelsToProcess; --i >= 0;)
-                applyFilter (buffer.getWritePointer (i, endOfBufferPos), numToDo, filterStates[i]);
+                applyInputFilterChunk (buffer.getWritePointer (i, endOfBufferPos),
+                                      numToDo, filterStates[i], i, nextInputFrame);
         }
 
+        nextInputFrame += numToDo;
         sampsInBuffer += numToDo;
         endOfBufferPos += numToDo;
     }
@@ -158,6 +188,7 @@ void ResamplingAudioSource::getNextAudioBlock (const AudioSourceChannelInfo& inf
                 bufferPos = 0;
 
             --sampsInBuffer;
+            ++headSourceFrame;
 
             nextPos = (bufferPos + 1) % bufferSize;
             subSampleOffset -= 1.0;
@@ -260,6 +291,176 @@ void ResamplingAudioSource::applyFilter (float* samples, int num, FilterState& f
 
         *samples++ = (float) out;
     }
+}
+
+void ResamplingAudioSource::applyInputFilterChunk (float* samples, int num, FilterState& fs,
+                                                   int channel, int64 startFrame)
+{
+    const int historySize = filterHistorySize;
+
+    for (int i = 0; i < num; ++i)
+    {
+        const double in = (double) samples[i];
+
+        double out = coefficients[0] * in
+                     + coefficients[1] * fs.x1
+                     + coefficients[2] * fs.x2
+                     - coefficients[4] * fs.y1
+                     - coefficients[5] * fs.y2;
+
+       #if JUCE_INTEL
+        if (! (out < -1.0e-8 || out > 1.0e-8))
+            out = 0;
+       #endif
+
+        fs.x2 = fs.x1;
+        fs.x1 = in;
+        fs.y2 = fs.y1;
+        fs.y1 = out;
+
+        samples[i] = (float) out;
+
+        if (channel >= 0 && channel < numChannels && ! filterHistoryStates.empty())
+        {
+            const int base = channel * historySize;
+            const int slot = filterHistoryHead[(size_t) channel];
+
+            filterHistoryFrames[(size_t) (base + slot)] = startFrame + i;
+            filterHistoryStates[(size_t) (base + slot)] = fs;
+
+            filterHistoryHead[(size_t) channel] = (slot + 1) % historySize;
+        }
+    }
+}
+
+const ResamplingAudioSource::FilterState*
+ResamplingAudioSource::findFilterCheckpoint (int channel, int64 frame) const
+{
+    if (channel < 0 || channel >= numChannels || filterHistoryFrames.empty())
+        return nullptr;
+
+    const int base = channel * filterHistorySize;
+
+    for (int i = 0; i < filterHistorySize; ++i)
+    {
+        if (filterHistoryFrames[(size_t) (base + i)] == frame)
+            return &filterHistoryStates[(size_t) (base + i)];
+    }
+
+    return nullptr;
+}
+
+void ResamplingAudioSource::notifySourceChanged (Range<int64> sourceFrames)
+{
+    const ScopedLock sl (callbackLock);
+
+    if (sourceFrames.isEmpty() || buffer.getNumSamples() <= 0 || filterStates == nullptr)
+        return;
+
+    double localRatio;
+    {
+        const SpinLock::ScopedLockType ratioSl (ratioLock);
+        localRatio = ratio;
+    }
+
+    const int64 headFrame = headSourceFrame;   // absolute frame at bufferPos
+    const int64 pulledEnd = nextInputFrame;    // one past the last pulled frame
+    const int64 changeStart = sourceFrames.getStart();
+    const int64 changeEnd   = sourceFrames.getEnd();
+
+    // Nothing already pulled into this resampler overlaps the edit: the normal
+    // pull path (through the invalidated BufferingAudioSource) picks up the new
+    // content. Phase and filter state stay exactly as they are.
+    if (changeStart >= pulledEnd || changeEnd <= headFrame)
+        return;
+
+    // Under the AudioTransportSource contract the edit starts at least
+    // ceil(q) + 2, i.e. strictly after the interpolation head; clamp for the
+    // general case anyway.
+    const int64 repairStart = jmax (changeStart, headFrame);
+
+    // For down-sampling the input biquad runs ahead of the interpolation head
+    // and its state/history cover the whole queued tail, so re-filter from the
+    // boundary through the end of the pulled window. For up-sampling the buffer
+    // holds raw samples and only the edited overlap needs replacing; the output
+    // filter state belongs to already delivered frames and is untouched.
+    const int64 rawEnd = (localRatio > 1.0001) ? pulledEnd
+                                               : jmin (changeEnd, pulledEnd);
+    const int repairLength = (int) (rawEnd - repairStart);
+
+    if (repairLength <= 0)
+        return;
+
+    if (localRatio > 1.0001)
+    {
+        for (int channel = 0; channel < numChannels; ++channel)
+        {
+            if (const FilterState* stateBeforeChange = findFilterCheckpoint (channel,
+                                                                             repairStart - 1))
+            {
+                filterStates[channel] = *stateBeforeChange;
+            }
+        }
+    }
+
+    // Fetch the fresh samples for the repair span at explicit source positions.
+    AudioBuffer<float> fresh (numChannels, repairLength);
+    bool readFresh = false;
+
+    if (auto* buffering = dynamic_cast<BufferingAudioSource*> (input.get()))
+    {
+        buffering->readSourceRangeDirectly (repairStart, repairLength, fresh, 0);
+        readFresh = true;
+    }
+    else if (auto* positionable = dynamic_cast<PositionableAudioSource*> (input.get()))
+    {
+        const int64 savedPosition = positionable->getNextReadPosition();
+
+        positionable->setNextReadPosition (repairStart);
+        AudioSourceChannelInfo freshInfo (&fresh, 0, repairLength);
+        positionable->getNextAudioBlock (freshInfo);
+        positionable->setNextReadPosition (savedPosition);
+
+        readFresh = true;
+    }
+
+    if (! readFresh)
+        return;
+
+    // Place the fresh samples into the circular buffer slots that correspond to
+    // the repaired absolute frames, applying the preserved-state input filter
+    // for the down-sampling case exactly as the normal pull path would.
+    const int ringSize = buffer.getNumSamples();
+    const int headSlot = bufferPos;
+
+    for (int channel = 0; channel < numChannels; ++channel)
+    {
+        int framesRemaining = repairLength;
+        int sourceOffset = 0;
+        int64 frame = repairStart;
+
+        while (framesRemaining > 0)
+        {
+            const int ringIndex = (int) ((headSlot + (frame - headFrame)) % ringSize);
+            const int chunk = jmin (framesRemaining, ringSize - ringIndex);
+
+            buffer.copyFrom (channel, ringIndex, fresh, channel, sourceOffset, chunk);
+
+            if (localRatio > 1.0001)
+            {
+                applyInputFilterChunk (buffer.getWritePointer (channel, ringIndex),
+                                       chunk, filterStates[channel], channel, frame);
+            }
+
+            frame += chunk;
+            sourceOffset += chunk;
+            framesRemaining -= chunk;
+        }
+    }
+
+    // Queue accounting, bufferPos and subSampleOffset are deliberately left
+    // untouched: the notification is not a seek and the fractional phase is
+    // preserved.
 }
 
 } // namespace juce

@@ -170,8 +170,66 @@ void AudioTransportSource::setNextReadPosition (int64 newPosition)
         positionableSource->setNextReadPosition (newPosition);
 
         if (resamplerSource != nullptr)
+        {
             resamplerSource->flushBuffers();
+            resamplerSource->resetPositionTracking (newPosition);
+        }
     }
+}
+
+void AudioTransportSource::notifySourceChanged (Range<int64> sourceFrames)
+{
+    if (sourceFrames.isEmpty())
+        return;
+
+    const ScopedLock sl (callbackLock);
+
+    if (source == nullptr)
+        return;
+
+    // The notification coordinates are the raw source frames of the source
+    // passed to setSource(); clamp into the material rather than trusting the
+    // caller's bounds.
+    sourceFrames = sourceFrames.getIntersectionWith (Range<int64> (0, source->getTotalLength()));
+
+    if (sourceFrames.isEmpty())
+        return;
+
+    // Invalidate the read-ahead ring first so that no stale cached span can be
+    // served or republished while the resampler window is being repaired.
+    // With no read-ahead buffer the source is read directly by the callback
+    // path, so an in-place rewrite is observed on the next read without any
+    // cache invalidation.
+    if (bufferingSource != nullptr)
+        bufferingSource->notifySourceChanged (sourceFrames);
+
+    // Refresh the resampler's already-pulled input window while keeping its
+    // fractional phase and filter history.
+    if (resamplerSource != nullptr)
+        resamplerSource->notifySourceChanged (sourceFrames);
+}
+
+bool AudioTransportSource::waitForSourceChangedRefresh (int timeoutMs)
+{
+    const ScopedLock sl (callbackLock);
+
+    if (bufferingSource != nullptr)
+        return bufferingSource->waitForSourceChangedRefresh (timeoutMs);
+
+    // Without a read-ahead buffer the resampler repair inside
+    // notifySourceChanged() is performed synchronously.
+    return true;
+}
+
+bool AudioTransportSource::waitForNextAudioBlockReady (const AudioSourceChannelInfo& info,
+                                                       uint32 timeoutMs)
+{
+    const ScopedLock sl (callbackLock);
+
+    if (bufferingSource != nullptr)
+        return bufferingSource->waitForNextAudioBlockReady (info, timeoutMs);
+
+    return true;
 }
 
 int64 AudioTransportSource::getNextReadPosition() const

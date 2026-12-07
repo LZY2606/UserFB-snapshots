@@ -100,61 +100,107 @@ void BufferingAudioSource::releaseResources()
 
 void BufferingAudioSource::getNextAudioBlock (const AudioSourceChannelInfo& info)
 {
-    const auto bufferRange = getValidBufferRange (info.numSamples);
+    const auto numSamples = info.numSamples;
+    const auto pos = nextPlayPos.load();
 
-    if (bufferRange.isEmpty())
+    // Work out the contiguous source-frame segments of this request that the
+    // ring currently holds AND that have not been invalidated by an in-place
+    // source edit. Computed under bufferRangeLock so the decision is atomic
+    // with respect to notifySourceChanged() and chunk publication.
+    struct ValidSegment { int64 startFrame; int length; };
+    std::vector<ValidSegment> segments;
+    bool totalCacheMiss = false;
+
     {
-        // total cache miss
+        const ScopedLock sl (bufferRangeLock);
+
+        const int64 rawStart = jmax (bufferValidStart, pos);
+        const int64 rawEnd   = jmin (bufferValidEnd, pos + numSamples);
+
+        if (rawEnd <= rawStart)
+        {
+            totalCacheMiss = true;
+        }
+        else
+        {
+            std::vector<Range<int64>> pieces;
+            pieces.emplace_back (rawStart, rawEnd);
+
+            for (const auto& dirty : dirtyRanges)
+            {
+                std::vector<Range<int64>> remaining;
+                remaining.reserve (pieces.size() * 2);
+
+                for (const auto& piece : pieces)
+                {
+                    const auto overlap = piece.getIntersectionWith (dirty);
+
+                    if (overlap.isEmpty())
+                    {
+                        remaining.push_back (piece);
+                    }
+                    else
+                    {
+                        if (piece.getStart() < overlap.getStart())
+                            remaining.emplace_back (piece.getStart(), overlap.getStart());
+
+                        if (overlap.getEnd() < piece.getEnd())
+                            remaining.emplace_back (overlap.getEnd(), piece.getEnd());
+                    }
+                }
+
+                pieces.swap (remaining);
+            }
+
+            for (const auto& piece : pieces)
+                segments.push_back ({ piece.getStart(), (int) (piece.getEnd() - piece.getStart()) });
+        }
+    }
+
+    if (totalCacheMiss)
+    {
+        // Total cache miss: keep the original behaviour of filling silence and
+        // leaving the play position where it was so the background reader can
+        // catch up from the same position.
         info.clearActiveBufferRegion();
         return;
     }
 
-    const auto validStart = bufferRange.getStart();
-    const auto validEnd = bufferRange.getEnd();
+    // Dirty holes and partial misses stay silent, matching the class's existing
+    // cache-miss handling; the background reader repopulates them.
+    info.buffer->clear (info.startSample, numSamples);
 
     const ScopedLock sl (callbackLock);
 
-    if (validStart > 0)
-        info.buffer->clear (info.startSample, validStart);  // partial cache miss at start
+    const int channelsToCopy = jmin (numberOfChannels, info.buffer->getNumChannels());
+    const int ringSize = buffer.getNumSamples();
 
-    if (validEnd < info.numSamples)
-        info.buffer->clear (info.startSample + validEnd,
-                            info.numSamples - validEnd);    // partial cache miss at end
-
-    if (validStart < validEnd)
+    for (const auto& segment : segments)
     {
-        for (int chan = jmin (numberOfChannels, info.buffer->getNumChannels()); --chan >= 0;)
+        const int destinationOffset = info.startSample + (int) (segment.startFrame - pos);
+        int framesLeft = segment.length;
+        int64 frame = segment.startFrame;
+        int copiedInSegment = 0;
+
+        while (framesLeft > 0 && ringSize > 0)
         {
-            jassert (buffer.getNumSamples() > 0);
+            const int ringIndex = (int) (frame % ringSize);
+            const int chunk = jmin (framesLeft, ringSize - ringIndex);
 
-            const auto startBufferIndex = (int) ((validStart + nextPlayPos) % buffer.getNumSamples());
-            const auto endBufferIndex   = (int) ((validEnd + nextPlayPos)   % buffer.getNumSamples());
-
-            if (startBufferIndex < endBufferIndex)
+            for (int chan = 0; chan < channelsToCopy; ++chan)
             {
-                info.buffer->copyFrom (chan, info.startSample + validStart,
-                                       buffer,
-                                       chan, startBufferIndex,
-                                       validEnd - validStart);
+                info.buffer->copyFrom (chan,
+                                       destinationOffset + copiedInSegment,
+                                       buffer, chan, ringIndex, chunk);
             }
-            else
-            {
-                const auto initialSize = buffer.getNumSamples() - startBufferIndex;
 
-                info.buffer->copyFrom (chan, info.startSample + validStart,
-                                       buffer,
-                                       chan, startBufferIndex,
-                                       initialSize);
-
-                info.buffer->copyFrom (chan, info.startSample + validStart + initialSize,
-                                       buffer,
-                                       chan, 0,
-                                       (validEnd - validStart) - initialSize);
-            }
+            frame += chunk;
+            copiedInSegment += chunk;
+            framesLeft -= chunk;
         }
     }
 
-    nextPlayPos += info.numSamples;
+    nextPlayPos += numSamples;
 }
 
 bool BufferingAudioSource::waitForNextAudioBlockReady (const AudioSourceChannelInfo& info, uint32 timeout)
@@ -231,6 +277,8 @@ Range<int> BufferingAudioSource::getValidBufferRange (int numSamples) const
 bool BufferingAudioSource::readNextBufferChunk()
 {
     int64 newBVS, newBVE, sectionToReadStart, sectionToReadEnd;
+    bool isDirtyRepair = false;
+    uint64 plannedEpoch = 0;
 
     {
         const ScopedLock sl (bufferRangeLock);
@@ -242,33 +290,48 @@ bool BufferingAudioSource::readNextBufferChunk()
             bufferValidEnd = 0;
         }
 
-        newBVS = jmax ((int64) 0, nextPlayPos.load());
-        newBVE = newBVS + buffer.getNumSamples() - 4;
-        sectionToReadStart = 0;
-        sectionToReadEnd = 0;
-
-        constexpr int maxChunkSize = 2048;
-
-        if (newBVS < bufferValidStart || newBVS >= bufferValidEnd)
+        // A notified edit always takes priority: re-read the first stale span
+        // (at most one maxChunkSize per slice) straight from the source.
+        if (! dirtyRanges.empty())
         {
-            newBVE = jmin (newBVE, newBVS + maxChunkSize);
+            const auto& dirty = dirtyRanges[0];
 
-            sectionToReadStart = newBVS;
-            sectionToReadEnd = newBVE;
+            sectionToReadStart = dirty.getStart();
+            sectionToReadEnd   = jmin (dirty.getEnd(), sectionToReadStart + 2048);
 
-            bufferValidStart = 0;
-            bufferValidEnd = 0;
+            isDirtyRepair = true;
+            plannedEpoch = changeEpoch;
         }
-        else if (std::abs ((int) (newBVS - bufferValidStart)) > 512
-                  || std::abs ((int) (newBVE - bufferValidEnd)) > 512)
+        else
         {
-            newBVE = jmin (newBVE, bufferValidEnd + maxChunkSize);
+            newBVS = jmax ((int64) 0, nextPlayPos.load());
+            newBVE = newBVS + buffer.getNumSamples() - 4;
+            sectionToReadStart = 0;
+            sectionToReadEnd = 0;
 
-            sectionToReadStart = bufferValidEnd;
-            sectionToReadEnd = newBVE;
+            constexpr int maxChunkSize = 2048;
 
-            bufferValidStart = newBVS;
-            bufferValidEnd = jmin (bufferValidEnd, newBVE);
+            if (newBVS < bufferValidStart || newBVS >= bufferValidEnd)
+            {
+                newBVE = jmin (newBVE, newBVS + maxChunkSize);
+
+                sectionToReadStart = newBVS;
+                sectionToReadEnd = newBVE;
+
+                bufferValidStart = 0;
+                bufferValidEnd = 0;
+            }
+            else if (std::abs ((int) (newBVS - bufferValidStart)) > 512
+                      || std::abs ((int) (newBVE - bufferValidEnd)) > 512)
+            {
+                newBVE = jmin (newBVE, bufferValidEnd + maxChunkSize);
+
+                sectionToReadStart = bufferValidEnd;
+                sectionToReadEnd = newBVE;
+
+                bufferValidStart = newBVS;
+                bufferValidEnd = jmin (bufferValidEnd, newBVE);
+            }
         }
     }
 
@@ -302,12 +365,164 @@ bool BufferingAudioSource::readNextBufferChunk()
     {
         const ScopedLock sl2 (bufferRangeLock);
 
-        bufferValidStart = newBVS;
-        bufferValidEnd = newBVE;
+        if (isDirtyRepair)
+        {
+            // If another notification arrived while this chunk was being read,
+            // the snapshot it fetched may predate that edit: keep the dirty
+            // markers so the next slice re-reads the span. The chunk's ring
+            // contents are filtered out by getNextAudioBlock() regardless.
+            if (changeEpoch == plannedEpoch)
+            {
+                subtractDirtyRange (Range<int64> (sectionToReadStart, sectionToReadEnd));
+
+                if (dirtyRanges.empty())
+                    refreshCompleteEvent.signal();
+            }
+        }
+        else
+        {
+            bufferValidStart = newBVS;
+            bufferValidEnd = newBVE;
+        }
     }
 
     bufferReadyEvent.signal();
     return true;
+}
+
+void BufferingAudioSource::addDirtyRange (Range<int64> rangeToAdd)
+{
+    // Caller holds bufferRangeLock. Merge into the sorted, coalesced set.
+    std::vector<Range<int64>> merged;
+    merged.reserve (dirtyRanges.size() + 1);
+
+    Range<int64> current = rangeToAdd;
+    bool added = false;
+
+    for (const auto& existing : dirtyRanges)
+    {
+        if (existing.getEnd() < current.getStart())
+        {
+            merged.push_back (existing);
+        }
+        else if (existing.getStart() <= current.getEnd())
+        {
+            current = Range<int64> (jmin (current.getStart(), existing.getStart()),
+                                    jmax (current.getEnd(),   existing.getEnd()));
+        }
+        else
+        {
+            if (! added)
+            {
+                merged.push_back (current);
+                added = true;
+            }
+
+            merged.push_back (existing);
+        }
+    }
+
+    if (! added)
+        merged.push_back (current);
+
+    dirtyRanges.swap (merged);
+}
+
+void BufferingAudioSource::subtractDirtyRange (Range<int64> rangeToRemove)
+{
+    // Caller holds bufferRangeLock.
+    std::vector<Range<int64>> result;
+    result.reserve (dirtyRanges.size() * 2);
+
+    for (const auto& dirty : dirtyRanges)
+    {
+        const auto overlap = dirty.getIntersectionWith (rangeToRemove);
+
+        if (overlap.isEmpty())
+        {
+            result.push_back (dirty);
+        }
+        else
+        {
+            if (dirty.getStart() < overlap.getStart())
+                result.emplace_back (dirty.getStart(), overlap.getStart());
+
+            if (overlap.getEnd() < dirty.getEnd())
+                result.emplace_back (overlap.getEnd(), dirty.getEnd());
+        }
+    }
+
+    dirtyRanges.swap (result);
+}
+
+void BufferingAudioSource::notifySourceChanged (Range<int64> sourceFrames)
+{
+    if (sourceFrames.isEmpty() || source == nullptr)
+        return;
+
+    const auto totalLength = source->getTotalLength();
+
+    if (totalLength <= 0)
+        return;
+
+    sourceFrames = sourceFrames.getIntersectionWith (Range<int64> (0, totalLength));
+
+    if (sourceFrames.isEmpty())
+        return;
+
+    {
+        const ScopedLock sl (bufferRangeLock);
+
+        ++changeEpoch;
+        addDirtyRange (sourceFrames);
+    }
+
+    // Prompt the background reader to service the invalidated span immediately.
+    backgroundThread.moveToFrontOfQueue (this);
+}
+
+void BufferingAudioSource::readSourceRangeDirectly (int64 startFrame, int numFrames,
+                                                    AudioBuffer<float>& destination,
+                                                    int destinationStartSample)
+{
+    if (numFrames <= 0 || source == nullptr)
+        return;
+
+    const ScopedLock sl (callbackLock);
+
+    if (source->getNextReadPosition() != startFrame)
+        source->setNextReadPosition (startFrame);
+
+    AudioSourceChannelInfo info (&destination, destinationStartSample, numFrames);
+    source->getNextAudioBlock (info);
+}
+
+bool BufferingAudioSource::waitForSourceChangedRefresh (int timeoutMs)
+{
+    const auto deadline = Time::getMillisecondCounter() + (uint32) jmax (0, timeoutMs);
+
+    for (;;)
+    {
+        {
+            const ScopedLock sl (bufferRangeLock);
+
+            if (dirtyRanges.empty())
+                return true;
+        }
+
+        const auto now = Time::getMillisecondCounter();
+
+        if ((int32) (deadline - now) <= 0)
+            return false;
+
+        refreshCompleteEvent.wait (jmin<double> (100.0, (double) (deadline - now)));
+    }
+}
+
+bool BufferingAudioSource::hasPendingSourceChanges() const
+{
+    const ScopedLock sl (bufferRangeLock);
+    return ! dirtyRanges.empty();
 }
 
 void BufferingAudioSource::readBufferSection (int64 start, int length, int bufferOffset)

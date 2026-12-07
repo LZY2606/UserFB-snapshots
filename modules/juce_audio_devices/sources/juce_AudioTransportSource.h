@@ -82,6 +82,61 @@ public:
                     int maxNumChannels = 2);
 
     //==============================================================================
+    /** Notifies the transport that a range of the underlying source's sample
+        data was rewritten in place while playback is running.
+
+        @param sourceFrames  the changed interval in the ORIGINAL source sample
+                             frame coordinate system (the frames of the
+                             PositionableAudioSource passed to setSource()),
+                             NOT device/output frames. The material length and
+                             sample rate are unchanged. A default-constructed or
+                             empty range is ignored.
+
+        The notification is propagated to the read-ahead BufferingAudioSource
+        (stale ring contents overlapping the range are invalidated and
+        re-read) and, when sample-rate correction is active, to the
+        ResamplingAudioSource (its fractional interpolation phase and low-pass
+        filter history are preserved; only already-pulled input samples in the
+        changed window are refreshed). Already delivered output is never
+        altered, and the following output frames neither skip nor repeat.
+
+        This is not a seek: it does not call setNextReadPosition(),
+        prepareToPlay() or releaseResources() on the underlying source, does not
+        restart playback and does not flush the resampler.
+
+        The caller must synchronise the data rewrite itself so that every source
+        read observes either the complete old or the complete new snapshot. For
+        a continuous, click-free refresh the changed interval should start at
+        or after ceil(q) + 2, where q is the most recently positioned source
+        start plus the device frames delivered since then multiplied by
+        sourceRate / deviceRate; the interval must lie within the source length.
+        Repeated notifications for the same not-yet-played interval simply
+        make the newest content win.
+
+        The method may be called between audio callbacks (it serialises against
+        the callback) and is safe while the background prefetch thread is
+        reading. When the function returns, an in-flight old read can no longer
+        be published as valid cache for the notified range.
+    */
+    void notifySourceChanged (Range<int64> sourceFrames);
+
+    /** Blocks until pending source-edit refreshes performed by
+        notifySourceChanged() have been completed by the background read-ahead
+        thread. Returns true if no refresh was pending or it finished within
+        @p timeoutMs; returns false on timeout.
+
+        This is mainly useful for offline rendering and deterministic tests;
+        the normal real-time callback path does not need to call it.
+    */
+    bool waitForSourceChangedRefresh (int timeoutMs = 5000);
+
+    /** Forwards to the read-ahead BufferingAudioSource::waitForNextAudioBlockReady()
+        when a read-ahead buffer is in use; returns true immediately otherwise.
+        Useful for deterministic offline rendering and tests after an explicit
+        position change. */
+    bool waitForNextAudioBlockReady (const AudioSourceChannelInfo& info, uint32 timeoutMs);
+
+    //==============================================================================
     /** Changes the current playback position in the source stream.
 
         The next time the getNextAudioBlock() method is called, this

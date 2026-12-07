@@ -20,6 +20,8 @@
   ==============================================================================
 */
 
+#include <vector>
+
 namespace juce
 {
 
@@ -97,12 +99,65 @@ public:
     */
     bool waitForNextAudioBlockReady (const AudioSourceChannelInfo& info, uint32 timeout);
 
+    //==============================================================================
+    /** Tells the buffer that a range of the wrapped source's sample data has been
+        rewritten in place.
+
+        The range is expressed in the wrapped source's own sample frames (the same
+        coordinate space as setNextReadPosition()/getNextReadPosition()), and must
+        not change the source length or sample rate.
+
+        Calling this does NOT seek, clear the playback position or reset any
+        resampler state downstream. Cached ring data overlapping the range is
+        marked invalid immediately: subsequent getNextAudioBlock() calls never
+        copy stale samples from it, and any background read that was already in
+        flight when the notification arrived cannot publish the invalidated
+        span as valid cache. The background reader re-reads the affected frames
+        from the source as soon as possible.
+
+        An empty range is ignored. The caller is responsible for synchronising
+        the actual data rewrite with this call (each source read must observe a
+        complete old or new snapshot); this method only keeps the cache coherent.
+
+        This method is safe to call from a thread other than the audio callback
+        and the background read-ahead thread.
+    */
+    void notifySourceChanged (Range<int64> sourceFrames);
+
+    /** Reads an explicit range of source frames directly from the wrapped
+        source into @p destination, at @p destinationStartSample.
+
+        Unlike getNextAudioBlock(), this bypasses the read-ahead ring and does
+        not advance the playback cursor. It serialises against the background
+        reader's source access and is used by the resampling layer to refresh a
+        small already-pulled window while preserving its phase and filter state.
+    */
+    void readSourceRangeDirectly (int64 startFrame, int numFrames,
+                                 AudioBuffer<float>& destination, int destinationStartSample);
+
+    /** Blocks until every range previously reported through notifySourceChanged()
+        has been re-read from the source into the ring, or @p timeoutMs elapses.
+
+        Returns true if no invalidated range remained pending (or the refresh
+        completed), false on timeout. This is intended for offline rendering and
+        deterministic tests; the real-time callback path never needs to call it.
+    */
+    bool waitForSourceChangedRefresh (int timeoutMs);
+
+    /** Returns true if at least one range reported through notifySourceChanged()
+        has not yet been re-read into the ring. Primarily useful for
+        synchronising offline rendering and tests. */
+    bool hasPendingSourceChanges() const;
+
 private:
     //==============================================================================
     Range<int> getValidBufferRange (int numSamples) const;
     bool readNextBufferChunk();
     void readBufferSection (int64 start, int length, int bufferOffset);
     int useTimeSlice() override;
+
+    void addDirtyRange (Range<int64> rangeToAdd);
+    void subtractDirtyRange (Range<int64> rangeToRemove);
 
     //==============================================================================
     OptionalScopedPointer<PositionableAudioSource> source;
@@ -111,11 +166,22 @@ private:
     AudioBuffer<float> buffer;
     CriticalSection callbackLock, bufferRangeLock;
     WaitableEvent bufferReadyEvent;
+    WaitableEvent refreshCompleteEvent;
     int64 bufferValidStart = 0, bufferValidEnd = 0;
     std::atomic<int64> nextPlayPos { 0 };
     double sampleRate = 0;
     bool wasSourceLooping = false, isPrepared = false;
     const bool prefillBuffer;
+
+    // Ranges of source frames whose ring contents are known to be stale because
+    // the source was rewritten in place. Guarded by bufferRangeLock.
+    std::vector<Range<int64>> dirtyRanges;
+
+    // Monotonic counter bumped by every notifySourceChanged() while holding
+    // bufferRangeLock. A background chunk records the epoch it was planned at
+    // and refuses to clear dirty markers if a newer notification landed while
+    // its read was in flight.
+    uint64_t changeEpoch = 0;
 
     //==============================================================================
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BufferingAudioSource)

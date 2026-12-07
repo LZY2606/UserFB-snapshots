@@ -20,6 +20,8 @@
   ==============================================================================
 */
 
+#include <vector>
+
 namespace juce
 {
 
@@ -68,6 +70,30 @@ public:
     /** Clears any buffers and filters that the resampler is using. */
     void flushBuffers();
 
+    /** Notifies the resampler that a range of its INPUT source frames was
+        rewritten in place.
+
+        The range uses the input source's frame coordinates (before resampling).
+        Unlike flushBuffers(), this preserves the fractional interpolation phase
+        (subSampleOffset / buffer position) and the low-pass filter history:
+        only the small window of input samples that had already been pulled into
+        this resampler is refreshed, re-running the input anti-alias filter from
+        the state just before the changed span. Samples already delivered to the
+        output are untouched.
+
+        Ranges that do not overlap the already-pulled input window need no
+        resampler-local work; the upstream BufferingAudioSource invalidation makes
+        subsequent pulls read the new content. An empty range does nothing.
+    */
+    void notifySourceChanged (Range<int64> sourceFrames);
+
+    /** Sets the absolute input-frame coordinate corresponding to the start of
+        the next pulled stream. Used by AudioTransportSource after an explicit
+        seek (which also calls flushBuffers()) so change notifications can map
+        their source-frame range onto the internal buffer.
+    */
+    void resetPositionTracking (int64 sourceFrame);
+
     //==============================================================================
     void prepareToPlay (int samplesPerBlockExpected, double sampleRate) override;
     void releaseResources() override;
@@ -99,6 +125,24 @@ private:
     void resetFilters();
 
     void applyFilter (float* samples, int num, FilterState& fs);
+
+    // Per-channel rolling log of the input (pre-resample) biquad state after
+    // each processed input frame, keyed by absolute source frame. It lets a
+    // source-change refresh re-run the pre-filter over a tiny already-pulled
+    // span from the exact state at the change boundary without flushing.
+    static constexpr int filterHistorySize = 64;
+    std::vector<FilterState> filterHistoryStates;
+    std::vector<int64> filterHistoryFrames;
+    std::vector<int> filterHistoryHead;
+
+    void applyInputFilterChunk (float* samples, int num, FilterState& fs,
+                                int channel, int64 startFrame);
+    const FilterState* findFilterCheckpoint (int channel, int64 frame) const;
+
+    // Absolute input-source frame held at the circular buffer's bufferPos slot
+    // (the integer interpolation head), and one past the last pulled frame.
+    int64 headSourceFrame = 0;
+    int64 nextInputFrame = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ResamplingAudioSource)
 };
