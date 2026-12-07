@@ -209,6 +209,48 @@ By contributing code to the SRT project, you agree to license your contribution 
 - [Release notes](https://github.com/Haivision/srt/releases)
 - [SRT versioning](./docs/dev/developers-guide.md#versioning)
 
+## Feedback Silence Protection (Sender Feedback Gate)
+
+A live sender can be configured with an optional *feedback silence
+protection* through the `srt_set_feedback_gate(u, quiet_ms, probe_ms)` C API.
+It bounds the bandwidth a connection can consume when the peer stops
+acknowledging.
+
+### Scope
+
+- Applies only to regular live/message sockets. File/stream sockets, socket
+  group members and sockets using a packet filter are rejected with
+  `SRT_ERROR` and keep their previous configuration.
+- `quiet_ms` selects the silence threshold in the range `[50, 60000]` and
+  `probe_ms` the probe interval in `[1, quiet_ms]`. Passing `(0, 0)` disables
+  the protection; any other mixed-zero or out-of-range combination is an error.
+- When disabled, the sending path and the wire protocol are unchanged.
+
+### Behavior
+
+- The quiet period begins when the first data packet is actually selected for
+  sending.
+- Only a FULL ACK that passes the existing validity checks and strictly
+  advances the acknowledged sequence frontier resets the quiet timer. LITE
+  ACKs, repeated FULL ACKs, NAKs and keepalives do not affect it.
+- Once the quiet period elapses, the connection stays open, but original
+  packets and retransmissions share a single credit and are emitted at the
+  fixed `probe_ms` rhythm instead of draining the available bandwidth.
+  Packet-pair probing and send-time compensation cannot bypass this pacing.
+- A rejected selection consumes nothing: no sequence number advances, no loss
+  record is popped, no sent statistic increases and no payload is consumed. An
+  empty candidate does not spend the held credit.
+- Late wakeups do not accumulate credits. When there is no in-flight packet and
+  no pending data, timing is disarmed and re-armed on the next selection.
+- The next advancing FULL ACK restores the normal sending rhythm immediately;
+  probe credit owed during silence is not repaid. Reconfiguring or disabling
+  the gate clears all timing state, so no stale credit or deadlock remains.
+
+The timing state lives in `srtcore/feedback_gate.{h,cpp}` and is driven from
+the real `CUDT` ACK and packet-selection paths. Production scheduling and the
+regression suite share narrow explicit-time entry points, so tests use
+controlled monotonic time with no sleeps or network sockets.
+
 
 [^1]: The term “live streaming” refers to continuous data transmission (MPEG-TS or equivalent) with latency management. Live streaming based on segmentation and transmission of files like in the HTTP Live Streaming (HLS) protocol (as described in RFC8216) is not part of this use case. File transmission in either message or buffer mode should be considered in this case. See [Section 7. Best Practices and Configuration Tips for Data Transmission via SRT](https://datatracker.ietf.org/doc/html/draft-sharabayko-srt-01#section-7) of the Internet Draft for details. Note that SRT is content agnostic, meaning that any type of data can be transmitted via its payload.
 

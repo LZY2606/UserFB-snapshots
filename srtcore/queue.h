@@ -396,6 +396,7 @@ class CSndQueue
 {
     friend class CUDT;
     friend class CUDTUnited;
+    friend struct FeedbackGateHarness; // feedback gate regression tests
 
 public:
     CSndQueue();

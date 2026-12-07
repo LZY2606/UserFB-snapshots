@@ -382,6 +382,11 @@ int srt_getsndbuffer(SRTSOCKET sock, size_t* blocks, size_t* bytes)
     return CUDT::getsndbuffer(sock, blocks, bytes);
 }
 
+int srt_set_feedback_gate(SRTSOCKET u, int quiet_ms, int probe_ms)
+{
+    return CUDT::setFeedbackGate(u, quiet_ms, probe_ms);
+}
+
 int srt_getrejectreason(SRTSOCKET sock)
 {
     return CUDT::rejectReason(sock);

@@ -70,6 +70,7 @@ modified by
 #include "congctl.h"
 #include "packetfilter.h"
 #include "socketconfig.h"
+#include "feedback_gate.h"
 #include "utilities.h"
 #include "logger_defs.h"
 
@@ -307,6 +308,7 @@ class CUDT
     friend class CUDTGroup;
     friend class TestMockCUDT; // unit tests
     friend class TestMockControlPackets; // unit tests
+    friend struct FeedbackGateHarness; // feedback gate regression tests
 
     typedef sync::steady_clock::time_point time_point;
     typedef sync::steady_clock::duration duration;
@@ -379,6 +381,12 @@ public: //API
     static bool setstreamid(SRTSOCKET u, const std::string& sid);
     static std::string getstreamid(SRTSOCKET u);
     static int getsndbuffer(SRTSOCKET u, size_t* blocks, size_t* bytes);
+
+    /// Configure the optional feedback silence protection on a regular
+    /// live/message socket. Rejects (and leaves all state untouched) for
+    /// invalid parameters, file/stream sockets, group members and sockets with
+    /// a packet filter. Returns 0 on success, SRT_ERROR otherwise.
+    static int setFeedbackGate(SRTSOCKET u, int quiet_ms, int probe_ms);
     static int rejectReason(SRTSOCKET s);
     static int rejectReason(SRTSOCKET s, int value);
     static int64_t socketStartTime(SRTSOCKET s);
@@ -1015,6 +1023,11 @@ private:
 private: // Sending related data
     CSndBuffer* m_pSndBuffer;                    // Sender buffer
     CSndLossList* m_pSndLossList;                // Sender loss list
+
+    // Optional feedback silence protection. When enabled and no FULL ACK has
+    // advanced the acknowledged frontier for the configured quiet period, both
+    // unique packets and retransmissions are emitted at the probe rhythm.
+    FeedbackGate m_feedbackGate;
     CPktTimeWindow<16, 16> m_SndTimeWindow;      // Packet sending time window
 #ifdef ENABLE_MAXREXMITBW
     size_t m_zSndAveragePacketSize;
@@ -1247,6 +1260,12 @@ private: // Generation and processing of packets
 
     bool processCtrl(const CPacket& ctrlpkt);
 
+    /// Narrow entry used by both production and the feedback gate regression:
+    /// the caller supplies an explicit monotonic time instead of reading the
+    /// steady clock internally. processCtrl() delegates to this with the real
+    /// clock.
+    bool processCtrl(const CPacket& ctrlpkt, const time_point& currtime);
+
     /// @brief Process incoming control ACK packet.
     /// @param ctrlpkt incoming ACK packet
     /// @param currtime current clock time
@@ -1308,6 +1327,25 @@ private: // Generation and processing of packets
     /// @retval true A packet was extracted for sending, the socket should be rechecked at @a nexttime
     /// @retval false Nothing was extracted for sending, @a nexttime should be ignored
     bool packData(CPacket& packet, time_point& nexttime, sockaddr_any& src_addr);
+
+    /// Explicit-time variant of packData(). Production reads the steady clock
+    /// and delegates here; the feedback gate regression drives it with a
+    /// controlled time point, so both share the same selection code. When the
+    /// feedback gate rejects a selection, no sequence number, loss record,
+    /// statistic or payload is consumed and @a nexttime carries the deadline
+    /// of the next probe opportunity.
+    bool packData(CPacket& packet, time_point& nexttime, sockaddr_any& src_addr, const time_point& currtime);
+
+    /// Apply a new feedback gate configuration. Validation (including the
+    /// file/group/filter exclusions) is performed by the C API wrapper.
+    bool setFeedbackGateConfig(int quiet_ms, int probe_ms);
+
+    /// Re-insert this socket into the sending list at @a deadline. Used when
+    /// packData() returns false purely on a gate timer: the worker does not
+    /// reschedule rejected selections, so without this the socket would stall
+    /// for the whole silence period. A zero deadline or a missing queue is a
+    /// no-op, keeping the historical behavior when the gate is disabled.
+    void rescheduleAt(const time_point& deadline);
 
     /// Also excludes srt::CUDTUnited::m_GlobControlLock.
     SRT_ATTR_EXCLUDES(m_RcvTsbPdStartupLock, m_StatsLock, m_RecvLock, m_RcvLossLock, m_RcvBufferLock)

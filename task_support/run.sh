@@ -17,10 +17,10 @@ if [[ $mode == target ]]; then
   ar -t .task-build/libsrt.a | grep -q 'feedback_gate.cpp.o'
 c++ -std=c++11 -DENABLE_STDCXX_SYNC=1 -DENABLE_MONOTONIC_CLOCK=1 -I. -Isrtcore -I.task-build task_support/api_consumer.cpp .task-build/libsrt.a -lpthread -o .task-build/api_consumer
 .task-build/api_consumer
-c++ -std=c++11 -DENABLE_STDCXX_SYNC=1 -DENABLE_MONOTONIC_CLOCK=1 -I. -Isrtcore -I.task-build examples/feedback_gate.cpp .task-build/libsrt.a -lpthread -o .task-build/example
+c++ -std=c++11 -DENABLE_STDCXX_SYNC=1 -DENABLE_MONOTONIC_CLOCK=1 -I. -Isrtcore -Ihaicrypt -I.task-build examples/feedback_gate.cpp .task-build/libsrt.a -lpthread -o .task-build/example
 .task-build/example
-c++ -std=c++11 -DENABLE_STDCXX_SYNC=1 -DENABLE_MONOTONIC_CLOCK=1 -I. -Isrtcore -I.task-build task_support/driver.c task_tests/feedback_gate.cpp .task-build/libsrt.a -lpthread -o .task-build/target
-  output_log=$(mktemp)
+c++ -std=c++11 -DENABLE_STDCXX_SYNC=1 -DENABLE_MONOTONIC_CLOCK=1 -I. -Isrtcore -Ihaicrypt -I.task-build task_support/driver.c task_tests/feedback_gate.cpp .task-build/libsrt.a -lpthread -o .task-build/target
+  output_log=$(mktemp 2>/dev/null) || output_log=".task-build/target-output.log"
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

@@ -8950,7 +8950,21 @@ bool srt::CUDT::processCtrlAck(const CPacket &ctrlpkt, const steady_clock::time_
             // discard it if it is a repeated ACK
             return true;
         }
+        const bool gate_was_gated = m_feedbackGate.gated(currtime);
         m_iSndLastFullAck = ackdata_seqno;
+
+        // Only a FULL ACK that survived every validity check above and
+        // strictly advanced the FULL ACK frontier reaches this point. LITE
+        // ACKs and repeated FULL ACKs returned earlier, NAKs and keepalives
+        // take different handlers, so none of them reset the quiet timer.
+        m_feedbackGate.noteAdvancingAck(currtime);
+
+        if (gate_was_gated && m_pSndQueue)
+        {
+            // Restore the normal rhythm immediately and wake the sending
+            // worker instead of letting it sleep through a probe deadline.
+            m_pSndQueue->m_pSndUList->update(this, CSndUList::DO_RESCHEDULE, currtime);
+        }
     }
     //
     // END of the new code with TLPKTDROP
@@ -9652,9 +9666,15 @@ bool srt::CUDT::processCtrlUserDefined(const CPacket& ctrlpkt)
 
 bool srt::CUDT::processCtrl(const CPacket &ctrlpkt)
 {
+    // Public path: read the real clock and delegate to the explicit-time
+    // entry, which is also exercised by the controlled-time regression tests.
+    return processCtrl(ctrlpkt, steady_clock::now());
+}
+
+bool srt::CUDT::processCtrl(const CPacket &ctrlpkt, const steady_clock::time_point& currtime)
+{
     // Just heard from the peer, reset the expiration count.
     m_iEXPCount = 1;
-    const steady_clock::time_point currtime = steady_clock::now();
     m_tsLastRspTime = currtime;
 
     // Extra check for the payload size:
@@ -10370,13 +10390,72 @@ void srt::CUDT::updateSenderMeasurements(bool can_rexmit SRT_ATR_UNUSED)
 
 }
 
+bool srt::CUDT::setFeedbackGateConfig(int quiet_ms, int probe_ms)
+{
+    // Serialize against the sending worker running packData(): the gate's own
+    // mutex makes its state consistent, and m_ConnectionLock makes the
+    // configuration switch atomic relative to a selection round.
+    ScopedLock connectguard(m_ConnectionLock);
+    return m_feedbackGate.configure(quiet_ms, probe_ms);
+}
+
+void srt::CUDT::rescheduleAt(const steady_clock::time_point& deadline)
+{
+    if (is_zero(deadline) || !m_pSndQueue || !m_pSndQueue->m_pSndUList)
+        return;
+
+    // The sending worker popped this socket before calling packData(), so a
+    // rejected selection must put it back explicitly. DO_RESCHEDULE inserts it
+    // (or moves an existing node) at the given probe deadline.
+    m_pSndQueue->m_pSndUList->update(this, CSndUList::DO_RESCHEDULE, deadline);
+}
+
+int srt::CUDT::setFeedbackGate(SRTSOCKET u, int quiet_ms, int probe_ms)
+{
+    // Parameter validation first; on failure nothing in the socket is touched.
+    if (!FeedbackGate::validConfig(quiet_ms, probe_ms))
+        return APIError(MJ_NOTSUP, MN_INVAL, 0);
+
+    CUDTSocket* s = uglobal().locateSocket(u);
+    if (!s)
+        return APIError(MJ_NOTSUP, MN_SIDINVAL, 0);
+
+#if ENABLE_BONDING
+    // Groups have their own member scheduling and are out of scope.
+    if (s->m_GroupOf)
+        return APIError(MJ_NOTSUP, MN_INVAL, 0);
+#endif
+
+    CUDT& core = s->core();
+
+    // File/stream mode and the packet filter rely on different scheduling
+    // semantics; the protection is only defined for regular live/message
+    // sockets without a filter.
+    if (!core.m_config.bMessageAPI)
+        return APIError(MJ_NOTSUP, MN_INVAL, 0);
+
+    if (!core.m_config.sPacketFilterConfig.empty() || core.m_PacketFilter.installed())
+        return APIError(MJ_NOTSUP, MN_INVAL, 0);
+
+    if (!core.setFeedbackGateConfig(quiet_ms, probe_ms))
+        return APIError(MJ_NOTSUP, MN_INVAL, 0);
+
+    return 0;
+}
+
 bool srt::CUDT::packData(CPacket& w_packet, steady_clock::time_point& w_nexttime, sockaddr_any& w_src_addr)
+{
+    // Production path: read the real clock and delegate to the explicit-time
+    // entry shared with the controlled-time feedback gate regression.
+    return packData(w_packet, w_nexttime, w_src_addr, steady_clock::now());
+}
+
+bool srt::CUDT::packData(CPacket& w_packet, steady_clock::time_point& w_nexttime, sockaddr_any& w_src_addr,
+                         const steady_clock::time_point& enter_time)
 {
     int payload = 0;
     bool probe = false;
     bool new_packet_packed = false;
-
-    const steady_clock::time_point enter_time = steady_clock::now();
 
     w_nexttime = enter_time;
 
@@ -10395,6 +10474,29 @@ bool srt::CUDT::packData(CPacket& w_packet, steady_clock::time_point& w_nexttime
     // not be started until this function is finished.
     if (!m_bOpened)
         return false;
+
+    // Feedback silence protection. This decision is taken BEFORE any candidate
+    // is touched, so a rejection cannot advance a sequence number, pop a loss
+    // record, increase a sent statistic or consume payload. Original packets
+    // and retransmissions draw from the same single credit. While the quiet
+    // period is still running (or the gate is disabled) canSelect() stays
+    // true, leaving the historical pacing and wire behaviour untouched.
+    if (!m_feedbackGate.canSelect(enter_time))
+    {
+        // No credit at hand: hand back a finite deadline for the next probe
+        // instead of returning an unspecified wakeup time. Late wakeups do not
+        // accumulate credit because the gate grants at most one packet.
+        const steady_clock::time_point gate_wakeup = m_feedbackGate.nextWakeup(enter_time);
+        if (!is_zero(gate_wakeup))
+        {
+            w_nexttime = gate_wakeup;
+            // Rejected selections are not rescheduled by the worker; put the
+            // socket back so the next probe actually runs.
+            rescheduleAt(gate_wakeup);
+        }
+        HLOGC(qslog.Debug, log << CONID() << "packData: feedback gate closed, next probe at " << FormatTime(w_nexttime));
+        return false;
+    }
 
     // This function returns true if there is a regular packet candidate waiting
     // for being sent and sending this packet has a prioriry over retransmission candidate.
@@ -10438,6 +10540,30 @@ bool srt::CUDT::packData(CPacket& w_packet, steady_clock::time_point& w_nexttime
         {
             m_tsNextSendTime = steady_clock::time_point();
             m_tdSendTimeDiff = steady_clock::duration();
+
+            // No rexmit, no filter packet and no unique packet were available.
+            // An empty candidate must not consume the probe credit. Only treat
+            // the socket as truly idle when nothing is in flight and nothing is
+            // waiting in the send buffer: congestion-blocked sockets still hold
+            // in-flight data and must keep the quiet timer running.
+            const int32_t flight_span = getFlightSpan(m_iSndLastAck.load(), m_iSndCurrSeqNo.load());
+            const bool no_in_flight = m_pSndBuffer->getCurrBufSize() == 0 && flight_span == 0;
+            if (no_in_flight)
+                m_feedbackGate.noteIdle();
+
+            // While actively gated, keep a finite probe deadline even when this
+            // wakeup found no candidate, so the next selection opportunity is
+            // still scheduled deterministically. During the quiet period (or
+            // when disabled) historical wakeup semantics are left untouched.
+            if (m_feedbackGate.gated(enter_time))
+            {
+                const steady_clock::time_point gate_wakeup = m_feedbackGate.nextWakeup(enter_time);
+                if (!is_zero(gate_wakeup))
+                {
+                    w_nexttime = gate_wakeup;
+                    rescheduleAt(gate_wakeup);
+                }
+            }
             return false;
         }
 
@@ -10499,6 +10625,12 @@ bool srt::CUDT::packData(CPacket& w_packet, steady_clock::time_point& w_nexttime
         m_stats.sndr.sentUnique.count(payload);
     leaveCS(m_StatsLock);
 
+    // A real packet (unique or retransmitted) was selected. Arm the quiet timer
+    // on the first such selection and consume one probe credit. Rejected
+    // selections never reach this point, so they neither arm nor consume.
+    m_feedbackGate.noteSelection(enter_time);
+    m_feedbackGate.noteSent(enter_time);
+
     const duration sendint = m_tdSendInterval;
     if (probe)
     {
@@ -10534,6 +10666,18 @@ bool srt::CUDT::packData(CPacket& w_packet, steady_clock::time_point& w_nexttime
     HLOGC(qslog.Debug, log << "packData: Setting source address: " << m_SourceAddr.str());
     w_src_addr = m_SourceAddr;
     w_nexttime = m_tsNextSendTime;
+
+    // Only while the gate is actually active (the quiet period elapsed) does it
+    // override the normal send interval, so that packet-pair probing and send
+    // time compensation cannot bypass the probe rhythm. During the quiet period
+    // nextWakeup() reports the boundary but pacing must stay exactly as before,
+    // hence the gating condition; a disabled or unarmed gate returns zero here.
+    if (m_feedbackGate.gated(enter_time))
+    {
+        const steady_clock::time_point gate_wakeup = m_feedbackGate.nextWakeup(enter_time);
+        if (!is_zero(gate_wakeup) && gate_wakeup > w_nexttime)
+            w_nexttime = gate_wakeup;
+    }
 
     return payload >= 0; // XXX shouldn't be > 0 ? == 0 is only when buffer range exceeded.
 }

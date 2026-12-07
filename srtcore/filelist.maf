@@ -12,6 +12,7 @@ core.cpp
 crypto.cpp
 epoll.cpp
 fec.cpp
+feedback_gate.cpp
 handshake.cpp
 list.cpp
 logger_default.cpp
@@ -78,6 +79,7 @@ threadname.h
 tsbpd_time.h
 utilities.h
 window.h
+feedback_gate.h
 
 PRIVATE HEADERS - ENABLE_BONDING
 group.h

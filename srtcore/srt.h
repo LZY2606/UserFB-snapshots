@@ -912,6 +912,27 @@ SRT_API void srt_setlogflags(int flags);
 
 SRT_API int srt_getsndbuffer(SRTSOCKET sock, size_t* blocks, size_t* bytes);
 
+/// Enable or disable the optional feedback silence protection on a regular
+/// live/message sender.
+///
+/// While enabled, if the peer stops sending FULL ACKs that advance the
+/// acknowledged sequence frontier for @a quiet_ms, the connection is kept but
+/// both original packets and retransmissions are paced out at the @a probe_ms
+/// probe rhythm instead of consuming the available bandwidth. The normal
+/// sending rhythm resumes immediately on the next advancing FULL ACK.
+///
+/// @param u         Regular (non-group, non-file) live/message socket.
+/// @param quiet_ms  Silence threshold in milliseconds; range [50, 60000].
+/// @param probe_ms  Probe interval in milliseconds; range [1, quiet_ms].
+///
+/// @a quiet_ms and @a probe_ms must both be 0 to disable the protection.
+/// Any other invalid combination, as well as file/stream sockets, group
+/// members and sockets using a packet filter, is rejected with SRT_ERROR and
+/// leaves the current configuration unchanged.
+///
+/// @return 0 on success, SRT_ERROR otherwise.
+SRT_API int srt_set_feedback_gate(SRTSOCKET u, int quiet_ms, int probe_ms);
+
 SRT_API int srt_getrejectreason(SRTSOCKET sock);
 SRT_API int srt_setrejectreason(SRTSOCKET sock, int value);
 // The srt_rejectreason_msg[] array is deprecated (as unsafe).
