@@ -19,6 +19,8 @@ type Context struct {
 	index    int                    // the index of the currently executing handler in handlers
 	handlers []Handler              // the handlers associated with the current route
 	writer   DataWriter
+	scope    *requestScope    // per-request lazily constructed scoped resources
+	commit   *responseTracker // tracks the first committed final response
 }
 
 // NewContext creates a new Context object with the given response, request, and the handlers.
@@ -194,6 +196,9 @@ func (c *Context) init(response http.ResponseWriter, request *http.Request) {
 	c.data = nil
 	c.index = -1
 	c.writer = DefaultDataWriter
+	// Per-request scope and commit state must never survive a pooled reuse.
+	c.scope = nil
+	c.commit = nil
 }
 
 func getContentType(req *http.Request) string {
