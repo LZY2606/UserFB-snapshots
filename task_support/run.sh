@@ -6,7 +6,7 @@ case "$mode" in baseline|target) ;; *) exit 64 ;; esac
 export GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local GOWORK=off
 if [[ $mode == target ]]; then
   test -s boundary_coverage_test.go
-  output_log=$(mktemp)
+  output_log=$(mktemp "${TMPDIR:-/tmp}/gofuzz-target.XXXXXX")
   trap 'rm -f "$output_log"' EXIT
   set +e
   go test -vet=off -count=1 -v -run '^TestBoundaryCoverage$' . >"$output_log" 2>&1

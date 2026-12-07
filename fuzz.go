@@ -35,15 +35,24 @@ type fuzzFuncMap map[reflect.Type]reflect.Value
 
 // Fuzzer knows how to fill any object with random fields.
 type Fuzzer struct {
-	fuzzFuncs             fuzzFuncMap
-	defaultFuzzFuncs      fuzzFuncMap
-	r                     *rand.Rand
+	fuzzFuncs        fuzzFuncMap
+	defaultFuzzFuncs fuzzFuncMap
+	r                *rand.Rand
+	// source is the random source wrapped by r, retained so coverage can
+	// count draws without replacing the sequence.
+	source                rand.Source
 	nilChance             float64
 	minElements           int
 	maxElements           int
 	maxDepth              int
 	allowUnexportedFields bool
 	skipFieldPatterns     []*regexp.Regexp
+
+	// initialSeed is the seed passed to NewWithSeed, or -1 once RandSource
+	// replaces the random source. It backs the reviewable CoverageReport.
+	initialSeed int64
+	// coverage is non-nil only while explicit boundary coverage is enabled.
+	coverage *CoveragePlan
 
 	fuzzLock sync.Mutex
 }
@@ -55,18 +64,21 @@ func New() *Fuzzer {
 }
 
 func NewWithSeed(seed int64) *Fuzzer {
+	src := rand.NewSource(seed)
 	f := &Fuzzer{
 		defaultFuzzFuncs: fuzzFuncMap{
 			reflect.TypeOf(&time.Time{}): reflect.ValueOf(fuzzTime),
 		},
 
 		fuzzFuncs:             fuzzFuncMap{},
-		r:                     rand.New(rand.NewSource(seed)),
+		source:                src,
+		r:                     rand.New(src),
 		nilChance:             .2,
 		minElements:           1,
 		maxElements:           10,
 		maxDepth:              100,
 		allowUnexportedFields: false,
+		initialSeed:           seed,
 	}
 	return f
 }
@@ -144,7 +156,9 @@ func (f *Fuzzer) Funcs(fuzzFuncs ...interface{}) *Fuzzer {
 // RandSource causes f to get values from the given source of randomness.
 // Use if you want deterministic fuzzing.
 func (f *Fuzzer) RandSource(s rand.Source) *Fuzzer {
+	f.source = s
 	f.r = rand.New(s)
+	f.initialSeed = -1
 	return f
 }
 
@@ -250,14 +264,18 @@ func (f *Fuzzer) FuzzNoCustom(obj interface{}) {
 	f.fuzzWithContext(v, flagNoCustomFuzz)
 }
 
-const (
-	// Do not try to find a custom fuzz function.  Does not apply recursively.
-	flagNoCustomFuzz uint64 = 1 << iota
-)
-
 func (f *Fuzzer) fuzzWithContext(v reflect.Value, flags uint64) {
+	if f.coverage != nil {
+		f.coverage.beginRound()
+	}
 	fc := &fuzzerContext{fuzzer: f}
 	fc.doFuzz(v, flags)
+	// Account from the object the property test actually receives, not from
+	// generation-time callbacks: custom generators and nil parent pointers
+	// are then handled exactly like they appear in the final value.
+	if f.coverage != nil {
+		f.coverage.observeRoot(v)
+	}
 }
 
 // fuzzerContext carries context about a single fuzzing run, which lets Fuzzer
@@ -265,6 +283,14 @@ func (f *Fuzzer) fuzzWithContext(v reflect.Value, flags uint64) {
 type fuzzerContext struct {
 	fuzzer   *Fuzzer
 	curDepth int
+	// path is the field path of the value currently being filled. Field names
+	// are joined with ".", slice and array elements render as "*" and map
+	// values as "{}". It stays empty while coverage is disabled.
+	path []string
+	// pathOff marks a subtree a custom fuzz function is filling on its own.
+	// Steering is suspended there; the final value left behind is accounted
+	// by the end-of-round walk instead.
+	pathOff bool
 }
 
 func (fc *fuzzerContext) doFuzz(v reflect.Value, flags uint64) {
@@ -281,6 +307,8 @@ func (fc *fuzzerContext) doFuzz(v reflect.Value, flags uint64) {
 		v = reflect.NewAt(v.Type(), unsafe.Pointer(v.UnsafeAddr())).Elem()
 	}
 
+	// Custom generators own the whole subtree; let them run first so a
+	// custom function on an obliged field is never bypassed by steering.
 	if flags&flagNoCustomFuzz == 0 {
 		// Check for both pointer and non-pointer custom functions.
 		if v.CanAddr() && fc.tryCustom(v.Addr()) {
@@ -291,6 +319,11 @@ func (fc *fuzzerContext) doFuzz(v reflect.Value, flags uint64) {
 		}
 	}
 
+	// An int-range boundary still missing at this path is placed directly.
+	if fc.coverageFill(v) {
+		return
+	}
+
 	if fn, ok := fillFuncMap[v.Kind()]; ok {
 		fn(v, fc.fuzzer.r)
 		return
@@ -298,45 +331,50 @@ func (fc *fuzzerContext) doFuzz(v reflect.Value, flags uint64) {
 
 	switch v.Kind() {
 	case reflect.Map:
-		if fc.fuzzer.genShouldFill() {
+		nonNil, n := fc.collectionDecision()
+		if nonNil {
 			v.Set(reflect.MakeMap(v.Type()))
-			n := fc.fuzzer.genElementCount()
 			for i := 0; i < n; i++ {
 				key := reflect.New(v.Type().Key()).Elem()
+				// Map keys are not addressable values in the field model, so
+				// only the value side is part of the coverage path.
+				off := fc.pathOff
+				fc.pathOff = true
 				fc.doFuzz(key, 0)
+				fc.pathOff = off
 				val := reflect.New(v.Type().Elem()).Elem()
-				fc.doFuzz(val, 0)
+				fc.fuzzMapValue(val)
 				v.SetMapIndex(key, val)
 			}
-			return
+		} else {
+			v.Set(reflect.Zero(v.Type()))
 		}
-		v.Set(reflect.Zero(v.Type()))
 	case reflect.Ptr:
-		if fc.fuzzer.genShouldFill() {
+		if fc.ptrDecision() {
 			v.Set(reflect.New(v.Type().Elem()))
 			fc.doFuzz(v.Elem(), 0)
-			return
+		} else {
+			v.Set(reflect.Zero(v.Type()))
 		}
-		v.Set(reflect.Zero(v.Type()))
 	case reflect.Slice:
-		if fc.fuzzer.genShouldFill() {
-			n := fc.fuzzer.genElementCount()
+		nonNil, n := fc.collectionDecision()
+		if nonNil {
 			v.Set(reflect.MakeSlice(v.Type(), n, n))
 			for i := 0; i < n; i++ {
-				fc.doFuzz(v.Index(i), 0)
+				fc.fuzzElement(v.Index(i))
 			}
-			return
+		} else {
+			v.Set(reflect.Zero(v.Type()))
 		}
-		v.Set(reflect.Zero(v.Type()))
 	case reflect.Array:
 		if fc.fuzzer.genShouldFill() {
 			n := v.Len()
 			for i := 0; i < n; i++ {
-				fc.doFuzz(v.Index(i), 0)
+				fc.fuzzElement(v.Index(i))
 			}
-			return
+		} else {
+			v.Set(reflect.Zero(v.Type()))
 		}
-		v.Set(reflect.Zero(v.Type()))
 	case reflect.Struct:
 		for i := 0; i < v.NumField(); i++ {
 			skipField := false
@@ -348,7 +386,7 @@ func (fc *fuzzerContext) doFuzz(v reflect.Value, flags uint64) {
 				}
 			}
 			if !skipField {
-				fc.doFuzz(v.Field(i), 0)
+				fc.fuzzField(v.Field(i), fieldName)
 			}
 		}
 	case reflect.Chan:
@@ -362,6 +400,11 @@ func (fc *fuzzerContext) doFuzz(v reflect.Value, flags uint64) {
 	}
 }
 
+const (
+	// Do not try to find a custom fuzz function.  Does not apply recursively.
+	flagNoCustomFuzz uint64 = 1 << iota
+)
+
 // tryCustom searches for custom handlers, and returns true iff it finds a match
 // and successfully randomizes v.
 func (fc *fuzzerContext) tryCustom(v reflect.Value) bool {
@@ -372,7 +415,12 @@ func (fc *fuzzerContext) tryCustom(v reflect.Value) bool {
 		if v.CanInterface() {
 			intf := v.Interface()
 			if fuzzable, ok := intf.(Interface); ok {
+				// A self-fuzzer owns the subtree just like a custom
+				// generator; the end-of-round walk accounts its final value.
+				off := fc.pathOff
+				fc.pathOff = true
 				fuzzable.Fuzz(Continue{fc: fc, Rand: fc.fuzzer.r})
+				fc.pathOff = off
 				return true
 			}
 		}
@@ -402,10 +450,16 @@ func (fc *fuzzerContext) tryCustom(v reflect.Value) bool {
 		return false
 	}
 
+	// A custom generator replaces the whole subtree. Its internal c.Fuzz
+	// calls must not be accounted as field visits: only the value the
+	// generator finally leaves behind is observed, once, at this node.
+	off := fc.pathOff
+	fc.pathOff = true
 	doCustom.Call([]reflect.Value{v, reflect.ValueOf(Continue{
 		fc:   fc,
 		Rand: fc.fuzzer.r,
 	})})
+	fc.pathOff = off
 	return true
 }
 
