@@ -1,0 +1,5 @@
+.build/
+.gocache/
+.gopath/
+.sheet-cache/
+*.wasm

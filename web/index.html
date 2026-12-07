@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fingrid · 动态数组练习表</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="toolbar">
+    <div class="brand">
+      <span class="logo">∑</span>
+      <div>
+        <h1>Fingrid 动态数组练习表</h1>
+        <p class="subtitle">Go 工作簿与计算 · 原生 JS 选区与编辑 · 仅本地样例数据</p>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="btn-reset" title="重新载入样例工作簿">载入样例</button>
+      <button id="btn-undo" title="撤销 (Ctrl+Z)">撤销</button>
+      <button id="btn-redo" title="重做 (Ctrl+Shift+Z)">重做</button>
+      <button id="btn-move" title="移动选中格 (M)">移动选中格</button>
+    </div>
+  </header>
+
+  <section class="formula-bar" aria-label="公式栏">
+    <label for="formula-input">单元格</label>
+    <span id="addr" class="addr">A1</span>
+    <input id="formula-input" spellcheck="false" autocomplete="off"
+           placeholder="整数常量，或 =公式 / =SEQ(rows,cols,start)" aria-label="单元格内容">
+    <span id="kind-badge" class="badge">空</span>
+  </section>
+
+  <div id="hint" class="hint" role="status"></div>
+  <div id="message" class="message" role="alert"></div>
+
+  <main class="sheet-wrap" id="sheet-wrap">
+    <div class="corner"></div>
+    <div class="col-heads" id="col-heads"></div>
+    <div class="row-heads" id="row-heads"></div>
+    <div class="grid" id="grid" tabindex="0" aria-label="电子表格"></div>
+    <div id="move-banner" class="move-banner" hidden>
+      移动模式：点击目标格；Esc 取消
+    </div>
+  </main>
+
+  <footer class="legend">
+    <span class="legend-item"><i class="sw source"></i>数组源格</span>
+    <span class="legend-item"><i class="sw result"></i>数组结果格</span>
+    <span class="legend-item"><i class="sw blocked"></i>被阻挡的源格</span>
+    <span class="legend-item"><i class="sw error"></i>错误 / 循环</span>
+    <span class="legend-item tip">双击或直接键入编辑；M 键进入移动模式后点击目标格；结果为数组源时显示源地址。</span>
+  </footer>
+
+  <input id="cell-editor" class="cell-editor" spellcheck="false" autocomplete="off" hidden>
+
+  <script src="/app.js"></script>
+</body>
+</html>
