@@ -1,0 +1,9 @@
+{
+  "name": "grouped-mem-store",
+  "version": "1.2.0",
+  "main": "index.js",
+  "private": true,
+  "plugin": {
+    "provides": ["store"]
+  }
+}

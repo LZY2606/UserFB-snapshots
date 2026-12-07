@@ -16,8 +16,13 @@ const load=(app,config)=>new Promise((ok,no)=>app.loadAdditionalPlugins(config,(
  const events=[];app.on('service',name=>events.push(name));
  await load(app,[{packagePath:'plugins/audit',consumes:['query'],provides:['audit'],setup(o,i,r){assert.equal(i.query,app.getService('query'));process.nextTick(()=>r(null,{audit:{sample:()=>i.query.read('beta')},onDestroy(){closed.push('audit')}}))}}]);
  assert.equal((await app.getService('audit').sample()).total,11);assert.deepEqual(events,['audit']);assert.ok(app.pluginToPackage.audit);
- let ran=0;const error=await new Promise(ok=>ar.createApp([{group:'west',imports:{},exports:{publicDatabase:'database'},plugins:[{packagePath:'plugins/unused',provides:['database'],consumes:[],setup(o,i,r){ran++;r(null,{database:{}})}}]}],err=>ok(err)));
- assert.ok(error);assert.match(error.message,/missing the setup function/);assert.equal(ran,0);
+ // The group node shape that the original baseline rejected before setup is
+ // now a supported composition layer: the inner plugin keeps its local name
+ // "database", and only the explicitly exported alias is visible at root.
+ let groupRan=0;
+ const groupApp=await new Promise((ok,no)=>ar.createApp([{group:'west',imports:{},exports:{publicDatabase:'database'},plugins:[{packagePath:'plugins/unused',provides:['database'],consumes:[],setup(o,i,r){groupRan++;r(null,{database:{ok:true}})}}]}],(err,a)=>err?no(err):ok(a)));
+ assert.equal(groupRan,1);assert.equal(groupApp.getService('publicDatabase').ok,true);assert.equal(groupApp.services.database,undefined);assert.deepEqual(groupApp.pluginToPackage.publicDatabase.scopePath,['west']);
+ groupApp.destroy();
  app.destroy();assert.deepEqual(closed,['query','audit']);app.destroy();assert.equal(closed.length,2);
- console.log('BASELINE_OK dependency=query_after_database sync_async_metadata=match db_values=7,11 additional=audit group_rejected_before_setup=true');
+ console.log('BASELINE_OK dependency=query_after_database sync_async_metadata=match db_values=7,11 additional=audit groups_supported=west_scopePath');
 })().catch(e=>{console.error(e);process.exitCode=1});

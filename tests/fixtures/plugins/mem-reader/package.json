@@ -1,0 +1,10 @@
+{
+  "name": "grouped-mem-reader",
+  "version": "1.0.0",
+  "main": "index.js",
+  "private": true,
+  "plugin": {
+    "consumes": ["store"],
+    "provides": ["reader"]
+  }
+}
