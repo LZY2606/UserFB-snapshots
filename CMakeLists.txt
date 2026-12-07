@@ -140,6 +140,8 @@ set(OPENNURBS_PUBLIC_HEADERS
   opennurbs_sha1.h
   opennurbs_skylight.h
   opennurbs_sleeplock.h
+  opennurbs_shell_integrals.h
+  opennurbs_shell_orient.h
   opennurbs_sphere.h
   opennurbs_std_string.h
   opennurbs_string.h
@@ -322,6 +324,8 @@ set(OPENNURBS_PUBLIC_SOURCES
   opennurbs_sha1.cpp
   opennurbs_skylight.cpp
   opennurbs_sleeplock.cpp
+  opennurbs_shell_integrals.cpp
+  opennurbs_shell_orient.cpp
   opennurbs_sort.cpp
   opennurbs_sphere.cpp
   opennurbs_statics.cpp

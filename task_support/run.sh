@@ -11,7 +11,9 @@ rm -f "$task_build/CMakeFiles/task_driver.dir/driver.c.o" "$task_build/task_driv
 find "$task_build/CMakeFiles/task_driver.dir" -name '*.o' -type f -delete
 cmake --build "$task_build" --target task_driver -j 6 > .task-build/driver-build.log 2>&1 || { tail -30 .task-build/driver-build.log; exit 1; }
 cp "$task_build/task_driver" .task-build/target
-  output_log=$(mktemp)
+  # Prefer the session-private TMPDIR (the platform default temp root may be
+  # restricted in a sandboxed build); fall back to the plain mktemp.
+  output_log="$(mktemp -p "${TMPDIR:-/tmp}" 2>/dev/null || mktemp)"
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

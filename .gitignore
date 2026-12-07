@@ -1,6 +1,9 @@
 *.o
 *.metaproj
 
+# task harness build output
+.task-build/
+
 # output from example_test
 example_test_log_*.txt
 
