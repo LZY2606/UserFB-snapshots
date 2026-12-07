@@ -1,0 +1,80 @@
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>x-teleport.reactive — responsive layout demo</title>
+    <script src="./packages/alpinejs/dist/cdn.js" defer></script>
+    <style>
+        body { font-family: system-ui, sans-serif; margin: 0; color: #1f2933; }
+        main { max-width: 960px; margin: 0 auto; padding: 1rem; }
+        .layout { display: grid; gap: 1rem; grid-template-columns: 1fr; }
+        @media (min-width: 768px) {
+            .layout { grid-template-columns: 2fr 1fr; }
+        }
+        .card { border: 1px solid #d9e2ec; border-radius: 8px; padding: 1rem; }
+        #sidebar-slot:empty, #footer-slot:empty { display: none; }
+        #sidebar-slot .panel { border-color: #7b93db; }
+        #footer-slot .panel { border-color: #3ebd93; }
+        .panel { border: 2px solid; border-radius: 8px; padding: 1rem; background: #f8fafc; }
+        .badge { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; color: #627d98; }
+        footer { margin-top: 2rem; padding: 1rem; border-top: 1px solid #d9e2ec; }
+    </style>
+</head>
+<body>
+    <!--
+        Responsive teleport demo (no remote services involved).
+
+        One "assistant panel" is teleported into the sidebar on wide
+        screens and into the footer on narrow screens. Because the same
+        clone is moved back and forth (never recreated), everything you
+        type and all local state survives every layout switch. Resize
+        the browser window (or use the toggle) to see it in action.
+    -->
+    <main x-data="{
+            wide: window.matchMedia('(min-width: 768px)').matches,
+            init() {
+                window.matchMedia('(min-width: 768px)')
+                    .addEventListener('change', e => this.wide = e.matches)
+            },
+        }">
+        <h1>Responsive x-teleport.reactive</h1>
+
+        <p>
+            Current breakpoint: <strong x-text="wide ? 'wide (sidebar)' : 'narrow (footer)'"></strong>
+            <button @click="wide = ! wide">Simulate breakpoint toggle</button>
+        </p>
+
+        <div class="layout">
+            <article class="card">
+                <h2>Article</h2>
+                <p>
+                    The helper panel for this article lives in the sidebar on wide
+                    screens and drops down into the footer on narrow ones. Its
+                    template is declared right here in the article's scope:
+                </p>
+
+                <template x-teleport.reactive="wide ? '#sidebar-slot' : '#footer-slot'">
+                    <div class="panel" x-data="{ notes: '', saved: [] }">
+                        <span class="badge">Helper panel — <span x-text="wide ? 'sidebar' : 'footer'"></span></span>
+                        <h3>Reading notes</h3>
+                        <input type="text" x-model="notes" placeholder="Type a note…">
+                        <button @click="saved.push(notes); notes = ''" :disabled="notes === ''">Save note</button>
+                        <ul>
+                            <template x-for="note in saved" :key="note">
+                                <li x-text="note"></li>
+                            </template>
+                        </ul>
+                    </div>
+                </template>
+            </article>
+
+            <aside id="sidebar-slot"></aside>
+        </div>
+    </main>
+
+    <footer>
+        <div id="footer-slot"></div>
+        <p x-data>Page footer. On narrow screens the helper panel appears above this line.</p>
+    </footer>
+</body>
+</html>

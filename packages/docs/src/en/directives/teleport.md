@@ -155,3 +155,21 @@ Teleporting is especially helpful if you are trying to nest one modal within ano
 <!-- END_VERBATIM -->
 
 After toggling "on" both modals, they are authored as children, but will be rendered as sibling elements on the page, not within one another.
+
+<a name="reactive-targets"></a>
+## Reactive targets
+
+By default, the `x-teleport` expression is used directly as a static selector. By adding the `.reactive` modifier, the expression is instead evaluated as an Alpine expression that *resolves to* a selector (or an element). When the resolved target changes, Alpine moves the existing teleported element to the new target instead of recreating it — all local state, input values, and event listeners are preserved:
+
+```alpine
+<div x-data="{ wide: window.innerWidth >= 768 }" @resize.window="wide = window.innerWidth >= 768">
+    <template x-teleport.reactive="wide ? '#sidebar' : '#footer'">
+        <div>Helper panel...</div>
+    </template>
+</div>
+
+<aside id="sidebar"></aside>
+<footer id="footer"></footer>
+```
+
+If the resolved target doesn't exist on the page (yet), the teleported content is parked safely and waits: as soon as a matching element appears, it is moved there. Likewise, if the current target is removed from the page, the content is parked — not destroyed — until a matching target is available again. Only removing the `<template x-teleport.reactive>` itself destroys the teleported content.
