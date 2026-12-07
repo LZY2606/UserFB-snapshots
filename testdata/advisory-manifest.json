@@ -1,0 +1,75 @@
+{
+  "installations": [
+    "pkg:deb/openssl@1.1.1f?arch=amd64&distro=ubuntu&repository=main",
+    "pkg:deb/openssl@1.1.1?arch=amd64&distro=debian&repository=main",
+    "pkg:deb/openssl@1.1.10?arch=amd64&distro=debian&repository=main",
+    "pkg:deb/openssl?arch=arm64&distro=ubuntu",
+    "pkg:npm/left-pad@1.3.0",
+    "pkg:deb/openssl@1.1.1f?arch=arm64&distro=debian",
+    "pkg:pypi/openssl@1.0.0"
+  ],
+  "advisories": [
+    {
+      "id": "ADV-0001",
+      "purl": "pkg:deb/openssl@0.0.0?arch=arm64&distro=ubuntu#src",
+      "rules": [
+        {
+          "id": "U-01",
+          "comparator": "debian",
+          "lower": { "version": "1.1.1a", "included": true },
+          "upper": { "version": "1.1.1k", "included": false },
+          "qualifiers": { "distro": "ubuntu" }
+        },
+        {
+          "id": "U-02",
+          "comparator": "debian",
+          "lower": { "version": "1.1.1a", "included": true },
+          "qualifiers": { "distro": "ubuntu", "arch": "arm64" }
+        },
+        {
+          "id": "U-03",
+          "qualifiers": { "distro": "ubuntu", "channel": "stable" }
+        },
+        {
+          "id": "U-04",
+          "comparator": "debian",
+          "fixed_in": "1.1.1k",
+          "qualifiers": { "distro": "ubuntu" }
+        }
+      ]
+    },
+    {
+      "id": "ADV-0002",
+      "purl": "pkg:deb/openssl@9.9.9?distro=debian&arch=amd64",
+      "rules": [
+        {
+          "id": "D-01",
+          "comparator": "semver",
+          "lower": { "version": "1.1.1", "included": true },
+          "upper": { "version": "1.1.5", "included": false },
+          "qualifiers": { "distro": "debian" }
+        },
+        {
+          "id": "D-02",
+          "comparator": "semver",
+          "lower": { "version": "1.1.1", "included": false },
+          "fixed_in": "1.1.5",
+          "qualifiers": { "distro": "debian" }
+        },
+        {
+          "id": "D-03",
+          "comparator": "debian",
+          "lower": { "version": "1.1.1", "included": true },
+          "upper": { "version": "1.1.5", "included": true },
+          "qualifiers": { "distro": "debian" }
+        },
+        {
+          "id": "D-04",
+          "comparator": "rpm",
+          "lower": { "version": "1.1.1", "included": true },
+          "qualifiers": { "distro": "ubuntu" }
+        }
+      ]
+    }
+  ]
+}
