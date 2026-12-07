@@ -1,0 +1,17 @@
+CASE transport dense_t_matches_sparse_transport checks=181
+CASE transport negative_halfpel_cross_mb checks=15
+CASE transport picture_edge_clamping checks=14
+CASE transport match_tiebreak_and_rho_boundary checks=10
+GROUP transport cases=4 checks=220 COMPLETE
+CASE projection exhaustive_dfs_chain_optimum checks=908
+CASE projection rounding_trap_material checks=13
+CASE projection lexicographic_tie_break checks=6
+CASE projection target_formula_and_clamp checks=28
+GROUP projection cases=4 checks=955 COMPLETE
+CASE pipeline three_frame_window_oracle_12 checks=1260
+CASE pipeline short_tail_1_and_2_frames checks=146
+CASE pipeline continuous_i_12_frames checks=627
+CASE pipeline interleaved_two_instances checks=60
+CASE pipeline invalid_combinations_and_query checks=88
+GROUP pipeline cases=5 checks=2181 COMPLETE
+TARGET_COMPLETE cases=13

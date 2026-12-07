@@ -1,0 +1,69 @@
+-- Configuring done (0.0s)
+-- Generating done (0.0s)
+CMake Warning:
+  Manually-specified variables were not used by the project:
+
+    TASK_TARGET
+
+
+-- Build files have been written to: /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec
+[  4%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/encoder.c.o
+[  4%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/decoder.c.o
+[  8%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/xvid.c.o
+[  8%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/bitstream/bitstream.c.o
+[ 11%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/bitstream/cbp.c.o
+[ 13%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/bitstream/mbcoding.c.o
+[ 15%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/dct/fdct.c.o
+[ 17%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/dct/idct.c.o
+[ 20%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/dct/simple_idct.c.o
+[ 22%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/colorspace.c.o
+[ 24%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/image.c.o
+[ 26%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/interpolate8x8.c.o
+[ 28%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/font.c.o
+[ 31%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/postprocessing.c.o
+[ 33%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/qpel.c.o
+[ 35%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/reduced.c.o
+[ 37%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_bvop.c.o
+[ 40%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_common.c.o
+[ 42%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_gmc.c.o
+[ 44%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_pvop.c.o
+[ 46%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_rd_based.c.o
+[ 48%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_rd_based_bvop.c.o
+[ 51%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/gmc.c.o
+/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/gmc.c:283:14: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  283 |         if (vo>=(-16<<4) && vo<=H) Offset = (vo>>4)*srcstride;
+      |                  ~~~^
+/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/gmc.c:289:14: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  289 |         if (uo>=(-16<<4) && uo<=W) Offset += (uo>>4);
+      |                  ~~~^
+/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/gmc.c:335:13: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  335 |         if (vo>=(-8<<4) && vo<=H) Offset = (vo>>4)*srcstride;
+      |                  ~~^
+/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/gmc.c:341:13: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  341 |         if (uo>=(-8<<4) && uo<=W) Offset += (uo>>4);
+      |                  ~~^
+[ 53%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/motion_comp.c.o
+4 warnings generated.
+[ 55%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/vop_type_decision.c.o
+[ 57%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/sad.c.o
+[ 60%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/temporal_aq.c.o
+[ 62%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/prediction/mbprediction.c.o
+[ 64%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_single.c.o
+[ 66%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_2pass1.c.o
+[ 68%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_2pass2.c.o
+[ 71%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_lumimasking.c.o
+[ 73%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_dump.c.o
+[ 75%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_psnr.c.o
+[ 77%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_ssim.c.o
+[ 80%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_psnrhvsm.c.o
+[ 82%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/quant/quant_h263.c.o
+[ 84%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/quant/quant_matrix.c.o
+[ 86%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/quant/quant_mpeg.c.o
+[ 88%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/emms.c.o
+[ 91%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/mbtransquant.c.o
+[ 93%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/mem_align.c.o
+[ 95%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/mem_transfer.c.o
+[ 97%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/timer.c.o
+[100%] Linking C static library libxvidcore.a
+[100%] Built target xvidcore
+BASELINE_XVID frames=6 inter=5 bytes=18400 sse=1853816 hash=5c35f7685a2f355d

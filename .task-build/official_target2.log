@@ -1,0 +1,107 @@
+TASK_STAGE=required_files
+TASK_STAGE=forced_header
+-- Configuring done (0.0s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec
+[  8%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/decoder.c.o
+[  8%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/encoder.c.o
+[  8%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/xvid.c.o
+[  8%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/bitstream/bitstream.c.o
+[ 11%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/bitstream/cbp.c.o
+[ 13%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/bitstream/mbcoding.c.o
+[ 15%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/dct/fdct.c.o
+[ 17%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/dct/idct.c.o
+[ 22%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/colorspace.c.o
+[ 22%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/dct/simple_idct.c.o
+[ 24%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/image.c.o
+[ 26%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/interpolate8x8.c.o
+[ 28%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/font.c.o
+[ 31%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/postprocessing.c.o
+[ 33%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/qpel.c.o
+[ 35%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/reduced.c.o
+[ 37%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_bvop.c.o
+[ 40%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_common.c.o
+[ 42%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_gmc.c.o
+[ 44%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_pvop.c.o
+[ 46%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_rd_based.c.o
+[ 48%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_rd_based_bvop.c.o
+[ 51%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/gmc.c.o
+/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/gmc.c:283:14: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  283 |         if (vo>=(-16<<4) && vo<=H) Offset = (vo>>4)*srcstride;
+      |                  ~~~^
+/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/gmc.c:289:14: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  289 |         if (uo>=(-16<<4) && uo<=W) Offset += (uo>>4);
+      |                  ~~~^
+/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/gmc.c:335:13: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  335 |         if (vo>=(-8<<4) && vo<=H) Offset = (vo>>4)*srcstride;
+      |                  ~~^
+/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/gmc.c:341:13: warning: shifting a negative signed value is undefined [-Wshift-negative-value]
+  341 |         if (uo>=(-8<<4) && uo<=W) Offset += (uo>>4);
+      |                  ~~^
+[ 53%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/motion_comp.c.o
+4 warnings generated.
+[ 55%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/vop_type_decision.c.o
+[ 57%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/sad.c.o
+[ 60%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/temporal_aq.c.o
+[ 62%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/prediction/mbprediction.c.o
+[ 64%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_single.c.o
+[ 66%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_2pass1.c.o
+[ 68%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_2pass2.c.o
+[ 71%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_lumimasking.c.o
+[ 73%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_dump.c.o
+[ 75%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_psnr.c.o
+[ 77%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_ssim.c.o
+[ 80%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_psnrhvsm.c.o
+[ 82%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/quant/quant_h263.c.o
+[ 86%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/quant/quant_mpeg.c.o
+[ 86%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/quant/quant_matrix.c.o
+[ 88%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/emms.c.o
+[ 91%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/mbtransquant.c.o
+[ 93%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/mem_align.c.o
+[ 95%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/mem_transfer.c.o
+[ 97%] Building C object CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/timer.c.o
+[100%] Linking C static library libxvidcore.a
+[100%] Built target xvidcore
+TASK_STAGE=fixed_consumer
+TEMPORAL_AQ_CONSUMER_COMPLETE
+TASK_STAGE=example
+TEMPORAL_AQ_DEMO create ok W=96 H=96 mb=36 flag=0x40
+DIAG accepted=0 encoded=0 analyses=0 pending=0 frame_index=-1 mb_count=36 fb_mass=0.000000 prop_mass=0.000000 cost=0.000000 q[0..0]
+INPUT n=0 queued (window fill, no output)
+INPUT n=1 queued (window fill, no output)
+INPUT n=2 -> root output #0 bytes=1360 stats.quant=17
+DIAG accepted=3 encoded=1 analyses=72 pending=2 frame_index=0 mb_count=36 fb_mass=0.000000 prop_mass=59.880573 cost=9.969230 q[10..17]
+INPUT n=3 -> root output #1 bytes=620 stats.quant=13
+DIAG accepted=4 encoded=2 analyses=180 pending=2 frame_index=1 mb_count=36 fb_mass=8.939116 prop_mass=58.728111 cost=9.172985 q[10..14]
+INPUT n=4 -> root output #2 bytes=705 stats.quant=12
+DIAG accepted=5 encoded=3 analyses=288 pending=2 frame_index=2 mb_count=36 fb_mass=10.924710 prop_mass=58.932080 cost=15.198979 q[11..15]
+INPUT n=5 -> root output #3 bytes=642 stats.quant=13
+DIAG accepted=6 encoded=4 analyses=396 pending=2 frame_index=3 mb_count=36 fb_mass=9.909281 prop_mass=59.316583 cost=16.241337 q[10..15]
+INPUT n=6 -> root output #4 bytes=634 stats.quant=13
+DIAG accepted=7 encoded=5 analyses=504 pending=2 frame_index=4 mb_count=36 fb_mass=9.425121 prop_mass=60.117032 cost=9.227742 q[11..15]
+INPUT n=7 -> root output #5 bytes=586 stats.quant=12
+DIAG accepted=8 encoded=6 analyses=612 pending=2 frame_index=5 mb_count=36 fb_mass=10.653825 prop_mass=58.748647 cost=10.868692 q[10..14]
+INPUT n=8 -> root output #6 bytes=628 stats.quant=13
+DIAG accepted=9 encoded=7 analyses=720 pending=2 frame_index=6 mb_count=36 fb_mass=9.996471 prop_mass=61.072272 cost=13.027408 q[11..14]
+INPUT n=9 -> root output #7 bytes=626 stats.quant=12
+DIAG accepted=10 encoded=8 analyses=828 pending=2 frame_index=7 mb_count=36 fb_mass=9.533897 prop_mass=60.704710 cost=11.512570 q[11..14]
+INPUT n=10 -> root output #8 bytes=499 stats.quant=12
+DIAG accepted=11 encoded=9 analyses=936 pending=2 frame_index=8 mb_count=36 fb_mass=8.430846 prop_mass=59.736788 cost=17.711842 q[10..15]
+INPUT n=11 -> root output #9 bytes=556 stats.quant=13
+DIAG accepted=12 encoded=10 analyses=1044 pending=2 frame_index=9 mb_count=36 fb_mass=7.056169 prop_mass=58.881086 cost=13.152212 q[11..15]
+INPUT n=12 -> root output #10 bytes=575 stats.quant=12
+DIAG accepted=13 encoded=11 analyses=1152 pending=2 frame_index=10 mb_count=36 fb_mass=7.452573 prop_mass=54.406182 cost=29.325120 q[10..15]
+INPUT n=13 -> root output #11 bytes=688 stats.quant=12
+DIAG accepted=14 encoded=12 analyses=1260 pending=2 frame_index=11 mb_count=36 fb_mass=7.701684 prop_mass=58.475967 cost=28.264342 q[10..15]
+INPUT n=14 -> root output #12 bytes=621 stats.quant=13
+DIAG accepted=15 encoded=13 analyses=1368 pending=2 frame_index=12 mb_count=36 fb_mass=7.801030 prop_mass=60.489028 cost=18.904140 q[11..15]
+INPUT n=15 -> root output #13 bytes=617 stats.quant=12
+DIAG accepted=16 encoded=14 analyses=1476 pending=2 frame_index=13 mb_count=36 fb_mass=8.847919 prop_mass=57.569817 cost=20.154246 q[11..14]
+FLUSH call 1 -> tail output #14 bytes=517
+DIAG accepted=16 encoded=15 analyses=1548 pending=1 frame_index=14 mb_count=36 fb_mass=10.524434 prop_mass=29.170526 cost=13.106526 q[11..16]
+FLUSH call 2 -> tail output #15 bytes=683
+DIAG accepted=16 encoded=16 analyses=1584 pending=0 frame_index=15 mb_count=36 fb_mass=10.895003 prop_mass=0.000000 cost=6.302942 q[9..14]
+FLUSH call 3 -> XVID_ERR_END
+TEMPORAL_AQ_DEMO path=.task-build/temporal-demo.m4v inputs=16 outputs=16 bytes=10557 flush_calls=3 end=1
+TEMPORAL_AQ_DEMO_COMPLETE
+mktemp: mkstemp failed on /var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/tmp.sX06ANHaSg: Operation not permitted

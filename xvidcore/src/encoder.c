@@ -49,6 +49,8 @@
 #include "quant/quant_matrix.h"
 #include "utils/mem_align.h"
 
+#include "motion/temporal_aq.h"
+
 # include "motion/motion_smp.h"
 
 
@@ -143,6 +145,15 @@ enc_create(xvid_enc_create_t * create)
 	if (XVID_VERSION_MAJOR(create->version) != 1) /* v1.x.x */
 		return XVID_ERR_VERSION;
 
+	/* Global temporal AQ has a strict, opt-in profile: validate every
+	 * create-time constraint up front so an illegal combination returns the
+	 * library parameter error instead of silently degrading. */
+	if (create->global & XVID_GLOBAL_TEMPORAL_AQ) {
+		int taq_rc = xvid_temporal_aq_check_create(create);
+		if (taq_rc != 0)
+			return taq_rc;
+	}
+
 	if (create->width%2 || create->height%2)
 		return XVID_ERR_FAIL;
 
@@ -155,6 +166,16 @@ enc_create(xvid_enc_create_t * create)
 	if (pEnc == NULL)
 		return XVID_ERR_MEMORY;
 	memset(pEnc, 0, sizeof(Encoder));
+
+	/* temporal AQ window/statistics context (flag-gated; NULL otherwise) */
+	if (create->global & XVID_GLOBAL_TEMPORAL_AQ) {
+		pEnc->temporal_aq = xvid_temporal_aq_create(create->width,
+		                                           create->height);
+		if (pEnc->temporal_aq == NULL) {
+			xvid_free(pEnc);
+			return XVID_ERR_MEMORY;
+		}
+	}
 
 	pEnc->mbParam.profile = create->profile;
 
@@ -735,6 +756,8 @@ enc_destroy(Encoder * pEnc)
 	}
 	xvid_free(pEnc->smpData);
 
+	xvid_temporal_aq_destroy(pEnc->temporal_aq);
+
 	xvid_free(pEnc);
 
 	return 0;  /* ok */
@@ -1052,8 +1075,22 @@ simplify_par(int *par_width, int *par_height)
  ****************************************************************************/
 
 
+/* Flag-gated entry point: with XVID_GLOBAL_TEMPORAL_AQ the TAQ window owns
+ * input scheduling and calls enc_encode_native() once per emitted root;
+ * without the flag this is exactly the original encode path. */
 int
 enc_encode(Encoder * pEnc,
+           xvid_enc_frame_t * xFrame,
+           xvid_enc_stats_t * stats)
+{
+	if (pEnc != NULL && pEnc->temporal_aq != NULL)
+		return xvid_temporal_aq_encode(pEnc, xFrame, stats);
+
+	return enc_encode_native(pEnc, xFrame, stats);
+}
+
+int
+enc_encode_native(Encoder * pEnc,
 			   xvid_enc_frame_t * xFrame,
 			   xvid_enc_stats_t * stats)
 {
@@ -1662,6 +1699,8 @@ FrameCodeI(Encoder * pEnc,
 
 	call_plugins(pEnc, pEnc->current, NULL, XVID_PLG_FRAME, NULL, NULL, NULL);
 
+	xvid_temporal_aq_apply_quants(pEnc, pEnc->current);
+
 	SetMacroblockQuants(&pEnc->mbParam, pEnc->current);
 
 	BitstreamWriteVolHeader(bs, &pEnc->mbParam, pEnc->current, num_slices);
@@ -1963,6 +2002,8 @@ FrameCodeP(Encoder * pEnc, Bitstream * bs)
 	}
 
 	call_plugins(pEnc, pEnc->current, NULL, XVID_PLG_FRAME, NULL, NULL, NULL);
+
+	xvid_temporal_aq_apply_quants(pEnc, current);
 
 	SetMacroblockQuants(&pEnc->mbParam, current);
 

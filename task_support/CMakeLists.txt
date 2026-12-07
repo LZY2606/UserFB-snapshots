@@ -29,6 +29,7 @@ set(SOURCES
   ../xvidcore/src/motion/motion_comp.c
   ../xvidcore/src/motion/vop_type_decision.c
   ../xvidcore/src/motion/sad.c
+  ../xvidcore/src/motion/temporal_aq.c
   ../xvidcore/src/prediction/mbprediction.c
   ../xvidcore/src/plugins/plugin_single.c
   ../xvidcore/src/plugins/plugin_2pass1.c
@@ -48,9 +49,8 @@ set(SOURCES
   ../xvidcore/src/utils/timer.c
 )
 add_library(xvidcore STATIC ${SOURCES})
-if(TASK_TARGET)
- target_sources(xvidcore PRIVATE ../xvidcore/src/motion/temporal_aq.c)
-endif()
+# temporal_aq.c is part of the library; the feature stays dormant unless the
+# caller sets XVID_GLOBAL_TEMPORAL_AQ in xvid_enc_create_t.global.
 target_compile_definitions(xvidcore PRIVATE ARCH_IS_GENERIC ARCH_IS_64BIT HAVE_PTHREAD)
 target_include_directories(xvidcore PUBLIC ../xvidcore/src)
 target_link_libraries(xvidcore PUBLIC Threads::Threads m)

@@ -221,6 +221,10 @@ typedef struct
 	float fMvPrevSigma;
 
 	int num_slices;			/* number of slices to code */
+
+	/* XVID_GLOBAL_TEMPORAL_AQ context (motion/temporal_aq.c); NULL when
+	 * the feature is disabled so the original path is untouched */
+	void * temporal_aq;
 } Encoder;
 
 /*****************************************************************************
@@ -266,5 +270,11 @@ int enc_destroy(Encoder * pEnc);
 int enc_encode(Encoder * pEnc,
 				   xvid_enc_frame_t * pFrame,
 				   xvid_enc_stats_t * stats);
+
+/* Original single-frame encode body; the temporal AQ wrapper calls this once
+ * per emitted root frame after its window analysis and QP plan are ready. */
+int enc_encode_native(Encoder * pEnc,
+					  xvid_enc_frame_t * pFrame,
+					  xvid_enc_stats_t * stats);
 
 #endif

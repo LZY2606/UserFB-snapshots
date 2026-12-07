@@ -69,6 +69,20 @@ Examples :
 ** xvid_bench.c
 ----------------------------------------------------------------------
 
-This is a tool to conduct unit testing and profiling of the signal 
+This is a tool to conduct unit testing and profiling of the signal
 processing functions used internally within libxvidcore.
+
+
+** temporal_aq_demo.c / temporal_aq_demo.README.md
+----------------------------------------------------------------------
+
+Example for the opt-in XVID_GLOBAL_TEMPORAL_AQ global temporal AQ path
+(src/motion/temporal_aq.c).  It generates a moving/static/occlusion test
+sequence, drives the bounded three-frame lookahead window (the first two
+encode calls return 0; the third emits the oldest frame; XVID_CSP_NULL
+flushes the tail and finally returns XVID_ERR_END), writes the stream to
+the path given on the command line and prints input/output counts plus
+the temporal AQ diagnostics.  The companion README explains the two-frame
+wait schedule and how the real reconstructed-error feedback feeds the
+root importance and the globally constrained per-MB QP chain.
 

@@ -1,0 +1,3 @@
+/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec/CMakeFiles/xvidcore.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec/CMakeFiles/rebuild_cache.dir

@@ -1,0 +1,266 @@
+[
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/decoder.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/decoder.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/decoder.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/decoder.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/encoder.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/encoder.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/encoder.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/encoder.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/xvid.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/xvid.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/xvid.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/xvid.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/bitstream/bitstream.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/bitstream/bitstream.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/bitstream/bitstream.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/bitstream/bitstream.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/bitstream/cbp.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/bitstream/cbp.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/bitstream/cbp.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/bitstream/cbp.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/bitstream/mbcoding.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/bitstream/mbcoding.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/bitstream/mbcoding.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/bitstream/mbcoding.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/dct/fdct.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/dct/fdct.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/dct/fdct.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/dct/fdct.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/dct/idct.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/dct/idct.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/dct/idct.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/dct/idct.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/dct/simple_idct.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/dct/simple_idct.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/dct/simple_idct.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/dct/simple_idct.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/colorspace.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/colorspace.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/colorspace.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/colorspace.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/image.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/image.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/image.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/image.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/interpolate8x8.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/interpolate8x8.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/interpolate8x8.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/interpolate8x8.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/font.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/font.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/font.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/font.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/postprocessing.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/postprocessing.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/postprocessing.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/postprocessing.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/qpel.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/qpel.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/qpel.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/qpel.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/reduced.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/reduced.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/reduced.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/image/reduced.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_bvop.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_bvop.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_bvop.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_bvop.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_common.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_common.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_common.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_common.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_gmc.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_gmc.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_gmc.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_gmc.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_pvop.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_pvop.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_pvop.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_pvop.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_rd_based.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_rd_based.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_rd_based.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_rd_based.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_rd_based_bvop.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_rd_based_bvop.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_rd_based_bvop.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/estimation_rd_based_bvop.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/gmc.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/gmc.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/gmc.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/gmc.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/motion_comp.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/motion_comp.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/motion_comp.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/motion_comp.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/vop_type_decision.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/vop_type_decision.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/vop_type_decision.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/vop_type_decision.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/sad.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/sad.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/sad.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/sad.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/temporal_aq.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/temporal_aq.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/temporal_aq.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/motion/temporal_aq.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/prediction/mbprediction.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/prediction/mbprediction.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/prediction/mbprediction.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/prediction/mbprediction.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_single.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_single.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_single.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_single.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_2pass1.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_2pass1.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_2pass1.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_2pass1.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_2pass2.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_2pass2.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_2pass2.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_2pass2.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_lumimasking.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_lumimasking.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_lumimasking.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_lumimasking.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_dump.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_dump.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_dump.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_dump.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_psnr.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_psnr.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_psnr.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_psnr.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_ssim.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_ssim.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_ssim.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_ssim.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_psnrhvsm.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_psnrhvsm.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_psnrhvsm.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/plugins/plugin_psnrhvsm.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/quant/quant_h263.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/quant/quant_h263.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/quant/quant_h263.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/quant/quant_h263.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/quant/quant_matrix.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/quant/quant_matrix.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/quant/quant_matrix.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/quant/quant_matrix.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/quant/quant_mpeg.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/quant/quant_mpeg.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/quant/quant_mpeg.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/quant/quant_mpeg.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/emms.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/emms.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/emms.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/emms.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/mbtransquant.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/mbtransquant.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/mbtransquant.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/mbtransquant.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/mem_align.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/mem_align.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/mem_align.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/mem_align.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/mem_transfer.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/mem_transfer.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/mem_transfer.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/mem_transfer.c.o"
+},
+{
+  "directory": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/.task-build/codec",
+  "command": "/usr/bin/cc -DARCH_IS_64BIT -DARCH_IS_GENERIC -DHAVE_PTHREAD -I/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/task_support/../xvidcore/src -O3 -DNDEBUG -std=gnu99 -o CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/timer.c.o -c /Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/timer.c",
+  "file": "/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/timer.c",
+  "output": "CMakeFiles/xvidcore.dir/Users/lzy/pro/UserFB/workspace/RE20261207BZ20060/attempts/20261207T160203910529Z/repo/xvidcore/src/utils/timer.c.o"
+}
+]
