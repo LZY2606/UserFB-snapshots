@@ -15,6 +15,22 @@
 
 namespace SoftGL {
 
+class PrtTransferSoft;
+
+// PRT baking capture. When installed on a RendererSoft, every fragment that
+// wins the real depth test is reported once, carrying the original primitive
+// id, front/back orientation, perspective-correct barycentric coordinates of
+// the ORIGINAL triangle and view-space depth. Null keeps the production path
+// byte-for-byte identical. The hook is a private baking mode of the renderer.
+struct PrtCaptureHook {
+  virtual ~PrtCaptureHook() = default;
+  // Returns true when this fragment is the chosen depth winner for its pixel.
+  // Equal projected depth is resolved deterministically by the smaller original
+  // face index, independent of multi-threaded submission order.
+  virtual bool record(int x, int y, int faceId, bool frontFacing,
+                      float bary0, float bary1, float bary2, float depth) = 0;
+};
+
 class RendererSoft : public Renderer {
  public:
   RendererType type() override { return Renderer_SOFT; }
@@ -52,6 +68,13 @@ class RendererSoft : public Renderer {
  public:
   inline void setEnableEarlyZ(bool enable) { earlyZ_ = enable; };
 
+  // PRT capture hook (baking only); never set during ordinary drawing.
+  inline void setPrtCaptureHook(PrtCaptureHook *hook) { captureHook_ = hook; }
+  inline PrtCaptureHook *getPrtCaptureHook() const { return captureHook_; }
+
+  friend class PrtTransferSoft;
+  class PrtPipelineGuard;
+
  private:
   void processVertexShader();
   void processPrimitiveAssembly();
@@ -61,7 +84,8 @@ class RendererSoft : public Renderer {
   void processFaceCulling();
   void processRasterization();
   void processFragmentShader(glm::vec4 &screenPos, bool frontFacing, void *varyings, ShaderProgramSoft *shader);
-  void processPerSampleOperations(int x, int y, float depth, const glm::vec4 &color, int sample);
+  bool processPerSampleOperations(int x, int y, float depth, const glm::vec4 &color, int sample,
+                                  bool frontFacing = true, const float *fragVaryings = nullptr);
   bool processDepthTest(int x, int y, float depth, int sample, bool skipWrite);
   void processColorBlending(int x, int y, glm::vec4 &color, int sample);
 
@@ -126,6 +150,8 @@ class RendererSoft : public Renderer {
   bool earlyZ_ = true;
   int rasterSamples_ = 1;
   int rasterBlockSize_ = 32;
+
+  PrtCaptureHook *captureHook_ = nullptr;
 
   ThreadPool threadPool_;
   std::vector<PixelQuadContext> threadQuadCtx_;

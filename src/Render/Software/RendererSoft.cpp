@@ -355,14 +355,34 @@ void RendererSoft::processFragmentShader(glm::vec4 &screenPos,
   shader->execFragmentShader();
 }
 
-void RendererSoft::processPerSampleOperations(int x, int y, float depth, const glm::vec4 &color, int sample) {
-  // depth test
-  if (!processDepthTest(x, y, depth, sample, false)) {
-    return;
+bool RendererSoft::processPerSampleOperations(int x, int y, float depth, const glm::vec4 &color, int sample,
+                                              bool frontFacing, const float *fragVaryings) {
+  // PRT baking owns depth selection while a capture hook is installed: every
+  // surviving triangle reaches the hook (early-Z is disabled for baking), and
+  // the hook deterministically picks the winner, including equal-depth ties.
+  if (captureHook_ && fragVaryings) {
+    const int faceId =
+        static_cast<int>(fragVaryings[0] + (fragVaryings[0] >= 0.f ? 0.5f : -0.5f));
+    const bool winner = captureHook_->record(x, y, faceId, frontFacing,
+                                             fragVaryings[1], fragVaryings[2],
+                                             fragVaryings[3], depth);
+    if (!winner) {
+      return false;
+    }
+    if (fboDepth_) {
+      if (float *zPtr = getFrameDepth(x, y, sample)) {
+        *zPtr = depth;  // keep the depth attachment consistent with the winner
+      }
+    }
+  } else {
+    // ordinary production depth test
+    if (!processDepthTest(x, y, depth, sample, false)) {
+      return false;
+    }
   }
 
   if (!fboColor_) {
-    return;
+    return true;
   }
 
   glm::vec4 color_clamp = glm::clamp(color, 0.f, 1.f);
@@ -372,6 +392,7 @@ void RendererSoft::processPerSampleOperations(int x, int y, float depth, const g
 
   // write final color to fbo
   setFrameColor(x, y, color_clamp * 255.f, sample);
+  return true;
 }
 
 bool RendererSoft::processDepthTest(int x, int y, float depth, int sample, bool skipWrite) {
@@ -730,13 +751,9 @@ void RendererSoft::rasterizationTriangle(VertexHolder *v0, VertexHolder *v1, Ver
 
   for (int blockY = 0; blockY < blockCntY; blockY++) {
     for (int blockX = 0; blockX < blockCntX; blockX++) {
-#ifdef RASTER_MULTI_THREAD
-      threadPool_.pushTask([&, vert, bounds, blockSize, blockX, blockY](int thread_id) {
+      auto blockTask = [&, vert, bounds, blockSize, blockX, blockY](int thread_id) {
         // init pixel quad
         auto pixelQuad = threadQuadCtx_[thread_id];
-#else
-        auto pixelQuad = threadQuadCtx_[0];
-#endif
         pixelQuad.frontFacing = frontFacing;
 
         for (int i = 0; i < 3; i++) {
@@ -761,8 +778,17 @@ void RendererSoft::rasterizationTriangle(VertexHolder *v0, VertexHolder *v1, Ver
             rasterizationPixelQuad(pixelQuad);
           }
         }
+      };
 #ifdef RASTER_MULTI_THREAD
-      });
+      if (captureHook_) {
+        // Baking runs serially in deterministic block order so equal-depth
+        // capture tie-breaking is reproducible; ordinary draws stay threaded.
+        blockTask(0);
+      } else {
+        threadPool_.pushTask(blockTask);
+      }
+#else
+      blockTask(0);
 #endif
     }
   }
@@ -841,11 +867,15 @@ void RendererSoft::rasterizationPixelQuad(PixelQuadContext &quad) {
         if (!sample.inside) {
           continue;
         }
-        processPerSampleOperations(sample.fboCoord.x, sample.fboCoord.y, sample.position.z, builtIn.FragColor, idx);
+        processPerSampleOperations(sample.fboCoord.x, sample.fboCoord.y, sample.position.z,
+                                   builtIn.FragColor, idx, quad.frontFacing,
+                                   static_cast<const float *>(pixel.varyingsFrag));
       }
     } else {
       auto &sample = *pixel.sampleShading;
-      processPerSampleOperations(sample.fboCoord.x, sample.fboCoord.y, sample.position.z, builtIn.FragColor, 0);
+      processPerSampleOperations(sample.fboCoord.x, sample.fboCoord.y, sample.position.z,
+                                 builtIn.FragColor, 0, quad.frontFacing,
+                                 static_cast<const float *>(pixel.varyingsFrag));
     }
   }
 }

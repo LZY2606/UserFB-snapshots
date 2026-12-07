@@ -9,7 +9,8 @@ c++ "${flags[@]}" task_support/api_consumer.cpp "${whole[@]}" -o .task-build/api
 echo API_CONSUMER_PASS
 test -s examples/prt_edit.cpp
 c++ "${flags[@]}" examples/prt_edit.cpp "${whole[@]}" -o .task-build/example
-example_dir=$(mktemp -d)
+mkdir -p .task-build
+example_dir=$(mktemp -d .task-build/example.XXXXXX)
 .task-build/example "$example_dir"
 c++ -std=c++17 -O1 task_support/check_ppm.cpp -o .task-build/check_ppm
 .task-build/check_ppm "$example_dir/before.ppm" "$example_dir/after.ppm"

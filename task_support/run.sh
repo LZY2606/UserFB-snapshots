@@ -6,7 +6,8 @@ if [[ $mode == target ]]; then test -s checks/prt_target.cpp; fi
 bash task_support/build.sh "$mode"
 if [[ $mode == target ]]; then
   bash task_support/link.sh
-  output_log=$(mktemp)
+  mkdir -p .task-build
+  output_log=$(mktemp .task-build/target.XXXXXX.log)
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1

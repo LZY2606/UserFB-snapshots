@@ -26,6 +26,51 @@ programming.
 
 ### Software Renderer
 
+#### Editable PRT (precomputed radiance transfer)
+
+`src/Render/Software/PrtTransferSoft.{h,cpp}` adds editable, 9-coefficient
+(3rd-order spherical-harmonic) PRT to the software backend without changing any
+existing entry point or the GPU backends.
+
+- **Baking** drives the real `RendererSoft` pipeline — vertex transform,
+  frustum clipping, perspective-correct triangle interpolation and the actual
+  depth-test winner — over five 90-degree hemicube views per receiver. A
+  private capture mode (`PrtCaptureHook`, plus serial block rasterization while
+  baking) records the original face id, original-triangle barycentric
+  coordinates and depth of each winner as independent float/int records; no
+  RGBA8 encoding and no separate ray tracer are used. The first back-face hit
+  absorbs its weight, and equal-depth ties resolve to the smaller face index.
+- **Discrete model.** Geometry coupling `G` and sky transfer `B` are built from
+  cosine-weighted hemicube samples normalized over all five faces together, so
+  each row is a sub-probability mass (back-face and sky losses are never
+  redistributed). Per channel the exit response solves
+  `T = diag(rho) (B + G T)`, i.e. `(I - diag(rho) G) T = diag(rho) B`. Signed
+  SH coefficients are retained everywhere; only the final draw clamps RGB to
+  zero before byte quantization.
+- **Editing.** The material-independent `G`/`B` and the stored inverse action
+  are reused. A sparse albedo edit on `k` vertices is a true `k`-rank
+  Sherman-Morrison-Woodbury row correction (one small `k`-order factorization
+  per active channel), rebuilding all 9 SH columns so every vertex reflects the
+  multiple-bounce change. No view is re-captured and the full matrix is never
+  re-factorized; environment changes are pure linear combinations.
+- **Complexity.** Baking is `O(views * fill + 9N)` with memory `O(N^2 + 9N)`
+  and three full `N`-order factorizations. An edit costs
+  `O(N^2 (k + 9) + k^3)` with `captured_views = full_factorizations = 0`; the
+  returned counters report the work actually performed. New resources are
+  independent and immutable, so old snapshots stay readable and drawable, and
+  invalid batches are rejected before any result is produced.
+- **Drawing.** `PrtTransferSoft::draw` renders the self-owned mesh through the
+  current offscreen pass with a temporary double-sided, depth-tested,
+  non-blended triangle shader (`Viewer/Shader/Software/PrtSoft.h`), then
+  restores the caller's program, resources, VAO, viewport and pipeline state
+  without clearing the existing color/depth attachments.
+
+`examples/prt_edit.cpp` builds a concave room corner, writes `before.ppm` /
+`after.ppm` (P6) and a `work.csv` recording the real bake/edit work; run
+`bash task_support/run.sh target` to build everything and execute the
+`transport`, `edits` and `integration` check groups plus the production
+baseline.
+
 #### Pipeline
 
 - Vertex shading
