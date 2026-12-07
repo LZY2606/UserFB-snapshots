@@ -32,7 +32,9 @@ func newSlopeEstimator(e estimator, dsw func(DelayStats)) *slopeEstimator {
 }
 
 func (e *slopeEstimator) onArrivalGroup(ag arrivalGroup) {
-	if !e.init {
+	if !e.init || e.group.phase != ag.phase {
+		// Never compute inter-group delay variations across application
+		// limited phase boundaries.
 		e.group = ag
 		e.init = true
 
@@ -49,6 +51,7 @@ func (e *slopeEstimator) onArrivalGroup(ag arrivalGroup) {
 		Usage:            0,
 		State:            0,
 		TargetBitrate:    0,
+		AppLimited:       ag.appLimited,
 	})
 }
 

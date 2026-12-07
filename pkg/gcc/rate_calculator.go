@@ -99,12 +99,22 @@ func newRateCalculator(window time.Duration) *rateCalculator {
 func (c *rateCalculator) run(in <-chan []cc.Acknowledgment, onRateUpdate func(int)) {
 	history := rateHistory{}
 	init := false
+	started := false
+	var phase uint64
 	for acks := range in {
 		for _, next := range acks {
 			if next.Arrival.IsZero() {
 				// Ignore packet if it didn't arrive
 				continue
 			}
+			if started && next.Phase != phase {
+				// Never mix bytes of different application limited phases
+				// into one throughput window.
+				history = rateHistory{}
+				init = false
+			}
+			started = true
+			phase = next.Phase
 			if !history.add(next, c.window) {
 				continue
 			}

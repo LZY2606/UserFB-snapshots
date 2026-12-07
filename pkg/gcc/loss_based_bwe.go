@@ -32,6 +32,7 @@ type LossStats struct {
 
 type lossBasedBandwidthEstimator struct {
 	lock           sync.Mutex
+	nowFn          now
 	maxBitrate     int
 	minBitrate     int
 	bitrate        int
@@ -42,9 +43,10 @@ type lossBasedBandwidthEstimator struct {
 	log            logging.LeveledLogger
 }
 
-func newLossBasedBWE(initialBitrate int, loggerFactory logging.LoggerFactory) *lossBasedBandwidthEstimator {
+func newLossBasedBWE(initialBitrate int, nowFn now, loggerFactory logging.LoggerFactory) *lossBasedBandwidthEstimator {
 	return &lossBasedBandwidthEstimator{
 		lock:           sync.Mutex{},
+		nowFn:          nowFn,
 		maxBitrate:     100_000_000, // 100 mbit
 		minBitrate:     100_000,     // 100 kbit
 		bitrate:        initialBitrate,
@@ -71,7 +73,11 @@ func (e *lossBasedBandwidthEstimator) getEstimate(wantedRate int) LossStats {
 	}
 }
 
-func (e *lossBasedBandwidthEstimator) updateLossEstimate(results []cc.Acknowledgment) {
+// updateLossEstimate feeds a batch of fresh loss samples into the estimator.
+// Samples produced while the application limited the media flow (limited ==
+// true) may hold or lower the target but must never raise it; loss induced
+// decreases are applied regardless.
+func (e *lossBasedBandwidthEstimator) updateLossEstimate(results []cc.Acknowledgment, limited bool) {
 	if len(results) == 0 {
 		return
 	}
@@ -86,26 +92,27 @@ func (e *lossBasedBandwidthEstimator) updateLossEstimate(results []cc.Acknowledg
 	e.lock.Lock()
 	defer e.lock.Unlock()
 
+	now := e.nowFn()
 	lossRatio := float64(packetsLost) / float64(len(results))
-	e.averageLoss = e.average(time.Since(e.lastLossUpdate), e.averageLoss, lossRatio)
-	e.lastLossUpdate = time.Now()
+	e.averageLoss = e.average(now.Sub(e.lastLossUpdate), e.averageLoss, lossRatio)
+	e.lastLossUpdate = now
 
 	increaseLoss := math.Max(e.averageLoss, lossRatio)
 	decreaseLoss := math.Min(e.averageLoss, lossRatio)
 
-	if increaseLoss < increaseLossThreshold && time.Since(e.lastIncrease) > increaseTimeThreshold {
+	if !limited && increaseLoss < increaseLossThreshold && now.Sub(e.lastIncrease) > increaseTimeThreshold {
 		e.log.Infof(
 			"loss controller increasing; averageLoss: %v, decreaseLoss: %v, increaseLoss: %v",
 			e.averageLoss, decreaseLoss, increaseLoss,
 		)
-		e.lastIncrease = time.Now()
+		e.lastIncrease = now
 		e.bitrate = clampInt(int(increaseFactor*float64(e.bitrate)), e.minBitrate, e.maxBitrate)
-	} else if decreaseLoss > decreaseLossThreshold && time.Since(e.lastDecrease) > decreaseTimeThreshold {
+	} else if decreaseLoss > decreaseLossThreshold && now.Sub(e.lastDecrease) > decreaseTimeThreshold {
 		e.log.Infof(
 			"loss controller decreasing; averageLoss: %v, decreaseLoss: %v, increaseLoss: %v",
 			e.averageLoss, decreaseLoss, increaseLoss,
 		)
-		e.lastDecrease = time.Now()
+		e.lastDecrease = now
 		e.bitrate = clampInt(int(float64(e.bitrate)*(1-0.5*decreaseLoss)), e.minBitrate, e.maxBitrate)
 	}
 }

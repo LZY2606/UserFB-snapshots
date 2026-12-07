@@ -27,6 +27,11 @@ const (
 // ErrSendSideBWEClosed is raised when SendSideBWE.WriteRTCP is called after SendSideBWE.Close.
 var ErrSendSideBWEClosed = errors.New("SendSideBwe closed")
 
+// errShortWrite is raised when the underlying writer of a stream reports a
+// short write. Short writes are never recorded in the send history, so they
+// cannot become feedback-able samples.
+var errShortWrite = errors.New("short write")
+
 // Pacer is the interface implemented by packet pacers.
 type Pacer interface {
 	interceptor.RTPWriter
@@ -55,6 +60,9 @@ type SendSideBWE struct {
 	latestBitrate int
 	minBitrate    int
 	maxBitrate    int
+
+	nowFn now
+	phase applicationPhase
 
 	close     chan struct{}
 	closeLock sync.RWMutex
@@ -123,6 +131,8 @@ func NewSendSideBWE(opts ...Option) (*SendSideBWE, error) {
 		latestBitrate:         latestBitrate,
 		minBitrate:            minBitrate,
 		maxBitrate:            maxBitrate,
+		nowFn:                 nil,
+		phase:                 applicationPhase{},
 		close:                 make(chan struct{}),
 	}
 	for _, opt := range opts {
@@ -130,15 +140,18 @@ func NewSendSideBWE(opts ...Option) (*SendSideBWE, error) {
 			return nil, err
 		}
 	}
+	if send.nowFn == nil {
+		send.nowFn = time.Now
+	}
 	if send.loggerFactory == nil {
 		send.loggerFactory = logging.NewDefaultLoggerFactory()
 	}
 	if send.pacer == nil {
 		send.pacer = newLeakyBucketPacer(send.latestBitrate, send.loggerFactory)
 	}
-	send.lossController = newLossBasedBWE(send.latestBitrate, send.loggerFactory)
+	send.lossController = newLossBasedBWE(send.latestBitrate, send.nowFn, send.loggerFactory)
 	send.delayController = newDelayController(delayControllerConfig{
-		nowFn:          time.Now,
+		nowFn:          send.nowFn,
 		initialBitrate: send.latestBitrate,
 		minBitrate:     send.minBitrate,
 		maxBitrate:     send.maxBitrate,
@@ -162,17 +175,34 @@ func (e *SendSideBWE) AddStream(info *interceptor.StreamInfo, writer interceptor
 
 	e.pacer.AddStream(info.SSRC, interceptor.RTPWriterFunc(
 		func(header *rtp.Header, payload []byte, attributes interceptor.Attributes) (int, error) {
+			// The packet belongs to the phase that is active the moment the
+			// underlying writer is entered. The phase lock is never held
+			// while calling the writer, so the writer may query or toggle
+			// the application limited state from its callbacks.
+			limited, phase := e.phase.snapshot()
 			if hdrExtID != 0 {
 				if attributes == nil {
 					attributes = make(interceptor.Attributes)
 				}
 				attributes.Set(cc.TwccExtensionAttributesKey, hdrExtID)
 			}
-			if err := e.feedbackAdapter.OnSent(time.Now(), header, len(payload), attributes); err != nil {
-				return 0, err
+			n, err := writer.Write(header, payload, attributes)
+			if err != nil {
+				return n, err
+			}
+			if wireLength := header.MarshalSize() + len(payload); n != wireLength {
+				// Short writes must not become feedback-able samples.
+				return n, errShortWrite
+			}
+			// Only now that the write succeeded do we commit the send to the
+			// history, attributed to the phase snapshot taken above.
+			if err := e.feedbackAdapter.OnSentWithAttribution(
+				e.nowFn(), header, len(payload), attributes, limited, phase,
+			); err != nil {
+				return n, err
 			}
 
-			return writer.Write(header, payload, attributes)
+			return n, nil
 		},
 	))
 
@@ -183,7 +213,7 @@ func (e *SendSideBWE) AddStream(info *interceptor.StreamInfo, writer interceptor
 //
 //nolint:cyclop
 func (e *SendSideBWE) WriteRTCP(pkts []rtcp.Packet, _ interceptor.Attributes) error {
-	now := time.Now()
+	now := e.nowFn()
 	e.closeLock.RLock()
 	defer e.closeLock.RUnlock()
 
@@ -231,8 +261,14 @@ func (e *SendSideBWE) WriteRTCP(pkts []rtcp.Packet, _ interceptor.Attributes) er
 			e.delayController.updateRTT(feedbackMinRTT)
 		}
 
-		e.lossController.updateLossEstimate(acks)
-		e.delayController.updateDelayEstimate(acks)
+		// The acknowledgments carry the application limited attribution of
+		// the phase their packets were sent in, frozen at send time. Only
+		// fresh samples are forwarded; limited samples may hold or lower the
+		// targets but never raise them.
+		lossAcks, lossLimitedAcks, delayAcks := splitAcksByAttribution(acks)
+		e.lossController.updateLossEstimate(lossAcks, false)
+		e.lossController.updateLossEstimate(lossLimitedAcks, true)
+		e.delayController.updateDelayEstimate(delayAcks)
 	}
 
 	return nil

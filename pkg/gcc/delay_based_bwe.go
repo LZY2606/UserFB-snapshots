@@ -22,6 +22,11 @@ type DelayStats struct {
 	Usage         usage
 	State         state
 	TargetBitrate int
+
+	// AppLimited carries the application limited attribution of the phase
+	// whose samples produced this update. Updates attributed to a limited
+	// phase may hold or lower the target but must never raise it.
+	AppLimited bool
 }
 
 type now func() time.Time

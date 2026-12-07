@@ -82,5 +82,6 @@ func (d *overuseDetector) onDelayStats(ds DelayStats) {
 		Usage:            use,
 		State:            0,
 		TargetBitrate:    0,
+		AppLimited:       ds.AppLimited,
 	})
 }

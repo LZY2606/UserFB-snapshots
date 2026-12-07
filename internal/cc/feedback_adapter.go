@@ -42,7 +42,7 @@ func NewFeedbackAdapter() *FeedbackAdapter {
 	return &FeedbackAdapter{history: newFeedbackHistory(250)}
 }
 
-func (f *FeedbackAdapter) onSentRFC8888(ts time.Time, header *rtp.Header, size int) error {
+func (f *FeedbackAdapter) onSentRFC8888(ts time.Time, header *rtp.Header, size int, appLimited bool, phase uint64) error {
 	f.lock.Lock()
 	defer f.lock.Unlock()
 
@@ -53,12 +53,16 @@ func (f *FeedbackAdapter) onSentRFC8888(ts time.Time, header *rtp.Header, size i
 		Departure:      ts,
 		Arrival:        time.Time{},
 		ECN:            0,
+		AppLimited:     appLimited,
+		Phase:          phase,
 	})
 
 	return nil
 }
 
-func (f *FeedbackAdapter) onSentTWCC(ts time.Time, extID uint8, header *rtp.Header, size int) error {
+func (f *FeedbackAdapter) onSentTWCC(
+	ts time.Time, extID uint8, header *rtp.Header, size int, appLimited bool, phase uint64,
+) error {
 	sequenceNumber := header.GetExtension(extID)
 	var tccExt rtp.TransportCCExtension
 	err := tccExt.Unmarshal(sequenceNumber)
@@ -75,6 +79,8 @@ func (f *FeedbackAdapter) onSentTWCC(ts time.Time, extID uint8, header *rtp.Head
 		Departure:      ts,
 		Arrival:        time.Time{},
 		ECN:            0,
+		AppLimited:     appLimited,
+		Phase:          phase,
 	})
 
 	return nil
@@ -83,13 +89,25 @@ func (f *FeedbackAdapter) onSentTWCC(ts time.Time, extID uint8, header *rtp.Head
 // OnSent records that and when an outgoing packet was sent for later mapping to
 // acknowledgments.
 func (f *FeedbackAdapter) OnSent(ts time.Time, header *rtp.Header, size int, attributes interceptor.Attributes) error {
+	return f.OnSentWithAttribution(ts, header, size, attributes, false, 0)
+}
+
+// OnSentWithAttribution is OnSent with explicit application limited
+// attribution: appLimited tells whether the packet was sent while the
+// application limited the media flow and phase identifies the application
+// limited phase. The attribution is stored with the send history and travels
+// with every acknowledgment derived from it, independent of the state at
+// feedback time.
+func (f *FeedbackAdapter) OnSentWithAttribution(
+	ts time.Time, header *rtp.Header, size int, attributes interceptor.Attributes, appLimited bool, phase uint64,
+) error {
 	hdrExtensionID := attributes.Get(TwccExtensionAttributesKey)
 	id, ok := hdrExtensionID.(uint8)
 	if ok && hdrExtensionID != 0 {
-		return f.onSentTWCC(ts, id, header, size)
+		return f.onSentTWCC(ts, id, header, size, appLimited, phase)
 	}
 
-	return f.onSentRFC8888(ts, header, size)
+	return f.onSentRFC8888(ts, header, size, appLimited, phase)
 }
 
 // unpackRunLengthChunk reads at most maxStatuses packet statuses from the
@@ -219,7 +237,25 @@ func (f *FeedbackAdapter) OnTransportCCFeedback(
 		f.referenceTimeInitialized = true
 	}
 
+	f.markReported(result)
+
 	return result, nil
+}
+
+// markReported tags every acknowledgment with its one-time loss and delay
+// sample flags and records the consumption in the send history, so duplicate,
+// late or overlapping feedback can never turn the same sent packet into more
+// than one sample per controller. The state lives inside the bounded history
+// entries and is evicted together with them.
+func (f *FeedbackAdapter) markReported(acks []Acknowledgment) {
+	for i := range acks {
+		loss, delay := f.history.markReported(feedbackHistoryKey{
+			ssrc:           acks[i].SSRC,
+			sequenceNumber: acks[i].SequenceNumber,
+		}, !acks[i].Arrival.IsZero())
+		acks[i].LossSample = loss
+		acks[i].DelaySample = delay
+	}
 }
 
 // OnRFC8888Feedback converts incoming Congestion Control Feedback RTCP packet
@@ -247,6 +283,8 @@ func (f *FeedbackAdapter) OnRFC8888Feedback(_ time.Time, feedback *rtcp.CCFeedba
 			}
 		}
 	}
+
+	f.markReported(result)
 
 	return result
 }
@@ -279,6 +317,34 @@ func (f *feedbackHistory) get(key feedbackHistoryKey) (Acknowledgment, bool) {
 	}
 
 	return Acknowledgment{}, false
+}
+
+// markReported records that the packet identified by key was reported by
+// feedback. The first report of a packet yields a loss sample (whether the
+// packet arrived or not); the first report carrying an arrival time yields a
+// delay sample. A packet first reported lost and later reported received
+// therefore feeds the loss controller once and the delay controller once, but
+// never the loss controller twice.
+func (f *feedbackHistory) markReported(key feedbackHistoryKey, arrived bool) (lossSample, delaySample bool) {
+	ent, ok := f.items[key]
+	if !ok {
+		return false, false
+	}
+	ack, ok := ent.Value.(Acknowledgment)
+	if !ok {
+		return false, false
+	}
+	if !ack.lossSampled {
+		ack.lossSampled = true
+		lossSample = true
+	}
+	if arrived && !ack.delaySampled {
+		ack.delaySampled = true
+		delaySample = true
+	}
+	ent.Value = ack
+
+	return lossSample, delaySample
 }
 
 func (f *feedbackHistory) add(ack Acknowledgment) {

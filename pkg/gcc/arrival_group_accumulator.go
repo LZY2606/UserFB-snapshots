@@ -38,6 +38,15 @@ func (a *arrivalGroupAccumulator) run(in <-chan []cc.Acknowledgment, agWriter fu
 				// ignore out of order arrivals
 				continue
 			}
+			if next.Phase != group.phase {
+				// Never build arrival groups across application limited
+				// phase boundaries; close the current group and start a
+				// new one attributed to the packet's own phase.
+				agWriter(group)
+				group = newArrivalGroup(next)
+
+				continue
+			}
 			if next.Departure.After(group.departure) {
 				// A sequence of packets which are sent within a burst_time interval
 				// constitute a group.

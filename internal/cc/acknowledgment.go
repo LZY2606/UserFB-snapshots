@@ -19,6 +19,29 @@ type Acknowledgment struct {
 	Departure      time.Time
 	Arrival        time.Time
 	ECN            rtcp.ECN
+
+	// AppLimited records whether the packet was sent while the application
+	// limited the media flow (e.g. a camera lowering its frame rate or a
+	// paused video). It is frozen when the packet is sent and travels with
+	// the acknowledgment no matter when feedback for it arrives.
+	AppLimited bool
+	// Phase identifies the application limited phase in which the packet was
+	// sent. The phase changes every time the application limited state
+	// actually flips, so packets of different phases must never be combined
+	// into arrival groups or throughput windows, even if both phases are
+	// unlimited.
+	Phase uint64
+	// LossSample is true when this report is the first report for the packet
+	// and may therefore feed the loss controller exactly once.
+	LossSample bool
+	// DelaySample is true when this report carries the first arrival
+	// information for the packet and may therefore feed the delay controller
+	// exactly once. A packet first reported lost and later reported received
+	// yields one DelaySample but no further LossSample.
+	DelaySample bool
+
+	lossSampled  bool
+	delaySampled bool
 }
 
 func (a Acknowledgment) String() string {

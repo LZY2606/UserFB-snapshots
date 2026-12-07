@@ -541,6 +541,8 @@ func TestFeedbackAdapterTWCC(t *testing.T) {
 			Size:           headers[0].MarshalSize() + 1200,
 			Departure:      t0,
 			Arrival:        t0.Add(4 * time.Microsecond),
+			LossSample:     true,
+			DelaySample:    true,
 		})
 
 		assert.Contains(t, results, Acknowledgment{
@@ -548,6 +550,8 @@ func TestFeedbackAdapterTWCC(t *testing.T) {
 			Size:           headers[1].MarshalSize() + 1200,
 			Departure:      t0,
 			Arrival:        t0.Add(104 * time.Microsecond),
+			LossSample:     true,
+			DelaySample:    true,
 		})
 
 		for i := uint16(2); i < 7; i++ {
@@ -556,6 +560,7 @@ func TestFeedbackAdapterTWCC(t *testing.T) {
 				Size:           headers[i].MarshalSize() + 1200,
 				Departure:      t0,
 				Arrival:        time.Time{},
+				LossSample:     true,
 			})
 		}
 
@@ -564,6 +569,8 @@ func TestFeedbackAdapterTWCC(t *testing.T) {
 			Size:           headers[7].MarshalSize() + 1200,
 			Departure:      t0,
 			Arrival:        t0.Add(116 * time.Microsecond),
+			LossSample:     true,
+			DelaySample:    true,
 		})
 
 		for i := uint16(8); i < 21; i++ {
@@ -572,6 +579,7 @@ func TestFeedbackAdapterTWCC(t *testing.T) {
 				Size:           headers[i].MarshalSize() + 1200,
 				Departure:      t0,
 				Arrival:        time.Time{},
+				LossSample:     true,
 			})
 		}
 
@@ -580,6 +588,8 @@ func TestFeedbackAdapterTWCC(t *testing.T) {
 			Size:           headers[21].MarshalSize() + 1200,
 			Departure:      t0,
 			Arrival:        t0.Add(120 * time.Microsecond),
+			LossSample:     true,
+			DelaySample:    true,
 		})
 	})
 
@@ -679,12 +689,16 @@ func TestFeedbackAdapterTWCC(t *testing.T) {
 			Size:           pkt65535.Header.MarshalSize() + 1200,
 			Departure:      t0,
 			Arrival:        t0.Add(4 * time.Microsecond),
+			LossSample:     true,
+			DelaySample:    true,
 		})
 		assert.Contains(t, results, Acknowledgment{
 			SequenceNumber: 0,
 			Size:           pkt0.Header.MarshalSize() + 1200,
 			Departure:      t0,
 			Arrival:        t0.Add(8 * time.Microsecond),
+			LossSample:     true,
+			DelaySample:    true,
 		})
 	})
 
@@ -748,6 +762,8 @@ func TestFeedbackAdapterTWCC(t *testing.T) {
 				Size:           headers[i].MarshalSize() + 1200,
 				Departure:      t0,
 				Arrival:        t0.Add(time.Duration((i + 1)) * 4 * time.Microsecond),
+				LossSample:     true,
+				DelaySample:    true,
 			})
 		}
 	})
@@ -1134,11 +1150,12 @@ func TestFeedbackAdapterTWCC_SparseRun(t *testing.T) {
 		acks, err := adapter.OnTransportCCFeedback(time.Time{}, feedback)
 		require.NoError(t, err)
 		require.Equal(t, []Acknowledgment{
-			{SequenceNumber: 65534, Size: 100},
-			{SequenceNumber: 0, Size: 100},
-			{SequenceNumber: 8188, Size: 100},
-			{SequenceNumber: 8190, Size: 100, Arrival: time.Time{}.Add(64*time.Millisecond + 750*time.Microsecond)},
-			{SequenceNumber: 8191, Size: 100},
+			{SequenceNumber: 65534, Size: 100, LossSample: true},
+			{SequenceNumber: 0, Size: 100, LossSample: true},
+			{SequenceNumber: 8188, Size: 100, LossSample: true},
+			{SequenceNumber: 8190, Size: 100, Arrival: time.Time{}.Add(64*time.Millisecond + 750*time.Microsecond),
+				LossSample: true, DelaySample: true},
+			{SequenceNumber: 8191, Size: 100, LossSample: true},
 		}, acks)
 	}
 }

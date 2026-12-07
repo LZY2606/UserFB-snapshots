@@ -83,7 +83,7 @@ func (c *rateController) updateRTT(rtt time.Duration) {
 }
 
 func (c *rateController) onDelayStats(ds DelayStats) {
-	now := time.Now()
+	now := c.now()
 
 	if !c.init {
 		c.delayStats = ds
@@ -107,7 +107,11 @@ func (c *rateController) onDelayStats(ds DelayStats) {
 	case stateHold:
 		// should never occur due to check above, but makes the linter happy
 	case stateIncrease:
-		c.target = clampInt(c.increase(now), c.minBitrate, c.maxBitrate)
+		// Updates produced by application limited samples may hold or lower
+		// the target, but must never raise it.
+		if !c.delayStats.AppLimited {
+			c.target = clampInt(c.increase(now), c.minBitrate, c.maxBitrate)
+		}
 		next = DelayStats{
 			Measurement:      c.delayStats.Measurement,
 			Estimate:         c.delayStats.Estimate,
@@ -116,6 +120,7 @@ func (c *rateController) onDelayStats(ds DelayStats) {
 			Usage:            c.delayStats.Usage,
 			State:            c.delayStats.State,
 			TargetBitrate:    c.target,
+			AppLimited:       c.delayStats.AppLimited,
 		}
 
 	case stateDecrease:
@@ -128,6 +133,7 @@ func (c *rateController) onDelayStats(ds DelayStats) {
 			Usage:            c.delayStats.Usage,
 			State:            c.delayStats.State,
 			TargetBitrate:    c.target,
+			AppLimited:       c.delayStats.AppLimited,
 		}
 	}
 

@@ -49,7 +49,7 @@ func (m *mockGCCWriteStream) Write(header *rtp.Header, payload []byte, _ interce
 
 	m.twccResponder.rtpChan <- pkt
 
-	return 0, err
+	return len(pkt), err
 }
 
 func TestSendSideBWE(t *testing.T) {

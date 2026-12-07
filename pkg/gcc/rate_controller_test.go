@@ -39,7 +39,7 @@ func TestRateControllerRun(t *testing.T) {
 
 	t0 := time.Time{}
 	mockNoFn := func() time.Time {
-		t0 = t0.Add(100 * time.Millisecond)
+		t0 = t0.Add(time.Second)
 
 		return t0
 	}

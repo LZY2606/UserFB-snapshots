@@ -13,12 +13,19 @@ import (
 type arrivalGroup struct {
 	departure time.Time
 	arrival   time.Time
+
+	// phase and appLimited attribute the group to the application limited
+	// phase its packets were sent in. Groups never span phases.
+	phase      uint64
+	appLimited bool
 }
 
 func newArrivalGroup(a cc.Acknowledgment) arrivalGroup {
 	return arrivalGroup{
-		departure: a.Departure,
-		arrival:   a.Arrival,
+		departure:  a.Departure,
+		arrival:    a.Arrival,
+		phase:      a.Phase,
+		appLimited: a.AppLimited,
 	}
 }
 
