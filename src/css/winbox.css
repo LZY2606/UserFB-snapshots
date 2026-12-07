@@ -216,6 +216,13 @@ body > .wb-body{
 .winbox.hide {
   display: none;
 }
+/* staged (undoable) close: kept connected but invisible and inert until undo or commit */
+.winbox.wb-closing {
+  visibility: hidden !important;
+  pointer-events: none !important;
+  transition: none;
+  animation: none;
+}
 .winbox.max {
   box-shadow: none;
 }

@@ -209,6 +209,7 @@ Instance member methods:
 - <a href="#winbox.move">winbox.**move**(x, y)</a>
 - <a href="#winbox.resize">winbox.**resize**(width, height)</a>
 - <a href="#winbox.close">winbox.**close**(boolean)</a>
+- <a href="#winbox.requestClose">winbox.**requestClose**()</a>
 - <a href="#winbox.focus">winbox.**focus**(state)</a>
 - <a href="#winbox.blur">winbox.**blur**(state)</a>
 - <a href="#winbox.hide">winbox.**hide**(state)</a>
@@ -374,6 +375,12 @@ Callback methods:
         <td>modal</td>
         <td>boolean</td>
         <td>Shows the window as modal.</td>
+    </tr>
+    <tr></tr>
+    <tr>
+        <td>closeGrace</td>
+        <td>number</td>
+        <td>Grace period in milliseconds before a requested close becomes final (default <code>0</code>). When greater than <code>0</code> the close button and <code>requestClose()</code> stage the window instead of destroying it, leaving time to undo. The window leaves the live stack, focus chain and minimized bar while its DOM, content, input values and listeners stay connected and intact; <code>0</code> settles the close immediately.</td>
     </tr>
     <tr></tr>
     <tr>
@@ -1078,6 +1085,28 @@ Close and destroy a window depending on custom conditional (e.g. by a confirmati
 ```js
 winbox.close(false || true);
 ```
+
+<a name="winbox.requestClose"></a>
+Request a close that can be undone while the optional `closeGrace` period (ms) is running.
+Returns a ticket exposing `undo()`, `commit()` and a `finished` Promise that resolves to
+`"restored"`, `"closed"` or `"vetoed"`. The first successful `undo()`/`commit()` returns `true`,
+any repeated or expired call returns `false`. The `onclose` callback is asked at most once per
+request and its synchronous truthy return vetoes the close, leaving the window untouched without
+starting a timer. With `closeGrace` set to `0` the ticket settles immediately and nothing is staged:
+```js
+const winbox = new WinBox({ title: "Draft", closeGrace: 5000 });
+
+const ticket = winbox.requestClose();
+// the window is now staged away (invisible, non-interactive, out of the stack and minimized bar)
+// but its DOM, content nodes, input values and listeners are all preserved
+
+ticket.undo();    // true on the first call: brings the exact window and state back
+ticket.commit();  // or close for good before the deadline
+
+const result = await ticket.finished; // "restored" | "closed" | "vetoed"
+```
+Calling `winbox.close()` directly during a staged close finishes that close immediately without
+asking `onclose` again; a direct close with no staged request still goes through the callback as before.
 
 #### Chaining Methods
 

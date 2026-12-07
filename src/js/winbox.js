@@ -75,6 +75,7 @@ function WinBox(params, _title){
         max,
         hidden,
         modal,
+        closeGrace,
 
         background,
         border,
@@ -132,6 +133,7 @@ function WinBox(params, _title){
             max = params["max"];
             hidden = params["hidden"];
             modal = params["modal"];
+            closeGrace = params["closeGrace"] > 0 ? params["closeGrace"] : 0;
 
             x = params["x"] || (modal ? "center" : 0);
             y = params["y"] || (modal ? "center" : 0);
@@ -269,6 +271,9 @@ function WinBox(params, _title){
     this.full = false;
     this.hidden = false;
     this.focused = false;
+    this.closeGrace = closeGrace || 0;
+    // active undoable close ticket, null when no close is staged
+    this._closing = null;
 
     this.onclose = onclose;
     this.onfocus = onfocus;
@@ -471,7 +476,15 @@ function register(self){
     addListener(getByClass(self.dom, "wb-close"), "click", function(event){
 
         preventEvent(event);
-        self.close() || (self = null);
+
+        if(self.closeGrace){
+
+            self.requestClose();
+        }
+        else{
+
+            self.close() || (self = null);
+        }
     });
 
     addListener(self.dom, "mousedown", function(event){
@@ -570,6 +583,9 @@ function addWindowListener(self, dir){
     }
 
     function mousedown(event){
+
+        // a staged window ignores synthetic drag events dispatched at its title bar
+        if(self._closing) return;
 
         // prevent the full iteration through the fallback chain of a touch event (touch > mouse > click)
         preventEvent(event, true);
@@ -910,6 +926,9 @@ WinBox.prototype.focus = function(state){
         return this.blur();
     }
 
+    // a staged-away window can not be brought back through focus
+    if(this._closing) return this;
+
     if(!this.focused){
 
         const stack_length = stack_win.length;
@@ -974,6 +993,9 @@ WinBox.prototype.hide = function(state){
         return this.show();
     }
 
+    // staged windows keep their own hidden state until undo restores it
+    if(this._closing) return this;
+
     if(!this.hidden){
 
         this.onhide && this.onhide();
@@ -994,6 +1016,9 @@ WinBox.prototype.show = function(state){
         return this.hide();
     }
 
+    // a staged window can not be revived by show() while waiting
+    if(this._closing) return this;
+
     if(this.hidden){
 
         this.onshow && this.onshow();
@@ -1013,6 +1038,9 @@ WinBox.prototype.minimize = function(state){
 
         return this.restore();
     }
+
+    // staged windows stay out of the minimize bar until undo restores them
+    if(this._closing) return this;
 
     if(is_fullscreen){
 
@@ -1070,6 +1098,9 @@ function focus_next(){
 
 WinBox.prototype.restore = function(){
 
+    // a staged window can not be revived by restore() while waiting
+    if(this._closing) return this;
+
     if(is_fullscreen){
 
         cancel_fullscreen();
@@ -1103,6 +1134,9 @@ WinBox.prototype.maximize = function(state){
 
         return this.restore();
     }
+
+    // staged windows can not change state while waiting
+    if(this._closing) return this;
 
     if(is_fullscreen){
 
@@ -1142,6 +1176,9 @@ WinBox.prototype.maximize = function(state){
  */
 
 WinBox.prototype.fullscreen = function(state){
+
+    // staged windows can not change state while waiting
+    if(this._closing) return this;
 
     if(this.min){
 
@@ -1200,32 +1237,358 @@ function cancel_fullscreen(){
 }
 
 /**
+ * Synchronous close. The synchronous onclose veto contract is preserved:
+ * a truthy return value of onclose aborts the close and this method returns true.
+ *
+ * A staged (undoable) close is finished immediately without asking onclose again.
+ *
  * @param {boolean=} force
  * @this WinBox
  */
 
 WinBox.prototype.close = function(force) {
 
+    const staged = this._closing;
+
+    if(staged){
+
+        // the callback was already consulted when the close was requested
+        finish_staged_close(staged);
+        return;
+    }
+
     if(this.onclose && this.onclose(force)){
 
         return true;
     }
 
-    if(this.min){
+    destroy_window(this);
+};
 
-        remove_min_stack(this);
+/**
+ * Requests a close. When closeGrace is greater than 0 the window is staged away
+ * for closeGrace milliseconds and a reversible ticket is returned; otherwise the
+ * close settles immediately and the ticket is already finished.
+ *
+ * The onclose callback is asked at most once per request, synchronously. A vetoed
+ * request leaves the window untouched, creates no timer and resolves to "vetoed".
+ *
+ * @this WinBox
+ * @return {Object} ticket with undo(), commit() and a finished Promise
+ */
+
+WinBox.prototype.requestClose = function() {
+
+    // repeated requests while staged reuse the same ticket
+    if(this._closing) return this._closing.ticket;
+
+    if(this.onclose && this.onclose()){
+
+        return create_ticket(null, "vetoed").ticket;
     }
 
-    stack_win.splice(stack_win.indexOf(this), 1);
+    if(!this.closeGrace){
 
-    this.unmount();
-    this.dom.remove();
-    this.dom.textContent = "";
-    this.dom["winbox"] = null;
-    this.body = null;
-    this.dom = null;
-    this.focused && focus_next();
+        destroy_window(this);
+        return create_ticket(null, "closed").ticket;
+    }
+
+    return stage_close(this);
 };
+
+/**
+ * Builds a ticket. A finished ticket resolves immediately with the result and
+ * its undo()/commit() can never succeed. A staged ticket is bound to its own
+ * state so an expired ticket can never affect a later close cycle.
+ *
+ * @param {Object=} state the staged state this ticket belongs to
+ * @param {string=} result "restored", "closed" or "vetoed"
+ * @return {{ticket: Object, resolve: Function}}
+ */
+
+function create_ticket(state, result){
+
+    let resolve;
+    const finished = new Promise(function(exec){ resolve = exec; });
+    const ticket = {
+
+        finished,
+        undo: function(){ return false; },
+        commit: function(){ return false; }
+    };
+
+    if(result){
+
+        resolve(result);
+    }
+    else{
+
+        ticket.undo = function(){ return undo_staged_close(state); };
+        ticket.commit = function(){ return commit_staged_close(state); };
+    }
+
+    return { ticket, resolve };
+}
+
+/**
+ * Restores an inline style to the exact value captured before staging,
+ * removing the override when the property was not set inline before.
+ *
+ * @param {CSSStyleDeclaration} style
+ * @param {string} prop
+ * @param {string} value
+ * @param {string=} priority
+ */
+
+function restore_style(style, prop, value, priority){
+
+    if(value){
+
+        style.setProperty(prop, value, priority || "");
+    }
+    else{
+
+        style.removeProperty(prop);
+    }
+}
+
+/**
+ * Stages the window away: it leaves the live stack, the focus chain and the
+ * minimized bar while its DOM, content nodes, input values and listeners stay
+ * alive and connected inside the same document.
+ *
+ * @param {WinBox} self
+ * @return {Object} the reversible ticket
+ */
+
+function stage_close(self){
+
+    const dom = self.dom;
+
+    // a browser-fullscreen window returns to window state first,
+    // restoring browser fullscreen on undo is not required
+    if(is_fullscreen === self){
+
+        cancel_fullscreen();
+    }
+
+    const was_min = self.min;
+    const was_max = self.max;
+    const was_hidden = self.hidden;
+    const was_focused = self.focused;
+
+    if(was_min){
+
+        remove_min_stack(self);
+    }
+
+    if(was_max){
+
+        // leave the maximized state so undo can re-enter it cleanly
+        self.max = false;
+        self.removeClass("max");
+    }
+
+    if(was_hidden){
+
+        // the staging visibility replaces the hide state until undo
+        self.hidden = false;
+        self.removeClass("hide");
+    }
+
+    stack_win.splice(stack_win.indexOf(self), 1);
+
+    if(was_focused){
+
+        self.blur();
+        focus_next();
+    }
+
+    // remember the plain (non-minimized) geometry so undo restores it
+    const geometry = {
+
+        x: self.x,
+        y: self.y,
+        width: self.width,
+        height: self.height
+    };
+
+    const state = {
+
+        self,
+        ticket: null,
+        resolve: null,
+        timer: null,
+        settled: false,
+        was_min,
+        was_max,
+        was_hidden,
+        was_focused,
+        geometry,
+        prev_visibility: "",
+        prev_pointer_events: "",
+        prev_z_index: "",
+        prev_priority: ""
+    };
+
+    const created = create_ticket(state);
+    state.ticket = created.ticket;
+    state.resolve = created.resolve;
+    self._closing = state;
+
+    // invisible, non-interactive and unreachable by hit testing,
+    // but still attached to the same document's connected tree;
+    // previous inline values are remembered to restore them verbatim
+    const style = dom.style;
+    state.prev_visibility = style.getPropertyValue("visibility");
+    state.prev_pointer_events = style.getPropertyValue("pointer-events");
+    state.prev_z_index = style.getPropertyValue("z-index");
+    state.prev_priority = style.getPropertyPriority("z-index");
+
+    dom.setAttribute("aria-hidden", "true");
+    addClass(dom, "wb-closing");
+    style.setProperty("visibility", "hidden");
+    style.setProperty("pointer-events", "none");
+    style.setProperty("z-index", "-1");
+
+    state.timer = setTimeout(function(){ finish_staged_close(state); }, self.closeGrace);
+
+    return state.ticket;
+}
+
+/**
+ * Deadline reached or an explicit commit: only the first terminal call wins.
+ *
+ * @param {Object} state
+ */
+
+function finish_staged_close(state){
+
+    const self = state.self;
+
+    if(state.settled || self._closing !== state) return;
+
+    state.settled = true;
+    clearTimeout(state.timer);
+
+    self._closing = null;
+    destroy_window(self);
+    state.resolve("closed");
+}
+
+/**
+ * @param {Object} state the staged state bound to this ticket
+ * @return {boolean} true only when this call settles the ticket as "closed"
+ */
+
+function commit_staged_close(state){
+
+    const self = state.self;
+
+    // settled tickets lose, and an old ticket must never reach a newer cycle
+    if(state.settled || self._closing !== state) return false;
+
+    state.settled = true;
+    clearTimeout(state.timer);
+    self._closing = null;
+    destroy_window(self);
+    state.resolve("closed");
+
+    return true;
+}
+
+/**
+ * Restores the staged window exactly to the state it had before staging.
+ *
+ * @param {Object} state the staged state bound to this ticket
+ * @return {boolean} true only when this call settles the ticket as "restored"
+ */
+
+function undo_staged_close(state){
+
+    const self = state.self;
+
+    // settled tickets lose, and an old ticket must never reach a newer cycle
+    if(state.settled || self._closing !== state) return false;
+
+    state.settled = true;
+    clearTimeout(state.timer);
+    self._closing = null;
+
+    const dom = self.dom;
+    const style = dom.style;
+
+    dom.removeAttribute("aria-hidden");
+    removeClass(dom, "wb-closing");
+    restore_style(style, "visibility", state.prev_visibility);
+    restore_style(style, "pointer-events", state.prev_pointer_events);
+    restore_style(style, "z-index", state.prev_z_index, state.prev_priority);
+
+    // rejoin the live stack without rebuilding anything
+    stack_win.push(self);
+
+    // restore plain position and size first, then the original window state
+    self.x = state.geometry.x;
+    self.y = state.geometry.y;
+    self.width = state.geometry.width;
+    self.height = state.geometry.height;
+    self.resize().move();
+
+    if(state.was_min){
+
+        self.minimize();
+    }
+    else if(state.was_max){
+
+        self.maximize();
+    }
+
+    if(state.was_hidden){
+
+        self.hide();
+    }
+
+    // a visible, non-minimized window may take focus back,
+    // otherwise the currently eligible window keeps it
+    if(!state.was_hidden && !state.was_min){
+
+        self.focus();
+    }
+
+    state.resolve("restored");
+
+    return true;
+}
+
+/**
+ * The original synchronous teardown, shared by direct close and staged commits.
+ * Mounted content is returned to its backstore only when the window really closes.
+ *
+ * @param {WinBox} self
+ */
+
+function destroy_window(self){
+
+    if(self.min){
+
+        remove_min_stack(self);
+    }
+
+    const index = stack_win.indexOf(self);
+
+    if(index !== -1){
+
+        stack_win.splice(index, 1);
+    }
+
+    self.unmount();
+    self.dom.remove();
+    self.dom.textContent = "";
+    self.dom["winbox"] = null;
+    self.body = null;
+    self.dom = null;
+    self.focused && focus_next();
+}
 
 /**
  * @param {number|string=} x

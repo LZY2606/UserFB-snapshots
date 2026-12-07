@@ -1,3 +1,10 @@
+## Unreleased
+
+- add option `closeGrace` (ms, default `0`) to stage a close instead of destroying the window immediately
+- add `winbox.requestClose()` returning a ticket with `undo()`, `commit()` and a `finished` Promise (`"restored"`, `"closed"`, `"vetoed"`)
+- staged windows leave the live stack, focus chain and minimized bar while keeping the same WinBox, DOM, content nodes, input values and listeners; mounted content is returned to its backstore only on a real close
+- the close button enters staged closing when `closeGrace > 0`; direct `close(force)` and the synchronous `onclose` veto contract are unchanged
+
 ## v0.2.7
 
 - support option "overflow" to allow the window moving outside the viewports border
