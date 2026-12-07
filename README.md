@@ -267,6 +267,66 @@ New in 2.0:
 * merge (copy layer with blend)
 * copy (copy layer without blend)
 * rotate (by angle, by times, by blend)
+* quilt (synthesize a larger texture from a small example image)
+
+### Texture quilting
+
+`quilt` builds a bigger texture from a small example image. It picks rectangular patches from the
+source, ranks every fitting source position by the RGB squared error over the already filled
+pixels, and solves one global two-label minimum cut per patch to decide whether each pixel keeps
+the old output or takes the incoming patch. The horizontal and vertical overlaps are solved
+jointly in a single graph (no per-seam union, no color averaging), and the alpha channel is copied
+per pixel but never enters the error or the cut.
+
+```javascript
+    const tgen = require("seamless-texture-generator");
+
+    // a tiny 4x4 RGBA example image, row-major, components 0-255
+    const source = {
+        width: 4,
+        height: 4,
+        data: [
+            24, 28, 42, 255,  60, 70, 96, 255, 120, 90, 70, 255, 200, 160, 120, 255,
+            30, 34, 50, 255,  72, 82, 108, 255, 132, 100, 80, 255, 210, 170, 130, 255,
+            40, 46, 64, 255,  88, 98, 124, 255, 148, 116, 92, 255, 220, 182, 140, 255,
+            52, 60, 80, 255, 104, 114, 140, 255, 164, 132, 104, 255, 230, 196, 152, 255
+        ]
+    };
+
+    const options = {
+        width: 16,          // output size, 6..128
+        height: 16,
+        patchWidth: 3,      // 3..source.width, strictly smaller than the output
+        patchHeight: 3,
+        overlapX: 1,        // 1..patchWidth-1
+        overlapY: 1,
+        tolerance: 0.25,    // candidates within minError * (1 + tolerance)
+        seed: 123456,       // uint32, drives a local LCG only
+        wrap: false         // true maps block coordinates modulo the output size
+    };
+
+    // standalone call: { width, height, data, provenance, placements }
+    const result = tgen.quilt(source, options);
+    // result.data is a Uint8ClampedArray; result.provenance (Int32Array) stores the
+    // source row-major index of the pixel that survived at every output cell, and
+    // result.placements records each block so the whole run can be replayed.
+
+    // the same operation as a chainable generator effect
+    const generator = tgen.init(options.width, options.height, "clamped");
+    generator.do("quilt", {source: source, options: options});
+
+    // the stored params are JSON-safe (the source data becomes a plain array) and
+    // render() replays the texture; the generator's calc.seed is left untouched
+    const texture = tgen
+        .init(options.width, options.height, "clamped")
+        .render(JSON.parse(JSON.stringify(generator.params())));
+```
+
+The standalone functions live in `src/quilt.js`: `tgen.quilt` is the `synthesize(source, options)`
+entry point and `tgen.cut(problem)` exposes the underlying minimum cut
+(`{width, height, oldRGBA, newRGBA, filled, forceOld, forceNew}` → `{labels, energy}`, label `0`
+keeps the old pixel and label `1` takes the new one). Both accept plain arrays or TypedArrays,
+never mutate their inputs, and use only CommonJS and Node built-in modules.
 
 ### Available events while rendering
 

@@ -108,5 +108,6 @@ require("./shapes/index")(SeamlessTextureGenerator);
 require("./effects/index")(SeamlessTextureGenerator);
 require("./filters/index")(SeamlessTextureGenerator);
 require("./tgen-tests")(SeamlessTextureGenerator);
+require("./quilt.js")(SeamlessTextureGenerator);
 
 module.exports = SeamlessTextureGenerator;
