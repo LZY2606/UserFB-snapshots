@@ -234,6 +234,9 @@ function activateTab(tab) {
 
   active = tab;
   editor.setState(tab.state);
+  // A tab whose document is being handed over is shown read-only; its
+  // neighbours in the same window stay editable.
+  editor?.setReadOnly?.(isTabTransferring(tab));
   preview.setBasePath(tab.path);
   preview.invalidate();
   preview.render(editor.getValue());
@@ -241,7 +244,9 @@ function activateTab(tab) {
   previewFind.reindex();
   el.previewPane.scrollTop = tab.previewScroll;
 
-  if (wasEditing) previewEditor.setEnabled(true);
+  // A tab being handed over stays non-editable while it is on screen; its
+  // neighbours are unaffected.
+  if (wasEditing && !isTabTransferring(tab)) previewEditor.setEnabled(true);
   renderTabs();
   tabBar.scrollIntoView(tab.id);
   refreshChrome();
@@ -270,27 +275,298 @@ function reorderTab(id, beforeId) {
 }
 
 /**
+ * Renderer state for moving a document between windows, one of the few places
+ * two renderer instances — source and receiver — have to agree on a protocol.
+ *
+ * A move is identified by the ticket the main process mints. On the source
+ * side an attempt holds the tab; on the receiving side the document sits in
+ * hidden staging until a commit publishes it exactly once. Keeping this on the
+ * function, not on a window, lets both halves run in one renderer for tests.
+ */
+function transferState() {
+  return (transferState.maps ??= {
+    attempts: new Map(),
+    starting: new Map(),
+    // Tickets already published or thrown away. A repeat preparation for one
+    // of them must not create a second staging or a second tab.
+    settled: new Set(),
+    staging: new Map(),
+    page: null,
+  });
+}
+
+/** Whether this tab is in a move (waiting on a save or staged away). */
+function isTabTransferring(tab) {
+  return !!tab && (!!tab.transferTicket || !!tab.transferPending);
+}
+
+/** Hold this tab still while its document is being handed over. */
+function pauseTransferTab(tab) {
+  tab.transferPending = true;
+  if (tab === active) {
+    // setEnabled(false) commits any pending in-preview edit first, so the
+    // snapshot taken for the move includes it.
+    editor?.setReadOnly?.(true);
+    previewEditor?.setEnabled?.(false);
+  }
+  renderTabs();
+}
+
+/** Give a tab back to the user, exactly as it was. */
+function resumeTransferTab(tab) {
+  tab.transferPending = false;
+  tab.transferTicket = null;
+  if (tab === active) {
+    editor?.setReadOnly?.(false);
+    if (settings?.wysiwyg) previewEditor?.setEnabled?.(true);
+  }
+  renderTabs();
+}
+
+/**
  * Dropping a tab outside the window moves that document — unsaved text and
  * all — to wherever it was let go: onto another jmd window, which takes it
  * over, or onto nothing, which opens a window of its own. The main process
  * owns that decision, since only it knows where the other windows are.
+ *
+ * The tab is paused now, but it is not removed: the main process reports
+ * success only after the receiving renderer has staged the document and
+ * confirmed it. Until then the source keeps its text, saved baseline, path,
+ * dirty flag and selection.
  */
 async function detachTab(tab, at) {
   if (!tab || !bridge?.detachTab) return false;
-  const moved = await bridge.detachTab({
-    path: tab.path,
-    content: textOf(tab),
+  if (isTabTransferring(tab)) return false; // already being moved
+  // A save (or save-as) this tab is waiting on has to finish first. A failed
+  // save or a cancelled Save As ends the move and leaves the tab in place.
+  const saving = tab.savePromise;
+  if (saving) {
+    const ok = await saving.catch(() => false);
+    if (!ok) {
+      flash(`Could not move ${nameOf(tab)}: the save did not finish`);
+      return false;
+    }
+  }
+  if (isTabTransferring(tab)) return false; // a repeated drag raced this one
+  pauseTransferTab(tab);
+  const content = textOf(tab);
+  // Marked before the main process is asked: a report can beat the invoke back
+  // to this renderer, and must still have somewhere to land.
+  const starting = {
+    ticket: null,
+    tab,
+    tabId: tab.id,
+    wasActive: tab === active,
+    content,
     saved: tab.saved,
-    x: at?.x ?? 0,
-    y: at?.y ?? 0,
-    // A window's only tab can join another window, but pulling it into a new
-    // one would just close this window and open an identical one.
-    lone: tabs.length < 2,
+    settled: false,
+  };
+  transferState().starting.set(tab, starting);
+  let result = null;
+  try {
+    result = await bridge.detachTab({
+      tabId: tab.id,
+      path: tab.path,
+      content,
+      saved: tab.saved,
+      x: at?.x ?? 0,
+      y: at?.y ?? 0,
+      // A window's only tab can join another window, but pulling it into a new
+      // one would just close this window and open an identical one.
+      lone: tabs.length < 2,
+    });
+  } catch {
+    result = null;
+  }
+  transferState().starting.delete(tab);
+  if (!result || !result.ticket || result.status !== 'pending') {
+    if (!starting.settled) resumeTransferTab(tab);
+    flash(`Could not move ${nameOf(tab)}`);
+    return false;
+  }
+  starting.ticket = result.ticket;
+  transferState().attempts.set(result.ticket, starting);
+  // The report may already have arrived while this invoke was in flight.
+  if (starting.earlyMessage) {
+    onTransferSourceMessage(starting.earlyMessage);
+    return true;
+  }
+  tab.transferTicket = result.ticket;
+  tab.transferPending = false;
+  flash(`Moving ${nameOf(tab)}…`);
+  renderTabs();
+  return true;
+}
+
+/**
+ * The main process has settled a move this window started. Only a commit
+ * removes the source tab; a cancel leaves it untouched and brings it back to
+ * the front if that is where the user left it.
+ */
+function onTransferSourceMessage(message) {
+  if (!message || typeof message.ticket !== 'string') return false;
+  let attempt = transferState().attempts.get(message.ticket);
+  // A report can beat the invoke that asked for the move back to this renderer.
+  // Only a ticket the request has already been handed is recognisable; an
+  // unknown ticket is not this window's and is ignored.
+  if (!attempt) {
+    for (const pending of transferState().starting.values()) {
+      if (pending.ticket === message.ticket) {
+        attempt = pending;
+        break;
+      }
+    }
+    if (!attempt) {
+      // Hold it against the one request that has not been handed its ticket
+      // yet; with several in flight there is no way to tell, so it is dropped
+      // and the main process will report again if it matters.
+      const pendingNow = [...transferState().starting.values()].filter((p) => p.ticket === null && !p.settled);
+      if (pendingNow.length === 1) pendingNow[0].earlyMessage = message;
+      return true;
+    }
+  }
+  if (attempt.settled) return false; // duplicate or stale
+  if (message.tabId != null && message.tabId !== attempt.tabId) return false;
+  attempt.settled = true;
+  transferState().attempts.delete(message.ticket);
+  transferState().starting.delete(attempt.tab);
+  const tab = attempt.tab;
+  if (message.status === 'committed') {
+    tab.transferTicket = null;
+    tab.transferPending = false;
+    if (tab === active) {
+      editor?.setReadOnly?.(false);
+      previewEditor?.setEnabled?.(!!settings?.wysiwyg);
+    }
+    if (tabs.includes(tab)) removeTab(tab);
+    flash(`Moved ${nameOf(tab)}`);
+    return true;
+  }
+  if (message.status === 'cancelled') {
+    resumeTransferTab(tab);
+    if (attempt.wasActive && tabs.includes(tab)) activateTab(tab);
+    renderTabs();
+    refreshChrome();
+    flash(`Move cancelled${message.reason ? ` (${message.reason})` : ''}`);
+    return true;
+  }
+  return false;
+}
+
+/**
+ * A token for this renderer instance, unique across reloads. The main process
+ * records it per webContents, so a reply from the page this one replaced
+ * cannot be mistaken for a confirmation.
+ */
+function makeTransferPage() {
+  return `page-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+/** Announce this page to the main process; replies carry the token back. */
+function installTransferPage(bridgeLike = bridge) {
+  transferState().page = transferState().page ?? makeTransferPage();
+  bridgeLike?.transferPage?.(transferState().page);
+  return transferState().page;
+}
+
+/**
+ * A document has arrived from another window. It is built as a detached state,
+ * then kept out of `tabs` entirely: until the commit it cannot be edited,
+ * saved, closed, dragged, or seen as a tab at all.
+ */
+function onTransferBegin(message) {
+  if (!message || typeof message.ticket !== 'string') return false;
+  if (transferState().settled.has(message.ticket)) return false;
+  const existing = transferState().staging.get(message.ticket);
+  if (existing) {
+    // A repeated preparation must not make a second tab, or report readiness
+    // twice for the same document.
+    if (!existing.committed && !existing.reported) {
+      existing.reported = true;
+      bridge?.transferReady?.({
+        ticket: message.ticket,
+        page: transferState().page,
+        content: existing.document.content,
+      });
+    }
+    return true;
+  }
+  const document = message.document;
+  if (!document || typeof document.content !== 'string') {
+    bridge?.transferReject?.({
+      ticket: message.ticket,
+      page: transferState().page,
+      reason: 'bad-document',
+    });
+    return false;
+  }
+  const entry = {
+    ticket: message.ticket,
+    sourceId: message.sourceId ?? null,
+    document: {
+      path: document.path ?? null,
+      content: document.content,
+      saved: document.saved ?? document.content,
+    },
+    committed: false,
+    reported: false,
+  };
+  transferState().staging.set(message.ticket, entry);
+  entry.reported = true;
+  bridge?.transferReady?.({
+    ticket: message.ticket,
+    page: transferState().page,
+    content: entry.document.content,
   });
-  if (!moved) return false;
-  flash(`Moved ${nameOf(tab)} to ${moved === 'merged' ? 'another' : 'a new'} window`);
-  // The text is safe in the other window, so this copy goes without a prompt.
-  removeTab(tab);
+  return true;
+}
+
+/**
+ * Publish the staged document as a real tab. Called once, on commit; a repeat
+ * finds no staging and does nothing, so the target shows it exactly once.
+ */
+function onTransferCommit(message) {
+  if (!message || typeof message.ticket !== 'string') return false;
+  const entry = transferState().staging.get(message.ticket);
+  if (!entry || entry.committed) return false;
+  entry.committed = true;
+  transferState().staging.delete(message.ticket);
+  const settled = transferState().settled;
+  settled.add(message.ticket);
+  if (settled.size > 64) settled.delete(settled.values().next().value);
+  const { document } = entry;
+  let tab;
+  // An untouched blank tab is still just an empty frame and takes the
+  // document the way an opened file would. Any tab with content — including
+  // one open at the same path — stays, and the document gets its own tab.
+  if (active && isEmptyTab(active) && !isTabTransferring(active)) {
+    tab = loadDocument(document.path, document.content);
+    tab.saved = document.saved ?? document.content;
+  } else {
+    tab = newTab({ path: document.path, content: document.content, activate: false });
+    // The saved baseline travels with the document, so unsaved text is still
+    // dirty in its new window.
+    tab.saved = document.saved ?? document.content;
+  }
+  activateTab(tab);
+  renderTabs();
+  refreshChrome();
+  refreshCounts();
+  flash(`Received ${nameOf(tab)}`);
+  return true;
+}
+
+/** The move was called off; throw the hidden staging away. */
+function onTransferCancel(message) {
+  if (!message || typeof message.ticket !== 'string') return false;
+  const entry = transferState().staging.get(message.ticket);
+  if (!entry) return true; // already settled, or a late duplicate
+  if (entry.committed) return false; // a published document never goes back
+  transferState().staging.delete(message.ticket);
+  const settled = transferState().settled;
+  settled.add(message.ticket);
+  if (settled.size > 64) settled.delete(settled.values().next().value);
+  bridge?.transferCancelled?.({ ticket: message.ticket, page: transferState().page });
   return true;
 }
 
@@ -310,6 +586,8 @@ function adoptTab({ path, content, saved }) {
  */
 async function closeTab(tab) {
   if (!tab) return false;
+  // A document being handed over cannot also be closed out from under the move.
+  if (isTabTransferring(tab)) return false;
   if (isTabDirty(tab)) {
     activateTab(tab);
     const choice = (await bridge?.confirmClose(nameOf(tab))) ?? 'discard';
@@ -323,6 +601,8 @@ async function closeTab(tab) {
 function removeTab(tab) {
   const index = tabs.indexOf(tab);
   if (index < 0) return false;
+  // Release anything the live view held for this tab before the model goes.
+  if (tab === active) editor?.setReadOnly?.(false);
   tabs.splice(index, 1);
   if (!tabs.length) {
     if (bridge) {
@@ -351,6 +631,8 @@ function renderTabs() {
       name: nameOf(tab),
       path: tab.path,
       dirty: isTabDirty(tab),
+      // A tab waiting on a move, or holding one, is shown but not usable.
+      moving: isTabTransferring(tab) || !!tab.transferTicket,
     })),
     active?.id ?? null,
   );
@@ -385,12 +667,16 @@ function fileChangedOnDisk(path, content) {
   if (lastWritten.get(path) === content) return; // our own save, coming back
   for (const tab of tabs) {
     if (tab.path !== path) continue;
-    if (textOf(tab) === content) {
-      tab.saved = content;
-      continue;
-    }
+    // A tab in the middle of a move or a save is not updated behind its back.
+    if (isTabTransferring(tab) || tab.savePending) continue;
+    // Unsaved work keeps its own version: the same path in another window is
+    // not this tab, and its saved baseline must not be raised to disk content.
     if (isTabDirty(tab)) {
       flash(`${nameOf(tab)} changed on disk — your unsaved version is kept`);
+      continue;
+    }
+    if (textOf(tab) === content) {
+      tab.saved = content;
       continue;
     }
     reloadTab(tab, content);
@@ -823,16 +1109,51 @@ el.preview.addEventListener('dblclick', (event) => {
 
 async function save({ as = false } = {}) {
   if (!active) return false;
+  const tab = active;
+  // A tab whose document is being handed over does not also save.
+  if (!!tab.transferTicket || !!tab.transferPending) return false;
+  if (tab.savePending) return false;
   previewEditor.commit({ rerender: true });
-  const content = editor.getValue();
-  const result = as
-    ? await bridge?.saveAs({ path: active.path, content })
-    : await bridge?.save({ path: active.path, content });
-  if (!result) return false;
-  active.path = result.path;
-  active.saved = content;
+  // The bytes written are the ones in this tab *now*; typing during the write
+  // leaves the tab dirty even though the file saved.
+  const content = textOf(tab);
+  const askedPath = tab.path;
+  let result;
+  const pending = (async () => {
+    try {
+      result = as
+        ? await bridge?.saveAs({ path: askedPath, content })
+        : await bridge?.save({ path: askedPath, content });
+    } catch {
+      result = null;
+    }
+    return !!result;
+  })();
+  tab.savePending = true;
+  // A move of this tab waits for exactly this save; a cancel or a failure ends
+  // the move instead of handing over a document whose write never landed.
+  tab.savePromise = pending;
+  let ok = false;
+  try {
+    ok = await pending;
+  } finally {
+    tab.savePending = false;
+    if (tab.savePromise === pending) tab.savePromise = null;
+  }
+  if (!ok || !result) {
+    // A cancelled Save As writes nothing: the tab keeps its path and baseline.
+    flash(as ? 'Save As cancelled' : `Could not save ${nameOf(tab)}`);
+    return false;
+  }
+  // The receipt belongs to the tab that asked, never to whatever happens to be
+  // active now. Both its path and its saved baseline move together, and the
+  // baseline is the content that was actually written.
+  tab.path = result.path;
+  tab.saved = content;
   lastWritten.set(result.path, content);
-  preview.setBasePath(result.path);
+  // The preview may be showing another tab by now; only point it at this
+  // document's folder when this tab is still the one on screen.
+  if (tab === active) preview.setBasePath(result.path);
   refreshChrome();
   flash(`Saved ${bridge?.basename?.(result.path) ?? ''}`);
   return true;
@@ -975,6 +1296,10 @@ function publishShortcuts() {
 
 bridge?.onFileOpened(({ path, content }) => openInTab(path, content));
 bridge?.onTabAdopt?.((payload) => adoptTab(payload));
+bridge?.onTabTransferBegin?.((message) => onTransferBegin(message));
+bridge?.onTabTransferCommit?.((message) => onTransferCommit(message));
+bridge?.onTabTransferCancel?.((message) => onTransferCancel(message));
+bridge?.onTabTransferSource?.((message) => onTransferSourceMessage(message));
 bridge?.onFileChanged?.(({ path, content }) => fileChangedOnDisk(path, content));
 bridge?.onMenuSave(() => save());
 bridge?.onMenuSaveAs(() => save({ as: true }));
@@ -1033,6 +1358,12 @@ window.__jmd = {
   closeTab,
   detachTab,
   adoptTab,
+  onTransferBegin,
+  onTransferCommit,
+  onTransferCancel,
+  onTransferSourceMessage,
+  installTransferPage,
+  transferState,
   activateTab,
   syncScroll,
   save,
@@ -1066,6 +1397,11 @@ setWide(settings.wide);
 setLayout(['editor', 'split', 'preview'].includes(settings.layout) ? settings.layout : 'split');
 // The boot sequence below decides where the caret lands, so no announcement.
 setVim(settings.vim, { announce: false });
+
+// Announce this page before anything can try to move a document to it. The
+// token is what lets the main process tell a reply from this renderer apart
+// from a reply by the page it replaced after a reload.
+installTransferPage(bridge);
 publishShortcuts();
 
 (async () => {

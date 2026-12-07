@@ -154,6 +154,17 @@ body[data-platform='darwin'] #titlebar {
   opacity: 0.5;
 }
 
+/* A document in transit or waiting on a save: still there, not editable. */
+.tab.is-moving {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.tab.is-moving .tab-name::after {
+  content: ' …';
+  color: var(--fg-muted);
+}
+
 .tab-name {
   flex: 1 1 auto;
   min-width: 0;

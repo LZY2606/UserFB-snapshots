@@ -44,6 +44,11 @@ export class TabBar {
     strip.addEventListener('dragstart', (event) => {
       const tab = event.target.closest?.('.tab');
       if (!tab) return;
+      // A document being handed over stays put until the receiver confirms.
+      if (tab.classList.contains('is-moving')) {
+        event.preventDefault();
+        return;
+      }
       this.draggingId = Number(tab.dataset.id);
       tab.classList.add('is-dragging');
       event.dataTransfer.effectAllowed = 'move';
@@ -115,6 +120,11 @@ export class TabBar {
       if (el.title !== title) el.title = title;
       el.classList.toggle('is-dirty', tab.dirty);
       el.classList.toggle('is-active', tab.id === activeId);
+      // A tab on its way to another window: visible, but not a normal tab yet.
+      el.classList.toggle('is-moving', !!tab.moving);
+      el.draggable = !tab.moving;
+      if (tab.moving) el.setAttribute('aria-busy', 'true');
+      else el.removeAttribute('aria-busy');
       el.setAttribute('aria-selected', String(tab.id === activeId));
       // Reinsert only when the order actually changed.
       if (this.strip.children[index] !== el) {

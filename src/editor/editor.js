@@ -213,6 +213,10 @@ export class Editor {
     this.vim = false;
     /** Holds the vim extension so it can be swapped without rebuilding a state. */
     this.vimCompartment = new Compartment();
+    /** Holds read-only-ness while a document is being handed to another window. */
+    this.readOnlyCompartment = new Compartment();
+    /** Whether the live document currently accepts edits. */
+    this.readOnly = false;
 
     const updateListener = EditorView.updateListener.of((update) => {
       if (update.docChanged && !this.applyingRemoteEdit) {
@@ -266,7 +270,11 @@ export class Editor {
   createState(text) {
     return EditorState.create({
       doc: text,
-      extensions: [this.vimCompartment.of(vimExtension(this.vim)), ...this.extensions],
+      extensions: [
+        this.vimCompartment.of(vimExtension(this.vim)),
+        this.readOnlyCompartment.of(EditorState.readOnly.of(this.readOnly)),
+        ...this.extensions,
+      ],
     });
   }
 
@@ -295,10 +303,13 @@ export class Editor {
     this.#reportVim();
   }
 
-  /** The same state, configured for the vim setting in force. */
+  /** The same state, configured for the vim and read-only settings in force. */
   #withVim(state) {
     return state.update({
-      effects: this.vimCompartment.reconfigure(vimExtension(this.vim)),
+      effects: [
+        this.vimCompartment.reconfigure(vimExtension(this.vim)),
+        this.readOnlyCompartment.reconfigure(EditorState.readOnly.of(this.readOnly)),
+      ],
     }).state;
   }
 
@@ -311,6 +322,21 @@ export class Editor {
 
   getValue() {
     return this.view.state.doc.toString();
+  }
+
+  /**
+   * Stop (or allow) edits in the live document. Used while a tab is being
+   * moved to another window: the text has to stay put until the receiver
+   * confirms. Documents parked in other tabs get the same setting through
+   * `createState` when they are swapped back in.
+   */
+  setReadOnly(enabled) {
+    enabled = !!enabled;
+    if (this.readOnly === enabled) return;
+    this.readOnly = enabled;
+    this.view.dispatch({
+      effects: this.readOnlyCompartment.reconfigure(EditorState.readOnly.of(enabled)),
+    });
   }
 
   /** Replace the whole document without reporting a user edit. */

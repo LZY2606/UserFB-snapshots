@@ -51,7 +51,13 @@ contextBridge.exposeInMainWorld('jmd', {
   exportHtml: (payload) => ipcRenderer.invoke('file:export-html', payload),
   confirmClose: (name) => ipcRenderer.invoke('dialog:confirm-close', name),
   /** Move one document, unsaved text included, into a window of its own. */
-  detachTab: (payload) => ipcRenderer.invoke('tab:detach', payload),
+  detachTab: (payload) => ipcRenderer.invoke('tab:transfer', payload),
+  /** Report this renderer instance's boot token to the main process. */
+  transferPage: (page) => ipcRenderer.send('tab:transfer-page', page),
+  /** The receiving side's replies to a move it has been asked to take. */
+  transferReady: (message) => ipcRenderer.invoke('tab:transfer-ready', message),
+  transferReject: (message) => ipcRenderer.invoke('tab:transfer-reject', message),
+  transferCancelled: (message) => ipcRenderer.invoke('tab:transfer-cancelled', message),
   /** The files this window has open, which the main process then watches. */
   watchFiles: (paths) => ipcRenderer.send('files:watch', paths),
   openExternal: (url) => ipcRenderer.invoke('shell:open-external', url),
@@ -86,6 +92,12 @@ contextBridge.exposeInMainWorld('jmd', {
   onFileOpened: listen('file:opened'),
   /** A document dragged out of another window, arriving in this one. */
   onTabAdopt: listen('tab:adopt'),
+  /** A transfer request: stage the document hidden, then ready/commit/cancel. */
+  onTabTransferBegin: listen('tab:transfer-begin'),
+  onTabTransferCommit: listen('tab:transfer-commit'),
+  onTabTransferCancel: listen('tab:transfer-cancel'),
+  /** How a move this window started ended, so the source tab can react. */
+  onTabTransferSource: listen('tab:transfer-source'),
   /** An open file was rewritten by something else. */
   onFileChanged: listen('file:changed'),
   onMenuSave: listen('menu:save'),

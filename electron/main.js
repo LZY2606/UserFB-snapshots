@@ -1,5 +1,6 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, screen, shell } = require('electron');
 const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const { pathToFileURL } = require('node:url');
@@ -467,35 +468,337 @@ ipcMain.handle('dialog:confirm-close', async (event, name) => {
   return choice;
 });
 
-/**
- * A tab dropped outside its window goes wherever it was let go: into another
- * jmd window that happens to be under the pointer, or into a new window opened
- * on the spot. The text travels through this call rather than being re-read
- * from disk, so unsaved work — and an untitled document — survives the move.
- *
- * @returns {'merged'|'detached'|false} false when the move did not happen
- */
-ipcMain.handle('tab:detach', (event, { path: filePath, content, saved, x, y, lone }) => {
-  const source = BrowserWindow.fromWebContents(event.sender);
-  const document = { path: filePath ?? null, content, saved };
+// ------------------------------------------------------------ tab transfer
+//
+// A tab dropped outside its window moves in two phases. Nothing is handed over
+// until the receiving renderer has put the document in hidden staging and said
+// so. A transfer belongs to one source window *and* one source tab; the main
+// process mints a ticket for one attempt, binds it to the renderer instance
+// that is currently alive in the target (registered per webContents), and
+// refuses replies from any other renderer. The source renderer keeps its tab,
+// its text and its saved baseline until the commit arrives.
 
-  const target = windowAt(x, y, source);
-  if (target) {
-    target.webContents.send('tab:adopt', document);
-    target.focus();
-    return 'merged';
+/** In-flight transfers, keyed by ticket. */
+const transfers = new Map();
+/** At most one running transfer per [source window, source tab]. */
+const transfersByIdentity = new Map();
+/** The transfer waiting on each target webContents, for outcome reporting. */
+const transfersByTarget = new WeakMap();
+/** The renderer page currently alive in each webContents (a boot token). */
+const rendererPages = new WeakMap();
+
+const TRANSFER_TIMEOUT_MS = 5000;
+const identityKey = (windowId, tabId) => `${windowId}:${tabId}`;
+const identityOf = (record) => identityKey(record.sourceId, record.tabId);
+
+function safeSend(wc, channel, payload) {
+  if (!wc || wc.isDestroyed()) return;
+  try {
+    wc.send(channel, payload);
+  } catch {
+    /* the page went away between the check and the send */
+  }
+}
+
+/** Remove a transfer's timers and map entries; no UI or window side effects. */
+function dropTransfer(record) {
+  if (record.timer) clearTimeout(record.timer);
+  record.timer = null;
+  transfers.delete(record.ticket);
+  if (transfersByIdentity.get(identityOf(record)) === record) {
+    transfersByIdentity.delete(identityOf(record));
+  }
+  if (transfersByTarget.get(record.target.wc) === record) {
+    transfersByTarget.delete(record.target.wc);
+  }
+  unbindTransfer(record);
+}
+
+/** Tell the source renderer whether the document may leave its window. */
+function notifySource(record, payload) {
+  safeSend(record.source.wc, 'tab:transfer-source', {
+    ticket: record.ticket,
+    tabId: record.tabId,
+    ...payload,
+  });
+}
+
+/** Take the transfer's temporary target out of service. */
+function discardTarget(record) {
+  const { win, wc, isNew } = record.target;
+  if (isNew) {
+    // A window opened only for this move carries no document of the user's
+    // yet; it is an empty frame and is closed outright. The source window is
+    // never closed from here — that keeps the normal unsaved-close prompt.
+    if (!win.isDestroyed()) {
+      try {
+        win.destroy();
+      } catch {
+        /* already gone */
+      }
+    }
+  } else {
+    safeSend(wc, 'tab:transfer-cancel', { ticket: record.ticket, reason: record.reason });
+  }
+}
+
+/** Call the move off; the source tab keeps its text, baseline, path and state. */
+function cancelTransfer(record, reason, { notify = true, restoreActive = true } = {}) {
+  if (!record.active) return false;
+  record.active = false;
+  record.reason = reason;
+  dropTransfer(record);
+  discardTarget(record);
+  if (notify) {
+    notifySource(record, {
+      status: 'cancelled',
+      reason,
+      restoreActive,
+    });
+  }
+  return true;
+}
+
+/**
+ * Commit the move: the source renderer may drop its tab and the target may
+ * publish the staged document exactly once.
+ */
+function commitTransfer(record) {
+  if (!record.active) return false;
+  record.active = false;
+  dropTransfer(record);
+  notifySource(record, { status: 'committed' });
+  safeSend(record.target.wc, 'tab:transfer-commit', { ticket: record.ticket });
+  return true;
+}
+
+/** Listen for everything that can end an in-flight transfer. */
+function bindTransfer(record) {
+  const { win: targetWin, wc: targetWc, isNew } = record.target;
+  const { win: sourceWin, wc: sourceWc } = record.source;
+
+  const onTargetClosed = () => cancelTransfer(record, 'target-closed');
+  const onTargetGone = () => cancelTransfer(record, 'renderer-gone');
+  const onTargetReload = () => {
+    // The initial load of a brand-new target is its first page, not a reload;
+    // every load after that replaced the renderer the request was bound to.
+    // On an existing window any load while preparing is a reload.
+    if (!record.active) return;
+    if (isNew && !record.everLoaded) return;
+    cancelTransfer(record, 'renderer-reload');
+  };
+  const onLoadFailed = () => {
+    if (record.active) cancelTransfer(record, 'load-failed');
+  };
+  const onLoadFinished = () => {
+    if (!record.active || record.beginSent) return;
+    sendBegin(record);
+  };
+  const onSourceClosed = () => {
+    // Cancel, but tell the renderer too: it has to release the tab it paused
+    // so the ordinary unsaved-close prompt can take over. No restore is asked
+    // for, because the window is already on its way out.
+    cancelTransfer(record, 'source-closed', { restoreActive: false });
+  };
+
+  targetWc.once('destroyed', onTargetGone);
+  targetWc.on('render-process-gone', onTargetGone);
+  targetWc.on('did-start-loading', onTargetReload);
+  targetWin.once('closed', onTargetClosed);
+  sourceWc.once('destroyed', onSourceClosed);
+  sourceWc.on('render-process-gone', onSourceClosed);
+  sourceWin.once('close', onSourceClosed);
+  sourceWin.once('closed', onSourceClosed);
+
+  if (isNew) {
+    targetWc.once('did-finish-load', () => {
+      record.everLoaded = true;
+      onLoadFinished();
+    });
+    targetWc.once('did-fail-load', onLoadFailed);
   }
 
-  // Pulling a window's only tab into a new window would close one window and
-  // open an identical one; dropping it on another window is still a real move.
-  if (lone) return false;
+  record.unbind = () => {
+    targetWc.removeListener('render-process-gone', onTargetGone);
+    targetWc.removeListener('did-start-loading', onTargetReload);
+    targetWc.removeListener('did-finish-load', onLoadFinished);
+    targetWc.removeListener('did-fail-load', onLoadFailed);
+    sourceWc.removeListener('destroyed', onSourceClosed);
+    sourceWc.removeListener('render-process-gone', onSourceClosed);
+    sourceWin.removeListener('close', onSourceClosed);
+    sourceWin.removeListener('closed', onSourceClosed);
+    // `once` handlers cannot be removed after they have fired, and removeListener
+    // is harmless then.
+    targetWc.removeListener('destroyed', onTargetGone);
+    targetWin.removeListener('closed', onTargetClosed);
+  };
+}
 
-  const win = createWindow(null, { show: false });
-  win.webContents.once('did-finish-load', () => win.webContents.send('tab:adopt', document));
-  placeAt(win, x, y);
-  win.show();
-  return 'detached';
+function unbindTransfer(record) {
+  record.unbind?.();
+  record.unbind = null;
+}
+
+/** Ask the target renderer to stage the document. */
+function sendBegin(record) {
+  record.beginSent = true;
+  record.targetPage = rendererPages.get(record.target.wc) ?? null;
+  safeSend(record.target.wc, 'tab:transfer-begin', {
+    ticket: record.ticket,
+    sourceId: record.sourceId,
+    tabId: record.tabId,
+    document: record.document,
+  });
+}
+
+/**
+ * Whether this reply comes from the renderer instance bound to the transfer.
+ * The sender is the authority; its boot token is one the main process itself
+ * recorded for that webContents. A page that has since reloaded has a new
+ * token, so its old instance cannot confirm the move.
+ */
+function replyIsFromReceiver(record, event, page) {
+  if (!record || !record.active) return false;
+  if (event.sender !== record.target.wc) return false;
+  const current = rendererPages.get(event.sender);
+  if (!current || typeof page !== 'string' || page !== current) return false;
+  if (record.targetPage && current !== record.targetPage) return false;
+  if (!record.targetPage) record.targetPage = current; // bind on first reply
+  return true;
+}
+
+/**
+ * A tab dropped outside its window goes wherever it was let go: into another
+ * jmd window under the pointer, or into a new window opened on the spot. The
+ * text travels through this call, so unsaved work — and an untitled document —
+ * survives the move.
+ *
+ * The call returns once the target has been asked to stage the document. The
+ * source tab is not removed here; that happens when the target confirms.
+ *
+ * @returns {Promise<{ticket: string|null, status: string, reason?: string}>}
+ */
+ipcMain.handle(
+  'tab:transfer',
+  async (event, { tabId, path: filePath, content, saved, x, y, lone } = {}) => {
+    const source = BrowserWindow.fromWebContents(event.sender);
+    if (!source) return { ticket: null, status: 'cancelled', reason: 'no-source' };
+    if (!Number.isInteger(tabId)) {
+      return { ticket: null, status: 'cancelled', reason: 'bad-identity' };
+    }
+    const sourceId = source.id;
+    const identity = identityKey(sourceId, tabId);
+
+    // A repeated request returns the ticket already running; it must not give
+    // the attempt a fresh deadline.
+    const running = transfersByIdentity.get(identity);
+    if (running?.active) return { ticket: running.ticket, status: 'pending' };
+
+    if (typeof content !== 'string') {
+      return { ticket: null, status: 'cancelled', reason: 'bad-document' };
+    }
+    const document = { path: filePath ?? null, content, saved: saved ?? content };
+
+    const under = windowAt(x, y, source);
+    let target;
+    if (under) {
+      target = { win: under, wc: under.webContents, isNew: false };
+      under.focus();
+    } else {
+      // A window's only tab can join another window, but pulling it into a new
+      // window would just close one window and open an identical one.
+      if (lone) return { ticket: null, status: 'cancelled', reason: 'lone-tab' };
+      const win = createWindow(null, { show: false });
+      placeAt(win, x, y);
+      win.show();
+      target = { win, wc: win.webContents, isNew: true };
+    }
+
+    const record = {
+      ticket: randomUUID(),
+      sourceId,
+      tabId,
+      source: { win: source, wc: event.sender },
+      target,
+      document,
+      active: true,
+      beginSent: false,
+      everLoaded: false,
+      targetPage: null,
+      timer: null,
+      unbind: null,
+      reason: null,
+    };
+    record.timer = setTimeout(() => cancelTransfer(record, 'timeout'), TRANSFER_TIMEOUT_MS);
+
+    transfers.set(record.ticket, record);
+    transfersByIdentity.set(identity, record);
+    transfersByTarget.set(target.wc, record);
+    bindTransfer(record);
+
+    // The staging request goes out only once the target has a page that has
+    // announced itself. A brand-new window has none yet, so it waits for the
+    // load below; an existing window normally has one already. Either way the
+    // five-second deadline above is the only clock.
+    if (rendererPages.has(target.wc) && !target.isNew) sendBegin(record);
+
+    return { ticket: record.ticket, status: 'pending' };
+  },
+);
+
+// The currently alive renderer in a webContents announces itself at boot.
+ipcMain.on('tab:transfer-page', (event, page) => {
+  if (typeof page !== 'string' || !page) return;
+  const wc = event.sender;
+  const previous = rendererPages.get(wc);
+  rendererPages.set(wc, page);
+  const record = transfersByTarget.get(wc);
+  if (!record?.active) return;
+  // A different page on the same target means the one expected is gone.
+  if (previous && previous !== page && record.beginSent) {
+    cancelTransfer(record, 'renderer-reload');
+    return;
+  }
+  // An existing window can be asked as soon as its page is up. A brand-new
+  // window waits for the load to finish (see bindTransfer), because its page
+  // is not ready to stage until it has booted fully.
+  if (!record.beginSent && !record.target.isNew) sendBegin(record);
 });
+
+// The receiver has staged the document and is ready to show it. The row is
+// removed before the commit, so a duplicate confirmation finds nothing and
+// cannot publish a second tab.
+ipcMain.handle('tab:transfer-ready', (event, message = {}) => {
+  const record = transfers.get(message.ticket);
+  if (!record) return false;
+  if (typeof message.page !== 'string') return false;
+  if (!replyIsFromReceiver(record, event, message.page)) return false;
+  if (message.content !== record.document.content) {
+    cancelTransfer(record, 'mismatch');
+    return false;
+  }
+  return commitTransfer(record);
+});
+
+// The receiver declines, or its installation failed.
+ipcMain.handle('tab:transfer-reject', (event, message = {}) => {
+  const record = transfers.get(message.ticket);
+  if (!record) return false;
+  if (typeof message.page !== 'string') return false;
+  if (!replyIsFromReceiver(record, event, message.page)) return false;
+  return cancelTransfer(record, 'rejected');
+});
+
+// A receiver whose staging has already been dropped says so. By then the
+// transfer is settled, so this only silences a close timer.
+ipcMain.handle('tab:transfer-cancelled', (event, message = {}) => {
+  const record = transfers.get(message.ticket);
+  if (!record) return false;
+  if (!replyIsFromReceiver(record, event, message.page)) return false;
+  return true;
+});
+
+// ------------------------------------------------------------ windows/placement
 
 /** The jmd window under a screen point, if the drop landed on one. */
 function windowAt(x, y, exclude) {
