@@ -1,0 +1,51 @@
+  triple ordering OK; at-1024 sequence verified across long/chunk/seek
+CASE timer_order same_tick_a_b_write_order checks=96
+  timer replacement/cancel + save/restore + chunking OK
+CASE timer_order timer_replace_cancel_restore checks=23
+  aligned tick-128 coincidence (A+B? no B, writes, sample-last) OK; frame2=-3656/-3656
+CASE timer_order same_tick_sample_last_aligned checks=25
+GROUP timer_order cases=3 checks=144 COMPLETE
+  fixture: ref samples=16384 notices=460 checkpoints=65 bank_pcm=16384 chunk_match=1/1
+  seek T=0 sel=0 k0=0 notices=66 dA=18446744073709551615 dB=18446744073709551615 OK
+  seek T=1 sel=0 k0=1 notices=66 dA=65536 dB=262144 OK
+  seek T=40000 sel=2 k0=625 notices=87 dA=65536 dB=262144 OK
+  seek T=65536 sel=4 k0=1024 notices=99 dA=65536 dB=262144 OK
+  seek T=120000 sel=7 k0=1875 notices=123 dA=131072 dB=262144 OK
+  seek T=130000 sel=7 k0=2032 notices=127 dA=18446744073709551615 dB=18446744073709551615 OK
+  seek T=200000 sel=12 k0=3125 notices=128 dA=201680 dB=261072 OK
+  stereo content: nonzero frames=16384 differing L/R frames=16340
+CASE seek main_score_sample_exact checks=28825
+  fixture: ref samples=12000 notices=320 checkpoints=95 bank_pcm=12000 chunk_match=1/1
+  jump T=65536 -> cp=8 k0=1024 notices=18 first=notice tick=65536
+  jump T=1000 -> cp=0 k0=16 notices=3 first=notice tick=65536
+  jump T=130000 -> cp=15 k0=2032 notices=47 first=notice tick=132048
+  jump T=40000 -> cp=4 k0=625 notices=5 first=notice tick=65536
+  jump T=200000 -> cp=24 k0=3125 notices=49 first=notice tick=201680
+  jump T=120000 -> cp=14 k0=1875 notices=42 first=notice tick=132048
+  jump T=0 -> cp=0 k0=0 notices=3 first=notice tick=65536
+CASE seek forward_backward_jumps checks=10523
+GROUP seek cases=2 checks=39348 COMPLETE
+  notice-score stream (17 notices):
+    notice tick=1024 kind=0
+    notice tick=1024 kind=2 irq=1
+    notice tick=1024 kind=1
+    notice tick=2048 kind=0
+    notice tick=2048 kind=1
+    notice tick=3072 kind=0
+    notice tick=3072 kind=1
+    notice tick=4096 kind=0
+    notice tick=4096 kind=1
+    notice tick=5000 kind=2 irq=0
+    notice tick=8500 kind=3 addr=0 data=3
+    notice tick=9024 kind=0
+    notice tick=9024 kind=2 irq=1
+    notice tick=10048 kind=0
+    notice tick=11072 kind=0
+    notice tick=12096 kind=0
+    notice tick=13120 kind=0
+  notice stream/IRQ edges/external writes/seek-first-notice OK
+CASE notices irq_external_stream_and_seek checks=76
+  bare ym2151 baseline sequence active=1024; coexisting transport active=64
+CASE notices bare_chip_interface checks=1028
+GROUP notices cases=2 checks=1104 COMPLETE
+TARGET_COMPLETE cases=7

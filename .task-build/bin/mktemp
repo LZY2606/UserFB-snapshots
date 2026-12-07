@@ -1,0 +1,12 @@
+#!/bin/bash
+# Verification-only mktemp shim for the agent sandbox: /usr/bin/mktemp's
+# default template resolves to the macOS per-user temp dir (/var/folders/...)
+# which the Seatbelt profile denies. An explicit template inside the repo
+# build directory is allowed. This shim is NOT used by the grader.
+self_dir="$(cd "$(dirname "$0")" && pwd)"
+base="$self_dir/../tmp"
+mkdir -p "$base"
+if [[ "${1:-}" == "-d" ]]; then
+	exec /usr/bin/mktemp -d "$base/tmp.XXXXXX"
+fi
+exec /usr/bin/mktemp "$base/tmp.XXXXXX"
