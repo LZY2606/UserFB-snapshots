@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quill 合并单元格 · 编辑 / 保存 / 重开</title>
+  <link rel="stylesheet" href="vendor/quill.core.css">
+  <style>
+    :root { --border: #c9d1d9; --accent: #1f6feb; --ok: #1a7f37; --err: #cf222e; }
+    body { font-family: -apple-system, "PingFang SC", "Segoe UI", sans-serif; margin: 0; padding: 24px; background: #f6f8fa; color: #1f2328; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    p.lead { margin: 0 0 16px; color: #57606a; font-size: 13px; }
+    .panel { background: #fff; border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
+    .row:last-child { margin-bottom: 0; }
+    label { font-size: 13px; color: #57606a; display: inline-flex; align-items: center; gap: 6px; }
+    input[type="number"] { width: 64px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; }
+    button { appearance: none; border: 1px solid var(--border); background: #f6f8fa; color: #1f2328; padding: 6px 14px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+    button:hover { background: #eaeef2; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.primary:hover { background: #1860d0; }
+    button.warn { background: #fff8c5; border-color: #d4a72c; }
+    #editor, #reopen-editor { background: #fff; }
+    #editor .ql-editor { min-height: 160px; }
+    #reopen-editor .ql-editor { min-height: 120px; }
+    table { margin: 0; }
+    #status { font-size: 13px; padding: 8px 12px; border-radius: 6px; background: #ddf4ff; color: #0a3069; margin-top: 10px; white-space: pre-wrap; }
+    #status.err { background: #ffebe9; color: var(--err); }
+    #status.ok { background: #dafbe1; color: var(--ok); }
+    textarea#json { width: 100%; height: 130px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; border: 1px solid var(--border); border-radius: 6px; padding: 8px; box-sizing: border-box; }
+    .grid-summary { font-size: 12px; color: #57606a; margin-top: 6px; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+    h2 { font-size: 15px; margin: 0 0 10px; }
+    code { background: #eff1f3; padding: 1px 4px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <h1>Quill 可选合并单元格</h1>
+  <p class="lead">
+    扩展 <code>app/merged-table.mjs</code>：先合并、在合并格中继续输入与改格式，再导出 JSON 并在新编辑器重开，结构与标识保持不变。
+    坐标从 0 开始；合并矩形为半开区间 <code>[top,bottom) × [left,right)</code>。
+  </p>
+
+  <div class="panel">
+    <div class="row">
+      <strong>合并矩形</strong>
+      <label>top <input id="m-top" type="number" value="0" min="0"></label>
+      <label>left <input id="m-left" type="number" value="0" min="0"></label>
+      <label>bottom <input id="m-bottom" type="number" value="1" min="1"></label>
+      <label>right <input id="m-right" type="number" value="2" min="1"></label>
+      <button id="btn-merge" class="primary">合并 mergeCells</button>
+      <button id="btn-merge-all" class="warn">整表合并</button>
+    </div>
+    <div class="row">
+      <strong>拆分位置</strong>
+      <label>row <input id="s-row" type="number" value="0" min="0"></label>
+      <label>col <input id="s-col" type="number" value="0" min="0"></label>
+      <button id="btn-split" class="primary">拆分 splitCell</button>
+      <span style="font-size:12px;color:#57606a">拆分该逻辑位置所属的合并格；左上格保留内容与 cellId，其余位置新建空 1×1 格。</span>
+    </div>
+    <div id="status">就绪：已插入 3×3 表格。可直接在格子里编辑，或用上方按钮合并。</div>
+    <div class="grid-summary" id="grid-summary"></div>
+  </div>
+
+  <div class="panel">
+    <h2>编辑区（可在合并后的格子里输入多段、加粗、链接）</h2>
+    <div id="editor"></div>
+  </div>
+
+  <div class="panel">
+    <div class="row">
+      <button id="btn-save" class="primary">保存（导出 JSON 到下方与 localStorage）</button>
+      <button id="btn-reopen">保存并重开（新编辑器 setContents）</button>
+      <button id="btn-reopen-same">在当前编辑器重开</button>
+      <span style="font-size:12px;color:#57606a">撤销/重做：Ctrl/Cmd+Z / Ctrl/Cmd+Shift+Z</span>
+    </div>
+    <textarea id="json" spellcheck="false" placeholder="保存后的 Delta JSON 会显示在这里"></textarea>
+  </div>
+
+  <div class="panel">
+    <h2>重开的编辑器（来自保存的 JSON）</h2>
+    <div id="reopen-editor"></div>
+    <div class="grid-summary" id="reopen-summary"></div>
+  </div>
+
+  <script src="vendor/quill.js"></script>
+  <script type="module">
+    const { register } = await import('./app/merged-table.mjs');
+    register(window.Quill);
+    const { createEditor } = await import('./app/workspace.mjs');
+
+    const statusEl = document.querySelector('#status');
+    const gridSummaryEl = document.querySelector('#grid-summary');
+    const reopenSummaryEl = document.querySelector('#reopen-summary');
+    const jsonEl = document.querySelector('#json');
+    const STORAGE_KEY = 'merged-table-demo-delta';
+
+    function setStatus(message, kind = '') {
+      statusEl.textContent = message;
+      statusEl.className = kind;
+    }
+
+    function summarize(q, target) {
+      const t = q.getModule('table');
+      const table = q.root.querySelector('table');
+      if (!table) {
+        target.textContent = '（当前没有表格）';
+        return null;
+      }
+      const grid = t.getGrid(table);
+      const owners = grid.slots.map((row, r) => row.map((id, c) => `${r},${c}=${id}`).join('  ')).join('\n');
+      target.textContent = `网格 ${grid.rows}×${grid.cols}，锚点 ${grid.anchors.length} 个，valid=${grid.valid}\n${owners}`;
+      target.style.whiteSpace = 'pre-wrap';
+      return grid;
+    }
+
+    const editor = createEditor(document.querySelector('#editor'));
+    editor.setSelection(0, 0);
+    editor.getModule('table').insertTable(3, 3);
+    await new Promise((r) => setTimeout(r, 60));
+    summarize(editor, gridSummaryEl);
+
+    function currentTable() {
+      return editor.root.querySelector('table');
+    }
+
+    function readRect() {
+      const num = (id) => {
+        const v = Number(document.querySelector(id).value);
+        return Number.isInteger(v) ? v : NaN;
+      };
+      return {
+        top: num('#m-top'), left: num('#m-left'),
+        bottom: num('#m-bottom'), right: num('#m-right'),
+      };
+    }
+
+    document.querySelector('#btn-merge').addEventListener('click', () => {
+      const rect = readRect();
+      const ok = editor.getModule('table').mergeCells(currentTable(), rect);
+      setStatus(
+        ok ? `合并成功：${JSON.stringify(rect)}（一个撤销步骤）`
+           : `合并被拒绝：矩形 ${JSON.stringify(rect)} 非法（需至少两个完整格、不能切穿已有跨度、不能越界/非整数），状态未改变。`,
+        ok ? 'ok' : 'err',
+      );
+      summarize(editor, gridSummaryEl);
+    });
+
+    document.querySelector('#btn-merge-all').addEventListener('click', () => {
+      const t = editor.getModule('table');
+      const grid = t.getGrid(currentTable());
+      const rect = { top: 0, left: 0, bottom: grid.rows, right: grid.cols };
+      const ok = t.mergeCells(currentTable(), rect);
+      setStatus(ok ? `整表合并成功：${JSON.stringify(rect)}` : '整表合并被拒绝（网格可能非法）。', ok ? 'ok' : 'err');
+      summarize(editor, gridSummaryEl);
+    });
+
+    document.querySelector('#btn-split').addEventListener('click', () => {
+      const row = Number(document.querySelector('#s-row').value);
+      const col = Number(document.querySelector('#s-col').value);
+      const ok = editor.getModule('table').splitCell(currentTable(), row, col);
+      setStatus(
+        ok ? `拆分成功：位置 (${row},${col}) 所属合并格已拆开（一个撤销步骤）。`
+           : `拆分被拒绝：(${row},${col}) 非整数/越界，或该位置属于 1×1 格（1×1 无需拆分）。`,
+        ok ? 'ok' : 'err',
+      );
+      summarize(editor, gridSummaryEl);
+    });
+
+    function saveDelta() {
+      const delta = editor.getContents();
+      const json = JSON.stringify(delta);
+      jsonEl.value = JSON.stringify(delta.ops, null, 2);
+      try { localStorage.setItem(STORAGE_KEY, json); } catch {}
+      return delta;
+    }
+
+    document.querySelector('#btn-save').addEventListener('click', () => {
+      saveDelta();
+      setStatus('已保存当前 Delta 到下方文本框与 localStorage。现在可以刷新页面或点击“保存并重开”。', 'ok');
+    });
+
+    let reopenEditor = null;
+    function reopenFromDelta(delta, label) {
+      const host = document.querySelector('#reopen-editor');
+      host.innerHTML = '';
+      if (reopenEditor) {
+        // Quill instances are lightweight here; drop the old root contents.
+        reopenEditor = null;
+      }
+      reopenEditor = createEditor(host);
+      reopenEditor.setContents(delta);
+      setTimeout(() => {
+        const grid = summarize(reopenEditor, reopenSummaryEl);
+        const same = JSON.stringify(
+          editor.getModule('table').getGrid(currentTable()).slots,
+        ) === JSON.stringify(grid?.slots);
+        setStatus(`${label}：已重建 ${grid?.rows}×${grid?.cols} 网格、${grid?.anchors.length} 个格标识；与编辑区网格${same ? '一致' : '不一致'}。`, same ? 'ok' : 'err');
+      }, 80);
+    }
+
+    document.querySelector('#btn-reopen').addEventListener('click', () => {
+      const delta = saveDelta();
+      reopenFromDelta(delta, '保存并重开');
+    });
+
+    document.querySelector('#btn-reopen-same').addEventListener('click', () => {
+      const delta = saveDelta();
+      editor.setContents(delta);
+      setTimeout(() => {
+        summarize(editor, gridSummaryEl);
+        setStatus('已在当前编辑器从保存的 JSON 重开，网格与标识已重建。', 'ok');
+      }, 60);
+    });
+
+    // If a saved delta exists from a previous visit, offer it in the textarea.
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) jsonEl.value = JSON.stringify(JSON.parse(saved).ops ?? JSON.parse(saved), null, 2);
+    } catch {}
+  </script>
+</body>
+</html>
