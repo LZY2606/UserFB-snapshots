@@ -182,11 +182,65 @@ export interface DialogueFragment {
     tag: CompiledTag;
     text: string;
     drawing?: DialogueDrawing;
+    /**
+     * Present only when the document was compiled with
+     * `compile(text, { editableStyles: true })`. JSON-safe dependency source
+     * used by `updateStyles` to re-project fs / PrimaryColour / alpha after
+     * style patches and direct document edits.
+     */
+    origin?: FragmentStyleOrigin;
 }
 
 export interface DialogueSlice {
     style: string;
     fragments: DialogueFragment[];
+}
+
+export interface DialogueMarginOriginSide {
+    /**
+     * Raw event-line margin value: `0` means inherit from the style, any
+     * non-zero value is an explicit override (even if equal to the style).
+     */
+    raw: number;
+    /** Last projected margin value, used to detect direct caller edits. */
+    last: number;
+}
+
+export interface DialogueMarginOrigin {
+    left: DialogueMarginOriginSide;
+    right: DialogueMarginOriginSide;
+    vertical: DialogueMarginOriginSide;
+}
+
+export interface StyleFsOp {
+    t: 'abs' | 'rel';
+    /** Absolute font size (`abs`) or signed relative delta such as `2` for `\fs+2` (`rel`). */
+    v?: number;
+    d?: number;
+}
+
+export interface StyleColourOp {
+    t: 'abs' | 'reset';
+    /** Six-digit BBGGRR hex for `abs` operations. */
+    v?: string;
+}
+
+export interface StyleAlphaOp {
+    t: 'abs';
+    /** Two-digit AA hex. */
+    v: string;
+}
+
+export interface FragmentStyleOrigin {
+    v: 1;
+    fs: StyleFsOp[];
+    c1: StyleColourOp[];
+    a1: StyleAlphaOp[];
+    last: {
+        fs: number;
+        c1: string;
+        a1: string;
+    };
 }
 
 export interface Dialogue {
@@ -204,6 +258,8 @@ export interface Dialogue {
     alignment: number;
     q: 0 | 1 | 2 | 3;
     slices: DialogueSlice[];
+    /** Present only for documents compiled with `editableStyles: true`. */
+    marginOrigin?: DialogueMarginOrigin;
     pos?: {
         x: number;
         y: number;
@@ -255,8 +311,54 @@ export interface CompiledASS {
     wrapStyle: 0 | 1 | 2 | 3;
     styles: { [styleName: string]: CompiledASSStyle };
     dialogues: Dialogue[];
+    /**
+     * Marker set to `true` when the document was compiled with
+     * `compile(text, { editableStyles: true })` and therefore carries the
+     * edit sources required by `updateStyles`.
+     */
+    editableStyles?: boolean;
 }
 
-export function compile(text: string, options: object): CompiledASS;
+export interface CompileOptions {
+    /** Used for default values if they are not in `[Script Info]`. */
+    defaultInfo?: Partial<ScriptInfo> | Record<string, string>;
+    /** A `Default` style is generated from this when absent from the styles. */
+    defaultStyle?: Record<string, string | number>;
+    /**
+     * Opt in to style editing sources on every fragment/dialogue and to the
+     * `updateStyles` workflow. Defaults to `false`; when off the compiled
+     * structure and decompiled output are unchanged. `\t` animation tags
+     * are rejected while this is enabled.
+     */
+    editableStyles?: boolean;
+}
+
+/**
+ * One style patch. Keys must be existing style names; only these fields are
+ * editable. `Fontsize` is a positive finite number, margins are non-negative
+ * integers and `PrimaryColour` is `&HAABBGGRR` or `&HAABBGGRR&`.
+ */
+export interface StyleUpdatePatch {
+    Fontsize?: number;
+    PrimaryColour?: string;
+    MarginL?: number;
+    MarginR?: number;
+    MarginV?: number;
+}
+
+export type StyleChanges = {
+    [styleName: string]: StyleUpdatePatch;
+};
+
+export function compile(text: string, options?: CompileOptions): CompiledASS;
 
 export function decompile(obj: CompiledASS): string;
+
+/**
+ * Apply a style patch to an editable compiled document and return a fully
+ * independent new document with every effective fs / PrimaryColour / alpha
+ * and margin recomputed from the saved dependency sources. The input document
+ * and `changes` are never mutated. Throws when the document has no editable
+ * sources or the patch contains an unknown style/field or invalid value.
+ */
+export function updateStyles(document: CompiledASS, changes: StyleChanges): CompiledASS;

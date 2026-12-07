@@ -1,5 +1,10 @@
 import { stringifyInfo, stringifyTime, stringifyEffect } from './stringifier.js';
 import { stylesFormat, eventsFormat } from './utils.js';
+import {
+  isEditableDocument,
+  serializeOriginTags,
+  editableMarginValues,
+} from './style-edit.js';
 
 export function decompileStyle({ style, tag }) {
   const obj = Object.assign({}, style, {
@@ -96,26 +101,86 @@ export function decompileText(dia, style) {
     .join('');
 }
 
+// Serialize one editable fragment. The tracked fs/c1/a1 values are written
+// from the saved dependency operations (so `\fs+2`, empty `\c` resets and
+// explicit alpha overrides survive instead of being flattened to numbers),
+// while every other compiled tag keeps the regular serialization.
+function decompileEditableFragment(fragment) {
+  const inner = serializeOriginTags(fragment.origin);
+  const restTag = {};
+  Object.keys(fragment.tag || {}).forEach((key) => {
+    if (key === 'fs' || key === 'c1' || key === 'a1') return;
+    restTag[key] = fragment.tag[key];
+  });
+  const rest = decompileTag(restTag);
+  if (rest) {
+    inner.push(rest.slice(1));
+  }
+  return inner.join('\\');
+}
+
+export function decompileEditableText(dia, style) {
+  return dia.slices
+    .filter((slice) => slice.fragments.length)
+    .map((slice, idx) => {
+      const prefix = {};
+      if (idx || slice.style !== dia.style) {
+        prefix.r = slice.style === dia.style ? '' : slice.style;
+      }
+      if (!idx) {
+        if (style.Alignment !== dia.alignment) {
+          prefix.an = dia.alignment;
+        }
+        ['pos', 'org', 'move', 'fade', 'clip'].forEach((key) => {
+          if (dia[key]) {
+            prefix[key] = dia[key];
+          }
+        });
+      }
+      const prefixInner = decompileTag(prefix).replace(/^\\/, '');
+      return slice.fragments.map((fragment, fragmentIdx) => {
+        const fragmentInner = decompileEditableFragment(fragment);
+        let tags = fragmentInner;
+        if (fragmentIdx === 0 && prefixInner) {
+          tags = tags ? `${prefixInner}\\${tags}` : prefixInner;
+        }
+        const tagText = tags ? `{\\${tags}}` : '';
+        return `${tagText}${fragment.drawing ? decompileDrawing(fragment.drawing) : fragment.text}`;
+      }).join('');
+    })
+    .join('');
+}
+
 function getMargin(margin, styleMargin) {
   return margin === styleMargin ? '0000' : margin;
 }
 
-export function decompileDialogue(dia, style) {
+export function decompileDialogue(dia, style, editable = false) {
+  const marginFields = editable && dia.marginOrigin
+    ? editableMarginValues(dia)
+    : [
+      getMargin(dia.margin.left, style.MarginL),
+      getMargin(dia.margin.right, style.MarginR),
+      getMargin(dia.margin.vertical, style.MarginV),
+    ];
+  const text = editable
+    ? decompileEditableText(dia, style)
+    : decompileText(dia, style);
   return `Dialogue: ${[
     dia.layer,
     stringifyTime(dia.start),
     stringifyTime(dia.end),
     dia.style,
     dia.name,
-    getMargin(dia.margin.left, style.MarginL),
-    getMargin(dia.margin.right, style.MarginR),
-    getMargin(dia.margin.vertical, style.MarginV),
+    ...marginFields,
     stringifyEffect(dia.effect),
-    decompileText(dia, style),
+    text,
   ].join()}`;
 }
 
-export function decompile({ info, width, height, collisions, styles, dialogues }) {
+export function decompile(doc) {
+  const editable = isEditableDocument(doc);
+  const { info, width, height, collisions, styles, dialogues } = doc;
   return [
     '[Script Info]',
     stringifyInfo(Object.assign({}, info, {
@@ -130,9 +195,10 @@ export function decompile({ info, width, height, collisions, styles, dialogues }
     '',
     '[Events]',
     `Format: ${eventsFormat.join(', ')}`,
-    ...dialogues
+    // Sort a copy so decompiling never reorders the caller's document array.
+    ...[...dialogues]
       .sort((x, y) => x.start - y.start || x.end - y.end)
-      .map((dia) => decompileDialogue(dia, styles[dia.style].style)),
+      .map((dia) => decompileDialogue(dia, styles[dia.style].style, editable)),
     '',
   ].join('\n');
 }

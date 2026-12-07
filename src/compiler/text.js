@@ -1,5 +1,6 @@
 import { compileDrawing } from './drawing.js';
 import { compileTag } from './tag.js';
+import { OriginTracker } from './editable.js';
 
 const a2an = [
   null, 1, 2, 3,
@@ -18,7 +19,7 @@ function inheritTag(pTag) {
   })));
 }
 
-export function compileText({ styles, style, parsed, start, end }) {
+export function compileText({ styles, style, parsed, start, end, editable }) {
   let alignment;
   let q = { q: styles[style].tag.q };
   let pos;
@@ -29,6 +30,7 @@ export function compileText({ styles, style, parsed, start, end }) {
   const slices = [];
   let slice = { style, fragments: [] };
   let prevTag = {};
+  const tracker = editable ? new OriginTracker(styles, style) : null;
   for (let i = 0; i < parsed.length; i++) {
     const { tags, text, drawing } = parsed[i];
     let reset;
@@ -41,8 +43,10 @@ export function compileText({ styles, style, parsed, start, end }) {
       text,
       drawing: drawing.length ? compileDrawing(drawing) : null,
     };
+    tracker?.beginSegment();
     for (let j = 0; j < tags.length; j++) {
       const tag = tags[j];
+      tracker?.observe(tag);
       alignment = alignment || a2an[tag.a || 0] || tag.an;
       q = compileTag(tag, 'q') || q;
       if (!move) {
@@ -67,6 +71,9 @@ export function compileText({ styles, style, parsed, start, end }) {
           Object.assign(fragment.tag, compiledTag);
         }
       }
+    }
+    if (tracker) {
+      fragment.origin = tracker.finishSegment();
     }
     prevTag = fragment.tag;
     if (reset !== undefined) {

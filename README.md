@@ -79,3 +79,103 @@ const decompiledText = decompile(compiledASS);
 ```
 
 For details of data structure, please use the [online viewer](https://ass.js.org/ass-compiler/).
+
+## Editable style updates
+
+`compile(text)` produces the historical, flattened structure. If you want to
+keep editing the compiled dialogue instead of re-importing the original ASS,
+opt in with `editableStyles: true`. Every fragment then carries its current
+effective `tag.fs` / `tag.c1` / `tag.a1` together with a JSON-safe `origin`
+that records how those values depend on the styles and on the tag stream.
+
+```js
+import { compile, updateStyles, decompile } from 'ass-compiler';
+
+const text = `
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, MarginL, MarginR, MarginV
+Style: Default,Arial,20,&H00FFFFFF,10,10,10
+Style: Alt,Arial,30,&H000000FF,20,20,20
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,A{\\fs20}B{\\rAlt\\fs+2}C
+`;
+
+const doc = compile(text, { editableStyles: true });
+
+// changes is keyed by existing style name; only Fontsize, PrimaryColour and
+// MarginL/MarginR/MarginV are accepted.
+const next = updateStyles(doc, {
+  Default: { Fontsize: 40 },
+  Alt: { Fontsize: 50 },
+});
+
+const sizes = next.dialogues[0].slices.flatMap((s) => s.fragments).map((f) => f.tag.fs);
+// [40, 20, 60]
+// A inherits Default (20 -> 40); B is the explicit \fs20 (stays 20);
+// C is \rAlt\fs+2, so its dependency is Alt's size times 1.2 (30 -> 50 -> 60).
+
+// Every update recomputes from the saved dependencies and the new styles,
+// so repeated updates never multiply on top of the previous projection.
+const again = updateStyles(next, { Alt: { Fontsize: 25 } });
+const sizes2 = again.dialogues[0].slices.flatMap((s) => s.fragments).map((f) => f.tag.fs);
+// [40, 20, 30]
+```
+
+`updateStyles(document, changes)` returns a **fully independent new document**;
+the input document and `changes` are never mutated. Documents compiled without
+`editableStyles` (or any object without the edit sources) make `updateStyles`
+throw a clear error. Patches are validated strictly: `Fontsize` must be a
+positive finite number, margins non-negative integers, `PrimaryColour` must
+look like `&HAABBGGRR` or `&HAABBGGRR&`; unknown style names, unknown fields and
+invalid values all throw before any result is produced.
+
+The dependency rules mirror the ASS tag stream:
+
+- `\fs+2` / `\fs-2` multiply the current base by `1.2` / `0.8`; relative steps
+  chain across following fragments, while an absolute `\fs30` cuts the
+  dependency on the style.
+- A named `\rAlt` re-roots the current slice at `Alt`; a bare `\r` (and an
+  unknown name) returns to the dialogue's style.
+- `\c` / `\1c` clears only the RGB override so the fragment re-depends on the
+  current slice style's primary colour; an explicit `\1a` stays in force.
+  A full `\r` clears alpha overrides too.
+- A dialogue margin of `0` means "inherit from the style"; a non-zero margin
+  is explicit even when it happens to equal the style margin and then stays
+  fixed when the style margin changes.
+
+You may edit the current document between updates — change text or times,
+delete or reorder fragments, JSON-copy a fragment into another slice, or set
+`slice.style` to another existing style. On the next `updateStyles` call the
+compiled `tag.fs` / `tag.c1` / `tag.a1` fields are reconciled against the
+last projected values: a changed field becomes a new absolute override, a
+deleted field cancels the override/relative dependency and re-inherits, and a
+fragment without an `origin` uses its existing tag fields as absolute
+overrides (missing fields inherit). Direct margin edits follow the same rule
+(`0` or a deleted side means inherit; a non-zero value is explicit).
+
+### Save and continue later
+
+`decompile` on an editable document emits ordinary ASS that preserves the
+distinctions structurally — `\fs+2` relative steps, empty `\c` colour resets
+and explicit equal-value margins — without any private comments:
+
+```js
+import { writeFileSync, readFileSync } from 'node:fs';
+
+const ass = decompile(again);
+writeFileSync('subtitles.ass', ass, 'utf8');
+
+// Later: read the saved ASS back through the same public compile entry and
+// keep updating. The reloaded branch projects the same hand-computed values
+// as the branch that never saved.
+const saved = compile(readFileSync('subtitles.ass', 'utf8'), { editableStyles: true });
+const savedNext = updateStyles(saved, { Default: { MarginL: 24 } });
+console.log(decompile(savedNext));
+```
+
+`decompile` never mutates its input. With `editableStyles: true`, `\t`
+animation tags are rejected explicitly; position, move, fade, drawing,
+karaoke and all other tags keep using the existing compiled values and output
+rules, and dialogue times, fragment text order and untouched styles are
+preserved.

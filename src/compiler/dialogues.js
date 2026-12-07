@@ -1,6 +1,7 @@
 import { compileText } from './text.js';
+import { createMarginOrigin } from './editable.js';
 
-export function compileDialogues({ styles, dialogues }) {
+export function compileDialogues({ styles, dialogues, editable = false }) {
   let minLayer = Infinity;
   const results = [];
   for (let i = 0; i < dialogues.length; i++) {
@@ -18,23 +19,29 @@ export function compileDialogues({ styles, dialogues }) {
       parsed: dia.Text.parsed,
       start: dia.Start,
       end: dia.End,
+      editable,
     });
     const alignment = compiledText.alignment || stl.Alignment;
     minLayer = Math.min(minLayer, dia.Layer);
-    results.push(Object.assign({
+    const margin = {
+      left: dia.MarginL || stl.MarginL,
+      right: dia.MarginR || stl.MarginR,
+      vertical: dia.MarginV || stl.MarginV,
+    };
+    const result = {
       layer: dia.Layer,
       start: dia.Start,
       end: dia.End,
       style: dia.Style,
       name: dia.Name,
       // reset style by `\r` will not effect margin and alignment
-      margin: {
-        left: dia.MarginL || stl.MarginL,
-        right: dia.MarginR || stl.MarginR,
-        vertical: dia.MarginV || stl.MarginV,
-      },
+      margin,
       effect: dia.Effect,
-    }, compiledText, { alignment }));
+    };
+    if (editable) {
+      result.marginOrigin = createMarginOrigin(dia, margin);
+    }
+    results.push(Object.assign(result, compiledText, { alignment }));
   }
   for (let i = 0; i < results.length; i++) {
     results[i].layer -= minLayer;
