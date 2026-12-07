@@ -90,6 +90,27 @@ void codec2_decode(struct CODEC2 *codec2_state, short speech_out[],
                    const unsigned char bytes[]);
 void codec2_decode_ber(struct CODEC2 *codec2_state, short speech_out[],
                        const unsigned char *bytes, float ber_est);
+
+/*
+  Soft LLR decoder for the 1300 bit/s mode only.  Decodes one 52 bit
+  frame into 320 speech samples using soft line spectrum pair decoding.
+  See doc/soft_lsp_1300.md for the field layout, LLR convention and
+  temporal prior.
+
+  llr has nbits (52) finite entries, ordered like the packed bit stream
+  (MSB first).  A positive LLR means bit 0 is more likely, a negative
+  LLR means bit 1 is more likely, zero is treated as the hard bit 0.
+  Each LLR is clipped to [-30, 30] before use.  The four voicing bits,
+  Wo and energy still use the sign decision.
+
+  Returns 0 and writes 320 samples to speech on success.  When lsp_hz
+  is non-NULL it receives the ten synthesised LSP endpoints in Hz.
+  Returns -1 (without changing any decoder state or output) on a NULL
+  instance/speech/llr, a non-1300 instance, a nbits other than 52, or a
+  NaN/Inf LLR.
+*/
+int codec2_decode_soft_1300(struct CODEC2 *codec2_state, short speech_out[],
+                            const float *llr, int nbits, float *lsp_hz);
 int codec2_samples_per_frame(struct CODEC2 *codec2_state);
 int codec2_bits_per_frame(struct CODEC2 *codec2_state);
 int codec2_bytes_per_frame(struct CODEC2 *codec2_state);

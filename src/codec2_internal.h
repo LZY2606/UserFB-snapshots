@@ -70,6 +70,13 @@ struct CODEC2 {
   int smoothing;  /* enable smoothing for channels with errors */
   float *softdec; /* optional soft decn bits from demod        */
 
+  /* Optional read-only observer for the 1300 synthesis stages,
+     exercised by tests/soft_lsp_contract.c.  NULL by default so
+     normal decoding has zero overhead and unchanged behaviour. */
+  void (*task_observe)(const struct CODEC2 *c2,
+                       const float lsps_rad[4][LPC_ORD],
+                       const MODEL model[4], const float e[4]);
+
   /* newamp1 states */
 
   float rate_K_sample_freqs_kHz[NEWAMP1_K];

@@ -154,6 +154,7 @@ set(CODEC2_SRCS
     nlp.c
     postfilter.c
     sine.c
+    softlsp.c
     codec2.c
     codec2_fft.c
     cohpsk.c

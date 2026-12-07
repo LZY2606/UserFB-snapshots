@@ -655,3 +655,10 @@ int codec2_rand(void) {
   next = next * 1103515245 + 12345;
   return ((unsigned)(next / 65536) % 32768);
 }
+
+/* Test support: restore the process-wide phase randomisation sequence
+   to its codec2_create-era starting value.  Production code never calls
+   this, so normal decoding output is unchanged.  It lets deterministic
+   PCM comparisons establish a known random-phase baseline instead of
+   implicitly assuming no earlier frame advanced the global sequence. */
+void codec2_rand_reset(void) { next = 1; }

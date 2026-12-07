@@ -3,6 +3,8 @@ include_directories(../src)
 
 add_executable(c2demo c2demo.c)
 target_link_libraries(c2demo codec2)
+add_executable(softdec_1300_demo softdec_1300_demo.c)
+target_link_libraries(softdec_1300_demo codec2 m)
 add_executable(freedv_700d_tx freedv_700d_tx.c)
 target_link_libraries(freedv_700d_tx codec2)
 add_executable(freedv_700d_rx freedv_700d_rx.c)

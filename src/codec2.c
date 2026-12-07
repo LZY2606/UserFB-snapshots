@@ -51,6 +51,7 @@
 #include "postfilter.h"
 #include "quantise.h"
 #include "sine.h"
+#include "softlsp.h"
 
 /*---------------------------------------------------------------------------* \
 
@@ -76,6 +77,10 @@ void codec2_decode_1400(struct CODEC2 *c2, short speech[],
 void codec2_encode_1300(struct CODEC2 *c2, unsigned char *bits, short speech[]);
 void codec2_decode_1300(struct CODEC2 *c2, short speech[],
                         const unsigned char *bits, float ber_est);
+static void codec2_synthesise_1300(struct CODEC2 *c2, short speech[],
+                                   MODEL model[4],
+                                   const float next_lsps_rad[LPC_ORD],
+                                   float e3);
 void codec2_encode_1200(struct CODEC2 *c2, unsigned char *bits, short speech[]);
 void codec2_decode_1200(struct CODEC2 *c2, short speech[],
                         const unsigned char *bits);
@@ -204,6 +209,7 @@ struct CODEC2 *codec2_create(int mode) {
 
   c2->softdec = NULL;
   c2->gray = 1;
+  c2->task_observe = NULL;
 
   /* newamp1 initialisation */
 
@@ -1141,12 +1147,8 @@ void codec2_decode_1300(struct CODEC2 *c2, short speech[],
   float lsps[4][LPC_ORD];
   int Wo_index, e_index;
   float e[4];
-  float snr;
-  float ak[4][LPC_ORD + 1];
   int i, j;
   unsigned int nbit = 0;
-  float weight;
-  COMP Aw[FFT_ENC];
 
   assert(c2 != NULL);
 
@@ -1186,6 +1188,40 @@ void codec2_decode_1300(struct CODEC2 *c2, short speech[],
     // fprintf(stderr, "soft mute\n");
   }
 
+  /* shared 1300 interpolation, LPC recovery, synthesis and memory
+     update; also used by the soft LLR entry point */
+
+  codec2_synthesise_1300(c2, speech, model, &lsps[3][0], e[3]);
+}
+
+/*---------------------------------------------------------------------------*\
+
+  FUNCTION....: codec2_synthesise_1300()
+
+  Common 1300 bit/s decoder tail.  Given the four 10ms model frames
+  (voicing/Wo of frame 3 already filled), the frame 4 LSPs in radians
+  and the frame 4 energy, runs the three intermediate 10ms
+  interpolations, LPC recovery, synthesis and commits the decoder
+  memories.  Used unchanged by the hard and soft entry points so that
+  phase, overlap, random and energy state advance exactly once.
+
+\*---------------------------------------------------------------------------*/
+
+static void codec2_synthesise_1300(struct CODEC2 *c2, short speech[],
+                                   MODEL model[4],
+                                   const float next_lsps_rad[LPC_ORD],
+                                   float e3) {
+  float lsps[4][LPC_ORD];
+  float ak[4][LPC_ORD + 1];
+  float e[4];
+  float snr;
+  COMP Aw[FFT_ENC];
+  int i;
+  float weight;
+
+  e[3] = e3;
+  for (i = 0; i < LPC_ORD; i++) lsps[3][i] = next_lsps_rad[i];
+
   /* interpolate ------------------------------------------------*/
 
   /* Wo, energy, and LSPs are sampled every 40ms so we interpolate
@@ -1198,6 +1234,10 @@ void codec2_decode_1300(struct CODEC2 *c2, short speech[],
                c2->c2const.Wo_min);
     e[i] = interp_energy2(c2->prev_e_dec, e[3], weight);
   }
+
+  /* read-only test observation point: the three intermediate 10ms
+     interpolated subframes plus the frame 4 endpoint */
+  if (c2->task_observe != NULL) c2->task_observe(c2, lsps, model, e);
 
   /* then recover spectral amplitudes */
 
@@ -1231,6 +1271,104 @@ void codec2_decode_1300(struct CODEC2 *c2, short speech[],
   c2->prev_model_dec = model[3];
   c2->prev_e_dec = e[3];
   for (i = 0; i < LPC_ORD; i++) c2->prev_lsps_dec[i] = lsps[3][i];
+}
+
+/*---------------------------------------------------------------------------*\
+
+  FUNCTION....: codec2_decode_soft_1300()
+
+  Soft LLR entry point for the 1300 bit/s mode.  Voicing, Wo and
+  energy keep their hard sign decisions, while the ten scalar LSP
+  fields are decoded as marginal posterior expectations over a
+  separation-constrained chain (see softlsp.c and
+  doc/soft_lsp_1300.md).  Returns 0 on success and -1 on any invalid
+  argument without touching decoder state, outputs, diagnostics or
+  history.
+
+\*---------------------------------------------------------------------------*/
+
+#define CODEC2_1300_SOFT_NBITS 52
+#define CODEC2_1300_LLR_CLIP 30.0f
+
+int codec2_decode_soft_1300(struct CODEC2 *c2, short speech[],
+                            const float *llr_in, int nbits,
+                            float *lsp_hz_out) {
+  float llr[CODEC2_1300_SOFT_NBITS];
+  float prev_lsp_hz[LPC_ORD];
+  float soft_lsp_hz[LPC_ORD];
+  float lsps3[LPC_ORD];
+  unsigned char bits[(CODEC2_1300_SOFT_NBITS + 7) / 8];
+  MODEL model[4];
+  int Wo_index, e_index;
+  int i, j;
+  unsigned int nbit = 0;
+  float e[4];
+
+  /* validate everything before mutating any decoder state */
+
+  if (c2 == NULL || speech == NULL || llr_in == NULL) return -1;
+  if (false == CODEC2_MODE_ACTIVE(CODEC2_MODE_1300, c2->mode)) return -1;
+  if (nbits != CODEC2_1300_SOFT_NBITS) return -1;
+  for (i = 0; i < nbits; i++) {
+    if (!isfinite(llr_in[i])) return -1;
+  }
+
+  /* private clipped copy: the caller's LLR storage is never retained */
+
+  for (i = 0; i < nbits; i++) {
+    float v = llr_in[i];
+    if (v > CODEC2_1300_LLR_CLIP) v = CODEC2_1300_LLR_CLIP;
+    if (v < -CODEC2_1300_LLR_CLIP) v = -CODEC2_1300_LLR_CLIP;
+    llr[i] = v;
+  }
+
+  /* only need to zero these out due to (unused) snr calculation */
+
+  for (i = 0; i < 4; i++)
+    for (j = 1; j <= MAX_AMP; j++) model[i].A[j] = 0.0;
+
+  /* voicing, Wo and energy follow the hard sign decision; field
+     positions match the current 1300 bit stream layout */
+
+  memset(bits, 0, sizeof(bits));
+  soft_lsp_pack_hard(llr, nbits, bits);
+
+  model[0].voiced = unpack_natural_or_gray(bits, &nbit, 1, c2->gray);
+  model[1].voiced = unpack_natural_or_gray(bits, &nbit, 1, c2->gray);
+  model[2].voiced = unpack_natural_or_gray(bits, &nbit, 1, c2->gray);
+  model[3].voiced = unpack_natural_or_gray(bits, &nbit, 1, c2->gray);
+
+  Wo_index = unpack_natural_or_gray(bits, &nbit, WO_BITS, c2->gray);
+  model[3].Wo = decode_Wo(&c2->c2const, Wo_index, WO_BITS);
+  model[3].L = PI / model[3].Wo;
+
+  e_index = unpack_natural_or_gray(bits, &nbit, E_BITS, c2->gray);
+  e[3] = decode_energy(e_index, E_BITS);
+
+  /* temporal prior is the endpoint actually committed last frame, in
+     Hz; codec2_create's initial history is used on the first call */
+
+  for (i = 0; i < LPC_ORD; i++)
+    prev_lsp_hz[i] = (4000.0 / PI) * c2->prev_lsps_dec[i];
+
+  if (soft_lsp_posterior_1300(llr, nbits, c2->gray, prev_lsp_hz,
+                              soft_lsp_hz) != 0) {
+    /* no legal chain (e.g. a replacement codebook): do not advance */
+    return -1;
+  }
+
+  /* posterior expectation already satisfies the separation
+     constraints: no ordering repair or bandwidth expansion */
+
+  for (i = 0; i < LPC_ORD; i++) lsps3[i] = (PI / 4000.0) * soft_lsp_hz[i];
+
+  codec2_synthesise_1300(c2, speech, model, lsps3, e[3]);
+
+  if (lsp_hz_out != NULL) {
+    for (i = 0; i < LPC_ORD; i++) lsp_hz_out[i] = soft_lsp_hz[i];
+  }
+
+  return 0;
 }
 
 /*---------------------------------------------------------------------------*\
