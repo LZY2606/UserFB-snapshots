@@ -20,7 +20,7 @@ example_out=$(mktemp -d .task-build/refractive.XXXXXX)
 .task-build/example "$example_out"
 test -s "$example_out/refractive.ppm"
 head -n 1 "$example_out/refractive.ppm" | grep -qx P3
-  output_log=$(mktemp)
+  output_log=$(mktemp 2>/dev/null) || output_log=".task-build/target_output.log"
   trap 'rm -f "$output_log"' EXIT
   set +e
   .task-build/target >"$output_log" 2>&1
