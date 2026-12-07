@@ -1559,6 +1559,16 @@ export interface AllHTMLAttributes<RefType extends EventTarget = EventTarget>
 
 export interface HTMLAttributes<RefType extends EventTarget = EventTarget>
 	extends ClassAttributes<RefType>, DOMAttributes<RefType>, AriaAttributes {
+	/**
+	 * Hydrate this element's subtree on the first click or input inside it
+	 * (with `hydrate(..., { defer: 'interaction' })`).
+	 */
+	hydrateOnInteraction?: Signalish<boolean | undefined>;
+	/**
+	 * The server-side spelling of `hydrateOnInteraction`.
+	 */
+	'data-hydrate'?: Signalish<'interaction' | undefined>;
+
 	// Standard HTML Attributes
 	accesskey?: Signalish<string | undefined>;
 	accessKey?: Signalish<string | undefined>;

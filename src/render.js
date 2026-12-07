@@ -1,6 +1,9 @@
 import { EMPTY_OBJ, MODE_HYDRATE, NULL } from './constants';
 import { commitRoot, diff } from './diff/index';
+import { diffChildren } from './diff/children';
+import { setProperty } from './diff/props';
 import { createVNode, Fragment } from './create-element';
+import { beginDeferral, endDeferral, setBoundaryHydrator } from './defer';
 import options from './options';
 import { slice } from './util';
 
@@ -20,6 +23,14 @@ export function render(vnode, parentDom) {
 
 	// @ts-expect-error
 	let isHydrating = vnode && vnode._flags & MODE_HYDRATE;
+
+	// Deferred hydration is only ever on for a hydration pass that opted into
+	// it. A plain `render()` always diffs everything.
+	let deferred = isHydrating && parentDom._defer;
+	if (deferred) {
+		parentDom._defer = NULL;
+		beginDeferral();
+	}
 
 	// To be able to support calling `render()` multiple times on the same
 	// DOM node, we need to obtain a reference to the previous tree. We do
@@ -59,19 +70,75 @@ export function render(vnode, parentDom) {
 
 	// The live children are tracked on _children after diffing.
 	parentDom._children.props.children = NULL;
+
+	if (deferred) endDeferral();
 }
 
 /**
  * Update an existing DOM element with data from a Preact virtual node
  * @param {import('./internal').ComponentChild} vnode The virtual node to render
  * @param {import('./internal').PreactElement} parentDom The DOM element to update
+ * @param {{ defer?: 'interaction' }} [opts] Optional behaviour. `defer: 'interaction'`
+ * leaves subtrees marked `hydrateOnInteraction` (or `data-hydrate="interaction"`)
+ * on their server HTML until the first click or input inside them.
  */
-export function hydrate(vnode, parentDom) {
+export function hydrate(vnode, parentDom, opts) {
 	// Only objects can carry the flag. Primitives (null, strings, numbers,
 	// booleans) render into the existing DOM the same way hydrating would.
 	if (vnode && typeof vnode == 'object') {
 		// @ts-expect-error
 		vnode._flags |= MODE_HYDRATE;
 	}
+	if (opts && opts.defer == 'interaction') {
+		parentDom._defer = 'interaction';
+	}
 	render(vnode, parentDom);
 }
+
+/**
+ * Hydrate a deferred boundary in place: attach the handlers its own element
+ * declares, then diff the children it owns from the server HTML. The element
+ * and the tree around it are left untouched.
+ * @param {import('./defer').DeferredBoundary} record
+ */
+function hydrateDeferredBoundary(record) {
+	const vnode = record.vnode;
+	const dom = record.dom;
+	const commitQueue = [],
+		refQueue = [];
+
+	// The element itself was never diffed, so its event props have to be
+	// attached now. They were deliberately left off: a listener attached before
+	// the first interaction would fire during the native dispatch and again on
+	// replay.
+	const props = vnode.props;
+	for (let name in props) {
+		if (name[0] == 'o' && name[1] == 'n' && typeof props[name] == 'function') {
+			setProperty(dom, name, props[name], NULL, record.namespace);
+		}
+	}
+
+	vnode._dom = dom;
+	vnode._children = NULL;
+
+	diffChildren(
+		dom,
+		props.children,
+		vnode,
+		EMPTY_OBJ,
+		record.globalContext,
+		record.namespace,
+		slice.call(dom.childNodes),
+		commitQueue,
+		dom.firstChild,
+		MODE_HYDRATE,
+		refQueue
+	);
+
+	record.vnode = vnode;
+	record.dom = vnode._dom = dom;
+	vnode._defer = record;
+	commitRoot(commitQueue, vnode, refQueue);
+}
+
+setBoundaryHydrator(hydrateDeferredBoundary);

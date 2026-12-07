@@ -20,6 +20,14 @@ import {
 import { Fragment } from '../create-element';
 import options from '../options';
 import { assign, removeNode, slice } from '../util';
+import {
+	destroyBoundary,
+	discoverNested,
+	getBoundary,
+	hasBoundaryMarker,
+	registerBoundary,
+	shouldDeferBoundary
+} from '../defer';
 import { diffChildren } from './children';
 import { setProperty } from './props';
 
@@ -602,7 +610,42 @@ function diffElementNodes(
 		if (oldProps !== newProps && (!isHydrating || dom.data != newProps)) {
 			dom.data = newProps;
 		}
+	} else if (
+		isHydrating &&
+		hasBoundaryMarker(newProps) &&
+		shouldDeferBoundary(dom)
+	) {
+		// An opted-in boundary keeps the server HTML and its handlers until the
+		// user interacts with it; the rest of the tree hydrates as usual. When
+		// a different render reaches the same element, its queued events belong
+		// to that tree and are dropped by the new record.
+		let record = registerBoundary(
+			newVNode,
+			dom,
+			globalContext,
+			namespace,
+			parentDom
+		);
+		discoverNested(record);
+		return dom;
 	} else {
+		// The boundary is no longer deferred (its activation is diffing the
+		// element it owns, or an opted-in element is rendered). Its record stays
+		// attached so the following render can find the vnode it replaced.
+		const record = oldVNode._defer || getBoundary(dom);
+		if (record != null && record != newVNode._defer) {
+			if (!record.active && !record.hydrated && !isHydrating) {
+				// A plain render replaced the element: its queued events belong
+				// to the tree it lost, not to whatever takes its place.
+				destroyBoundary(record);
+			} else if (!record.active && !hasBoundaryMarker(newProps)) {
+				// The element stopped opting in: nothing can ever activate it.
+				destroyBoundary(record);
+			} else {
+				record.vnode = newVNode;
+				newVNode._defer = record;
+			}
+		}
 		// A <template> holds its children in a separate document-fragment, both
 		// when reading existing DOM and when inserting new nodes. `parentDom` is
 		// unused from here on, so we reuse it as the container for our children.
@@ -770,6 +813,10 @@ export function applyRef(ref, value, vnode, owner) {
 export function unmount(vnode, parentVNode, skipRemove) {
 	let r, end, nodes;
 	if (options.unmount) options.unmount(vnode);
+
+	// A deferred boundary owns queued events for the DOM it is about to lose.
+	// Dropping them here means a later tree at this position can't replay them.
+	if (vnode._defer) destroyBoundary(vnode._defer);
 
 	if ((r = vnode.ref) && (!r.current || r.current == vnode._dom)) {
 		applyRef(r, NULL, parentVNode, vnode);

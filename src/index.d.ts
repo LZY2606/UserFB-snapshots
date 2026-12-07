@@ -272,7 +272,22 @@ export interface ContainerNode {
 }
 
 export function render(vnode: ComponentChild, parent: ContainerNode): void;
-export function hydrate(vnode: ComponentChild, parent: ContainerNode): void;
+
+/** How `hydrate()` treats subtrees that opt into deferred hydration. */
+export interface HydrateOptions {
+	/**
+	 * `'interaction'` leaves subtrees marked `hydrateOnInteraction` /
+	 * `data-hydrate="interaction"` on their server HTML until the first click or
+	 * input inside them.
+	 */
+	defer?: 'interaction' | undefined;
+}
+
+export function hydrate(
+	vnode: ComponentChild,
+	parent: ContainerNode,
+	options?: HydrateOptions
+): void;
 export function createPortal(
 	vnode: ComponentChildren,
 	container: ContainerNode

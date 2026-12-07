@@ -74,7 +74,8 @@
       "$_refCleanup": "__x",
       "$_flushEffects": "__k",
       "$_skipEffects": "__s",
-      "$_bits": "__g"
+      "$_bits": "__g",
+      "$_defer": "__d"
     }
   }
 }
