@@ -1479,7 +1479,27 @@ To determine whether or not a sound is currently playing, use `ma_sound_is_playi
 take the scheduled start and stop times into account.
 
 Whether or not a sound should loop can be controlled with `ma_sound_set_looping()`. Sounds will not
-be looping by default. Use `ma_sound_is_looping()` to determine whether or not a sound is looping.
+be looping by default. Use `ma_sound_is_looping()` to determine whether or not the sound is looping.
+
+A per-sound volume envelope, addressed by source frame position, can be set with
+`ma_sound_set_volume_envelope()`. This is useful for audio editing previews where a volume curve is
+tied to the material rather than to playback time: it follows the material when the pitch changes,
+it restarts from the loop point when the sound loops, and it is applied to the source samples before
+resampling and channel conversion. Each point is a `ma_volume_envelope_point` with a `frameIndex`
+and a `volume`. The frame index uses the same clock as `ma_data_source_get_cursor_in_pcm_frames()`,
+which is relative to the start of the sound's range; it is not the engine's global time and not the
+number of frames delivered to the speakers. Frames before the first point and after the last point
+use the nearest end point's volume, and between two points the volume is linearly interpolated. All
+channels of a frame share the same gain and nothing is clipped beyond the normal output processing.
+The point list is copied into memory owned by the sound. Pass a count of 0 (with a NULL point
+array) to clear it. Invalid point lists (a NULL array with a non-zero count, non-strictly increasing
+frame indices, or non-finite or negative volumes) return `MA_INVALID_ARGS` and leave the existing
+envelope untouched. Set the envelope after initialization and before the first playback. It is
+designed to be replaced or cleared between playback runs, not modified from a concurrent thread
+while the sound is playing. When an envelope is active, `ma_sound_seek_to_pcm_frame()` discards
+unconsumed cached frames and resets the resampler so the next output matches a freshly started
+sound positioned at the same source frame. Without an envelope, seeking keeps its existing
+behaviour.
 
 Use `ma_sound_at_end()` to determine whether or not a sound is currently at the end. For a looping
 sound this should never return true. Alternatively, you can configure a callback that will be fired
@@ -11221,6 +11241,18 @@ MA_API void ma_engine_node_uninit(ma_engine_node* pEngineNode, const ma_allocati
 
 #define MA_SOUND_SOURCE_CHANNEL_COUNT   0xFFFFFFFF
 
+/*
+A single keyframe of a sound's volume envelope. The volume is applied to the source samples at the
+source frame index `frameIndex`, which is relative to the beginning of the sound's range. That is,
+it uses the same clock as ma_data_source_get_cursor_in_pcm_frames(). It is not a global engine
+time and not the number of frames that have been sent to the speakers.
+*/
+typedef struct
+{
+    ma_uint64 frameIndex;
+    float     volume;
+} ma_volume_envelope_point;
+
 /* Callback for when a sound reaches the end. */
 typedef void (* ma_sound_end_proc)(void* pUserData, ma_sound* pSound);
 
@@ -11265,7 +11297,16 @@ struct ma_sound
     float* pProcessingCache;            /* Will be null if pDataSource is null. */
     ma_uint32 processingCacheFramesRemaining;
     ma_uint32 processingCacheCap;
-    ma_bool8 ownsDataSource;    
+    ma_bool8 ownsDataSource;
+
+    /*
+    Volume envelope. The points are stored in a block of memory allocated from the engine's
+    allocation callbacks. `frameIndex` is relative to the start of the sound's range, matching the
+    clock used by ma_data_source_get_cursor_in_pcm_frames(). The envelope is applied to the source
+    samples as they are read from the data source, before resampling and channel conversion.
+    */
+    ma_volume_envelope_point* pVolumeEnvelope;
+    ma_uint32 volumeEnvelopeCount;
 
     /*
     We're declaring a resource manager data source object here to save us a malloc when loading a
@@ -11423,6 +11464,7 @@ MA_API void ma_sound_reset_fade(ma_sound* pSound);
 MA_API void ma_sound_reset_stop_time_and_fade(ma_sound* pSound);  /* Resets fades and scheduled stop time. Does not seek back to the start. */
 MA_API void ma_sound_set_volume(ma_sound* pSound, float volume);
 MA_API float ma_sound_get_volume(const ma_sound* pSound);
+MA_API ma_result ma_sound_set_volume_envelope(ma_sound* pSound, const ma_volume_envelope_point* pPoints, ma_uint32 count);
 MA_API void ma_sound_set_pan(ma_sound* pSound, float pan);
 MA_API float ma_sound_get_pan(const ma_sound* pSound);
 MA_API void ma_sound_set_pan_mode(ma_sound* pSound, ma_pan_mode panMode);
@@ -77139,6 +77181,258 @@ static void ma_engine_node_process_pcm_frames__general(ma_engine_node* pEngineNo
     *pFrameCountOut = totalFramesProcessedOut;
 }
 
+
+/*
+Computes the volume for a source frame index from a volume envelope. The frame index is relative to
+the start of the sound's range. Frames before the first point use the first point's volume and
+frames after the last point use the last point's volume. Between two points the volume is linearly
+interpolated. All channels of a frame share the same gain.
+*/
+static float ma_volume_envelope_get_volume(const ma_volume_envelope_point* pPoints, ma_uint32 count, ma_uint64 frameIndex)
+{
+    ma_uint32 lo;
+    ma_uint32 hi;
+
+    MA_ASSERT(pPoints != NULL);
+    MA_ASSERT(count > 0);
+
+    /* Before the first point. */
+    if (frameIndex <= pPoints[0].frameIndex) {
+        return pPoints[0].volume;
+    }
+
+    /* After the last point. */
+    if (frameIndex >= pPoints[count - 1].frameIndex) {
+        return pPoints[count - 1].volume;
+    }
+
+    /*
+    Binary search for the pair of points surrounding the frame index. The point at index `hi` is
+    the first point whose frame index is strictly greater than `frameIndex`. Because we've already
+    handled the first and last points, both indices are within bounds.
+    */
+    lo = 0;
+    hi = count - 1;
+    while (hi - lo > 1) {
+        ma_uint32 mid = lo + ((hi - lo) / 2);
+        if (pPoints[mid].frameIndex <= frameIndex) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+
+    {
+        ma_uint64 beg = pPoints[lo].frameIndex;
+        ma_uint64 end = pPoints[hi].frameIndex;
+        float a = (float)(frameIndex - beg) / (float)(end - beg);   /* Safe: end > beg because the points are strictly increasing. */
+        float vBeg = pPoints[lo].volume;
+        float vEnd = pPoints[hi].volume;
+        return vBeg + ((vEnd - vBeg) * a);
+    }
+}
+
+/*
+Applies the volume envelope to a block of f32 source frames that have been read from the data
+source. `begFrameIndex` is the source frame index (relative to the range) of the first frame in
+the block. This runs on the mixing thread immediately after reading from the data source and
+before the data enters the cache, so frames can only ever be scaled once even when they are
+pre-read into the cache before being consumed.
+*/
+static void ma_sound_apply_volume_envelope(ma_sound* pSound, float* pFrames, ma_uint64 frameCount, ma_uint32 channels, ma_uint64 begFrameIndex)
+{
+    ma_uint64 iFrame;
+    ma_uint32 iChannel;
+    const ma_volume_envelope_point* pPoints = pSound->pVolumeEnvelope;
+    ma_uint32 count = pSound->volumeEnvelopeCount;
+
+    MA_ASSERT(pSound   != NULL);
+    MA_ASSERT(pFrames  != NULL);
+    MA_ASSERT(pPoints  != NULL);
+    MA_ASSERT(count    >  0);
+
+    for (iFrame = 0; iFrame < frameCount; iFrame += 1) {
+        ma_uint64 frameIndex = begFrameIndex + iFrame;
+        float volume;
+
+        /* A fast path for the common case where the block is entirely before or after the envelope. */
+        if (frameIndex < pPoints[0].frameIndex) {
+            volume = pPoints[0].volume;
+        } else if (frameIndex >= pPoints[count - 1].frameIndex) {
+            volume = pPoints[count - 1].volume;
+        } else {
+            volume = ma_volume_envelope_get_volume(pPoints, count, frameIndex);
+        }
+
+        for (iChannel = 0; iChannel < channels; iChannel += 1) {
+            pFrames[iFrame * channels + iChannel] *= volume;
+        }
+    }
+}
+
+/*
+Reads frames from the data source into the processing cache and applies the volume envelope (if one
+is set) to each frame as it is read. The envelope is applied here, immediately after the read, so
+that pre-read but not-yet-consumed frames in the cache are never scaled more than once. The frame
+index of the source cursor is captured before each read because it is relative to the range start.
+*/
+static ma_result ma_sound_read_into_processing_cache(ma_sound* pSound, ma_format dataSourceFormat, ma_uint32 dataSourceChannels, ma_uint8* pTemp, ma_uint32 tempCapInFrames, ma_uint64* pFramesJustRead)
+{
+    ma_result result;
+    ma_uint64 framesJustRead = 0;
+
+    MA_ASSERT(pSound         != NULL);
+    MA_ASSERT(pFramesJustRead != NULL);
+
+    /*
+    In the common case there's no envelope and we read the data source straight into the cache
+    exactly as we always have, so sounds without an envelope keep their original behaviour. When
+    an envelope is active we still read in chunks that fill the cache, but each chunk is limited
+    to the loop boundary and the envelope is applied using the source cursor captured before the
+    read.
+    */
+    if (pSound->pVolumeEnvelope == NULL || pSound->volumeEnvelopeCount == 0) {
+        if (dataSourceFormat == ma_format_f32) {
+            result = ma_data_source_read_pcm_frames(pSound->pDataSource, pSound->pProcessingCache, pSound->processingCacheCap, &framesJustRead);
+        } else {
+            ma_uint64 totalFramesConverted = 0;
+
+            while (totalFramesConverted < pSound->processingCacheCap) {
+                ma_uint64 framesConverted;
+                ma_uint32 framesToConvertThisIteration = pSound->processingCacheCap - (ma_uint32)totalFramesConverted;
+                if (framesToConvertThisIteration > tempCapInFrames) {
+                    framesToConvertThisIteration = tempCapInFrames;
+                }
+
+                result = ma_data_source_read_pcm_frames(pSound->pDataSource, pTemp, framesToConvertThisIteration, &framesConverted);
+                if (result != MA_SUCCESS) {
+                    break;
+                }
+
+                ma_convert_pcm_frames_format(ma_offset_pcm_frames_ptr_f32(pSound->pProcessingCache, totalFramesConverted, dataSourceChannels), ma_format_f32, pTemp, dataSourceFormat, framesConverted, dataSourceChannels, ma_dither_mode_none);
+                totalFramesConverted += framesConverted;
+            }
+
+            framesJustRead = totalFramesConverted;
+
+            /* MA_AT_END should only be returned when the number of frames read is exactly 0. */
+            if (result == MA_AT_END && framesJustRead > 0) {
+                result = MA_SUCCESS;
+            }
+        }
+    } else {
+        /*
+        Envelope enabled. Each read is limited so that it never crosses the loop boundary in a
+        single call. This keeps the mapping from a block of frames to a contiguous run of source
+        frame indices exact, even when the data source loops internally to fill a read and even
+        when the loop is shorter than the processing cache.
+        */
+        ma_uint64 totalFramesRead = 0;
+        ma_uint64 rangeBeg = 0;
+        ma_uint64 rangeEnd = ~((ma_uint64)0);
+        ma_uint64 loopBeg = 0;
+        ma_uint64 loopEnd = ~((ma_uint64)0);
+        ma_bool32 isLooping;
+        ma_uint64 endRel = ~((ma_uint64)0);  /* The frame index (relative to the range) at which the source wraps. */
+
+        ma_data_source_get_range_in_pcm_frames(pSound->pDataSource, &rangeBeg, &rangeEnd);
+        ma_data_source_get_loop_point_in_pcm_frames(pSound->pDataSource, &loopBeg, &loopEnd);
+        isLooping = ma_data_source_is_looping(pSound->pDataSource);
+        if (isLooping) {
+            if (rangeEnd != ~((ma_uint64)0)) {
+                endRel = rangeEnd - rangeBeg;
+            } else {
+                /* No explicit range. Fall back to the data source's length (relative to the range start). */
+                ma_uint64 length = 0;
+                if (ma_data_source_get_length_in_pcm_frames(pSound->pDataSource, &length) == MA_SUCCESS && length >= rangeBeg) {
+                    endRel = length - rangeBeg;
+                }
+            }
+            if (loopEnd != ~((ma_uint64)0) && loopEnd < endRel) {
+                endRel = loopEnd;
+            }
+        }
+
+        while (totalFramesRead < pSound->processingCacheCap) {
+            ma_uint64 framesReadThisIteration = 0;
+            ma_uint64 begFrameIndex = 0;
+            ma_uint32 framesToReadThisIteration = (ma_uint32)(pSound->processingCacheCap - totalFramesRead);
+
+            if (framesToReadThisIteration > tempCapInFrames) {
+                framesToReadThisIteration = tempCapInFrames;
+            }
+
+            /* Capture the source cursor before the read. It is relative to the range start. */
+            ma_data_source_get_cursor_in_pcm_frames(pSound->pDataSource, &begFrameIndex);
+
+            if (isLooping && endRel != ~((ma_uint64)0)) {
+                ma_uint64 framesToWrap;
+
+                if (begFrameIndex >= endRel) {
+                    /*
+                    The cursor is sitting on the wrap point. A looping read will seek back to the
+                    loop beginning and continue from there, so the frames returned by this read
+                    start at loopBeg.
+                    */
+                    if (loopBeg >= endRel) {
+                        break;  /* Safety check for a degenerate zero-length loop. Never spin forever. */
+                    }
+                    begFrameIndex = loopBeg;
+                }
+
+                framesToWrap = endRel - begFrameIndex;
+                if ((ma_uint64)framesToReadThisIteration > framesToWrap) {
+                    framesToReadThisIteration = (ma_uint32)framesToWrap;   /* Safe: framesToWrap is smaller than the requested count which fits in 32-bits. */
+                }
+
+                if (framesToReadThisIteration == 0) {
+                    break;  /* Degenerate case: nothing can be read without wrapping. */
+                }
+            }
+
+            if (dataSourceFormat == ma_format_f32) {
+                float* pDst = ma_offset_pcm_frames_ptr_f32(pSound->pProcessingCache, totalFramesRead, dataSourceChannels);
+                result = ma_data_source_read_pcm_frames(pSound->pDataSource, pDst, framesToReadThisIteration, &framesReadThisIteration);
+                if (framesReadThisIteration > 0) {
+                    ma_sound_apply_volume_envelope(pSound, pDst, framesReadThisIteration, dataSourceChannels, begFrameIndex);
+                }
+            } else {
+                result = ma_data_source_read_pcm_frames(pSound->pDataSource, pTemp, framesToReadThisIteration, &framesReadThisIteration);
+                if (framesReadThisIteration > 0) {
+                    float* pDst = ma_offset_pcm_frames_ptr_f32(pSound->pProcessingCache, totalFramesRead, dataSourceChannels);
+                    ma_convert_pcm_frames_format(pDst, ma_format_f32, pTemp, dataSourceFormat, framesReadThisIteration, dataSourceChannels, ma_dither_mode_none);
+                    ma_sound_apply_volume_envelope(pSound, pDst, framesReadThisIteration, dataSourceChannels, begFrameIndex);
+                }
+            }
+
+            totalFramesRead += framesReadThisIteration;
+
+            if (result != MA_SUCCESS) {
+                /* MA_AT_END with frames read is normalized to success so it does not abort here. */
+                if (result == MA_AT_END && framesReadThisIteration > 0) {
+                    result = MA_SUCCESS;
+                } else {
+                    break;
+                }
+            }
+
+            if (framesReadThisIteration == 0) {
+                break;  /* Nothing more to read. */
+            }
+        }
+
+        framesJustRead = totalFramesRead;
+
+        /* A partial read that returns MA_AT_END after having read some data is normalized to MA_SUCCESS. */
+        if (result == MA_AT_END && framesJustRead > 0) {
+            result = MA_SUCCESS;
+        }
+    }
+
+    *pFramesJustRead = framesJustRead;
+    return result;
+}
+
 static void ma_engine_node_process_pcm_frames__sound(ma_node* pNode, const float** ppFramesIn, ma_uint32* pFrameCountIn, float** ppFramesOut, ma_uint32* pFrameCountOut)
 {
     /* For sounds, we need to first read from the data source. Then we need to apply the engine effects (pan, pitch, fades, etc.). */
@@ -77173,8 +77467,21 @@ static void ma_engine_node_process_pcm_frames__sound(ma_node* pNode, const float
     if (seekTarget != MA_SEEK_TARGET_NONE) {
         ma_data_source_seek_to_pcm_frame(pSound->pDataSource, seekTarget);
 
-        /* Any time-dependant effects need to have their times updated. */
+        /*
+        Any time-dependant effects need to have their times updated.
+        */
         ma_node_set_time(pSound, seekTarget);
+
+        /*
+        With a volume envelope enabled, an explicit seek must produce the same output as a new
+        sound that starts at the seek point. That means discarding any frames that were read from
+        the old position but not yet consumed, and clearing the resampler's filter history. Without
+        the envelope we preserve the existing behaviour so that we remain bit-compatible.
+        */
+        if (pSound->pVolumeEnvelope != NULL && pSound->volumeEnvelopeCount > 0) {
+            pSound->processingCacheFramesRemaining = 0;
+            ma_resampler_reset(&pSound->engineNode.resampler);
+        }
 
         ma_atomic_exchange_64(&pSound->seekTarget, MA_SEEK_TARGET_NONE);
     }
@@ -77232,40 +77539,7 @@ static void ma_engine_node_process_pcm_frames__sound(ma_node* pNode, const float
                 }
             } else {
                 /* Getting here means there's nothing in the cache. Read more data from the data source. */
-                if (dataSourceFormat == ma_format_f32) {
-                    /* Fast path. No conversion to f32 necessary. */
-                    result = ma_data_source_read_pcm_frames(pSound->pDataSource, pSound->pProcessingCache, pSound->processingCacheCap, &framesJustRead);
-                } else {
-                    /* Slow path. Need to convert to f32. */
-                    ma_uint64 totalFramesConverted = 0;
-
-                    while (totalFramesConverted < pSound->processingCacheCap) {
-                        ma_uint64 framesConverted;
-                        ma_uint32 framesToConvertThisIteration = pSound->processingCacheCap - (ma_uint32)totalFramesConverted;
-                        if (framesToConvertThisIteration > tempCapInFrames) {
-                            framesToConvertThisIteration = tempCapInFrames;
-                        }
-
-                        result = ma_data_source_read_pcm_frames(pSound->pDataSource, temp, framesToConvertThisIteration, &framesConverted);
-                        if (result != MA_SUCCESS) {
-                            break;
-                        }
-
-                        ma_convert_pcm_frames_format(ma_offset_pcm_frames_ptr_f32(pSound->pProcessingCache, totalFramesConverted, dataSourceChannels), ma_format_f32, temp, dataSourceFormat, framesConverted, dataSourceChannels, ma_dither_mode_none);
-                        totalFramesConverted += framesConverted;
-                    }
-
-                    framesJustRead = totalFramesConverted;
-
-                    /*
-                    When the last iteration of the loop above returns MA_AT_END, we can be in a situation where `result` is MA_AT_END and
-                    framesJustRead is >0. This is never valid in miniaudio so we need to normalize this (MA_AT_END should only be used
-                    when the number of frames read is exactly 0, everywhere in miniaudio).
-                    */
-                    if (result == MA_AT_END && framesJustRead > 0) {
-                        result = MA_SUCCESS;
-                    }
-                }
+                result = ma_sound_read_into_processing_cache(pSound, dataSourceFormat, dataSourceChannels, temp, tempCapInFrames, &framesJustRead);
 
                 MA_ASSERT(framesJustRead <= pSound->processingCacheCap);
                 pSound->processingCacheFramesRemaining = (ma_uint32)framesJustRead;
@@ -78987,6 +79261,12 @@ MA_API void ma_sound_uninit(ma_sound* pSound)
         pSound->pProcessingCache = NULL;
     }
 
+    if (pSound->pVolumeEnvelope != NULL) {
+        ma_free(pSound->pVolumeEnvelope, &pSound->engineNode.pEngine->allocationCallbacks);
+        pSound->pVolumeEnvelope     = NULL;
+        pSound->volumeEnvelopeCount = 0;
+    }
+
     /* Once the sound is detached from the group we can guarantee that it won't be referenced by the mixer thread which means it's safe for us to destroy the data source. */
 #ifndef MA_NO_RESOURCE_MANAGER
     if (pSound->ownsDataSource) {
@@ -79123,6 +79403,80 @@ MA_API float ma_sound_get_volume(const ma_sound* pSound)
     ma_engine_node_get_volume(&pSound->engineNode, &volume);
 
     return volume;
+}
+
+static ma_bool32 ma_volume_envelope_point_is_valid(const ma_volume_envelope_point* pPoint)
+{
+    MA_ASSERT(pPoint != NULL);
+
+    /* The volume must be finite. A non-finite value would poison the mix. */
+    if (!(pPoint->volume >= -MA_FLT_MAX && pPoint->volume <= MA_FLT_MAX)) {
+        return MA_FALSE;
+    }
+
+    /* Negative volumes are not permitted. */
+    if (pPoint->volume < 0) {
+        return MA_FALSE;
+    }
+
+    return MA_TRUE;
+}
+
+MA_API ma_result ma_sound_set_volume_envelope(ma_sound* pSound, const ma_volume_envelope_point* pPoints, ma_uint32 count)
+{
+    ma_volume_envelope_point* pNewPoints = NULL;
+    const ma_allocation_callbacks* pAllocationCallbacks;
+
+    if (pSound == NULL) {
+        return MA_INVALID_ARGS;
+    }
+
+    pAllocationCallbacks = &pSound->engineNode.pEngine->allocationCallbacks;
+
+    /* A count of 0 clears the envelope. The point array may be NULL in this case. */
+    if (count == 0) {
+        if (pSound->pVolumeEnvelope != NULL) {
+            ma_free(pSound->pVolumeEnvelope, pAllocationCallbacks);
+        }
+        pSound->pVolumeEnvelope       = NULL;
+        pSound->volumeEnvelopeCount   = 0;
+        return MA_SUCCESS;
+    }
+
+    if (pPoints == NULL) {
+        return MA_INVALID_ARGS;
+    }
+
+    /* Validate everything before touching the existing configuration so it stays intact on failure. */
+    {
+        ma_uint32 iPoint;
+        for (iPoint = 0; iPoint < count; iPoint += 1) {
+            if (!ma_volume_envelope_point_is_valid(&pPoints[iPoint])) {
+                return MA_INVALID_ARGS;
+            }
+
+            if (iPoint > 0 && pPoints[iPoint].frameIndex <= pPoints[iPoint - 1].frameIndex) {
+                return MA_INVALID_ARGS; /* Frame indices must be strictly increasing. */
+            }
+        }
+    }
+
+    /* Copy the points into memory allocated via the engine's allocation callbacks. We never borrow the caller's array. */
+    pNewPoints = (ma_volume_envelope_point*)ma_malloc(sizeof(*pNewPoints) * (size_t)count, pAllocationCallbacks);
+    if (pNewPoints == NULL) {
+        return MA_OUT_OF_MEMORY;
+    }
+
+    MA_COPY_MEMORY(pNewPoints, pPoints, sizeof(*pNewPoints) * (size_t)count);
+
+    /* Swap in the new envelope. */
+    if (pSound->pVolumeEnvelope != NULL) {
+        ma_free(pSound->pVolumeEnvelope, pAllocationCallbacks);
+    }
+    pSound->pVolumeEnvelope     = pNewPoints;
+    pSound->volumeEnvelopeCount = count;
+
+    return MA_SUCCESS;
 }
 
 MA_API void ma_sound_set_pan(ma_sound* pSound, float pan)

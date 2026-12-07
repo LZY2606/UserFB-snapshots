@@ -1,0 +1,19 @@
+CASE curve copy_and_interpolate checks=7
+CASE curve replace_and_clear checks=38
+CASE curve invalid_args checks=41
+CASE curve endpoint_hold checks=5
+GROUP curve cases=4 checks=91 COMPLETE
+CASE source_clock nonzero_range_and_loop checks=3
+CASE source_clock seek checks=10
+CASE source_clock natural_loop_with_pitch checks=1
+CASE source_clock short_reads checks=37
+CASE source_clock tiny_loop checks=1
+GROUP source_clock cases=5 checks=52 COMPLETE
+CASE render_paths f32_asymmetric_stereo checks=2
+CASE render_paths s16 checks=1
+CASE render_paths mono_to_stereo checks=1
+CASE render_paths pitch checks=3
+CASE render_paths unequal_blocks checks=2
+CASE render_paths non_looping_end checks=7
+GROUP render_paths cases=6 checks=16 COMPLETE
+TARGET_COMPLETE cases=15
