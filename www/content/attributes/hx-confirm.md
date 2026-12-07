@@ -30,3 +30,4 @@ The event triggered by `hx-confirm` contains additional properties in its `detai
 * `hx-confirm` is inherited and can be placed on a parent element
 * `hx-confirm` uses the browser's `window.confirm` by default. You can customize this behavior as shown [in this example](@/examples/confirm.md).
 * a boolean `skipConfirmation` can be passed to the `issueRequest` callback; if true (defaults to false), the `window.confirm` will not be called and the AJAX request is issued directly
+* when an asynchronous confirmation dialog is combined with multiple submit buttons, [`hx-submit-context`](@/attributes/hx-submit-context.md) can be used to resume each confirmation with the button and values captured at trigger time

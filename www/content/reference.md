@@ -67,6 +67,7 @@ All other attributes available in htmx.
 | [`hx-replace-url`](@/attributes/hx-replace-url.md)   | replace the URL in the browser location bar                                                                                        |
 | [`hx-request`](@/attributes/hx-request.md)           | configures various aspects of the request                                                                                          |
 | [`hx-sync`](@/attributes/hx-sync.md)                 | control how requests made by different elements are synchronized                                                                   |
+| [`hx-submit-context`](@/attributes/hx-submit-context.md) | captures the submitter and values at trigger time so asynchronous confirmations resume with an independent submit context      |
 | [`hx-validate`](@/attributes/hx-validate.md)         | force elements to validate themselves before a request                                                                             |
 | [`hx-vars`](@/attributes/hx-vars.md)                 | adds values dynamically to the parameters to submit with the request (deprecated, please use [`hx-vals`](@/attributes/hx-vals.md)) |
 

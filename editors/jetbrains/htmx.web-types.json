@@ -243,6 +243,14 @@
           "doc-url": "https://htmx.org/attributes/hx-select/"
         },
         {
+          "name": "hx-submit-context",
+          "description": "The `hx-submit-context` attribute opts an element in to an *independent submit context* for the\n[`htmx:confirm`](@/events.md#htmx:confirm) flow.  It is useful when a form can be submitted by more than one\nbutton (for example \"Save Draft\" and \"Publish\", each with their own `formaction`, `formmethod` and\n`name`/`value`) and the page takes over `htmx:confirm` to show its own asynchronous confirmation dialog.\n\nWithout this attribute, htmx resolves the submitting button and the input values when the request is\n*resumed*.  If the user clicks two buttons in a row and confirms them out of order, both requests resolve\nagainst the most recently clicked button (`lastButtonClicked`).  With `hx-submit-context=\"true\"`, htmx\ninstead captures a submit context at *trigger* time:\n\n* the verb and path, resolved from the triggering submitter's `formmethod`/`formaction`\n* the input values, including the triggering submitter's `name`/`value` and the values of buttons\n  associated with the form via the [`form`](https://developer.mozilla.org/docs/Web/HTML/Element/button#form)\n  attribute\n* the result of native validation",
+          "description-sections": {
+            "Inherited": ""
+          },
+          "doc-url": "https://htmx.org/attributes/hx-submit-context/"
+        },
+        {
           "name": "hx-swap-oob",
           "description": "The `hx-swap-oob` attribute allows you to specify that some content in a response should be\nswapped into the DOM somewhere other than the target, that is \"Out of Band\".  This allows you to piggyback updates to other element updates on a response.\n\nConsider the following response HTML:\n\n```html\n<div>\n ...\n</div>\n<div id=\"alerts\" hx-swap-oob=\"true\">\n    Saved!\n</div>",
           "description-sections": {

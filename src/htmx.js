@@ -3707,6 +3707,30 @@ var htmx = (function() {
   }
 
   /**
+   * @param {Element} elt
+   * @returns {boolean} true if the element opts in to an independent submit context for async confirmation
+   */
+  function submitContextEnabled(elt) {
+    return getClosestAttributeValue(elt, 'hx-submit-context') === 'true'
+  }
+
+  /**
+   * Captures the submit context of a request at trigger time: the verb and path (already resolved
+   * from the triggering submitter) along with the input values and native validation results.
+   * Plain string values are copied into the snapshot, while File objects are kept as object
+   * references, so later DOM changes (editing inputs, removing the submitter, re-submitting)
+   * do not affect a pending asynchronous confirmation.
+   * @param {Element} elt
+   * @param {HttpVerb} verb
+   * @param {string} path
+   * @returns {HtmxSubmitContext}
+   */
+  function captureSubmitContext(elt, verb, path) {
+    const results = getInputValues(elt, verb)
+    return { errors: results.errors, formData: results.formData, verb, path }
+  }
+
+  /**
    * @param {string} returnStr
    * @param {string} name
    * @param {any} realValue
@@ -4345,21 +4369,30 @@ var htmx = (function() {
     }
 
     let eltData = getInternalData(elt)
-    const submitter = eltData.lastButtonClicked
+    const submitContext = etc.submitContext || null
 
-    if (submitter) {
-      const buttonPath = getRawAttribute(submitter, 'formaction')
-      if (buttonPath != null) {
-        path = buttonPath
-      }
+    if (submitContext) {
+      // resume from a captured submit context: use the verb/path resolved at trigger time
+      // rather than re-reading the current lastButtonClicked
+      verb = submitContext.verb
+      path = submitContext.path
+    } else {
+      const submitter = eltData.lastButtonClicked
 
-      const buttonVerb = getRawAttribute(submitter, 'formmethod')
-      if (buttonVerb != null) {
-        if (VERBS.includes(buttonVerb.toLowerCase())) {
-          verb = (/** @type HttpVerb */(buttonVerb))
-        } else {
-          maybeCall(resolve)
-          return promise
+      if (submitter) {
+        const buttonPath = getRawAttribute(submitter, 'formaction')
+        if (buttonPath != null) {
+          path = buttonPath
+        }
+
+        const buttonVerb = getRawAttribute(submitter, 'formmethod')
+        if (buttonVerb != null) {
+          if (VERBS.includes(buttonVerb.toLowerCase())) {
+            verb = (/** @type HttpVerb */(buttonVerb))
+          } else {
+            maybeCall(resolve)
+            return promise
+          }
         }
       }
     }
@@ -4367,7 +4400,29 @@ var htmx = (function() {
     const confirmQuestion = getClosestAttributeValue(elt, 'hx-confirm')
     // allow event-based confirmation w/ a callback
     if (confirmed === undefined) {
+      let capturedContext = submitContext
+      if (capturedContext == null && submitContextEnabled(elt)) {
+        // capture the submit context (values + native validation) up front, so an async
+        // confirmation resumes with the state at trigger time
+        capturedContext = captureSubmitContext(elt, verb, path)
+        if (capturedContext.errors.length > 0) {
+          // an invalid submission is halted before confirmation, leaving no resumable request
+          triggerEvent(elt, 'htmx:validation:halted', { elt, errors: capturedContext.errors })
+          maybeCall(resolve)
+          return promise
+        }
+      }
+      let issued = false
       const issueRequest = function(skipConfirmation) {
+        if (capturedContext) {
+          // a captured submit context can only be issued once
+          if (issued) {
+            return
+          }
+          issued = true
+          const etcWithContext = Object.assign({}, etc, { submitContext: capturedContext })
+          return issueAjaxRequest(capturedContext.verb, capturedContext.path, elt, event, etcWithContext, !!skipConfirmation)
+        }
         return issueAjaxRequest(verb, path, elt, event, etc, !!skipConfirmation)
       }
       const confirmDetails = { target, elt, path, verb, triggeringEvent: event, etc, issueRequest, question: confirmQuestion }
@@ -4488,7 +4543,10 @@ var htmx = (function() {
     if (etc.headers) {
       headers = mergeObjects(headers, etc.headers)
     }
-    const results = getInputValues(elt, verb)
+    const results = submitContext
+      // use the values and validation results captured at trigger time
+      ? { errors: submitContext.errors, formData: submitContext.formData }
+      : getInputValues(elt, verb)
     let errors = results.errors
     const rawFormData = results.formData
     if (etc.values) {
@@ -5332,6 +5390,14 @@ var htmx = (function() {
  */
 
 /**
+ * @typedef {Object} HtmxSubmitContext
+ * @property {HtmxElementValidationError[]} errors
+ * @property {FormData} formData
+ * @property {HttpVerb} verb
+ * @property {string} path
+ */
+
+/**
  * @typedef {Object} HtmxAjaxEtc
  * @property {boolean} [returnPromise]
  * @property {HtmxAjaxHandler} [handler]
@@ -5345,6 +5411,7 @@ var htmx = (function() {
  * @property {string} [push]
  * @property {string} [replace]
  * @property {string} [selectOOB]
+ * @property {HtmxSubmitContext} [submitContext]
  */
 
 /**
