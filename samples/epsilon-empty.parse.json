@@ -1,0 +1,15 @@
+{
+  "grammar": {
+    "terminals": ["a"],
+    "nonterminals": ["S", "A"],
+    "start": "S",
+    "rules": [
+      {"id": "r1", "lhs": "S", "rhs": ["A"]},
+      {"id": "r2", "lhs": "A", "rhs": ["a", "A"]},
+      {"id": "r3", "lhs": "A", "rhs": []}
+    ]
+  },
+  "tokens": [],
+  "table": "lr1",
+  "resolutions": []
+}

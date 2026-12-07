@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LR(1) / LALR 构表与解析回放</title>
+<style>
+:root {
+  --bg: #0f141b; --panel: #161d27; --panel2: #1d2632; --line: #2a3646;
+  --text: #d8e0ea; --muted: #8b98a8; --accent: #6cb6ff; --ok: #7ee0a3;
+  --warn: #ffd166; --bad: #ff7b82; --merge: #d6a3ff;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 13px/1.5 -apple-system, "PingFang SC", "Segoe UI", sans-serif;
+  background: var(--bg); color: var(--text); }
+header { padding: 14px 20px; border-bottom: 1px solid var(--line); display: flex;
+  align-items: baseline; gap: 16px; flex-wrap: wrap; }
+header h1 { font-size: 17px; margin: 0; }
+header .sub { color: var(--muted); font-size: 12px; }
+main { display: grid; grid-template-columns: 420px 1fr; gap: 14px; padding: 14px; }
+@media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  padding: 14px; }
+.panel h2 { font-size: 13px; margin: 0 0 10px; color: var(--accent);
+  text-transform: uppercase; letter-spacing: .06em; }
+label { display: block; color: var(--muted); margin: 10px 0 4px; font-size: 12px; }
+textarea, input, select { width: 100%; background: var(--panel2); color: var(--text);
+  border: 1px solid var(--line); border-radius: 6px; padding: 8px; font: inherit; }
+textarea { resize: vertical; }
+button { background: var(--accent); color: #0b1220; border: 0; border-radius: 6px;
+  padding: 8px 14px; font-weight: 600; cursor: pointer; margin: 8px 6px 0 0; }
+button.ghost { background: var(--panel2); color: var(--text); border: 1px solid var(--line); }
+button:disabled { opacity: .45; cursor: not-allowed; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.tabs { display: flex; gap: 4px; margin-bottom: 10px; }
+.tabs button { margin: 0; background: var(--panel2); color: var(--muted); border: 1px solid var(--line); }
+.tabs button.active { background: var(--accent); color: #0b1220; }
+table { border-collapse: collapse; width: 100%; font-size: 12px; }
+th, td { border: 1px solid var(--line); padding: 5px 7px; text-align: left;
+  vertical-align: top; }
+th { background: var(--panel2); color: var(--muted); position: sticky; top: 0; }
+.state-list { max-height: 560px; overflow: auto; }
+.state-item { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+  margin-bottom: 8px; cursor: pointer; background: var(--panel2); }
+.state-item.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.state-item.conflict { border-left: 3px solid var(--bad); }
+.state-item.merge { border-left: 3px solid var(--merge); }
+.item { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
+.la { color: var(--warn); }
+.origin { color: var(--muted); font-size: 11px; }
+.act { display: inline-block; padding: 1px 6px; border-radius: 4px; margin: 1px 2px;
+  font-family: ui-monospace, Menlo, monospace; font-size: 11px; white-space: nowrap; }
+.act.shift { background: #173a2e; color: var(--ok); }
+.act.reduce { background: #3a2f17; color: var(--warn); }
+.act.accept { background: #1d2f4a; color: var(--accent); }
+.cell-conflict { outline: 1px solid var(--bad); outline-offset: -1px; }
+.pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px;
+  margin-right: 6px; }
+.pill.canonical { background: #4a2630; color: var(--bad); }
+.pill.merge { background: #35224a; color: var(--merge); }
+.pill.ok { background: #173a2e; color: var(--ok); }
+.pill.warn { background: #3a3417; color: var(--warn); }
+.conflict-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px;
+  margin-bottom: 8px; background: var(--panel2); }
+.conflict-card.choose { border-color: var(--accent); }
+.stack-table td, .stack-table th { text-align: center; }
+.kbd { font-family: ui-monospace, Menlo, monospace; background: var(--panel2);
+  border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+.muted { color: var(--muted); }
+.err { color: var(--bad); white-space: pre-wrap; }
+.oktext { color: var(--ok); }
+.small { font-size: 11px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+@media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+.sources a { color: var(--accent); cursor: pointer; text-decoration: underline; }
+#toast { position: fixed; bottom: 18px; right: 18px; background: var(--panel2);
+  border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; display: none;
+  max-width: 420px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>LR(1) / LALR(1) 构表与解析回放</h1>
+  <span class="sub">规范 LR(1) 项目集 → 按 LR(0) 核合并 LALR；冲突不做默认优先级消解</span>
+</header>
+<main>
+  <section class="panel" id="editorPanel">
+    <h2>输入</h2>
+    <div class="row">
+      <button data-sample="normal">载入：合并产生冲突样例</button>
+      <button data-sample="counterexample" class="ghost">载入：固有歧义文法</button>
+      <button data-sample="recovery" class="ghost">载入：ε / 左递归</button>
+    </div>
+    <label for="grammarInput">文法 JSON（terminals / nonterminals / start / rules，空 rhs 为 ε）</label>
+    <textarea id="grammarInput" rows="16" spellcheck="false"></textarea>
+    <label for="tokensInput">token 序列（空格分隔，EOF 由系统附加）</label>
+    <input id="tokensInput" placeholder="例如：a c d">
+    <div class="row">
+      <label style="margin:0" for="tableSelect">解析使用表</label>
+      <select id="tableSelect" style="width:auto">
+        <option value="lr1">规范 LR(1)</option>
+        <option value="lalr">LALR(1)</option>
+      </select>
+    </div>
+    <div class="row">
+      <button id="buildBtn">构表</button>
+      <button id="parseBtn" class="ghost" disabled>解析（逐步）</button>
+      <button id="resetBtn" class="ghost">清空选择</button>
+    </div>
+    <div id="inputMsg"></div>
+  </section>
+
+  <section class="panel">
+    <div class="row" style="justify-content: space-between">
+      <h2 style="margin:0">结果</h2>
+      <div id="globalStatus"></div>
+    </div>
+    <div id="summary" class="small" style="margin:10px 0"></div>
+    <div class="tabs">
+      <button data-tab="states" class="active">状态与项目集</button>
+      <button data-tab="table">ACTION / GOTO 表</button>
+      <button data-tab="conflicts">冲突清单</button>
+      <button data-tab="trace">解析回放</button>
+    </div>
+    <div id="tab-states"></div>
+    <div id="tab-table" hidden></div>
+    <div id="tab-conflicts" hidden></div>
+    <div id="tab-trace" hidden></div>
+  </section>
+</main>
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
