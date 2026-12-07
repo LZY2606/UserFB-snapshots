@@ -32,6 +32,7 @@ type Handler struct {
 	rootObjectFn     RootObjectFn
 	resultCallbackFn ResultCallbackFn
 	formatErrorFn    func(err error) gqlerrors.FormattedError
+	uploads          *UploadConfig
 }
 
 type RequestOptions struct {
@@ -127,8 +128,18 @@ func NewRequestOptions(r *http.Request) *RequestOptions {
 // ContextHandler provides an entrypoint into executing graphQL queries with a
 // user-provided context.
 func (h *Handler) ContextHandler(ctx context.Context, w http.ResponseWriter, r *http.Request) {
-	// get query
-	opts := NewRequestOptions(r)
+	// Select the request parsing strategy. When multipart uploads are
+	// enabled this also prepares the per-request upload session; its
+	// teardown (closing readers and removing spooled files) runs when this
+	// function returns, including on panic unwinding.
+	opts, uploadSession, uploadErr := h.prepareRequest(ctx, r)
+	if uploadErr != nil {
+		writeUploadRequestError(w, uploadErr)
+		return
+	}
+	if uploadSession != nil {
+		defer uploadSession.close()
+	}
 
 	// execute graphql query
 	params := graphql.Params{
@@ -220,6 +231,10 @@ type Config struct {
 	RootObjectFn     RootObjectFn
 	ResultCallbackFn ResultCallbackFn
 	FormatErrorFn    func(err error) gqlerrors.FormattedError
+	// Uploads enables the multipart/form-data upload entry point. When
+	// nil, multipart requests and all other request kinds keep the
+	// historical behavior.
+	Uploads *UploadConfig
 }
 
 func NewConfig() *Config {
@@ -250,5 +265,6 @@ func New(p *Config) *Handler {
 		rootObjectFn:     p.RootObjectFn,
 		resultCallbackFn: p.ResultCallbackFn,
 		formatErrorFn:    p.FormatErrorFn,
+		uploads:          p.Uploads,
 	}
 }
