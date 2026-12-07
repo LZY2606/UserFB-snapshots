@@ -1,0 +1,5 @@
+#!/bin/sh
+# mktemp shim for the task sandbox: macOS mktemp -t insists on the user
+# temporary directory, which is not writable here; use the explicit
+# template form in the sandbox-provided TMPDIR instead.
+exec /usr/bin/mktemp "${TMPDIR:-/tmp/claude-501}/task.XXXXXX"
