@@ -162,6 +162,31 @@ extern "C" {
     ZYAN_MAKE_STATUS(1u, ZYAN_MODULE_ZYDIS, 0x0Du)
 
 /* ---------------------------------------------------------------------------------------------- */
+/* Memory planner                                                                                 */
+/* ---------------------------------------------------------------------------------------------- */
+
+/**
+ * An execution record contains an instruction or memory operand that cannot be modelled by the
+ * memory planner (e.g. repeated string operations, unresolved segment bases or unknown
+ * register values). The position of the offending operand is reported in the diagnostics.
+ */
+#define ZYDIS_STATUS_MEMORY_PLAN_UNSUPPORTED \
+    ZYAN_MAKE_STATUS(1u, ZYAN_MODULE_ZYDIS, 0x0Eu)
+
+/**
+ * No plan satisfying the coverage requirements exists within the caller-provided slot limit.
+ */
+#define ZYDIS_STATUS_MEMORY_PLAN_NO_SOLUTION \
+    ZYAN_MAKE_STATUS(1u, ZYAN_MODULE_ZYDIS, 0x0Fu)
+
+/**
+ * Address evaluation for an execution record (or a candidate slot) would overflow the 64-bit
+ * address space.
+ */
+#define ZYDIS_STATUS_MEMORY_PLAN_ADDRESS_OVERFLOW \
+    ZYAN_MAKE_STATUS(1u, ZYAN_MODULE_ZYDIS, 0x10u)
+
+/* ---------------------------------------------------------------------------------------------- */
 
 /* ============================================================================================== */
 

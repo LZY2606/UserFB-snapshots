@@ -247,9 +247,11 @@ if (ZYDIS_FEATURE_DECODER)
         PRIVATE
             "${CMAKE_CURRENT_LIST_DIR}/include/Zydis/Decoder.h"
             "${CMAKE_CURRENT_LIST_DIR}/include/Zydis/DecoderTypes.h"
+            "${CMAKE_CURRENT_LIST_DIR}/include/Zydis/MemoryPlan.h"
             "${CMAKE_CURRENT_LIST_DIR}/include/Zydis/Internal/DecoderData.h"
             "src/Decoder.c"
-            "src/DecoderData.c")
+            "src/DecoderData.c"
+            "src/MemoryPlan.c")
     if (ZYDIS_FEATURE_ENCODER)
         target_sources("Zydis"
             PRIVATE
@@ -556,6 +558,18 @@ if (ZYDIS_BUILD_TESTS)
                 $<TARGET_FILE:ZydisFuzzEncoder>
                 $<TARGET_FILE:ZydisTestEncoderAbsolute>
             WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/tests"
+        )
+    endif ()
+
+    if (ZYDIS_FEATURE_DECODER)
+        add_executable("ZydisMemoryPlanTest" "tests/MemoryPlanTest.c")
+        target_link_libraries("ZydisMemoryPlanTest" PUBLIC "Zydis")
+        set_target_properties("ZydisMemoryPlanTest" PROPERTIES FOLDER "Tests")
+        target_compile_definitions("ZydisMemoryPlanTest" PRIVATE "_CRT_SECURE_NO_WARNINGS")
+        zyan_set_common_flags("ZydisMemoryPlanTest")
+        add_test(
+            NAME "ZydisMemoryPlanRegression"
+            COMMAND "$<TARGET_FILE:ZydisMemoryPlanTest>"
         )
     endif ()
 endif ()

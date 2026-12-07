@@ -28,6 +28,18 @@ if tests_req
   )
 endif
 
+if decoder.enabled()
+  memoryplan_test_exe = executable(
+    'ZydisMemoryPlanTest',
+    files('MemoryPlanTest.c'),
+    dependencies: [zydis_dep],
+    build_by_default: tests,
+  )
+  if tests
+    test('ZydisMemoryPlanRegression', memoryplan_test_exe)
+  endif
+endif
+
 summary(
   {'tests': tests_req},
   section: 'Features',
