@@ -1,0 +1,81 @@
+DEB_PLANE_OK Y bytes=2048
+DEB_PLANE_OK Cb bytes=512
+DEB_PLANE_OK Cr bytes=512
+CASE strength partition_branches_16x16_16x8_8x16_8x8 checks=6
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+CASE strength edge_decision_matrix_intra_residual_ref_mv checks=23
+DEB_PLANE_OK Y bytes=2048
+DEB_PLANE_OK Cb bytes=512
+DEB_PLANE_OK Cr bytes=512
+CASE strength slice_id_and_disable_idc_ownership checks=7
+STREAM_PLANE_OK frame=0 Y bytes=2048
+STREAM_PLANE_OK frame=0 Cb bytes=512
+STREAM_PLANE_OK frame=0 Cr bytes=512
+STREAM_PLANE_OK frame=1 Y bytes=2048
+STREAM_PLANE_OK frame=1 Cb bytes=512
+STREAM_PLANE_OK frame=1 Cr bytes=512
+CASE strength public_decode_mixed_ip_two_slices_stream checks=24
+GROUP strength cases=4 checks=60 COMPLETE
+DEB_PLANE_OK Y bytes=1536
+DEB_PLANE_OK Cb bytes=384
+DEB_PLANE_OK Cr bytes=384
+CASE threshold chroma_qp_mapping_nonlinear_offsets checks=25
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+CASE threshold gates_tc_clipping_and_strong_neighbours checks=22
+DEB_PLANE_OK Y bytes=1024
+DEB_PLANE_OK Cb bytes=256
+DEB_PLANE_OK Cr bytes=256
+CASE threshold luma_qp_rounding_offsets_clamp checks=13
+GROUP threshold cases=3 checks=60 COMPLETE
+DEB_PLANE_OK Y bytes=1024
+DEB_PLANE_OK Cb bytes=256
+DEB_PLANE_OK Cr bytes=256
+CASE order luma_cross_directions_vertical_before_horizontal checks=3
+DEB_PLANE_OK Y bytes=1536
+DEB_PLANE_OK Cb bytes=384
+DEB_PLANE_OK Cr bytes=384
+CASE order mb_raster_cascade_across_rows checks=2
+DEB_PLANE_OK Y bytes=1024
+DEB_PLANE_OK Cb bytes=256
+DEB_PLANE_OK Cr bytes=256
+CASE order chroma_cross_edges_ordering checks=3
+GROUP order cases=3 checks=8 COMPLETE
+TARGET_COMPLETE cases=10
+H264BSD_BASE_OK frames=2 pixels_checked=3072 concealed=0

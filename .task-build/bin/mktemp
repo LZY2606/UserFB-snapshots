@@ -1,0 +1,5 @@
+#!/bin/bash
+# Local sandbox workaround: bare mktemp resolves the denied /var/folders
+# temp here. Pin the template to the writable sandbox TMPDIR.
+d="${TMPDIR:-/private/tmp/claude-501}"
+exec /usr/bin/mktemp "$d/runsh.XXXXXXXX"

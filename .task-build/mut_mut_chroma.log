@@ -1,0 +1,45 @@
+FAIL tests/deblock_contract.c:583 dc_run_scene(s, &o) == 0
+DEB_PLANE_OK Y bytes=2048
+DEB_PLANE_OK Cb bytes=512
+DEB_PLANE_OK Cr bytes=512
+CASE strength partition_branches_16x16_16x8_8x16_8x8 checks=6
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+DEB_PLANE_OK Y bytes=512
+DEB_PLANE_OK Cb bytes=128
+DEB_PLANE_OK Cr bytes=128
+CASE strength edge_decision_matrix_intra_residual_ref_mv checks=23
+DEB_PLANE_OK Y bytes=2048
+DEB_PLANE_OK Cb bytes=512
+DEB_PLANE_OK Cr bytes=512
+CASE strength slice_id_and_disable_idc_ownership checks=7
+STREAM_PLANE_OK frame=0 Y bytes=2048
+STREAM_PLANE_OK frame=0 Cb bytes=512
+STREAM_PLANE_OK frame=0 Cr bytes=512
+STREAM_PLANE_OK frame=1 Y bytes=2048
+STREAM_PLANE_OK frame=1 Cb bytes=512
+STREAM_PLANE_OK frame=1 Cr bytes=512
+CASE strength public_decode_mixed_ip_two_slices_stream checks=24
+GROUP strength cases=4 checks=60 COMPLETE
+DEB_PLANE_OK Y bytes=1536
+DEB_DIFF plane=Cb first=(x=7,y=0) library=100 reference=102 total_diff_bytes=28
+DEB_DIFF plane=Cr first=(x=7,y=0) library=100 reference=102 total_diff_bytes=28

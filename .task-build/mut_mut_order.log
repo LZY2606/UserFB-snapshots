@@ -1,0 +1,4 @@
+FAIL tests/deblock_contract.c:348 dc_run_scene(s, &o) == 0
+DEB_DIFF plane=Y first=(x=59,y=5) library=119 reference=120 total_diff_bytes=28
+DEB_PLANE_OK Cb bytes=512
+DEB_PLANE_OK Cr bytes=512
