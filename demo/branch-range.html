@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MathQuill 分支范围局部替换 · branchRangeEditing</title>
+  <link rel="stylesheet" href="./branch-range.css">
+</head>
+<body>
+<div class="wrap">
+  <h1>MathQuill 保留结构的跨分支局部选择</h1>
+  <p class="sub">
+    在 MathField 配置 <code>branchRangeEditing: true</code> 后，用鼠标从分式的分子中间拖到分母中间，
+    只会高亮并删除<b>经过的分子尾部与分母头部</b>；分式线和两侧未经过的字符保留，删除后仍是原来的分式。
+    未开启该配置时，原有整段选择行为保持不变。
+  </p>
+
+  <section class="panel">
+    <h2>主示例：<code>x+\frac{ab}{cd}+y</code><span class="badge">可直接用鼠标拖拽</span></h2>
+    <p class="field-caption">在下方公式中，把鼠标从分子的 <b>a</b> 与 <b>b</b> 之间拖到分母的 <b>c</b> 与 <b>d</b> 之间：高亮应为 b、c；按 Backspace 后得到 <code>x+\frac{a}{d}+y</code>，再输入 z 得到 <code>x+\frac{az}{d}+y</code>。</p>
+    <div id="main-field" class="demo-field"></div>
+    <div class="controls">
+      <button id="btn-select-forward" class="primary">程序选取：分子 a 后 → 分母 c 后</button>
+      <button id="btn-select-reverse">反向选取（anchor=分母）</button>
+      <button id="btn-backspace" class="danger">Backspace 删除</button>
+      <button id="btn-del" class="danger">Del 删除</button>
+      <button id="btn-type-z" class="primary">typedText('z')</button>
+      <button id="btn-write">write('T')</button>
+      <button id="btn-clear-range">取消选区</button>
+      <button id="btn-reset">重置公式</button>
+      <button id="btn-empty">清空字段</button>
+    </div>
+    <p class="hint">
+      也可以直接在公式里点击、拖拽，或用 <kbd>Backspace</kbd>/<kbd>Delete</kbd> 删除高亮范围后继续输入、用 <kbd>←</kbd>/<kbd>→</kbd> 移动光标。
+      鼠标拖拽的 anchor 是按下时的间隙，反向拖拽时 <code>branchRange()</code> 仍保留传入的 anchor/head 方向。
+    </p>
+    <div class="readout">
+      <div><span class="label">latex()</span><pre id="main-latex"></pre></div>
+      <div><span class="label">branchRange()</span><pre id="main-range"></pre></div>
+    </div>
+  </section>
+
+  <div class="grid2">
+    <section class="panel">
+      <h2>嵌套分式</h2>
+      <p class="field-caption"><code>\frac{\frac{ab}{cd}}{ef}</code>：从内层分子 a 后拖到外层分母 e 后，经过 b、c、d、e；内层分母被清空后仍是可输入的空块。</p>
+      <div id="nested-field" class="demo-field"></div>
+      <div class="controls">
+        <button id="btn-nested-select" class="primary">选取嵌套跨分支范围</button>
+        <button id="btn-nested-delete" class="danger">Backspace 删除</button>
+        <button id="btn-nested-type">在分子间隙输入 z</button>
+        <button id="btn-nested-reset">重置</button>
+      </div>
+      <div class="readout">
+        <div><span class="label">latex()</span><pre id="nested-latex"></pre></div>
+        <div><span class="label">branchRange()</span><pre id="nested-range"></pre></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>上下标内部子块顺序</h2>
+      <p class="field-caption"><code>x_{ab}^{cd}</code>：焊接后的上下标命令按内部子块顺序先下标、后上标；选取下标 a 后到上标 c 后，高亮 b、c。</p>
+      <div id="supsub-field" class="demo-field"></div>
+      <div class="controls">
+        <button id="btn-supsub-select" class="primary">选取上下标跨块范围</button>
+        <button id="btn-supsub-delete" class="danger">Backspace 删除</button>
+        <button id="btn-supsub-reset">重置</button>
+      </div>
+      <div class="readout">
+        <div><span class="label">latex()</span><pre id="supsub-latex"></pre></div>
+        <div><span class="label">branchRange()</span><pre id="supsub-range"></pre></div>
+      </div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>程序化入口与路径格式</h2>
+    <p class="sub" style="margin-bottom:10px">
+      <code>api.selectBranchRange(anchor, head)</code> 的端点形如
+      <code>{ path: [[1, 0]], offset: 2 }</code>：从根块开始，每一对数字依次是
+      <b>当前块中从零计的命令下标</b> 与 <b>该命令的子块下标</b>（分式先分子后分母，上下标按内部子块顺序）；
+      最后的 <code>offset</code> 是解析到的块内子节点之间的间隙（0 = 第一个子节点之前）；根块的 path 为空数组。
+      无效路径或越界 offset 会在改变选区前抛错。
+    </p>
+    <pre id="api-usage" style="background:#0f172a;color:#e2e8f0;border-radius:6px;padding:12px 14px;overflow-x:auto;font-size:12.5px;line-height:1.6;font-family:ui-monospace,Menlo,monospace;">
+const MathQuill = MathQuill.getInterface(3);
+const field = MathQuill.MathField(document.getElementById('main-field'), {
+  branchRangeEditing: true,
+});
+field.latex('x+\\frac{ab}{cd}+y');
+
+// 从分子 a 后（根块第 2 个命令 \frac 的第 0 个子块=分子，offset 1）
+// 到分母 c 后（同一命令第 1 个子块=分母，offset 1）
+field.selectBranchRange(
+  { path: [[2, 0]], offset: 1 },
+  { path: [[2, 1]], offset: 1 }
+);
+field.branchRange();           // { anchor: {...}, head: {...} }，保留方向
+field.keystroke('Backspace');  // -> x+\frac{a}{d}+y
+field.typedText('z');          // -> x+\frac{az}{d}+y</pre>
+    <p class="hint">
+      本页面使用 <code>demo/mathquill-branch-range.js</code>（由 <code>node demo/build-bundle.mjs</code> 从
+      <code>src/</code> 的 TypeScript 源生成）。自动化用例见 <code>tests/branch-range.mjs</code>，
+      运行：<code>node task_support/run.mjs tests/branch-range.mjs BRANCH_RANGE_OK</code>
+      （无本地浏览器/端口时可用 <code>node task_support/baseline.mjs tests/branch-range.mjs BRANCH_RANGE_OK</code>）。
+    </p>
+  </section>
+</div>
+<script src="./mathquill-branch-range.js"></script>
+<script src="./branch-range-demo.js"></script>
+</body>
+</html>

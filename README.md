@@ -27,6 +27,46 @@ mathField.latex(); // => '2^{\\frac{3}{2}}'
 
 Check out our [Getting Started Guide](http://docs.mathquill.com/en/latest/Getting_Started/) for setup instructions and basic MathQuill usage.
 
+## Structure-preserving branch ranges
+
+Pass `branchRangeEditing: true` to a `MathField` to opt in to cross-branch
+selection that preserves command shells. Dragging from the middle of a
+fraction numerator into the denominator highlights and deletes only the
+traversed numerator tail and denominator head — the fraction line and the
+untraversed characters stay, so `x+\frac{ab}{cd}+y` selected from after `a`
+to after `c` and deleted becomes `x+\frac{a}{d}+y` (typing `z` then yields
+`x+\frac{az}{d}+y`). The same rules apply to nested fractions, radicals and
+superscript/subscript blocks; without the option the classic selection
+behavior is unchanged.
+
+The same selection logic is available programmatically on the configured
+field:
+
+```javascript
+field.selectBranchRange(
+  { path: [[2, 0]], offset: 1 }, // root child 2 = \frac; its block 0 = numerator; gap after child 1 (a)
+  { path: [[2, 1]], offset: 1 }  // same command's block 1 = denominator; gap after child 1 (c)
+);
+field.branchRange(); // { anchor: {...}, head: {...} } — anchor/head direction is preserved
+field.keystroke('Backspace'); // or Del; typedText()/write() also replace the range
+```
+
+Each `path` pair is `[zero-based command index in the current block, index of
+that command's child block]`; block order is the recursive left-to-right
+expansion (fraction numerator then denominator, SupSub blocks in linked
+order). The final `offset` is the gap between child nodes in the resolved
+block (`0` = before the first child); the root block uses an empty `path`.
+Invalid paths or out-of-range offsets throw before the selection changes; a
+same-gap range is a collapsed caret and deletes nothing. Highlight classes
+follow the real math nodes and are released on `latex()`, `empty()` and
+`revert()`.
+
+A runnable demo lives at `demo/branch-range.html` (regenerate its bundle with
+`node demo/build-bundle.mjs`); the behavioral suite is
+`tests/branch-range.mjs`, run with
+`node task_support/run.mjs tests/branch-range.mjs BRANCH_RANGE_OK`
+(offline DOM host: `node task_support/baseline.mjs tests/branch-range.mjs BRANCH_RANGE_OK`).
+
 ## Docs
 
 Most documentation for MathQuill is located on [ReadTheDocs](http://docs.mathquill.com/en/latest/).

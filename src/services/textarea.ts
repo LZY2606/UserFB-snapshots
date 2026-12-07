@@ -18,6 +18,86 @@ Options.prototype.substituteKeyboardEvents = defaultSubstituteKeyboardEvents;
 
 class Controller extends Controller_scrollHoriz {
   selectFn: (text: string) => void = noop;
+  /** Mouse-drag anchor endpoint for an in-progress branch range drag. */
+  branchDragAnchor: BranchEndpointSpec | null = null;
+
+  /**
+   * Programmatic entry for the structure-preserving branch range
+   * selection. Both endpoints are validated (throwing on bad paths or
+   * offsets) before any existing selection is changed.
+   */
+  selectBranchRange(
+    anchorSpec: BranchEndpointSpec,
+    headSpec: BranchEndpointSpec
+  ): BranchRange {
+    const cursor = this.cursor;
+    // Constructing the range resolves and validates both endpoints first.
+    const range = new BranchRange(this, anchorSpec, headSpec);
+
+    cursor.clearSelection();
+
+    // A same-gap range is a collapsed caret: no selection to read and
+    // nothing to delete; just place the cursor in that gap.
+    if (
+      range.anchor.block === range.head.block &&
+      range.anchor.offset === range.head.offset
+    ) {
+      const block = range.anchor.block;
+      const anchorChildren = branchBlockChildren(block);
+      cursor.parent = block;
+      cursor[L] = range.anchor.offset > 0 ? anchorChildren[range.anchor.offset - 1] : 0;
+      cursor[R] =
+        range.anchor.offset < anchorChildren.length
+          ? anchorChildren[range.anchor.offset]
+          : 0;
+      cursor.show();
+      return range;
+    }
+
+    cursor.branchRange = range;
+    range.highlight();
+
+    // Park the cursor Point at the anchor gap while the range is active
+    // and hide the blinking caret; deletion later re-positions it.
+    const anchor = range.anchor;
+    const anchorChildren = branchBlockChildren(anchor.block);
+    cursor.parent = anchor.block;
+    cursor[L] = anchor.offset > 0 ? anchorChildren[anchor.offset - 1] : 0;
+    cursor[R] =
+      anchor.offset < anchorChildren.length ? anchorChildren[anchor.offset] : 0;
+    cursor.hide();
+    return range;
+  }
+
+  /** Direction-preserving descriptor of the active branch range, or null. */
+  getBranchRangeSpec(): {
+    anchor: BranchEndpointSpec;
+    head: BranchEndpointSpec;
+  } | null {
+    const range = this.cursor.branchRange;
+    return range ? range.spec() : null;
+  }
+
+  /** Delete the active branch range and place the cursor at its anchor. */
+  deleteActiveBranchRange(): BranchRange | null {
+    const cursor = this.cursor;
+    const range = cursor.branchRange;
+    if (!range) return null;
+    delete cursor.branchRange;
+    range.deleteIntoCursor(cursor);
+
+    const cursorL = cursor[L] as MQNode;
+    const cursorR = cursor[R] as MQNode;
+    if (cursorL && cursorL.siblingDeleted)
+      cursorL.siblingDeleted(cursor.options, R);
+    if (cursorR && cursorR.siblingDeleted)
+      cursorR.siblingDeleted(cursor.options, L);
+    cursor.parent.bubble(function (node) {
+      (node as MQNode).reflow();
+      return undefined;
+    });
+    return range;
+  }
 
   createTextarea() {
     this.textareaSpan = h('span', { class: 'mq-textarea' });
@@ -133,6 +213,7 @@ class Controller extends Controller_scrollHoriz {
   typedText(ch: string) {
     if (ch === '\n') return this.handle('enter');
     var cursor = this.notify(undefined).cursor;
+    if (cursor.branchRange) this.deleteActiveBranchRange();
     cursor.parent.write(cursor, ch);
     this.scrollHoriz();
   }

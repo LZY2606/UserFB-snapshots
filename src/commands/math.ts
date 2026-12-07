@@ -734,7 +734,34 @@ API.MathField = function (APIClasses: APIClasses) {
       super.mathquillify('mq-editable-field mq-math-mode');
       // TODO: Why does this need to be deleted (contrary to the type definition)? Could we set it to `noop` instead?
       delete (this.__controller.root as any).reflow;
+      this.installBranchRangeApi();
       return this;
+    }
+
+    config(opts: ConfigOptions) {
+      super.config(opts);
+      this.installBranchRangeApi();
+      return this;
+    }
+
+    /**
+     * Install the branch-range programmatic entry points only when the
+     * opt-in `branchRangeEditing` configuration is on; fields without
+     * the flag keep the classic selection API surface and behavior.
+     */
+    installBranchRangeApi() {
+      if (!this.__options.branchRangeEditing) return;
+      const api = this as any;
+      if (typeof api.selectBranchRange !== 'function') {
+        api.selectBranchRange = (
+          anchor: BranchEndpointSpec,
+          head: BranchEndpointSpec
+        ) => {
+          this.__controller.selectBranchRange(anchor, head);
+          return this;
+        };
+        api.branchRange = () => this.__controller.getBranchRangeSpec();
+      }
     }
   };
 };

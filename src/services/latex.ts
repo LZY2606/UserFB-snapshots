@@ -112,6 +112,7 @@ class Controller_latex extends Controller_keystroke {
   }
   writeLatex(latex: string) {
     var cursor = this.notify('edit').cursor;
+    if (cursor.branchRange) this.deleteActiveBranchRange();
     cursor.parent.writeLatex(cursor, latex);
 
     return this;

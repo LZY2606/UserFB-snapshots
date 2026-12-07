@@ -32,6 +32,8 @@ class Cursor extends Point {
   );
   private _domFrag = domFrag();
   selection: MQSelection | undefined;
+  /** Active structure-preserving cross-branch range (branchRangeEditing). */
+  branchRange: BranchRange | undefined;
   intervalId: number;
   anticursor: Anticursor | undefined;
 
@@ -331,6 +333,10 @@ class Cursor extends Point {
     this.parent = root;
   }
   clearSelection() {
+    if (this.branchRange) {
+      this.branchRange.unhighlight();
+      delete this.branchRange;
+    }
     if (this.selection) {
       this.selection.clear();
       delete this.selection;

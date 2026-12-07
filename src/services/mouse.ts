@@ -61,6 +61,21 @@ class Controller_mouse extends Controller_latex {
       lastMousemoveTarget = e.target as HTMLElement | null;
     }
     function onDocumentMouseMove(e: MouseEvent) {
+      if (cursor.options.branchRangeEditing) {
+        if (!ctrlr.branchDragAnchor) return;
+        // Re-seek from the actual hover target so the endpoint gap follows
+        // the real math nodes/geometry, then encode it as a branch path.
+        ctrlr.seek(lastMousemoveTarget, e.clientX, e.clientY);
+        const head = encodeCursorBranchEndpoint(ctrlr.root, cursor);
+        ctrlr.selectBranchRange(ctrlr.branchDragAnchor, head);
+        if (cursor.branchRange)
+          cursor.controller.aria
+            .clear()
+            .queue(cursor.branchRange.nodes.map((n) => n.latex()).join('') + ' selected')
+            .alert();
+        lastMousemoveTarget = null;
+        return;
+      }
       if (!cursor.anticursor) cursor.startSelection();
       ctrlr.seek(lastMousemoveTarget, e.clientX, e.clientY).cursor.select();
       if (cursor.selection)
@@ -79,6 +94,7 @@ class Controller_mouse extends Controller_latex {
       ownerDocument?.removeEventListener('mousemove', onDocumentMouseMove);
       ownerDocument?.removeEventListener('mouseup', onDocumentMouseUp);
       cancelSelectionOnEdit = undefined;
+      ctrlr.branchDragAnchor = null;
     }
 
     function updateCursor() {
@@ -92,7 +108,7 @@ class Controller_mouse extends Controller_latex {
 
     function onDocumentMouseUp() {
       cursor.blink = blink;
-      if (!cursor.selection) updateCursor();
+      if (!cursor.selection && !cursor.branchRange) updateCursor();
       unbindListeners();
     }
 
@@ -125,8 +141,14 @@ class Controller_mouse extends Controller_latex {
 
     cursor.blink = noop;
     ctrlr
-      .seek(e.target as HTMLElement | null, e.clientX, e.clientY)
-      .cursor.startSelection();
+      .seek(e.target as HTMLElement | null, e.clientX, e.clientY);
+    if (cursor.options.branchRangeEditing) {
+      // The mousedown gap is the fixed anchor of the branch drag; each
+      // mousemove supplies the head endpoint via coordinate seek.
+      ctrlr.branchDragAnchor = encodeCursorBranchEndpoint(ctrlr.root, cursor);
+    } else {
+      cursor.startSelection();
+    }
 
     rootElement?.addEventListener('mousemove', mousemove);
     ownerDocument?.addEventListener('mousemove', onDocumentMouseMove);

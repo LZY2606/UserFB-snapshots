@@ -39,3 +39,20 @@ html body { // adding  'html body' for specificity
     }
   }
 }
+
+// Structure-preserving branch ranges highlight the actual traversed
+// math nodes (e.g. the numerator tail and denominator head of a
+// fraction) rather than wrapping a whole sibling fragment.
+.mq-math-mode, .mq-editable-field {
+  .mq-branch-selected {
+    background: #B4D5FE !important;
+    border-radius: 2px;
+
+    &.mq-non-leaf,
+    &.mq-scaled,
+    & .mq-non-leaf,
+    & .mq-scaled {
+      background: #B4D5FE !important;
+    }
+  }
+}

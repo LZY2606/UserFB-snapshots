@@ -92,6 +92,14 @@ class Options {
 
   restrictMismatchedBrackets?: boolean;
   typingSlashCreatesNewFraction?: boolean;
+  /**
+   * Opt in to structure-preserving branch ranges for mouse drag
+   * selection (crossing fraction numerator/denominator or sup/sub
+   * branches keeps the command shell). The programmatic
+   * `selectBranchRange`/`branchRange` entry points are installed on
+   * MathField instances created with this option enabled.
+   */
+  branchRangeEditing?: boolean;
   charsThatBreakOutOfSupSub: string;
   sumStartsWithNEquals?: boolean;
   autoSubscriptNumerals?: boolean;
@@ -284,6 +292,8 @@ function getInterface(v: number): MathQuill.v3.API | MathQuill.v1.API {
 
       this.revert = function () {
         ctrlr.removeMouseEventListener();
+        ctrlr.branchDragAnchor = null;
+        ctrlr.cursor.clearSelection();
         domFrag(el)
           .removeClass('mq-editable-field mq-math-mode mq-text-mode')
           .empty()
@@ -373,9 +383,9 @@ function getInterface(v: number): MathQuill.v3.API | MathQuill.v1.API {
       var root = this.__controller.root,
         cursor = this.__controller.cursor;
 
+      cursor.clearSelection();
       root.setEnds({ [L]: 0, [R]: 0 });
       root.domFrag().empty();
-      delete cursor.selection;
       cursor.insAtRightEnd(root);
       return this;
     }

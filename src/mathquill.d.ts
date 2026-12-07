@@ -8,6 +8,22 @@ declare namespace MathQuill {
 
   type Direction = -1 | 1;
 
+  /**
+   * A gap endpoint for a structure-preserving branch range.
+   * `path` is a list of [commandIndexInBlock, childBlockIndexOfCommand]
+   * pairs walking from the root block; `offset` is the gap index
+   * between child nodes of the resolved block (0 = before first child).
+   */
+  interface BranchRangeEndpoint {
+    path: Array<[number, number]>;
+    offset: number;
+  }
+
+  interface BranchRangeSpec {
+    anchor: BranchRangeEndpoint;
+    head: BranchRangeEndpoint;
+  }
+
   namespace v3 {
     type HandlersWithDirection = v1.HandlersWithDirection;
     type HandlersWithoutDirection = v1.HandlersWithoutDirection;
@@ -56,6 +72,17 @@ declare namespace MathQuill {
       keystroke: (key: string, evt?: KeyboardEvent) => EditableMathQuill;
       typedText: (text: string) => EditableMathQuill;
       clearSelection: () => EditableMathQuill;
+      /**
+       * Set the structure-preserving branch range between two gap
+       * endpoints (available when `branchRangeEditing` is enabled).
+       * Invalid paths/offsets throw before changing the selection.
+       */
+      selectBranchRange: (
+        anchor: BranchRangeEndpoint,
+        head: BranchRangeEndpoint
+      ) => EditableMathQuill;
+      /** Direction-preserving active branch range, or null. */
+      branchRange: () => BranchRangeSpec | null;
       blur: () => EditableMathQuill;
       focus: () => EditableMathQuill;
       getAriaPostLabel: () => string;
@@ -104,6 +131,13 @@ declare namespace MathQuill {
 
       restrictMismatchedBrackets?: boolean;
       typingSlashCreatesNewFraction?: boolean;
+      /**
+       * Opt in to structure-preserving cross-branch mouse selection
+       * (e.g. dragging from a fraction numerator into its denominator
+       * keeps the fraction shell). Enables `selectBranchRange` and
+       * `branchRange` on the MathField instance.
+       */
+      branchRangeEditing?: boolean;
       charsThatBreakOutOfSupSub?: string;
       sumStartsWithNEquals?: boolean;
       autoSubscriptNumerals?: boolean;
@@ -176,6 +210,11 @@ declare namespace MathQuill {
       keystroke: (key: string, evt?: KeyboardEvent) => void;
       typedText: (text: string) => void;
       clearSelection: () => void;
+      selectBranchRange?: (
+        anchor: BranchRangeEndpoint,
+        head: BranchRangeEndpoint
+      ) => void;
+      branchRange?: () => BranchRangeSpec | null;
       blur: () => void;
       focus: () => void;
       getAriaPostLabel: () => string;

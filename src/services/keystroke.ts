@@ -352,6 +352,14 @@ class Controller_keystroke extends Controller_focusBlur {
   deleteDir(dir: Direction) {
     prayDirection(dir);
     var cursor = this.cursor;
+
+    // A structure-preserving branch range deletes the same content in
+    // either direction; the cursor is re-anchored at the range anchor.
+    if (cursor.branchRange) {
+      this.deleteActiveBranchRange();
+      return this;
+    }
+
     var cursorEl = cursor[dir] as MQNode;
     var cursorElParent = cursor.parent.parent;
     var ctrlr = cursor.controller;

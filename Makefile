@@ -44,7 +44,8 @@ BASE_SOURCES = \
   $(SRC_DIR)/services/latex.ts \
   $(SRC_DIR)/services/mouse.ts \
   $(SRC_DIR)/services/scrollHoriz.ts \
-  $(SRC_DIR)/services/textarea.ts
+  $(SRC_DIR)/services/textarea.ts \
+  $(SRC_DIR)/services/branchRange.ts
 
 SOURCES_FULL = \
   $(BASE_SOURCES) \
