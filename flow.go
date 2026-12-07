@@ -1,10 +1,13 @@
 // Package flow is a delightfully simple, readable, and tiny HTTP router for Go web applications. Its features include:
 //
-// * Use named parameters, wildcards and (optionally) regexp patterns in your routes.
-// * Create route groups which use different middleware (a bit like chi).
-// * Customizable handlers for 404 Not Found and 405 Method Not Allowed responses.
-// * Automatic handling of OPTIONS and HEAD requests.
-// * Works with http.Handler, http.HandlerFunc, and standard Go middleware.
+//   - Use named parameters, wildcards and (optionally) regexp patterns in your routes.
+//   - Create route groups which use different middleware (a bit like chi).
+//   - Customizable handlers for 404 Not Found and 405 Method Not Allowed responses.
+//   - Automatic handling of OPTIONS and HEAD requests.
+//   - Tentative routing: handlers can explicitly accept or decline a request, so
+//     one path can be served by different content handlers (e.g. chosen by
+//     Content-Type). See Mux.ProbeHandler and Mux.ProbeHandlerFunc.
+//   - Works with http.Handler, http.HandlerFunc, and standard Go middleware.
 //
 // Example code:
 //
@@ -82,8 +85,25 @@ type Mux struct {
 	NotFound         http.Handler
 	MethodNotAllowed http.Handler
 	Options          http.Handler
-	routes           *[]route
-	middlewares      []func(http.Handler) http.Handler
+
+	// ProbeMemoryLimit and ProbeDiskLimit set the per-probe buffering limits
+	// used by routes registered with ProbeHandler or ProbeHandlerFunc. The
+	// request body and response written while probing are kept in memory up to
+	// ProbeMemoryLimit bytes and spill into temporary files up to
+	// ProbeDiskLimit additional bytes. Exceeding either limit aborts the request
+	// with a 500 response and no further probe routes are tried.
+	//
+	// Zero values select defaults of 8 MiB memory and 64 MiB disk. Changes only
+	// affect probe routes registered afterwards.
+	ProbeMemoryLimit int64
+	ProbeDiskLimit   int64
+	// ProbeTempDir is the directory for probe overflow files. The zero value
+	// selects os.TempDir().
+	ProbeTempDir string
+
+	routes      *[]route
+	probeRoutes *[]probeRoute
+	middlewares []func(http.Handler) http.Handler
 }
 
 // New returns a new initialized Mux instance.
@@ -96,7 +116,8 @@ func New() *Mux {
 		Options: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNoContent)
 		}),
-		routes: &[]route{},
+		routes:      &[]route{},
+		probeRoutes: &[]probeRoute{},
 	}
 }
 
@@ -124,6 +145,12 @@ func (m *Mux) Handle(pattern string, handler http.Handler, methods ...string) {
 
 	// Compile any regular expression patterns and add them to the
 	// compiledRXPatterns map.
+	m.compilePattern(pattern)
+}
+
+// compilePattern compiles any regular expression patterns in pattern and adds
+// them to the compiledRXPatterns map.
+func (m *Mux) compilePattern(pattern string) {
 	for _, segment := range strings.Split(pattern, "/") {
 		if strings.HasPrefix(segment, ":") {
 			_, rxPattern, containsRx := strings.Cut(segment, "|")
@@ -156,6 +183,19 @@ func (m *Mux) Group(fn func(*Mux)) {
 	fn(&mm)
 }
 
+// wrap applies the Mux's middleware to handler.
+func (m *Mux) wrap(handler http.Handler) http.Handler {
+	return wrapMiddleware(m.middlewares, handler)
+}
+
+func wrapMiddleware(middlewares []func(http.Handler) http.Handler, handler http.Handler) http.Handler {
+	for i := len(middlewares) - 1; i >= 0; i-- {
+		handler = middlewares[i](handler)
+	}
+
+	return handler
+}
+
 // ServeHTTP makes the router implement the http.Handler interface.
 func (m *Mux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	urlSegments := strings.Split(r.URL.EscapedPath(), "/")
@@ -174,6 +214,18 @@ func (m *Mux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Ordinary routes always win. Only when none matched is the probational
+	// routing interface consulted. If at least one probe candidate ran and
+	// declined, the request finishes as NotFound: Declining is not an error.
+	handled, tried := m.tryProbeRoutes(w, r, urlSegments, &allowedMethods)
+	if handled {
+		return
+	}
+	if tried {
+		m.wrap(m.NotFound).ServeHTTP(w, r)
+		return
+	}
+
 	if len(allowedMethods) > 0 {
 		w.Header().Set("Allow", strings.Join(append(allowedMethods, http.MethodOptions), ", "))
 		if r.Method == http.MethodOptions {
@@ -187,14 +239,6 @@ func (m *Mux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m.wrap(m.NotFound).ServeHTTP(w, r)
 }
 
-func (m *Mux) wrap(handler http.Handler) http.Handler {
-	for i := len(m.middlewares) - 1; i >= 0; i-- {
-		handler = m.middlewares[i](handler)
-	}
-
-	return handler
-}
-
 type route struct {
 	method   string
 	segments []string
@@ -203,18 +247,24 @@ type route struct {
 }
 
 func (r *route) match(ctx context.Context, rq *http.Request, urlSegments []string) (context.Context, bool) {
-	if !r.wildcard && len(urlSegments) != len(r.segments) {
-		return ctx, false
+	return ctx, matchSegments(rq, urlSegments, r.segments, r.wildcard)
+}
+
+// matchSegments reports whether urlSegments match the route, recording named
+// parameters on rq when they do. It is shared by ordinary and probe routes.
+func matchSegments(rq *http.Request, urlSegments, segments []string, wildcard bool) bool {
+	if !wildcard && len(urlSegments) != len(segments) {
+		return false
 	}
 
-	for i, routeSegment := range r.segments {
+	for i, routeSegment := range segments {
 		if i > len(urlSegments)-1 {
-			return ctx, false
+			return false
 		}
 
 		if routeSegment == "..." {
 			rq.SetPathValue("...", strings.Join(urlSegments[i:], "/"))
-			return ctx, true
+			return true
 		}
 
 		if strings.HasPrefix(routeSegment, ":") {
@@ -222,7 +272,7 @@ func (r *route) match(ctx context.Context, rq *http.Request, urlSegments []strin
 
 			unescapedValue, err := url.QueryUnescape(urlSegments[i])
 			if err != nil {
-				return ctx, false
+				return false
 			}
 
 			if containsRx {
@@ -241,13 +291,13 @@ func (r *route) match(ctx context.Context, rq *http.Request, urlSegments []strin
 				continue
 			}
 
-			return ctx, false
+			return false
 		}
 
 		if urlSegments[i] != routeSegment {
-			return ctx, false
+			return false
 		}
 	}
 
-	return ctx, true
+	return true
 }

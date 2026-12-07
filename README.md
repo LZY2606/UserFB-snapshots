@@ -15,6 +15,7 @@ Flow packs in a bunch of features that you'll probably like:
 * Create route **groups which use different middleware** (a bit like chi).
 * **Customizable handlers** for `404 Not Found` and `405 Method Not Allowed` responses.
 * **Automatic handling** of `OPTIONS` and `HEAD` requests.
+* **Tentative routing**: let handlers explicitly accept or decline a request, so one path can be handled by different content handlers (e.g. by `Content-Type`).
 * Works with `http.Handler`, `http.HandlerFunc`, and standard Go middleware.
 * Zero dependencies.
 * Tiny, readable, codebase (~160 lines of code).
@@ -106,12 +107,82 @@ mux.Group(func(mux *flow.Mux) {
 })
 ```
 
+### Tentative routing (content negotiation)
+
+Sometimes the same path must be handled by different handlers depending on the
+request — for example, the request's `Content-Type`. Ordinary routes registered
+with `Handle` always run the first match. For a handler that can explicitly
+accept or decline, use `ProbeHandler` or `ProbeHandlerFunc`:
+
+* A probe handler calls `Accept` to take the request, or `Decline` (or returns
+  `flow.Declined()` from `ProbeHandlerFunc`) to let the next matching probe route
+  try. Declining is not an error.
+* Ordinary routes always win. Probe routes are only tried when no `Handle` route
+  matches, in the order they were registered.
+* If every candidate declines, the request falls through to the normal
+  `NotFound` (`405` / `OPTIONS` handling is unchanged for a path whose methods
+  match).
+* Each candidate reads the request body from the start. Bytes read during earlier
+  probes are replayed, so a probe handler can read part (or all) of the body
+  before declining.
+* Response headers, status and body written while probing are buffered. On
+  decline they are discarded; on accept they are flushed to the client. Nothing
+  leaks between candidates.
+* Each candidate gets its own request context, path parameters and middleware
+  chain. Request cancellation still propagates.
+* Buffering is bounded per request: `Mux.ProbeMemoryLimit` (default 8 MiB) is kept
+  in memory, and `Mux.ProbeDiskLimit` (default 64 MiB) spills into temporary files
+  (`Mux.ProbeTempDir`). Exceeding either limit aborts the request with a `500`
+  response (`ErrProbeTooLarge`) and stops probing.
+* Irreversible operations cannot be undone, so `Flush`, `Hijack` and `Push` are
+  rejected with `ErrProbeUnsupported` while probing. Call `Accept` first if a
+  handler needs them.
+
+```go
+mux := flow.New()
+
+// Tried first. Only accepts JSON.
+mux.ProbeHandlerFunc("/payload", func(w *flow.Probe, r *http.Request) error {
+    body, err := io.ReadAll(r.Body)
+    if err != nil {
+        return err
+    }
+    if r.Header.Get("Content-Type") != "application/json" {
+        return flow.Declined() // next candidate gets the same body from the start
+    }
+    w.Header().Set("Content-Type", "application/json")
+    fmt.Fprintf(w, `{"received":%s}`, body)
+    w.Accept()
+    return nil
+}, "POST")
+
+// Tried second. Only accepts form-encoded bodies.
+mux.ProbeHandlerFunc("/payload", func(w *flow.Probe, r *http.Request) error {
+    if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+        return flow.Declined()
+    }
+    if err := r.ParseForm(); err != nil {
+        return err
+    }
+    fmt.Fprintf(w, "received: %s", r.PostForm.Get("name"))
+    w.Accept()
+    return nil
+}, "POST")
+```
+
+With an ordinary `http.Handler`, assert the writer to `*flow.Probe` and call
+`Accept` or `Decline` directly. If your middleware wraps the `ResponseWriter`,
+use `flow.ProbeFromContext(r)` instead. A handler function that returns `nil`
+without calling `Accept` or `Decline` is an error unless it wrote a response,
+which is then accepted automatically.
+
 ### Notes
 
 * Conflicting routes are permitted (e.g. `/posts/:id` and `posts/new`). Routes are matched in the order that they are declared.
 * Trailing slashes are significant (`/profile/:id` and `/profile/:id/` are not the same).
 * An `Allow` header is automatically set for all `OPTIONS` and `405 Method Not Allowed` responses (including when using custom handlers). 
 * Once the `flow.Mux` type is being used by your server, it is *not safe* to add more middleware or routes concurrently.
+* Probe routes are not re-evaluated against ordinary routes after a decline. An ordinary route that matches the path and method is always executed first, and a declined probe never falls back to another ordinary route.
 * Middleware must be declared *before* a route in order to be used by that route. Any middleware declared after a route won't act on that route. For example:
 
 ```go
