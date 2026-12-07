@@ -10,6 +10,8 @@
 ========================================================================================*/
 #pragma once
 
+#include <cstddef>
+
 #include "rect.h"
 #include "color.h"
 #include "traits.h"
@@ -52,6 +54,11 @@
 #include "clippers/cohen_sutherland_clipper.h"
 #include "clippers/homo_triangle_clipper.h"
 #include "text/bitmap_font.h"
+
+// Forward declaration of the calligraphy nib knot description, defined in
+// <microgl/nib_stroke.h>. The nib stroke entry point is implemented there as
+// an out-of-class template member of canvas.
+namespace microgl { struct NibKnot; }
 
 using namespace microtess::triangles;
 using namespace microtess::polygons;
@@ -1313,6 +1320,52 @@ public:
                       opacity_t opacity=255,
                       number2 u0=number2(0), number2 v0=number2(1),
                       number2 u1=number2(1), number2 v1=number2(0));
+
+    /**
+     * Draw a continuous calligraphy nib stroke: the union of the ellipses swept
+     * by the NibKnot chain (x, y, a, b and the unwrapped angle are linearly
+     * interpolated between adjacent knots).
+     *
+     * The pixel coverage is evaluated with a regular 8x8 sub-sample grid at
+     * the center of every sub-pixel; each covered sub-sample is sampled once,
+     * the transparent samples are premultiplied before averaging and opacity
+     * is applied exactly once before compositing. Device sub-sample points are
+     * mapped back through `transform` to user space `p`; the sampler receives
+     * the normalized coordinates
+     *   u = (p.x-left)/(right-left), v = (p.y-top)/(bottom-top)
+     * using the sampler fixed-point convention. The canvas clip rectangle is
+     * honored. Overlapping parts of the union (triangles, stamps, self
+     * intersections) never deepen the ink; drawing the stroke twice composites
+     * it twice.
+     *
+     * The geometry tessellation itself is provided by
+     * microgl::tessellate_nib_stroke in <microgl/nib_stroke.h>, which also
+     * defines NibKnot and NibMesh; this method's definition lives there too.
+     *
+     * @tparam BlendMode     blend mode (default blendmode::Normal; Multiply
+     *                       is supported)
+     * @tparam PorterDuff    compositing operator (default
+     *                       porterduff::FastSourceOverOnOpaque)
+     * @tparam Sampler       sampler type
+     * @param sampler        source sampler
+     * @param knots          knot array (double x,y,a,b,angle)
+     * @param count          number of knots (<= 32); 0 draws nothing
+     * @param transform      invertible affine user->device matrix (double)
+     * @param epsilon        device-space tolerance in [1/1024, 1/8]
+     * @param opacity        8-bit opacity [0..255]
+     * @param left,top,right,bottom  positive-size user sampling rectangle
+     */
+    template<typename BlendMode=blendmode::Normal,
+             typename PorterDuff=porterduff::FastSourceOverOnOpaque,
+             typename Sampler>
+    void drawNibStroke(const Sampler &sampler,
+                       const microgl::NibKnot *knots,
+                       std::size_t count,
+                       const microgl::matrix_3x3<double> &transform,
+                       double epsilon,
+                       opacity_t opacity,
+                       double left, double top,
+                       double right, double bottom);
 
     /**
      * Draw Bitmap Fonts Text
