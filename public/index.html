@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>手动双面打印会话控制台</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<h1>手动双面打印会话控制台</h1>
+
+<section class="panel" id="printer-panel">
+  <h2>打印机模拟器（独立纸面计数）</h2>
+  <div id="printer-status"></div>
+  <div class="btns">
+    <button data-p="pause">暂停</button>
+    <button data-p="resume">恢复</button>
+    <button data-p="disconnect">断连</button>
+    <button data-p="reconnect">重连</button>
+    <button data-p="lose-acks">丢失回执: 关</button>
+    <button data-p="hold-acks">暂扣回执: 关</button>
+    <button data-p="flush-acks">送出暂扣回执</button>
+  </div>
+  <div id="printer-jobs"></div>
+</section>
+
+<div class="cols">
+  <section class="panel">
+    <h2>会话</h2>
+    <div>
+      <input id="sheets-input" placeholder="纸张ID，逗号分隔，如 s1,s2,s3">
+      <button id="create-btn">新建会话</button>
+    </div>
+    <ul id="session-list"></ul>
+    <p class="hint">重开页面后从列表点选即可继续原会话。</p>
+  </section>
+
+  <section class="panel" id="session-panel">
+    <h2>会话详情</h2>
+    <div id="session-detail">未选择会话</div>
+  </section>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>
