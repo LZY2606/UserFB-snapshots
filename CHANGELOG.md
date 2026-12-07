@@ -6,6 +6,20 @@ All notable user-facing changes to DSPark are documented here.
 
 ### Added
 
+- `OfflineDelayAligner`: piecewise delay alignment of a delivery against its
+  reference. Complete reference windows are analysed with DelayEstimator's
+  GCC-PHAT cross-spectrum and sub-sample refinement, keeping up to three
+  refined peaks separated by the caller's spacing and gated by the absolute
+  delay limit and the confidence floor. Anchors are grown into segments over
+  a drift limit and strictly increasing delivery coordinate, bridging at most
+  one empty window at twice the drift (with an implied midpoint anchor) and
+  splitting longer blanks; each segment keeps the reachable path with the
+  highest real-confidence total, then the lexicographically smaller absolute
+  delay sequence. The delivery is rendered on the reference timeline by a
+  four-point Catmull-Rom read of the linearly mapped coordinate, with gaps,
+  out-of-range samples and out-of-delivery stencils zeroed and marked
+  invalid. Polarity is reported, never flipped; the whole-program
+  DelayEstimator API is unchanged.
 - `Compressor`: three stages between the ballistics and the gain, all off by
   default. `setReleaseLanding(ms)` makes the last decibels of a release come
   back slowly: the gain that is heard takes every deeper reduction at once

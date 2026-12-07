@@ -56,6 +56,7 @@ add_executable(dspark_tests
     TestOfflineGainRender.cpp
     TestOfflineTransient.cpp
     TestOfflineTempo.cpp
+    TestOfflineDelayAligner.cpp
     TestOfflineBeat.cpp
     TestOfflineClip.cpp
     TestOfflineStereo.cpp

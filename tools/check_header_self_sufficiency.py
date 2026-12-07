@@ -4,7 +4,7 @@
 The inventory is derived from the install directories in CMakeLists.txt and
 the includes in DSPark.h.  No second list of public headers is maintained by
 this tool.  The release counters are scalar assertions over that derived
-inventory: 120 umbrella-facing headers and 153 installed library headers.
+inventory: 121 umbrella-facing headers and 154 installed library headers.
 """
 
 from __future__ import annotations
@@ -21,8 +21,8 @@ import sys
 import tempfile
 
 
-EXPECTED_UMBRELLA_HEADERS = 141
-EXPECTED_INSTALLED_HEADERS = 175
+EXPECTED_UMBRELLA_HEADERS = 142
+EXPECTED_INSTALLED_HEADERS = 176
 SHUFFLE_SEED = 0xD5A170
 WARNING_FLAGS = ("-Wall", "-Wextra", "-Wpedantic", "-Werror")
 

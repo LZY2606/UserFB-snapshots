@@ -131,7 +131,7 @@ for complete programs.
 | Nonlinear and analog modeling | `Saturation`, `MultibandSaturation`, `LoFi`, `Clipper`, `TapeMachine`, `TubePreamp`, `TransformerModel`, `CharacterStage`, `wdf::*` |
 | Time, pitch, and spatial processing | `Delay`, `BucketBrigade`, `TapeTransport`, `AlgorithmicReverb`, `Reverb`, `TailShaper`, `PitchShifter`, `TimeStretch`, `PitchCorrector`, `GranularProcessor` |
 | Spectral processing | `FFTReal`, `Convolver`, `ZeroLatencyConvolver`, `SpectralProcessor`, `SpectralFilter`, `SpectralEnvelope`, `AuditoryBands`, `SpectralFreeze`, `SpectralDenoiser`, `TonalBalance`, `ResonanceSuppressor`, `SpectralDynamicEQ` |
-| Analysis and metering | `SpectrumAnalyzer`, `LoudnessMeter`, `AudioIntervalAnalyzer`, `LoudnessNormalizer`, `PitchDetector`, `OnsetDetector`, `BeatTracker`, `DownbeatEstimator`, `LoopFinder`, `DelayEstimator` |
+| Analysis and metering | `SpectrumAnalyzer`, `LoudnessMeter`, `AudioIntervalAnalyzer`, `LoudnessNormalizer`, `PitchDetector`, `OnsetDetector`, `BeatTracker`, `DownbeatEstimator`, `LoopFinder`, `DelayEstimator`, `OfflineDelayAligner` |
 | Synthesis and music | `Synthesizer` (analog, FM and wavetable engines, samples, filters, envelopes, LFOs, modulation matrix), `Oscillator`, `WavetableOscillator`, `WavetableBank`, `Sampler`, `Lfo`, `ADSREnvelope`, `ChordDetector`, `KeyDetector`, `harmony::*` |
 | Infrastructure | `AudioBuffer`, `ProcessorChain`, `Resampler`, `Oversampling`, `Dither`, `SpscQueue`, versioned state blobs |
 | File I/O | WAV and MP3 read/write, Standard MIDI File read/write, native FLAC decode |
