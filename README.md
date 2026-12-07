@@ -118,6 +118,107 @@ rasterizer.draw(program, buffer);
 rasterizer.framebuffer().color().save("00_triangle.png");
 
 ```
+## Glint microfacet preview
+
+Approximating a glossy surface by pre-blurring the micro-facets hides the
+view-dependent sparkle. The `glint` component instead keeps the finite
+micro-facets as an explicit asset and filters them by a per-fragment UV
+footprint, so a moving camera produces real glints while zooming out widens
+the footprint and smooths them out.
+
+### `glint::Distribution` (`rasterizer/glint.h`)
+
+```cpp
+struct Facet { std::array<double,2> uv, slope; double weight; };
+
+glint::Distribution distribution(facets);   // copies and owns the input
+
+auto r = distribution.query(uv, {cxx, cxy, cyy}, slope, roughness, tolerance);
+// r.density, r.error, r.node_visits, r.facet_tests
+```
+
+* `Facet`s are finite anchors: a UV position, a slope-space position and a
+  positive weight.
+* The density is the finite mixture
+
+  ```
+  a_i     = weight_i * exp(-0.5 (uv - uv_i)^T cov^-1 (uv - uv_i))
+  b_i     = exp(-|slope - slope_i|^2 / (2 roughness^2)) / (2 pi roughness^2)
+  density = sum_i a_i b_i / sum_i a_i
+  ```
+
+  evaluated in double with a log-scaled accumulation, so a common factor below
+  the double exponent never turns a non-empty asset into an empty one. The
+  normals are never averaged before the kernel is applied.
+* The constructor builds a joint UV/slope hierarchy once. `query` refines it
+  adaptively with rigorous node bounds, so it neither scans every facet nor
+  rebuilds a tree per query and does not use a fixed cut-off radius.
+  `error` is an absolute upper bound on the final normalized density error and
+  is always `<= tolerance`. `node_visits` / `facet_tests` report the actual
+  number of node visits and single-facet evaluations (including those spent
+  proving the bound).
+* An empty asset returns an all-zero result. Non-finite input, non-positive
+  weights/roughness/tolerance or a non-positive-definite covariance throw
+  `std::invalid_argument`; a density outside the `double` range throws
+  `std::overflow_error`.
+
+### Derivative callback
+
+`Program` gained `onFragmentDifferential`, which receives the original
+uniforms, the interpolated varying, its screen-space derivatives `dx` and `dy`,
+and the original output reference:
+
+```cpp
+program.onFragmentDifferential([](const Uniforms& u, const Varying& in,
+                                  const Varying& dx, const Varying& dy, Vec4& out)
+{
+    // dx.uv / dy.uv are the true perspective-quotient derivatives
+});
+```
+
+The ordinary `onFragment` callback keeps working. When both are installed the
+differential entry takes priority. Triangles use the real derivative of the
+perspective-corrected barycentrics; line primitives report zero `dx`/`dy`.
+Neighbouring-fragment depth or attributes are never differenced.
+
+### `glint::shade` (`rasterizer/glint_material.h`)
+
+```cpp
+struct Sample {
+    std::array<double,2> uv, duvdx, duvdy;
+    std::array<double,3> view, light, f0, radiance; // orthonormal TBN
+    double sigma, roughness, tolerance;
+};
+
+std::array<double,3> rgb = glint::shade(distribution, sample);
+```
+
+The fragment shader reads the current UV and the current TBN, then forms
+`J = [duvdx duvdy]` and `cov = J J^T / 12 + sigma^2 I`. `view` and `light` are
+finite unit directions in the fragment's orthonormal TBN; the normalized
+half-vector is `h`. If `h.z <= 0` or either direction is on the geometric
+back side, the contribution is zero. Otherwise the material queries the slope
+`(-h.x/h.z, -h.y/h.z)` and evaluates `D = density / h.z^4` with a Schlick
+Fresnel, unit masking `G = 1`, and `radiance * F * D / (4 * NdotV)`. `NdotL`
+is used only for the hemisphere test and is not multiplied in again. `f0` is
+per-RGB in `[0,1]`; the light colour may exceed 1.
+
+The material writes HDR values: use a floating-point framebuffer such as
+`Framebuffer<Vec4, Depth>` to keep them, while the default `RGBA8` target
+quantises exactly as before. Changing the camera, texture scale or the
+distribution between draws produces new footprints and densities; nothing is
+cached from a previous frame.
+
+### Example
+
+`examples/glint.cpp` renders a fixed in-memory asset at two texture scales into
+`narrow.ppm` and `wide.ppm` (both 64x64 P6) and prints the finite peak and mean
+of each image:
+
+```
+example <output-directory>
+```
+
 ## Results
 
 Model Loading and Texture Mapping ("Sad toaster" [Link](https://skfb.ly/on9Dn) by tasha.lime.)

@@ -21,14 +21,26 @@ struct Program
     std::function< void (const Uniforms& uniforms, const Varying& in, Vec4& out) >,
     std::function< void (const Uniforms& uniforms, const Varying& in, typename FrameTargets::TargetFragments& out) >>;
 
+    /* Fragment entry point that additionally receives the screen-space
+     * derivatives d/dx and d/dy of every interpolated varying. Used for
+     * footprint-aware shading (e.g. glint micro-facet filtering). */
+    using FragmentDifferentialShader = std::conditional_t<std::is_same_v<DefaultFramebuffer, FrameTargets>,
+    std::function< void (const Uniforms& uniforms, const Varying& in,
+                         const Varying& dx, const Varying& dy, Vec4& out) >,
+    std::function< void (const Uniforms& uniforms, const Varying& in,
+                         const Varying& dx, const Varying& dy,
+                         typename FrameTargets::TargetFragments& out) >>;
+
 
     void onVertex(const VertexShader& shader) { m_vertShader = shader; }
     void onFragment(const FragmentShader& shader) { m_fragShader = shader; }
+    void onFragmentDifferential(const FragmentDifferentialShader& shader) { m_fragShaderDifferential = shader; }
     Uniforms& uniforms() { return m_uniforms; }
 
 private:
     VertexShader m_vertShader;
     FragmentShader m_fragShader;
+    FragmentDifferentialShader m_fragShaderDifferential;
     Uniforms m_uniforms;
 
     friend struct Renderer;

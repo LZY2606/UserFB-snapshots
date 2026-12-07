@@ -12,6 +12,8 @@ project( rasterizer )
 set( SRC
     "${CMAKE_CURRENT_SOURCE_DIR}/renderer.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/texture.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/glint.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/glint_material.cpp"
 
     "${CMAKE_CURRENT_SOURCE_DIR}/math/utility.cpp"
     )
@@ -24,6 +26,8 @@ set( HDR
     "${CMAKE_CURRENT_SOURCE_DIR}/texture.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/sampler.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/framebuffer.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/glint.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/glint_material.h"
 
     "${CMAKE_CURRENT_SOURCE_DIR}/math/base.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/math/vector2.h"

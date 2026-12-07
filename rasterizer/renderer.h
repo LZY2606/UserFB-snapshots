@@ -58,7 +58,7 @@ struct Renderer
     void draw(const Program<Vertex, Varying, Uniforms, Framebuffer<Targets...>>& program, const struct Buffer<Vertex>& buffer, Framebuffer<Targets...>& fb, const Options& options)
     {
         assert(program.m_vertShader);
-        assert(program.m_fragShader);
+        assert(program.m_fragShader || program.m_fragShaderDifferential);
 
         std::vector<Varying> pipeline_data(buffer.vertices.size());
         process_vertices(buffer.vertices, pipeline_data, program, options);
@@ -78,7 +78,7 @@ struct Renderer
     void draw(const Program<Vertex, Varying, Uniforms, Framebuffer<Targets...>>& program, const struct BufferIndexed<Vertex, Indx>& buffer, Framebuffer<Targets...>& fb, const Options& options)
     {
         assert(program.m_vertShader);
-        assert(program.m_fragShader);
+        assert(program.m_fragShader || program.m_fragShaderDifferential);
 
         std::vector<Varying> pipeline_data(buffer.vertices.size());
         process_vertices(buffer.vertices, pipeline_data, program, options);
@@ -205,18 +205,40 @@ private:
                 Varying inter;
                 interpolate_frag_data(bc, v_0, v_1, v_2, inter);
 
-                /* call fragment shader, TODO: unecessary complicated to have two different function definitions? */
+                /* screen-space derivatives of the interpolated attributes, via
+                 * the true derivative of the perspective quotients. The per-
+                 * pixel barycentrics are affine in fragment position, so their
+                 * gradients are constant over the triangle. */
+                Varying inter_dx, inter_dy;
+                const bool want_derivatives = static_cast<bool>(program.m_fragShaderDifferential);
+                if(want_derivatives)
+                {
+                    Vec3 dbc_dx, dbc_dy;
+                    perspective_barycentric_gradients(v_0.position, v_1.position, v_2.position,
+                                                      fragCoord.x, fragCoord.y, dbc_dx, dbc_dy);
+                    interpolate_frag_data(dbc_dx, v_0, v_1, v_2, inter_dx);
+                    interpolate_frag_data(dbc_dy, v_0, v_1, v_2, inter_dy);
+                }
+
+                /* call fragment shader; the differential entry takes priority
+                 * when both are installed */
                 if constexpr (std::is_same_v<Framebuffer<Targets...>, DefaultFramebuffer>)
                 {
                     Vec4 fragColor(0, 0, 0, 0);
-                    program.m_fragShader(program.m_uniforms, inter, fragColor);
+                    if(want_derivatives)
+                        program.m_fragShaderDifferential(program.m_uniforms, inter, inter_dx, inter_dy, fragColor);
+                    else
+                        program.m_fragShader(program.m_uniforms, inter, fragColor);
 
                     fb.color()(x, y) = RGBA8( max( min(fragColor, 1.0), 0.0) * 255 );
                 }
                 else
                 {
                     auto targets = fb.targets(x, y);
-                    program.m_fragShader(program.m_uniforms, inter, targets);
+                    if(want_derivatives)
+                        program.m_fragShaderDifferential(program.m_uniforms, inter, inter_dx, inter_dy, targets);
+                    else
+                        program.m_fragShader(program.m_uniforms, inter, targets);
                 }
             }
         }
@@ -291,20 +313,103 @@ private:
             Varying inter;
             interpolate_frag_data(ic, v_0, v_1, inter);
 
-            /* call fragment shader, TODO: unecessary complicated to have two different function definitions? */
+            /* Line primitives have no well-defined screen-space derivative
+             * here: report zero dx/dy so the differential entry remains
+             * usable without inventing a footprint from neighbouring
+             * fragments. */
+            const bool want_derivatives = static_cast<bool>(program.m_fragShaderDifferential);
+            Varying inter_dx, inter_dy;
+            if(want_derivatives)
+            {
+                inter_dx = Varying();
+                inter_dy = Varying();
+            }
+
+            /* call fragment shader; the differential entry takes priority */
             if constexpr (std::is_same_v<Framebuffer<Targets...>, DefaultFramebuffer>)
             {
                 Vec4 fragColor(0, 0, 0, 0);
-                program.m_fragShader(program.m_uniforms, inter, fragColor);
+                if(want_derivatives)
+                    program.m_fragShaderDifferential(program.m_uniforms, inter, inter_dx, inter_dy, fragColor);
+                else
+                    program.m_fragShader(program.m_uniforms, inter, fragColor);
 
                 fb.color()(pixelCoord.x, pixelCoord.y) = RGBA8( max( min(fragColor, 1.0), 0.0) * 255 );
             }
             else
             {
                 auto targets = fb.targets(pixelCoord.x, pixelCoord.y);
-                program.m_fragShader(program.m_uniforms, inter, targets);
+                if(want_derivatives)
+                    program.m_fragShaderDifferential(program.m_uniforms, inter, inter_dx, inter_dy, targets);
+                else
+                    program.m_fragShader(program.m_uniforms, inter, targets);
             }
         }
+    }
+
+    /* Gradients of the perspective-corrected barycentric coordinates with
+     * respect to screen x and y, evaluated at the fragment position px,py.
+     *
+     * The unprojected screen barycentrics l_i are affine in pixel position:
+     *   v_0 = p1 - p0, v_1 = p2 - p0
+     *   D  = v_0.x v_1.y - v_1.x v_0.y
+     *   l_1 = ( (p-p0).x v_1.y - v_1.x (p-p0).y ) / D
+     *   l_2 = ( v_0.x (p-p0).y - (p-p0).x v_0.y ) / D
+     *   l_0 = 1 - l_1 - l_2
+     * so dl_1/dx = v_1.y/D, dl_1/dy = -v_1.x/D,
+     *    dl_2/dx = -v_0.y/D, dl_2/dy = v_0.x/D, and dl_0 is minus their sum.
+     *
+     * With clip reciprocals w_i = 1/w_clip_i and S = sum_j l_j w_j, the
+     * perspective-corrected coordinates are b_i = l_i w_i / S. Writing
+     * L = sum_j w_j grad(l_j).d, the chain rule gives, along direction d:
+     *   grad(b_i).d = [ w_i grad(l_i).d - b_i L ] / S
+     * with L = sum_j w_j grad(l_j).d. This is the real quotient derivative
+     * of b_i = l_i w_i / S; no neighbouring-fragment values are involved. */
+    void perspective_barycentric_gradients(const Vec4& p0, const Vec4& p1, const Vec4& p2,
+                                           float px, float py,
+                                           Vec3& out_dx, Vec3& out_dy)
+    {
+        const float v0x = p1.x - p0.x, v0y = p1.y - p0.y;
+        const float v1x = p2.x - p0.x, v1y = p2.y - p0.y;
+        const float D = v0x * v1y - v1x * v0y;
+        if(D == 0.0f)
+        {
+            out_dx = Vec3(0.0f);
+            out_dy = Vec3(0.0f);
+            return;
+        }
+
+        /* unprojected barycentrics at this fragment */
+        const float rx = px - p0.x, ry = py - p0.y;
+        const float l1 = (rx * v1y - v1x * ry) / D;
+        const float l2 = (v0x * ry - rx * v0y) / D;
+        const float l0 = 1.0f - l1 - l2;
+        const Vec3 l(l0, l1, l2);
+
+        const float w0 = p0.w, w1 = p1.w, w2 = p2.w; /* 1/w_clip */
+        const float S = l0 * w0 + l1 * w1 + l2 * w2;
+        if(S == 0.0f)
+        {
+            out_dx = Vec3(0.0f);
+            out_dy = Vec3(0.0f);
+            return;
+        }
+
+        /* derivatives of the unprojected barycentrics */
+        const Vec3 dl_dx(-(v1y / D - v0y / D), v1y / D, -v0y / D);
+        const Vec3 dl_dy(-(-v1x / D + v0x / D), -v1x / D, v0x / D);
+
+        const Vec3 b(l0 * w0 / S, l1 * w1 / S, l2 * w2 / S); /* perspective-corrected */
+
+        const float L_dx = w0 * dl_dx.x + w1 * dl_dx.y + w2 * dl_dx.z;
+        const float L_dy = w0 * dl_dy.x + w1 * dl_dy.y + w2 * dl_dy.z;
+
+        out_dx = Vec3((w0 * dl_dx.x - b.x * L_dx) / S,
+                      (w1 * dl_dx.y - b.y * L_dx) / S,
+                      (w2 * dl_dx.z - b.z * L_dx) / S);
+        out_dy = Vec3((w0 * dl_dy.x - b.x * L_dy) / S,
+                      (w1 * dl_dy.y - b.y * L_dy) / S,
+                      (w2 * dl_dy.z - b.z * L_dy) / S);
     }
 
     template<typename Varying>
