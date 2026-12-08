@@ -134,6 +134,14 @@ size_t integrate_times(
     if( start_time == end_time )
         return 0;
 
+    // The integration is driven up to the LAST requested time point.
+    // Intermediate observation times are served by dense output while the
+    // adaptive stepper takes its own (possibly large) steps; only the final
+    // point triggers a step that lands exactly on the observation clock.
+    TimeIterator last_time_iterator = end_time;
+    --last_time_iterator;
+    Time last_time_point = static_cast<time_type>( *last_time_iterator );
+
     st.initialize( start_state , *start_time , dt );
     obs( start_state , *start_time++ );
 
@@ -147,18 +155,17 @@ size_t integrate_times(
             start_time++;
         }
 
-        // we have not reached the next observation, do another real step
-        const Time next_time_point = static_cast<time_type>(*start_time);
+        // we have not reached the end, do another real step
         if( less_eq_with_sign( st.current_time() + st.current_time_step() ,
-                               next_time_point ,
+                               last_time_point ,
                                st.current_time_step() ) )
         {
             st.do_step( system );
             ++count;
         }
         else if( start_time != end_time )
-        { // do the step ending exactly on the next observation point
-            st.initialize( st.current_state() , st.current_time() , next_time_point - st.current_time() );
+        { // do the last step ending exactly on the end point
+            st.initialize( st.current_state() , st.current_time() , last_time_point - st.current_time() );
             st.do_step( system );
             ++count;
         }
