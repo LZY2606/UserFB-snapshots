@@ -18,6 +18,10 @@ const (
 // maxPropertyCode is the possible maximum of a properties code byte.
 const maxPropertyCode = (maxPB+1)*(maxLP+1)*(maxLC+1) - 1
 
+// maxLCLP is the maximum supported sum of the LC and LP values in LZMA2
+// chunks. The limit is enforced by liblzma as LZMA_LCLP_MAX as well.
+const maxLCLP = 4
+
 // Properties contains the parameters LC, LP and PB. The parameter LC
 // defines the number of literal context bits; parameter LP the number
 // of literal position bits and PB the number of position bits.

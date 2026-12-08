@@ -48,6 +48,25 @@ type Reader2 struct {
 	chunkReader io.Reader
 
 	cstate chunkState
+
+	// compCount counts the compressed bytes consumed by the decoder of
+	// the current chunk; compSize is the compressed size declared in
+	// the chunk header. Both are nil and zero for uncompressed chunks.
+	compCount *countingReader
+	compSize  int64
+}
+
+// countingReader counts the bytes read from the wrapped reader.
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+// Read reads data from the wrapped reader and counts the bytes read.
+func (cr *countingReader) Read(p []byte) (n int, err error) {
+	n, err = cr.r.Read(p)
+	cr.n += int64(n)
+	return n, err
 }
 
 // NewReader2 creates a reader for an LZMA2 chunk sequence.
@@ -99,6 +118,8 @@ func (r *Reader2) startChunk() error {
 	}
 	size := int64(header.uncompressed) + 1
 	if uncompressed(header.ctype) {
+		r.compCount = nil
+		r.compSize = 0
 		if r.ur != nil {
 			r.ur.Reopen(r.r, size)
 		} else {
@@ -107,7 +128,12 @@ func (r *Reader2) startChunk() error {
 		r.chunkReader = r.ur
 		return nil
 	}
-	br := ByteReader(io.LimitReader(r.r, int64(header.compressed)+1))
+	cr := &countingReader{
+		r: io.LimitReader(r.r, int64(header.compressed)+1),
+	}
+	r.compCount = cr
+	r.compSize = int64(header.compressed) + 1
+	br := ByteReader(cr)
 	if r.decoder == nil {
 		state := newState(header.props)
 		r.decoder, err = newDecoder(br, state, r.dict, size)
@@ -142,8 +168,10 @@ func (r *Reader2) Read(p []byte) (n int, err error) {
 		n += k
 		if err != nil {
 			if err == io.EOF {
-				err = r.startChunk()
-				if err == nil {
+				if r.compCount != nil &&
+					r.compCount.n != r.compSize {
+					err = errCompSize
+				} else if err = r.startChunk(); err == nil {
 					continue
 				}
 			}
@@ -158,6 +186,11 @@ func (r *Reader2) Read(p []byte) (n int, err error) {
 	return n, nil
 }
 
+// errCompSize indicates that the decoder consumed a number of compressed
+// bytes that differs from the compressed size declared in the chunk
+// header.
+var errCompSize = errors.New("lzma: wrong compressed chunk size")
+
 // EOS returns whether the LZMA2 stream has been terminated by an
 // end-of-stream chunk.
 func (r *Reader2) EOS() bool {
@@ -168,6 +201,7 @@ func (r *Reader2) EOS() bool {
 type uncompressedReader struct {
 	lr   io.LimitedReader
 	Dict *decoderDict
+	buf  []byte
 	eof  bool
 	err  error
 }
@@ -177,6 +211,7 @@ func newUncompressedReader(r io.Reader, dict *decoderDict, size int64) *uncompre
 	ur := &uncompressedReader{
 		lr:   io.LimitedReader{R: r, N: size},
 		Dict: dict,
+		buf:  make([]byte, 32*1024),
 	}
 	return ur
 }
@@ -191,10 +226,16 @@ func (ur *uncompressedReader) Reopen(r io.Reader, size int64) {
 // fill reads uncompressed data into the dictionary.
 func (ur *uncompressedReader) fill() error {
 	if !ur.eof {
-		n, err := io.CopyN(ur.Dict, &ur.lr, int64(ur.Dict.Available()))
-		if err != io.EOF {
+		lr := &io.LimitedReader{R: &ur.lr, N: int64(ur.Dict.Available())}
+		n, err := io.CopyBuffer(ur.Dict, lr, ur.buf)
+		if err != nil {
 			return err
 		}
+		if lr.N == 0 {
+			// dictionary filled up to the available space
+			return nil
+		}
+		// chunk data exhausted
 		ur.eof = true
 		if n > 0 {
 			return nil

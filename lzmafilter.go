@@ -59,22 +59,29 @@ func (f *lzmaFilter) UnmarshalBinary(data []byte) error {
 	return nil
 }
 
+// defaultDictCapLimit is the upper limit for the dictionary size
+// declared by an LZMA2 filter if ReaderConfig.DictCap is zero.
+const defaultDictCapLimit = 128 << 20
+
 // reader creates a new reader for the LZMA2 filter.
 func (f lzmaFilter) reader(r io.Reader, c *ReaderConfig) (fr io.Reader,
 	err error) {
 
-	config := new(lzma.Reader2Config)
-	if c != nil {
-		config.DictCap = c.DictCap
+	dictCap := defaultDictCapLimit
+	if c != nil && c.DictCap != 0 {
+		dictCap = c.DictCap
 	}
-	dc := int(f.dictCap)
-	if dc < 1 {
-		return nil, errors.New("xz: LZMA2 filter parameter " +
-			"dictionary capacity overflow")
+	if f.dictCap > int64(dictCap) {
+		return nil, &lzma.ErrDictSize{
+			ConfigDictCap:  dictCap,
+			HeaderDictSize: uint32(f.dictCap),
+			Message: fmt.Sprintf("xz: LZMA2 dictionary size %d"+
+				" exceeds configured dictionary capacity %d",
+				f.dictCap, dictCap),
+		}
 	}
-	if dc > config.DictCap {
-		config.DictCap = dc
-	}
+
+	config := &lzma.Reader2Config{DictCap: int(f.dictCap)}
 
 	fr, err = config.NewReader2(r)
 	if err != nil {

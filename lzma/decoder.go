@@ -64,7 +64,7 @@ func (d *decoder) Reopen(br io.ByteReader, size int64) error {
 
 // decodeLiteral decodes a single literal from the LZMA stream.
 func (d *decoder) decodeLiteral() (op operation, err error) {
-	litState := d.State.litState(d.Dict.byteAt(1), d.Dict.head)
+	litState := d.State.litState(d.Dict.byteAt(1), d.Dict.pos())
 	match := d.Dict.byteAt(int(d.State.rep[0]) + 1)
 	s, err := d.State.litCodec.Decode(d.rd, d.State.state, match, litState)
 	if err != nil {
@@ -83,7 +83,7 @@ func (d *decoder) readOp() (op operation, err error) {
 	// Value of the end of stream (EOS) marker
 	const eosDist = 1<<32 - 1
 
-	state, state2, posState := d.State.states(d.Dict.head)
+	state, state2, posState := d.State.states(d.Dict.pos())
 
 	b, err := d.State.isMatch[state2].Decode(d.rd)
 	if err != nil {

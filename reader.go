@@ -208,6 +208,12 @@ func (r *streamReader) Read(p []byte) (n int, err error) {
 					}
 					return n, io.EOF
 				}
+				if err == io.EOF {
+					// The stream ended in front of a
+					// block header or the index, so it
+					// is truncated.
+					err = io.ErrUnexpectedEOF
+				}
 				return n, err
 			}
 			xlog.Debugf("block %v", *bh)

@@ -176,7 +176,13 @@ func (h *chunkHeader) UnmarshalBinary(data []byte) error {
 	}
 
 	h.props, err = PropertiesForCode(data[5])
-	return err
+	if err != nil {
+		return err
+	}
+	if h.props.LC+h.props.LP > maxLCLP {
+		return errors.New("lzma: lc+lp of chunk properties out of range")
+	}
+	return nil
 }
 
 // MarshalBinary encodes the chunk header value. The function checks
@@ -225,20 +231,20 @@ func (h *chunkHeader) MarshalBinary() (data []byte, err error) {
 
 // readChunkHeader reads the chunk header from the IO reader.
 func readChunkHeader(r io.Reader) (h *chunkHeader, err error) {
-	p := make([]byte, 1, 6)
-	if _, err = io.ReadFull(r, p); err != nil {
+	var p [6]byte
+	if _, err = io.ReadFull(r, p[:1]); err != nil {
 		return
 	}
 	c, err := headerChunkType(p[0])
 	if err != nil {
 		return
 	}
-	p = p[:headerLen(c)]
-	if _, err = io.ReadFull(r, p[1:]); err != nil {
+	n := headerLen(c)
+	if _, err = io.ReadFull(r, p[1:n]); err != nil {
 		return
 	}
 	h = new(chunkHeader)
-	if err = h.UnmarshalBinary(p); err != nil {
+	if err = h.UnmarshalBinary(p[:n]); err != nil {
 		return nil, err
 	}
 	return h, nil
