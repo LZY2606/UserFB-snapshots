@@ -772,7 +772,7 @@ func (w *WL) log(rec []byte, final bool) error {
 
 	// If it's the final record of the batch and the page is not empty, flush it.
 	if final && w.page.alloc > 0 {
-		if err := w.flushPage(true); err != nil {
+		if err := w.flushPage(false); err != nil {
 			return err
 		}
 	}
