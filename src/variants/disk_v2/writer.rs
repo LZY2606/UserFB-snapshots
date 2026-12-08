@@ -41,7 +41,7 @@ use crate::{
         record::{RECORD_HEADER_LEN, try_as_record_archive},
     },
 };
-use crate::vcommon::finalization::{EventFinalizerGroups, EventStatus};
+use crate::vcommon::finalization::{EventFinalizerGroups, EventFinalizers, EventStatus};
 
 /// Error that occurred during calls to [`BufferWriter`].
 #[derive(Debug, Snafu)]
@@ -317,6 +317,20 @@ pub(super) struct FlushResult {
     pub bytes_flushed: u64,
 }
 
+/// Outcome of handing one serialized record frame to a [`TrackingBufWriter`].
+#[derive(Debug, Default)]
+pub(super) struct FrameWrite {
+    /// Flush result for a coalesced batch that had to be flushed to make room
+    /// for this frame. That batch contains only the *previously* buffered
+    /// records; its bytes have already been written and the underlying writer
+    /// pipeline drained.
+    implicit_flush: Option<FlushResult>,
+    /// `Some` when this frame was itself too large for the coalescing buffer
+    /// and was written directly to the inner writer (and drained). The counts
+    /// describe only this frame.
+    direct: Option<FlushResult>,
+}
+
 /// Wraps an [`AsyncWrite`] value and buffers individual writes, while signalling implicit flushes.
 ///
 /// As the [`BufferWriter`] must track when writes have theoretically made it to disk, we care about
@@ -327,6 +341,12 @@ pub(super) struct FlushResult {
 /// If an implicit buffer flush must be performed before a write can complete, or a manual flush is
 /// requested, we return this information to the caller, letting them know how many events, and how
 /// many bytes, were flushed.
+///
+/// Every flush waits for the underlying [`AsyncWrite`] to drain its own pipeline (`flush`), so a
+/// returned flush means the `write(2)` calls have completed into the kernel rather than merely being
+/// queued in an async file implementation's internal buffer. This is the boundary at which batch
+/// notifications may safely be resolved as delivered: a subsequent `SIGKILL` cannot lose bytes that
+/// have reached the page cache.
 struct TrackingBufWriter<W> {
     inner: W,
     buf: Vec<u8>,
@@ -355,40 +375,42 @@ impl<W: AsyncWrite + Unpin> TrackingBufWriter<W> {
     /// count is incremented every time `write` can fully buffer the record without having to flush
     /// to the inner writer.
     ///
-    /// If this call requires the internal buffer to be flushed out to the inner writer, then the
-    /// write result will indicate how many buffered events were flushed, and their total size in
-    /// bytes.  Additionally, if the given buffer is larger than the internal buffer itself, it will
-    /// also be included in the write result as well.
+    /// The returned [`FrameWrite`] reports any batch flushed to make room, and whether the given
+    /// frame bypassed the buffer. All reported writes have been drained to completion.
     ///
     /// # Errors
     ///
     /// If a write to the inner writer occurs, and that write encounters an error, an error variant
     /// will be returned describing the error.
-    async fn write(&mut self, event_count: usize, buf: &[u8]) -> io::Result<Option<FlushResult>> {
-        let mut flush_result = None;
+    async fn write(&mut self, event_count: usize, buf: &[u8]) -> io::Result<FrameWrite> {
+        let mut outcome = FrameWrite::default();
 
         // If this write would cause us to exceed our internal buffer capacity, flush whatever we
         // have buffered already.
         if self.buf.len() + buf.len() > self.buf.capacity() {
-            flush_result = self.flush().await?;
+            outcome.implicit_flush = self.flush().await?;
         }
 
         // If the given buffer is too large to be buffered at all, then bypass the internal buffer.
         if buf.len() >= self.buf.capacity() {
             self.inner.write_all(buf).await?;
+            // Drain the inner writer's pipeline so the write has actually reached the OS before the
+            // caller resolves the record's batch notification.
+            AsyncWriteExt::flush(&mut self.inner).await?;
 
-            let flush_result = flush_result.get_or_insert(FlushResult::default());
-            flush_result.events_flushed += event_count as u64;
-            flush_result.bytes_flushed += buf.len() as u64;
+            outcome.direct = Some(FlushResult {
+                events_flushed: event_count as u64,
+                bytes_flushed: buf.len() as u64,
+            });
         } else {
             self.buf.extend_from_slice(buf);
             self.unflushed_events += event_count;
         }
 
-        Ok(flush_result)
+        Ok(outcome)
     }
 
-    /// Flushes the internal buffer to the underlying writer.
+    /// Flushes the internal buffer to the underlying writer and waits for the write to complete.
     ///
     /// Internally, a counter is kept of how many buffered events are waiting to be flushed. This
     /// count is incremented every time `write` can fully buffer the record without having to flush
@@ -409,16 +431,19 @@ impl<W: AsyncWrite + Unpin> TrackingBufWriter<W> {
         let events_flushed = self.unflushed_events as u64;
         let bytes_flushed = self.buf.len() as u64;
 
-        let result = self.inner.write_all(&self.buf[..]).await;
+        self.inner.write_all(&self.buf[..]).await?;
+        // `write_all` on e.g. `tokio::fs::File` only copies into the file's internal buffer and
+        // spawns the blocking `write(2)`; poll the underlying flush so completion is awaited.
+        // Without this barrier the last acknowledged batch could still be in flight when the
+        // process is killed.
+        AsyncWriteExt::flush(&mut self.inner).await?;
         self.unflushed_events = 0;
         self.buf.clear();
 
-        result.map(|()| {
-            Some(FlushResult {
-                events_flushed,
-                bytes_flushed,
-            })
-        })
+        Ok(Some(FlushResult {
+            events_flushed,
+            bytes_flushed,
+        }))
     }
 
     /// Gets a reference to the underlying writer.
@@ -678,7 +703,7 @@ where
         &mut self,
         id: u64,
         record: T,
-    ) -> Result<(usize, Option<FlushResult>), WriterError<T>> {
+    ) -> Result<(usize, FrameWrite), WriterError<T>> {
         let token = self.archive_record(id, record)?;
         self.flush_record(token).await
     }
@@ -700,7 +725,7 @@ where
     pub async fn flush_record(
         &mut self,
         token: WriteToken,
-    ) -> Result<(usize, Option<FlushResult>), WriterError<T>> {
+    ) -> Result<(usize, FrameWrite), WriterError<T>> {
         // Make sure the write token we've been given matches whatever the last call to `archive_record` generated.
         let event_count = token.event_count();
         let serialized_len = token.serialized_len();
@@ -710,7 +735,7 @@ where
             "using write token from non-contiguous archival call"
         );
 
-        let flush_result = self
+        let frame_write = self
             .writer
             .write(event_count, &self.ser_buf[..])
             .await
@@ -726,7 +751,7 @@ where
         // counter that drifted past the limit here means the gate was fed a wrong
         // on-disk size and a record was written across the boundary.
 
-        Ok((serialized_len, flush_result))
+        Ok((serialized_len, frame_write))
     }
 
     /// Recovers an archived record that has not yet been flushed.
@@ -872,6 +897,14 @@ where
     data_file_full: bool,
     skip_to_next: bool,
     ready_to_write: bool,
+    /// Finalizer groups for records whose serialized frames are currently
+    /// coalesced in the active [`RecordWriter`]'s [`TrackingBufWriter`] buffer.
+    ///
+    /// They are resolved only once the containing batch has been written to
+    /// the data file and the underlying write pipeline drained, so a
+    /// `Delivered` notification always means the bytes survive an abrupt
+    /// process kill. Cleared whenever the batch is committed.
+    pending_finalizers: Vec<EventFinalizers>,
     _t: PhantomData<T>,
 }
 
@@ -896,6 +929,7 @@ where
             ready_to_write: false,
             next_record_id,
             unflushed_events: 0,
+            pending_finalizers: Vec::new(),
             _t: PhantomData,
         }
     }
@@ -939,6 +973,43 @@ where
             .publish_writer_progress(flushed_events, flushed_bytes);
     }
 
+    /// Resolves the finalizers of the batch that was just committed as
+    /// delivered.
+    ///
+    /// This is called only after the batch's frames have been written to the
+    /// data file and the underlying writer pipeline has drained, so a
+    /// `Delivered` notification guarantees the bytes survive an abrupt
+    /// process kill. The finalizers' default status is `Dropped`, which the
+    /// batch machinery treats as success; setting `Delivered` explicitly makes
+    /// the intent unambiguous.
+    fn commit_pending_finalizers(&mut self) {
+        let groups = std::mem::take(&mut self.pending_finalizers);
+        if groups.is_empty() {
+            return;
+        }
+        EventFinalizerGroups::from_groups(groups).update_status(EventStatus::Delivered);
+    }
+
+    /// Resolves the finalizers of a batch whose write failed as errored, so
+    /// acking sources nack / withhold checkpoints instead of acknowledging
+    /// records that never reached the data file.
+    fn fail_pending_finalizers(&mut self) {
+        let groups = std::mem::take(&mut self.pending_finalizers);
+        if groups.is_empty() {
+            return;
+        }
+        EventFinalizerGroups::from_groups(groups).update_status(EventStatus::Errored);
+    }
+
+    /// Resolves a single record's extracted finalizer groups with the given
+    /// terminal status (used for the direct-write / error paths).
+    fn resolve_record_finalizers(groups: Vec<EventFinalizers>, status: EventStatus) {
+        if groups.is_empty() {
+            return;
+        }
+        EventFinalizerGroups::from_groups(groups).update_status(status);
+    }
+
     fn can_write(&self) -> bool {
         !self.data_file_full && self.data_file_size < self.config.max_data_file_size
     }
@@ -958,6 +1029,12 @@ where
 
     #[instrument(skip(self), level = "debug")]
     fn reset(&mut self) {
+        // Any finalizers still parked for the old writer's coalescing buffer
+        // belong to bytes that are being discarded with the writer; resolve
+        // them as errored rather than letting them look delivered or attach to
+        // the next file's batch. Normal rollover paths commit the batch via
+        // `flush_inner` before reaching here, so this is normally a no-op.
+        self.fail_pending_finalizers();
         self.writer = None;
         self.data_file_size = 0;
         self.data_file_full = false;
@@ -1774,33 +1851,9 @@ where
         // Now that we know the record was archived successfully -- record wasn't too large, etc -- we actually need
         // to check if it will fit based on our current buffer size. If not, we recover the record from the writer's
         // internal buffers, as we haven't yet flushed it, and we return it to the caller.
-        //
-        // Otherwise, we proceed with flushing like we normally would.
         let can_write_record = self.can_write_record(token.serialized_len());
-        let writer = self
-            .writer
-            .as_mut()
-            .expect("writer should exist after `ensure_ready_for_write`");
 
-        let (bytes_written, flush_result) = if can_write_record {
-            // We always return errors here because flushing the record won't return a recoverable
-            // error like `DataFileFull`, as that gets checked during archiving. The guard fires
-            // Errored automatically on `?` exit.
-            let (bytes_written, buffered_flush) = writer.flush_record(token).await?;
-            let flush_result = match writer.flush().await.context(IoSnafu)? {
-                Some(flushed) => Some(match buffered_flush {
-                    Some(prior) => FlushResult {
-                        events_flushed: prior.events_flushed + flushed.events_flushed,
-                        bytes_flushed: prior.bytes_flushed + flushed.bytes_flushed,
-                    },
-                    None => flushed,
-                }),
-                None => buffered_flush,
-            };
-            // Record is durable on disk; disarm so finalizers resolve as Delivered.
-            record_finalizers.disarm();
-            (bytes_written, flush_result)
-        } else {
+        if !can_write_record {
             // The record would not fit given the current size of the buffer, so we need to recover it from the
             // writer and hand it back. This looks a little weird because we want to surface deserialize/decoding
             // errors if we encounter them, but if we recover the record successfully, we're returning
@@ -1810,29 +1863,68 @@ where
             // record path, but this record is being returned for retry (block mode) or overflow.
             // `into_inner` extracts from the guard without resolving status; the finalizers will
             // be resolved only when the returned record is eventually written or dropped.
+            let writer = self
+                .writer
+                .as_mut()
+                .expect("writer should exist after `ensure_ready_for_write`");
             let mut record = writer.recover_archived_record(&token)?;
             record.merge_finalizer_groups(record_finalizers.into_inner());
             return Ok(Err(record));
-        };
-
-        // Track our write since things appear to have succeeded. This only updates our internal
-        // state as we have not yet authoritatively flushed the write to the data file. This tracks
-        // not only how many bytes we have buffered, but also how many events, which in turn drives
-        // record ID generation.  We do this after the write appears to succeed to avoid issues with
-        // setting the ledger state to a record ID that we may never have actually written, which
-        // could lead to record ID gaps.
-        self.track_write(record_events.get(), bytes_written as u64);
-
-        // If we did flush some buffered writes during this write, however, we now compensate for
-        // that after updating our internal state. Publishing the flushed state also notifies the
-        // reader, after all shared state reflects the readable bytes.
-        if let Some(flush_result) = flush_result {
-            self.publish_flushed_progress(flush_result.events_flushed, flush_result.bytes_flushed);
         }
 
-        // A record at or above the write-buffer size forces the buffered writer to
-        // flush mid-record, exercising the large-record path that splits a single
-        // record across multiple underlying writes.
+        // This record's finalizers now belong to the batching path. The guard is disarmed via
+        // `into_inner`; the groups are resolved only when the batch holding this frame is
+        // committed after its bytes have been written and the write pipeline drained.
+        let record_groups = record_finalizers.into_inner().into_groups();
+
+        // Buffer the frame in the coalescing writer. `flush_record` may implicitly commit the
+        // previous full batch inside the byte writer; every write it reports has already been
+        // drained to completion by `TrackingBufWriter`.
+        let write_result = {
+            let writer = self
+                .writer
+                .as_mut()
+                .expect("writer should exist after `ensure_ready_for_write`");
+            writer.flush_record(token).await
+        };
+
+        let (bytes_written, frame_write) = match write_result {
+            Ok(value) => value,
+            Err(error) => {
+                // The batch write failed. Fail the records already waiting in the coalescing
+                // buffer and this record's groups so no acking source receives `Delivered` for
+                // bytes that never reached the data file.
+                self.fail_pending_finalizers();
+                Self::resolve_record_finalizers(record_groups, EventStatus::Errored);
+                return Err(error);
+            }
+        };
+
+        // Track the buffered record for record-ID generation and occupancy before publishing any
+        // flush delta, so the publish accounting invariants hold. This only updates local state;
+        // the ledger checkpoint moves when a batch is committed below.
+        self.track_write(record_events.get(), bytes_written as u64);
+
+        // An implicit flush committed the previous coalesced batch to make room. Its finalizers are
+        // exactly the groups accumulated in `pending_finalizers`. Publish the durable ledger
+        // progress first (so a reopened buffer's writer checkpoint already covers the batch), then
+        // resolve the batch notifications as delivered now that the write has drained.
+        if let Some(flush_result) = frame_write.implicit_flush {
+            self.publish_flushed_progress(flush_result.events_flushed, flush_result.bytes_flushed);
+            self.commit_pending_finalizers();
+        }
+
+        if let Some(flush_result) = frame_write.direct {
+            // The frame was too large for the coalescing buffer and was written directly plus
+            // drained inside `flush_record`; publish its progress, then resolve this record's
+            // groups as delivered.
+            self.publish_flushed_progress(flush_result.events_flushed, flush_result.bytes_flushed);
+            Self::resolve_record_finalizers(record_groups, EventStatus::Delivered);
+        } else {
+            // Normal coalesced path: park this record's finalizers until its batch is committed by
+            // an explicit `flush`, a data-file rollover, or the buffer filling on a later write.
+            self.pending_finalizers.extend(record_groups);
+        }
 
         trace!(
             record_id,
@@ -1894,14 +1986,26 @@ where
         // TODO: Windows has a page cache as well, and macOS _should_, but we should verify this
         // behavior works on those platforms as well.
         let flush_result = if let Some(writer) = self.writer.as_mut() {
-            writer.flush().await?
+            match writer.flush().await {
+                Ok(flush_result) => flush_result,
+                Err(error) => {
+                    // The batch did not reach the data file; tell its acking
+                    // sources to withhold their checkpoints.
+                    self.fail_pending_finalizers();
+                    return Err(error);
+                }
+            }
         } else {
             None
         };
 
         if let Some(flush_result) = flush_result {
-            // Publish the readable bytes before waking the reader.
+            // `writer.flush` has written the coalesced batch and drained the
+            // underlying write pipeline, so every record in this batch is
+            // surviveable across a kill. Publish the durable ledger progress
+            // first, then resolve the batch notifications as delivered.
             self.publish_flushed_progress(flush_result.events_flushed, flush_result.bytes_flushed);
+            self.commit_pending_finalizers();
         }
 
         if self.ledger.should_flush() || force_full_flush {
@@ -1963,6 +2067,14 @@ where
     FS::File: Unpin,
 {
     fn drop(&mut self) {
+        // Anything still parked in an uncommitted coalescing batch never reached
+        // the data file; resolve its notifications as errored rather than
+        // letting the finalizer defaults report delivered. Committed batches
+        // have already had their pending list taken.
+        let pending = std::mem::take(&mut self.pending_finalizers);
+        if !pending.is_empty() {
+            EventFinalizerGroups::from_groups(pending).update_status(EventStatus::Errored);
+        }
         self.close();
     }
 }

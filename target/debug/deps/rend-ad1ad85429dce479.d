@@ -1,0 +1,10 @@
+/Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/target/debug/deps/rend-ad1ad85429dce479.d: /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/rend-0.4.2/src/lib.rs /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/rend-0.4.2/src/impl_struct.rs /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/rend-0.4.2/src/impl_traits.rs /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/rend-0.4.2/src/impl_validation.rs
+
+/Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/target/debug/deps/librend-ad1ad85429dce479.rlib: /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/rend-0.4.2/src/lib.rs /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/rend-0.4.2/src/impl_struct.rs /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/rend-0.4.2/src/impl_traits.rs /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/rend-0.4.2/src/impl_validation.rs
+
+/Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/target/debug/deps/librend-ad1ad85429dce479.rmeta: /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/rend-0.4.2/src/lib.rs /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/rend-0.4.2/src/impl_struct.rs /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/rend-0.4.2/src/impl_traits.rs /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/rend-0.4.2/src/impl_validation.rs
+
+/Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/rend-0.4.2/src/lib.rs:
+/Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/rend-0.4.2/src/impl_struct.rs:
+/Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/rend-0.4.2/src/impl_traits.rs:
+/Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/rend-0.4.2/src/impl_validation.rs:

@@ -1,0 +1,10 @@
+/Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/target/debug/deps/autocfg-e38eb952c06d070d.d: /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/autocfg-1.5.1/src/lib.rs /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/autocfg-1.5.1/src/error.rs /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/autocfg-1.5.1/src/rustc.rs /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/autocfg-1.5.1/src/version.rs
+
+/Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/target/debug/deps/libautocfg-e38eb952c06d070d.rlib: /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/autocfg-1.5.1/src/lib.rs /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/autocfg-1.5.1/src/error.rs /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/autocfg-1.5.1/src/rustc.rs /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/autocfg-1.5.1/src/version.rs
+
+/Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/target/debug/deps/libautocfg-e38eb952c06d070d.rmeta: /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/autocfg-1.5.1/src/lib.rs /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/autocfg-1.5.1/src/error.rs /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/autocfg-1.5.1/src/rustc.rs /Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/autocfg-1.5.1/src/version.rs
+
+/Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/autocfg-1.5.1/src/lib.rs:
+/Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/autocfg-1.5.1/src/error.rs:
+/Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/autocfg-1.5.1/src/rustc.rs:
+/Users/lzy/pro/UserFB/workspace/B01843/attempts/20261208T173802007471Z/repo/vendor/autocfg-1.5.1/src/version.rs:
