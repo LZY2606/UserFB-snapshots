@@ -1,7 +1,6 @@
 'use strict';
 
 const _ = {
-    extend: require('lodash/extend'),
     find: require('lodash/find'),
     each: require('lodash/each'),
     defer: require('lodash/defer'),
@@ -249,7 +248,7 @@ module.exports = class IrcClient extends EventEmitter {
 
                 // These events with .reply() function are all messages. Emit it separately
                 // TODO: Should this consider a notice a message?
-                client.command_handler.emit('message', _.extend({ type: event_name }, event_arg));
+                client.command_handler.emit('message', { type: event_name, ...event_arg });
             }
 
             client.parsed_middleware.handle([event_name, event_arg, client], function(err) {

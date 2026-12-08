@@ -14,6 +14,14 @@ const SOCK_DISCONNECTED = 0;
 const SOCK_CONNECTING = 1;
 const SOCK_CONNECTED = 2;
 
+// At or below this many bytes in the region being searched it is faster to
+// scan for the newline in plain JS rather than paying Buffer.indexOf()'s C++
+// entry cost.
+const SMALL_CHUNK_BYTES = 8;
+
+// Initial size of the growable incoming scratch buffer.
+const INITIAL_READ_CAP = 4096;
+
 module.exports = class Connection extends EventEmitter {
     constructor(options) {
         super();
@@ -26,6 +34,83 @@ module.exports = class Connection extends EventEmitter {
         this.socket_events = [];
 
         this.encoding = 'utf8';
+
+        this._resetIncomingBuffer();
+    }
+
+    // Pending bytes live in one growable scratch buffer instead of being
+    // re-concatenated on every data event. With 1-8 byte TCP segments the old
+    // Buffer.concat() approach copied every buffered byte once per segment
+    // (quadratic work per line). _read_buf holds the in-progress line(s),
+    // _read_start is the first unread byte and _read_len is the write cursor.
+    _resetIncomingBuffer() {
+        this._read_cap = INITIAL_READ_CAP;
+        this._read_buf = Buffer.allocUnsafe(this._read_cap);
+        this._read_start = 0;
+        this._read_len = 0;
+        this._incoming_buffer = null;
+    }
+
+    // incoming_buffer exposes the still-unread bytes as a plain Buffer, as the
+    // previous implementation did.
+    get incoming_buffer() {
+        if (this._incoming_buffer === null) {
+            this._incoming_buffer = (this._read_len > this._read_start) ?
+                this._read_buf.subarray(this._read_start, this._read_len) :
+                Buffer.from('');
+        }
+        return this._incoming_buffer;
+    }
+
+    set incoming_buffer(value) {
+        // External code may replace the pending buffer directly (eg. tests).
+        this._read_start = 0;
+        this._read_len = 0;
+
+        if (value && value.length) {
+            if (value.length > this._read_cap) {
+                let cap = this._read_cap;
+                while (value.length > cap) {
+                    cap *= 2;
+                }
+                this._read_buf = Buffer.allocUnsafe(cap);
+                this._read_cap = cap;
+            }
+            value.copy(this._read_buf, 0);
+            this._read_len = value.length;
+        }
+
+        this._incoming_buffer = null;
+    }
+
+    // Move the unread suffix to the front of the scratch buffer.
+    _compactReadBuffer() {
+        if (this._read_start === 0) {
+            return;
+        }
+
+        this._read_buf.copy(this._read_buf, 0, this._read_start, this._read_len);
+        this._read_len -= this._read_start;
+        this._read_start = 0;
+        this._incoming_buffer = null;
+    }
+
+    // Make room for `extra` more bytes, compacting the consumed prefix first
+    // and then growing geometrically.
+    _growReadBuffer(extra) {
+        this._compactReadBuffer();
+
+        if (this._read_len + extra > this._read_cap) {
+            let cap = this._read_cap;
+            while (this._read_len + extra > cap) {
+                cap *= 2;
+            }
+            const grown = Buffer.allocUnsafe(cap);
+            this._read_buf.copy(grown, 0, 0, this._read_len);
+            this._read_buf = grown;
+            this._read_cap = cap;
+            this._incoming_buffer = null;
+        }
     }
 
     isConnected() {
@@ -75,7 +160,7 @@ module.exports = class Connection extends EventEmitter {
 
         this.disposeSocket();
         this.requested_disconnect = false;
-        this.incoming_buffer = Buffer.from('');
+        this._resetIncomingBuffer();
 
         // Include server name (SNI) if provided host is not an IP address
         if (!this.getAddressFamily(ircd_host)) {
@@ -229,34 +314,76 @@ module.exports = class Connection extends EventEmitter {
     }
 
     onSocketData(data) {
-        // Buffer incoming data because multiple messages can arrive at once
-        // without necessarily ending in a new line
-        this.incoming_buffer = Buffer.concat(
-            [this.incoming_buffer, data],
-            this.incoming_buffer.length + data.length
-        );
+        const dlen = data.length;
 
-        let startIndex = 0;
-
-        while (true) {
-            // Search for the next new line in the buffered data
-            const endIndex = this.incoming_buffer.indexOf(0x0A, startIndex) + 1;
-
-            // If this message is partial, keep it in the buffer until more data arrives.
-            // If startIndex is equal to incoming_buffer.length, that means we reached the end
-            // of the buffer and it ended on a new line, slice will return an empty buffer.
-            if (endIndex === 0) {
-                this.incoming_buffer = this.incoming_buffer.slice(startIndex);
-                break;
-            }
-
-            // Slice a single message delimited by a new line, decode it and emit it out
-            let line = this.incoming_buffer.slice(startIndex, endIndex);
-            line = iconv.decode(line, this.encoding);
-            this.emit('line', line);
-
-            startIndex = endIndex;
+        // Make sure the new bytes fit, compacting the consumed prefix and
+        // growing geometrically if needed.
+        if (this._read_len + dlen > this._read_cap) {
+            this._growReadBuffer(dlen);
         }
+
+        // A '\n' is a single byte, so any delimiter for the pending line can
+        // only be inside the bytes appended here; the unread prefix already had
+        // no newline. Searching just the appended region keeps work linear per
+        // byte even when the network delivers 1-8 byte segments.
+        const append_start = this._read_len;
+        data.copy(this._read_buf, this._read_len);
+        this._read_len += dlen;
+        this._incoming_buffer = null;
+
+        const buf = this._read_buf;
+        const end = this._read_len;
+        let search = append_start;
+        let nl;
+
+        // Buffer.indexOf() pays a C++ entry cost on every call regardless of
+        // size, so scan a tiny region directly in JS and use native search for
+        // a large one.
+        if (end - search <= SMALL_CHUNK_BYTES) {
+            for (;;) {
+                nl = -1;
+                for (let i = search; i < end; i++) {
+                    if (buf[i] === 0x0A) {
+                        nl = i;
+                        break;
+                    }
+                }
+                if (nl === -1) {
+                    break;
+                }
+                this._emitScratchLine(nl + 1);
+                search = this._read_start;
+            }
+        } else {
+            while ((nl = buf.indexOf(0x0A, search)) !== -1 && nl < end) {
+                this._emitScratchLine(nl + 1);
+                search = this._read_start;
+            }
+        }
+
+        // Reclaim the consumed prefix once half the scratch buffer is spent, so
+        // a long line keeps the buffer bounded without copying on every line.
+        if (this._read_start > 0 && this._read_start >= this._read_cap / 2) {
+            this._compactReadBuffer();
+        }
+    }
+
+    // Emit one complete line whose newline is the byte just before line_end.
+    _emitScratchLine(line_end) {
+        const line_buffer = this._read_buf.subarray(this._read_start, line_end);
+        this._read_start = line_end;
+        this._incoming_buffer = null;
+        this.emit('line', this._decodeLine(line_buffer));
+    }
+
+    _decodeLine(line_buffer) {
+        // Buffer.toString() skips iconv-lite's per-call codec lookup and is
+        // measurably faster for UTF-8 (the default and overwhelmingly common
+        // encoding). Other encodings keep going through iconv-lite.
+        if (this.encoding === 'utf8') {
+            return line_buffer.toString('utf8');
+        }
+        return iconv.decode(line_buffer, this.encoding);
     }
 
     disposeSocket() {

@@ -36,6 +36,16 @@ module.exports = class IrcCommandHandler extends EventEmitter {
     dispatch(message) {
         const irc_command = new IrcCommand(message.command.toUpperCase(), message);
 
+        // A batch start must open its cache as soon as it is seen, even when it
+        // is itself tagged with a parent batch. The commands that follow refer
+        // to this batch by id and need the cache to exist, while executing the
+        // start handler emits no events of its own.
+        if (irc_command.command === 'BATCH' && irc_command.params[0] &&
+            irc_command.params[0].charAt(0) === '+') {
+            this.executeCommand(irc_command);
+            return;
+        }
+
         // Batched commands will be collected and executed as a transaction
         const batch_id = irc_command.getTag('batch');
         if (batch_id) {
@@ -44,9 +54,11 @@ module.exports = class IrcCommandHandler extends EventEmitter {
                 const cache = this.cache(cache_key);
                 cache.commands.push(irc_command);
             } else {
-                // If we don't have this batch ID in cache, it either means that the
-                // server hasn't sent the starting batch command or that the server
-                // has already sent the end batch command.
+                // We don't have this batch ID in cache, so the server either
+                // never sent the starting batch command or already sent the end
+                // batch command. Deliver the command straight away rather than
+                // dropping it so nothing is lost.
+                this.executeCommand(irc_command);
             }
         } else {
             this.executeCommand(irc_command);

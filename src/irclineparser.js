@@ -6,10 +6,25 @@ const helpers = require('./helpers');
 
 module.exports = parseIrcLine;
 
-const newline_regex = /^[\r\n]+|[\r\n]+$/g;
+// Equivalent to input.replace(/^[\r\n]+|[\r\n]+$/g, '') but without running a
+// regex on every single incoming line (each framed line still carries its
+// trailing line break here).
+function stripLineEndings(input) {
+    let start = 0;
+    let end = input.length;
+
+    while (start < end && (input.charCodeAt(start) === 13 || input.charCodeAt(start) === 10)) {
+        start++;
+    }
+    while (end > start && (input.charCodeAt(end - 1) === 13 || input.charCodeAt(end - 1) === 10)) {
+        end--;
+    }
+
+    return (start === 0 && end === input.length) ? input : input.slice(start, end);
+}
 
 function parseIrcLine(input_) {
-    const input = input_.replace(newline_regex, '');
+    const input = stripLineEndings(input_);
     let cPos = 0;
     let inParams = false;
 
