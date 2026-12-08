@@ -1,0 +1,141 @@
+[package]
+name = "ion-rs"
+authors = ["Amazon Ion Team <ion-team@amazon.com>"]
+description = "Implementation of Amazon Ion"
+repository = "https://github.com/amazon-ion/ion-rust"
+license = "Apache-2.0"
+readme = "README.md"
+keywords = ["ion", "parser", "json", "format", "serde"]
+categories = ["encoding", "parser-implementations"]
+include = ["/src/**", "/build.rs", "/README.md", "/LICENSE", "/NOTICE"]
+version = "1.3.0"
+edition = "2021"
+rust-version = "1.82"
+
+[features]
+default = []
+experimental-ion-hash = ["dep:digest", "dep:sha2", "dep:generic-array", "experimental-reader-writer"]
+
+# Feature for indicating particularly bleeding edge APIs or functionality in the library.
+# These are not guaranteed any sort of API stability.
+experimental = [
+    "experimental-reader-writer",
+    "experimental-tooling-apis",
+    "experimental-serde",
+    "experimental-chrono",
+]
+
+# Access to public conversions between Timestamp and chrono types (NaiveDateTime, DateTime<FixedOffset>).
+experimental-chrono = ["dep:chrono"]
+
+# Access to the streaming Reader and Writer types.
+# These APIs are functional and well-tested, but are not yet stable.
+experimental-reader-writer = ["dep:visibility"]
+
+# Access to low-level encoding information. These APIs are not near stabilization.
+experimental-tooling-apis = ["dep:visibility"]
+
+# Experimental serde API to serialize and deserialize Ion data into Rust objects using serde crate
+experimental-serde = ["experimental-reader-writer", "experimental-chrono", "dep:serde_with", "dep:serde"]
+
+bigdecimal = ["dep:bigdecimal"]
+
+[dependencies]
+base64 = "0.12"
+
+# chrono < 0.5 brings in a deprecated version of the `time` crate via `oldtime` feature by default
+# this makes it explicitly not do this as there is an advisory warning against this:
+# See: https://github.com/chronotope/chrono/issues/602
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "wasmbind"], optional = true }
+delegate = "0.12.0"
+itoa = "1.0.18"
+thiserror = "1.0"
+winnow = { version = "=0.6.24", features = ["simd"] }
+num-bigint = "0.4"
+num-integer = "0.1.44"
+num-traits = "0.2"
+arrayvec = "0.7"
+smallvec = { version = "1.9.0", features = ["const_generics"] }
+bumpalo = { version = "3.15.3", features = ["collections", "std"] }
+generic-array = { version = "=0.14.7", optional = true } # 0.14.8 introduces a deprecation warning that fails our CI/CD checks. Revisit in #1009
+digest = { version = "0.9", optional = true }
+ice_code = "0.1.4"
+rustc-hash = "2.0.0"
+hashbrown = "0.15"
+phf = { version = "0.11.2", features = ["macros"] }
+sha2 = { version = "0.9", optional = true }
+serde = { version = "1.0", features = ["derive"], optional = true }
+serde_with = { version = "3.7.0", optional = true }
+visibility = { version = "0.1.1", optional = true }
+memchr = "2.7.4"
+bigdecimal = { version = "0.4", optional = true }
+
+[dev-dependencies]
+rstest = "0.25.0"
+rstest_reuse = "0.6.0"
+serde_bytes = "0.11.17"
+# Used by ion-tests integration
+walkdir = "2.5.0"
+test-generator = "0.3"
+criterion = "0.5.1"
+rand = "0.10"
+tempfile = "3.10.0"
+indoc = "2.0.7"
+
+[[bench]]
+name = "read_many_structs"
+harness = false
+
+[[bench]]
+name = "write_many_structs"
+harness = false
+
+[[bench]]
+name = "encoding_primitives"
+harness = false
+
+[[bench]]
+name = "byod"
+harness = false
+bench = false
+
+[[bench]]
+name = "text_location_throughput"
+harness = false
+
+[[bench]]
+name = "streaming_text"
+harness = false
+
+[[bench]]
+name = "timestamp"
+harness = false
+
+[[bench]]
+name = "struct_ops"
+harness = false
+
+[[bench]]
+name = "struct_threshold_model"
+harness = false
+
+[profile.release]
+lto = true
+codegen-units = 1
+
+[profile.profiling]
+inherits = "release"
+debug = true
+
+# All dependencies (but not ion-rs itself) are optimized by default, even in debug builds.
+# This makes test runs faster without affecting incremental build times.
+[profile.dev.package."*"]
+opt-level = 2
+
+[[bench]]
+name = "write_reuse"
+harness = false
+
+[[bench]]
+name = "text_write"
+harness = false

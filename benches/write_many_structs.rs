@@ -1,0 +1,133 @@
+use criterion::{criterion_group, criterion_main};
+
+#[cfg(not(feature = "experimental"))]
+mod benchmark {
+    use criterion::Criterion;
+    pub fn criterion_benchmark(_c: &mut Criterion) {
+        panic!("This benchmark requires the 'experimental' feature to work; try again with `--features experimental`");
+    }
+}
+
+#[cfg(feature = "experimental")]
+mod benchmark {
+    use criterion::Criterion;
+    use ion_rs::{v1_0, IonResult, RawSymbolRef, SequenceWriter, StructWriter, ValueWriter};
+    use std::hint::black_box;
+
+    fn write_struct_with_string_values(value_writer: impl ValueWriter) -> IonResult<()> {
+        let mut struct_ = value_writer.struct_writer()?;
+        struct_
+            // $10 = timestamp
+            .write(10, black_box(1670446800245i64))?
+            // $11 = threadId
+            .write(11, black_box(418))?
+            // $12 = threadName
+            .write(12, black_box("scheduler-thread-6"))?
+            // $13 = loggerName
+            .write(
+                13,
+                black_box("com.example.organization.product.component.ClassName"),
+            )?
+            // $14 = logLevel
+            .write(14, black_box("INFO"))?
+            // $15 = format
+            .write(
+                15,
+                black_box(
+                    "Request status: {} Client ID: {} Client Host: {} Client Region: {} Timestamp: {}",
+                ),
+            )?
+            // $16 = parameters
+            .write(
+                16,
+                [
+                    black_box("SUCCESS"),
+                    black_box("example-client-1"),
+                    black_box("aws-us-east-5f-abc-123"),
+                    black_box("region 4"),
+                    black_box("2022-12-07T20:59:59.744000Z"),
+                ],
+            )?;
+        struct_.close()
+    }
+
+    fn write_struct_with_symbol_values(value_writer: impl ValueWriter) -> IonResult<()> {
+        let mut struct_ = value_writer.struct_writer()?;
+        struct_
+            // $10 = timestamp
+            .write(10, black_box(1670446800245i64))?
+            // $11 = threadId
+            .write(11, black_box(418))?
+            // $12 = threadName, $17 = scheduler-thread-6
+            .write(12, symbol_id(black_box(17)))?
+            // $13 = loggerName, $18 = com.example.organization.product.component.ClassName
+            .write(13, symbol_id(black_box(18)))?
+            // $14 = logLevel, $19 = INFO
+            .write(14, symbol_id(black_box(19)))?
+            // $15 = format, $20 = Request status: {} Client ID: {} Client Host: {} Client Region: {} Timestamp: {}
+            .write(15, symbol_id(black_box(20)))?
+            // $16 = parameters
+            .write(
+                16,
+                [
+                    // $21 = SUCCESS
+                    symbol_id(black_box(21)),
+                    // $22 = example-client-1
+                    symbol_id(black_box(22)),
+                    // $23 = aws-us-east-5f-abc-123
+                    symbol_id(black_box(23)),
+                    // $24 = region 4
+                    symbol_id(black_box(24)),
+                    // $25 = 2022-12-07T20:59:59.744000Z (string, not timestamp)
+                    symbol_id(black_box(25)),
+                ],
+            )?;
+        struct_.close()
+    }
+
+    fn symbol_id(sid: usize) -> RawSymbolRef<'static> {
+        RawSymbolRef::SymbolId(sid)
+    }
+
+    pub fn criterion_benchmark(c: &mut Criterion) {
+        let mut buffer = Vec::with_capacity(1024 * 1024);
+
+        let mut binary_1_0_group = c.benchmark_group("binary 1.0");
+        binary_1_0_group.bench_function("write structs with string values", |b| {
+            b.iter(|| {
+                buffer.clear();
+                let mut writer = v1_0::RawBinaryWriter::new(&mut buffer).unwrap();
+                write_struct_with_string_values(writer.value_writer()).unwrap();
+                writer.flush().unwrap();
+                black_box(buffer.as_slice());
+            });
+        });
+        // The runner allows the user to specify which benchmarks to run. If the benchmark above ran,
+        // then the buffer will not be empty.
+        // This print statement cannot live within the benchmark itself, as both `bench_function` and
+        // `iter` are called several times.
+        if !buffer.is_empty() {
+            println!("\nencoded 1.0 size with string values: {}\n", buffer.len());
+            buffer.clear();
+        }
+
+        binary_1_0_group.bench_function("write structs with symbol values", |b| {
+            b.iter(|| {
+                buffer.clear();
+                let mut writer = v1_0::RawBinaryWriter::new(&mut buffer).unwrap();
+                write_struct_with_symbol_values(writer.value_writer()).unwrap();
+                writer.flush().unwrap();
+
+                black_box(buffer.as_slice());
+            });
+        });
+        if !buffer.is_empty() {
+            println!("\nencoded 1.0 size with symbol values: {}\n", buffer.len());
+            buffer.clear()
+        }
+        binary_1_0_group.finish();
+    }
+}
+
+criterion_group!(benches, benchmark::criterion_benchmark);
+criterion_main!(benches);
