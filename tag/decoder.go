@@ -11,29 +11,45 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-
-	"github.com/yutopp/go-amf0"
 )
 
-func DecodeFlvTag(r io.Reader, flvTag *FlvTag) (err error) {
-	ui32 := make([]byte, 4)
+func DecodeFlvTag(r io.Reader, flvTag *FlvTag) error {
+	_, err := DecodeFlvTagWithDataSize(r, flvTag)
+	return err
+}
+
+// DecodeFlvTagWithDataSize decodes a FLV tag like DecodeFlvTag and
+// additionally returns the declared size of the tag payload (DataSize).
+//
+// The tag header is always read completely (11 bytes); a stream which
+// ends after only a part of the header is reported as
+// io.ErrUnexpectedEOF instead of io.EOF.
+//
+// When decoding the tag body fails after the header was read, the rest
+// of the declared payload is discarded before returning, so the stream
+// stays positioned at the next tag and decoding can continue.
+func DecodeFlvTagWithDataSize(r io.Reader, flvTag *FlvTag) (uint32, error) {
 	buf := make([]byte, 11)
-	if _, err := io.ReadAtLeast(r, buf, 1); err != nil {
-		return err
+	if _, err := io.ReadAtLeast(r, buf[:1], 1); err != nil {
+		return 0, err
+	}
+	if _, err := io.ReadFull(r, buf[1:]); err != nil {
+		if err == io.EOF {
+			// The first byte of the header was already read, thus the
+			// stream is truncated in the middle of a tag header.
+			err = io.ErrUnexpectedEOF
+		}
+		return 0, err
 	}
 
 	tagType := TagType(buf[0])
 
-	copy(ui32[1:], buf[1:4]) // 24bits
-	dataSize := binary.BigEndian.Uint32(ui32)
+	dataSize := uint32(buf[1])<<16 | uint32(buf[2])<<8 | uint32(buf[3]) // 24bits
 
-	copy(ui32[1:], buf[4:7]) // lower 24bits
-	ui32[0] = buf[7]         // upper  8bits
-	timestamp := binary.BigEndian.Uint32(ui32)
+	timestamp := uint32(buf[4])<<16 | uint32(buf[5])<<8 | uint32(buf[6]) // lower 24bits
+	timestamp |= uint32(buf[7]) << 24                                    // upper  8bits
 
-	copy(ui32[1:], buf[8:11])
-	ui32[0] = 0 // clear upper 8bits (not used)
-	streamID := binary.BigEndian.Uint32(ui32)
+	streamID := uint32(buf[8])<<16 | uint32(buf[9])<<8 | uint32(buf[10]) // 24bits
 
 	*flvTag = FlvTag{
 		TagType:   tagType,
@@ -41,40 +57,68 @@ func DecodeFlvTag(r io.Reader, flvTag *FlvTag) (err error) {
 		StreamID:  streamID,
 	}
 
-	lr := io.LimitReader(r, int64(dataSize))
-	defer func() {
-		if err != nil {
-			_, _ = io.Copy(io.Discard, lr) // TODO: wrap an error?
-		}
-	}()
+	lr := &limitedReader{r: r, n: int64(dataSize)}
 
+	var err error
 	switch tagType {
 	case TagTypeAudio:
 		var v AudioData
-		if err := DecodeAudioData(lr, &v); err != nil {
-			return fmt.Errorf("failed to decode audio data: %w", err)
+		if err = DecodeAudioData(lr, &v); err != nil {
+			err = fmt.Errorf("failed to decode audio data: %w", err)
+			break
 		}
 		flvTag.Data = &v
 
 	case TagTypeVideo:
 		var v VideoData
-		if err := DecodeVideoData(lr, &v); err != nil {
-			return fmt.Errorf("failed to decode video data: %w", err)
+		if err = DecodeVideoData(lr, &v); err != nil {
+			err = fmt.Errorf("failed to decode video data: %w", err)
+			break
 		}
 		flvTag.Data = &v
 
 	case TagTypeScriptData:
 		var v ScriptData
-		if err := DecodeScriptData(lr, &v); err != nil {
-			return fmt.Errorf("failed to decode script data: %w", err)
+		if err = DecodeScriptData(lr, &v); err != nil {
+			err = fmt.Errorf("failed to decode script data: %w", err)
+			break
 		}
 		flvTag.Data = &v
 
 	default:
-		return fmt.Errorf("unsupported tag type: %+v", tagType)
+		err = fmt.Errorf("unsupported tag type: %+v", tagType)
 	}
 
-	return nil
+	if err != nil {
+		_, _ = io.Copy(io.Discard, lr) // TODO: wrap an error?
+		return dataSize, err
+	}
+
+	return dataSize, nil
+}
+
+// limitedReader reads at most n bytes from the underlying reader. Unlike
+// io.LimitReader, it reports io.ErrUnexpectedEOF when the underlying
+// stream ends before the limit is reached, so that a truncated stream
+// cannot be mistaken for a cleanly terminated one.
+type limitedReader struct {
+	r io.Reader
+	n int64
+}
+
+func (l *limitedReader) Read(p []byte) (int, error) {
+	if l.n <= 0 {
+		return 0, io.EOF
+	}
+	if int64(len(p)) > l.n {
+		p = p[:l.n]
+	}
+	n, err := l.r.Read(p)
+	l.n -= int64(n)
+	if err == io.EOF && l.n > 0 {
+		err = io.ErrUnexpectedEOF
+	}
+	return n, err
 }
 
 func DecodeAudioData(r io.Reader, audioData *AudioData) error {
@@ -164,39 +208,13 @@ func DecodeAVCVideoPacket(r io.Reader, avcVideoPacket *AVCVideoPacket) error {
 	avcPacketType := AVCPacketType(buf[0])
 	ctBin := make([]byte, 4)
 	copy(ctBin[0:3], buf[1:4])
-	compositionTime := int32(binary.BigEndian.Uint32(ctBin)) >> 8 // Signed Interger 24 bits. TODO: check
+	compositionTime := int32(binary.BigEndian.Uint32(ctBin)) >> 8 // Signed Integer 24 bits. TODO: check
 
 	*avcVideoPacket = AVCVideoPacket{
 		AVCPacketType:   avcPacketType,
 		CompositionTime: compositionTime,
 		Data:            r,
 	}
-
-	return nil
-}
-
-func DecodeScriptData(r io.Reader, data *ScriptData) error {
-	dec := amf0.NewDecoder(r)
-
-	kv := make(map[string]amf0.ECMAArray)
-	for {
-		var key string
-		if err := dec.Decode(&key); err != nil {
-			if err == io.EOF {
-				break
-			}
-			return fmt.Errorf("failed to decode key: %w", err)
-		}
-
-		var value amf0.ECMAArray
-		if err := dec.Decode(&value); err != nil {
-			return fmt.Errorf("failed to decode value: %w", err)
-		}
-
-		kv[key] = value
-	}
-
-	data.Objects = kv
 
 	return nil
 }
