@@ -43,6 +43,10 @@ type Message struct {
 	// local vars
 	bufferUnmarshal []byte
 	bufferMarshal   []byte
+	// bodyReader backs r.body for messages decoded from the wire. It is a
+	// value field so decoding a stream of messages does not allocate a new
+	// *bytes.Reader per message; Reset detaches it from the old payload.
+	bodyReader bytes.Reader
 }
 
 const valueBufferSize = 256
@@ -155,6 +159,7 @@ func (r *Message) Reset() {
 	r.msg.Payload = nil
 	r.valueBuffer = r.origValueBuffer
 	r.body = nil
+	r.bodyReader.Reset(nil)
 	r.isModified = false
 	r.controlMessage = nil
 	r.matchedByMessageID = false
@@ -162,9 +167,14 @@ func (r *Message) Reset() {
 	if cap(r.bufferMarshal) > 1024 {
 		r.bufferMarshal = make([]byte, 256)
 	}
-	if cap(r.bufferUnmarshal) > 1024 {
-		r.bufferUnmarshal = make([]byte, 256)
-	}
+	// Keep bufferUnmarshal (the wire-decode scratch) and its capacity: a
+	// pooled message is reused for a stream of messages, and shrinking and
+	// regrowing this buffer on every Reset would add two allocations per
+	// large frame. The buffer is private scratch overwritten by the next
+	// UnmarshalWithDecoder; no decoded field references it after Reset
+	// (Token/Payload are cleared and options are restored to the empty
+	// original table with its values cleared).
+	r.bufferUnmarshal = r.bufferUnmarshal[:0]
 	r.isModified = false
 }
 
@@ -615,18 +625,38 @@ func (r *Message) decode(decoder Decoder) (int, error) {
 }
 
 func (r *Message) UnmarshalWithDecoder(decoder Decoder, data []byte) (int, error) {
-	if len(r.bufferUnmarshal) < len(data) {
-		r.bufferUnmarshal = append(r.bufferUnmarshal, make([]byte, len(data)-len(r.bufferUnmarshal))...)
+	// Reuse the decode scratch buffer whenever its capacity suffices. Growing
+	// it with a direct make avoids the extra temporary slice that
+	// append(..., make([]byte, n)...) would allocate on every size increase.
+	if cap(r.bufferUnmarshal) < len(data) {
+		r.bufferUnmarshal = make([]byte, len(data))
 	}
+	r.bufferUnmarshal = r.bufferUnmarshal[:len(data)]
 	copy(r.bufferUnmarshal, data)
 	r.body = nil
-	r.bufferUnmarshal = r.bufferUnmarshal[:len(data)]
 	n, err := r.decode(decoder)
 	if err != nil {
 		return n, err
 	}
+	// The decoder may set Token to a slice of a buffer owned by the transport
+	// (the TCP FrameReader reuses its assembly buffer across frames). Copy the
+	// token into this message's own scratch buffer so the message stays
+	// independent of later reads while it is queued or handled asynchronously.
+	// A CoAP token is at most message.MaxTokenSize bytes and the initial
+	// valueBuffer always has room for it.
+	if tkl := len(r.msg.Token); tkl > 0 {
+		if cap(r.valueBuffer) < tkl {
+			r.valueBuffer = make([]byte, tkl)
+		}
+		copy(r.valueBuffer[:tkl], r.msg.Token)
+		r.msg.Token = r.valueBuffer[:tkl]
+		r.valueBuffer = r.valueBuffer[tkl:]
+	}
 	if len(r.msg.Payload) > 0 {
-		r.body = bytes.NewReader(r.msg.Payload)
+		r.bodyReader.Reset(r.msg.Payload)
+		r.body = &r.bodyReader
+	} else {
+		r.body = nil
 	}
 	return n, err
 }

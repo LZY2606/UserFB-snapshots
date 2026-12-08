@@ -3,7 +3,9 @@ package client
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"time"
 
@@ -38,6 +40,9 @@ type Session struct {
 	disableTCPSignalMessageCSM bool
 	closeSocket                bool
 	writeTimeout               time.Duration
+	// frameDecoder is reused by the single read loop so decoding a frame does
+	// not box a fresh decoder value (and its header) on every message.
+	frameDecoder frameDecoder
 }
 
 func NewSession(
@@ -155,18 +160,20 @@ func (s *Session) Context() context.Context {
 }
 
 // frameDecoder decodes the options and payload of a frame whose header was
-// already decoded by the FrameReader.
+// already decoded by the FrameReader. It is reused across frames by the
+// Session read loop.
 type frameDecoder struct {
 	header coder.MessageHeader
 }
 
-func (d frameDecoder) Decode(data []byte, m *message.Message) (int, error) {
+func (d *frameDecoder) Decode(data []byte, m *message.Message) (int, error) {
 	return coder.DefaultCoder.DecodeWithHeader(data, d.header, m)
 }
 
 func (s *Session) decodeFrame(frame *coder.Frame) (*pool.Message, error) {
 	req := s.messagePool.AcquireMessage(s.Context())
-	_, err := req.UnmarshalWithDecoder(frameDecoder{header: frame.Header}, frame.Body)
+	s.frameDecoder.header = frame.Header
+	_, err := req.UnmarshalWithDecoder(&s.frameDecoder, frame.Body)
 	if err != nil {
 		s.messagePool.ReleaseMessage(req)
 		return nil, fmt.Errorf("cannot unmarshal with header: %w", err)
@@ -308,7 +315,12 @@ func (s *Session) Run(cc *Conn) (err error) {
 	for {
 		readLen, err := s.connection.ReadWithContext(s.Context(), readBuf)
 		if err != nil {
-			if coapNet.IsConnectionBrokenError(err) { // other side closed the connection, ignore the error and return
+			// A clean end of the byte stream (peer closed the connection after
+			// sending its frames) is io.EOF and is the normal way a TCP CoAP
+			// connection finishes; the other side closing/resetting the socket
+			// is reported as a broken connection. Both end the read loop
+			// without surfacing a decode error.
+			if errors.Is(err, io.EOF) || coapNet.IsConnectionBrokenError(err) {
 				return nil
 			}
 			return fmt.Errorf("cannot read from connection: %w", err)

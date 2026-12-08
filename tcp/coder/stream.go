@@ -1,51 +1,51 @@
 package coder
 
 import (
-	"errors"
 	"fmt"
 
 	"github.com/plgd-dev/go-coap/v3/message"
-	"github.com/plgd-dev/go-coap/v3/message/codes"
 )
 
 // Frame is one complete CoAP over TCP message (RFC 8323 section 3.2) as
 // reassembled by a FrameReader.
 type Frame struct {
 	Header MessageHeader
-	// Body holds the options and the payload of the message.
+	// Body holds the options and the payload of the message. It slices the
+	// FrameReader's internal reassembly buffer and is only valid until the
+	// next call to Feed; callers must decode/copy it before feeding more
+	// bytes.
 	Body []byte
 }
 
 // FrameReader reassembles CoAP over TCP frames from a byte stream that is
-// delivered in arbitrary pieces. The frame header is decoded once, as its
-// bytes arrive, instead of re-parsing the buffered data after every read.
+// delivered in arbitrary pieces. The frame header is decoded once its bytes
+// have accumulated, instead of re-parsing the buffered data after every
+// read.
+//
+// The assembly buffer and the Frame returned by Feed are reused between
+// frames to keep the receive path allocation-light. Feed consumes only the
+// prefix of p that belongs to the current frame; any trailing bytes are left
+// for the caller to pass to Feed again.
 type FrameReader struct {
 	maxMessageSize uint32
 
-	// header state
-	state   int
-	first   byte
-	extSize int
-	extGot  int
-	ext     uint32
-	tkl     int
-	tok     [message.MaxTokenSize]byte
-	tokGot  int
-	header  MessageHeader
-	hdrSize int
+	// raw accumulates the bytes of the frame currently being assembled, from
+	// its first header byte through the end of the payload. The backing array
+	// is retained and reused for the next frame once a frame is returned.
+	raw []byte
 
-	// body state
-	body     []byte
-	bodyNeed int
+	// header is the decoded header of the frame held in raw. Its Token slice
+	// points into raw.
+	header MessageHeader
+	// headerLen is the number of header bytes (first byte through token).
+	headerLen int
+	// frameLen is the total frame length once the header is decoded; zero
+	// while the header is still being accumulated.
+	frameLen int
+
+	// frame is the reusable Frame handed out by Feed.
+	frame Frame
 }
-
-const (
-	frameStateFirst = iota
-	frameStateExtLen
-	frameStateCode
-	frameStateToken
-	frameStateBody
-)
 
 // NewFrameReader creates a reader that rejects frames larger than maxMessageSize.
 func NewFrameReader(maxMessageSize uint32) *FrameReader {
@@ -64,132 +64,102 @@ func extendedLengthSize(lenNib uint8) int {
 	return 0
 }
 
-func extendedLengthBase(lenNib uint8) uint64 {
-	switch lenNib {
-	case 13:
-		return MessageLength13Base
-	case 14:
-		return MessageLength14Base
-	case 15:
-		return MessageLength15Base
-	}
-	return 0
-}
-
-// Reset drops any partially received frame.
+// Reset drops any partially received frame and returns the reader to its
+// initial state. The reusable assembly buffer's capacity is kept.
 func (r *FrameReader) Reset() {
-	r.state = frameStateFirst
-	r.body = nil
-	r.bodyNeed = 0
+	r.raw = r.raw[:0]
+	r.header = MessageHeader{}
+	r.headerLen = 0
+	r.frameLen = 0
+	r.frame = Frame{}
 }
 
 // Feed consumes bytes of p and returns how many of them were used. When the
 // consumed bytes complete a frame, the frame is returned; the caller must be
 // done with it before calling Feed again.
 func (r *FrameReader) Feed(p []byte) (int, *Frame, error) {
-	used := 0
-	if r.state == frameStateFirst && len(p) > 0 {
-		// Fast path: the whole header is available in p.
-		var h MessageHeader
-		n, err := DefaultCoder.DecodeHeader(p, &h)
-		switch {
-		case err == nil:
-			if err := r.startBody(h, n); err != nil {
-				return n, nil, err
-			}
-			used = n
-			p = p[n:]
-		case errors.Is(err, message.ErrShortRead):
-		default:
-			return 0, nil, err
-		}
+	if len(p) == 0 {
+		return 0, nil, nil
 	}
-	for r.state != frameStateBody {
-		if len(p) == 0 {
+	used := 0
+
+	// Phase 1: accumulate the complete header. The header length is fixed by
+	// the first byte (the length nibble selects the extended-length width and
+	// the low nibble is TKL), so no header byte is consumed more than once
+	// and the big-endian extended length is parsed by DecodeHeader.
+	if r.frameLen == 0 {
+		if len(r.raw) == 0 {
+			r.raw = append(r.raw, p[0])
+			p = p[1:]
+			used++
+			if int(r.raw[0]&0x0f) > message.MaxTokenSize {
+				return used, nil, message.ErrInvalidTokenLen
+			}
+		}
+		hdrLen := 1 + extendedLengthSize(r.raw[0]>>4) + 1 + int(r.raw[0]&0x0f)
+		if len(r.raw) < hdrLen {
+			n := hdrLen - len(r.raw)
+			if n > len(p) {
+				n = len(p)
+			}
+			r.raw = append(r.raw, p[:n]...)
+			p = p[n:]
+			used += n
+		}
+		if len(r.raw) < hdrLen {
 			return used, nil, nil
 		}
-		b := p[0]
-		p = p[1:]
-		used++
-		if err := r.headerByte(b); err != nil {
+
+		var h MessageHeader
+		n, err := DefaultCoder.DecodeHeader(r.raw, &h)
+		if err != nil {
 			return used, nil, err
 		}
+		if h.MessageLength > messageMaxLen {
+			return used, nil, ErrMessageTooLong
+		}
+		if r.maxMessageSize > 0 && h.MessageLength > r.maxMessageSize {
+			return used, nil, fmt.Errorf("max message size(%v) was exceeded %v", r.maxMessageSize, h.MessageLength)
+		}
+		r.header = h
+		r.headerLen = n
+		r.frameLen = int(h.MessageLength)
 	}
-	n := r.bodyNeed - len(r.body)
-	if n > len(p) {
-		n = len(p)
+
+	// Phase 2: accumulate options and payload up to the declared frame length.
+	if len(r.raw) < r.frameLen {
+		need := r.frameLen - len(r.raw)
+		n := len(p)
+		if n > need {
+			n = need
+		}
+		r.raw = append(r.raw, p[:n]...)
+		used += n
 	}
-	r.body = append(r.body, p[:n]...)
-	used += n
-	if len(r.body) < r.bodyNeed {
+	if len(r.raw) < r.frameLen {
 		return used, nil, nil
 	}
-	f := &Frame{Header: r.header, Body: r.body}
-	r.Reset()
-	return used, f, nil
-}
 
-func (r *FrameReader) headerByte(b byte) error {
-	switch r.state {
-	case frameStateFirst:
-		r.first = b
-		r.tkl = int(b & 0x0f)
-		if r.tkl > message.MaxTokenSize {
-			return message.ErrInvalidTokenLen
-		}
-		r.extSize = extendedLengthSize(b >> 4)
-		r.extGot = 0
-		r.ext = 0
-		r.tokGot = 0
-		r.hdrSize = 1 + r.extSize + 1 + r.tkl
-		if r.extSize > 0 {
-			r.state = frameStateExtLen
-		} else {
-			r.state = frameStateCode
-		}
-	case frameStateExtLen:
-		r.ext |= uint32(b) << (8 * r.extGot)
-		r.extGot++
-		if r.extGot == r.extSize {
-			r.state = frameStateCode
-		}
-	case frameStateCode:
-		lenNib := r.first >> 4
-		opLen := uint64(lenNib)
-		if r.extSize > 0 {
-			opLen = extendedLengthBase(lenNib) + uint64(r.ext)
-		}
-		total := uint64(r.hdrSize) + opLen
-		if total > messageMaxLen {
-			return ErrMessageTooLong
-		}
-		r.header = MessageHeader{
-			Code:          codes.Code(b),
-			Length:        uint32(r.hdrSize),
-			MessageLength: uint32(total),
-		}
-		if r.tkl == 0 {
-			return r.startBody(r.header, r.hdrSize)
-		}
-		r.state = frameStateToken
-	case frameStateToken:
-		r.tok[r.tokGot] = b
-		r.tokGot++
-		if r.tokGot == r.tkl {
-			r.header.Token = r.tok[:r.tkl]
-			return r.startBody(r.header, r.hdrSize)
-		}
+	// The assembly buffer may have been reallocated while the body arrived,
+	// so point the token at the final backing array instead of the slice
+	// DecodeHeader produced before the growth.
+	tkl := len(r.header.Token)
+	if tkl > 0 {
+		r.header.Token = r.raw[r.headerLen-tkl : r.headerLen]
+	} else {
+		r.header.Token = nil
 	}
-	return nil
-}
 
-func (r *FrameReader) startBody(h MessageHeader, hdrSize int) error {
-	if r.maxMessageSize > 0 && h.MessageLength > r.maxMessageSize {
-		return fmt.Errorf("max message size(%v) was exceeded %v", r.maxMessageSize, h.MessageLength)
-	}
-	r.header = h
-	r.bodyNeed = int(h.MessageLength) - hdrSize
-	r.body = make([]byte, 0, r.bodyNeed)
-	r.state = frameStateBody
-	return nil
+	r.frame.Header = r.header
+	r.frame.Body = r.raw[r.headerLen:r.frameLen]
+	frame := &r.frame
+
+	// Release the assembled bytes for reuse on the next frame. The returned
+	// Frame stays valid for the caller's synchronous decode because the
+	// backing array is only overwritten by the next Feed call.
+	r.raw = r.raw[:0]
+	r.header = MessageHeader{}
+	r.headerLen = 0
+	r.frameLen = 0
+	return used, frame, nil
 }
