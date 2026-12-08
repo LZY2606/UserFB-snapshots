@@ -1090,10 +1090,10 @@ func decodeContextMap(context_map_size uint32, num_htrees *uint32, context_map_a
 						return decoderNeedsMoreInput
 					}
 
+					reps += 1 << code
 					if context_index+reps > context_map_size {
 						return decoderErrorFormatContextMapRepeat
 					}
-					reps += 1 << code
 
 					for {
 						context_map[context_index] = 0
@@ -1168,7 +1168,7 @@ func decodeBlockTypeAndLength(safe int, s *Reader, tree_type int) int {
 		block_type -= 2
 	}
 
-	if block_type > max_block_type {
+	if block_type >= max_block_type {
 		block_type -= max_block_type
 	}
 
@@ -1355,36 +1355,92 @@ func wrapRingBuffer(s *Reader) {
 }
 
 /*
-Allocates ring-buffer.
+Initial logical size of the ring buffer.
 
-s->ringbuffer_size MUST be updated by BrotliCalculateRingBufferSize before
-this function is called.
+The ring is allocated small and grows in powers of two as output is
+produced (see growRingBuffer), up to the size implied by the stream window
+bits. A malformed or truncated stream that advertises a large window or
+metablock length therefore cannot force a multi-megabyte allocation before
+it has produced any output. 1024 is the same floor that
+calculateRingBufferSize uses for the first sizing step.
+*/
+const initialRingBufferSize = 1 << 10
 
-Last two bytes of ring-buffer are initialized to 0, so context calculation
-could be done uniformly for the first two and all other positions.
+/*
+Allocates (or adopts) the ring-buffer backing array and establishes the
+initial logical ring size.
+
+The logical ring may be smaller than s.new_ringbuffer_size; growRingBuffer
+enlarges it on demand while decoding. Last two bytes of the logical ring
+are initialized to 0, so context calculation could be done uniformly for
+the first two and all other positions.
 */
 func ensureRingBuffer(s *Reader) bool {
-	var old_ringbuffer []byte
-	if s.ringbuffer_size == s.new_ringbuffer_size {
+	if s.ringbuffer == nil {
+		s.ringbuffer = make([]byte, initialRingBufferSize+int(kRingBufferWriteAheadSlack))
+	}
+
+	if s.ringbuffer_size < initialRingBufferSize {
+		/* decoderStateInit reset the logical size but a Reader.Reset may
+		   reuse a backing array from a previous decode; adopt it. */
+		s.ringbuffer_size = initialRingBufferSize
+		s.ringbuffer_mask = initialRingBufferSize - 1
+		s.ringbuffer_end = s.ringbuffer[s.ringbuffer_size:]
+		s.ringbuffer[s.ringbuffer_size-2] = 0
+		s.ringbuffer[s.ringbuffer_size-1] = 0
+	}
+
+	return true
+}
+
+/*
+growRingBuffer enlarges the logical ring so that an absolute write cursor
+of at least |need| fits. The logical size is doubled (rounded up to a power
+of two) but never exceeds 1<<window_bits, the maximum Brotli window. The
+first |preserve| bytes of the old ring (the bytes already written by the
+current decode step, which may be ahead of Reader.pos because command
+processing keeps a local cursor) are preserved, and the mask/end slices are
+updated for the new size.
+
+It returns false when the ring is already at the window size and cannot
+grow; the caller then relies on the usual flush-and-wrap path.
+*/
+func (s *Reader) growRingBuffer(need int, preserve int) bool {
+	if need <= s.ringbuffer_size {
 		return true
 	}
-	spaceNeeded := int(s.new_ringbuffer_size) + int(kRingBufferWriteAheadSlack)
-	if len(s.ringbuffer) < spaceNeeded {
-		old_ringbuffer = s.ringbuffer
-		s.ringbuffer = make([]byte, spaceNeeded)
+
+	maxSize := 1 << s.window_bits
+	if s.ringbuffer_size >= maxSize {
+		return false
 	}
 
-	s.ringbuffer[s.new_ringbuffer_size-2] = 0
-	s.ringbuffer[s.new_ringbuffer_size-1] = 0
-
-	if old_ringbuffer != nil {
-		copy(s.ringbuffer, old_ringbuffer[:uint(s.pos)])
+	newSize := s.ringbuffer_size
+	for newSize < need {
+		newSize <<= 1
+		if newSize >= maxSize {
+			newSize = maxSize
+			break
+		}
 	}
 
-	s.ringbuffer_size = s.new_ringbuffer_size
-	s.ringbuffer_mask = s.new_ringbuffer_size - 1
+	oldRing := s.ringbuffer
+	if preserve > s.ringbuffer_size {
+		preserve = s.ringbuffer_size
+	}
+	if preserve < 0 {
+		preserve = 0
+	}
+
+	s.ringbuffer = make([]byte, newSize+int(kRingBufferWriteAheadSlack))
+	copy(s.ringbuffer, oldRing[:preserve])
+
+	s.ringbuffer_size = newSize
+	s.ringbuffer_mask = newSize - 1
 	s.ringbuffer_end = s.ringbuffer[s.ringbuffer_size:]
 
+	s.ringbuffer[s.ringbuffer_size-2] = 0
+	s.ringbuffer[s.ringbuffer_size-1] = 0
 	return true
 }
 
@@ -1404,8 +1460,10 @@ func copyUncompressedBlockToOutput(available_out *uint, next_out *[]byte, total_
 					nbytes = s.meta_block_remaining_len
 				}
 
-				if s.pos+nbytes > s.ringbuffer_size {
-					nbytes = s.ringbuffer_size - s.pos
+				/* Grow the ring to hold this chunk; the lazy growth keeps
+				   the initial allocation small for truncated streams. */
+				if !s.growRingBuffer(s.pos+nbytes, s.pos) {
+					return decoderErrorAllocRingBuffer1
 				}
 
 				/* Copy remaining bytes from s->br.buf_ to ring-buffer. */
@@ -1789,6 +1847,11 @@ CommandInner:
 				}
 			}
 
+			if !s.growRingBuffer(pos+1, pos) {
+				result = decoderErrorAllocRingBuffer2
+				goto saveStateAndReturn
+			}
+
 			if safe == 0 {
 				s.ringbuffer[pos] = byte(readPreloadedSymbol(s.literal_htree, br, &bits, &value))
 			} else {
@@ -1854,6 +1917,11 @@ CommandInner:
 				}
 
 				p1 = byte(literal)
+			}
+
+			if !s.growRingBuffer(pos+1, pos) {
+				result = decoderErrorAllocRingBuffer2
+				goto saveStateAndReturn
 			}
 
 			s.ringbuffer[pos] = p1
@@ -1936,7 +2004,7 @@ CommandPostDecodeLiterals:
 			return decoderErrorFormatDistance
 		}
 
-		if i >= minDictionaryWordLength && i < len(s.dictionary.offsets_by_length) {
+		if i >= minDictionaryWordLength && i <= maxDictionaryWordLength {
 			var address int = s.distance_code - s.max_distance - 1
 			var words *dictionary = s.dictionary
 			var trans *transforms = s.transforms
@@ -1953,8 +2021,18 @@ CommandPostDecodeLiterals:
 			if words.data == nil {
 				return decoderErrorDictionaryNotSet
 			}
+			if offset < 0 || offset+i > len(words.data) {
+				return decoderErrorFormatDictionary
+			}
 
 			if transform_idx < int(trans.num_transforms) {
+				/* The transformed word can be a few bytes longer than i
+				   (prefix/suffix); the ring allocation keeps
+				   kRingBufferWriteAheadSlack bytes of headroom. Grow the
+				   logical ring before writing. */
+				if !s.growRingBuffer(pos+i, pos) {
+					return decoderErrorAllocRingBuffer2
+				}
 				word := words.data[offset:]
 				var len int = i
 				if transform_idx == int(trans.cutOffTransforms[0]) {
@@ -2030,6 +2108,12 @@ CommandPostWrapCopy:
 			i--
 			if i < 0 {
 				break
+			}
+			if pos >= s.ringbuffer_size {
+				if !s.growRingBuffer(pos+1, pos) {
+					return decoderErrorAllocRingBuffer2
+				}
+				wrap_guard = s.ringbuffer_size - pos
 			}
 			s.ringbuffer[pos] = s.ringbuffer[(pos-s.distance_code)&s.ringbuffer_mask]
 			pos++
