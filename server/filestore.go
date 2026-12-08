@@ -1045,12 +1045,16 @@ func (fs *fileStore) recoverMsgBlock(index uint32) (*msgBlock, error) {
 	}
 
 	// If we get data loss rebuilding the message block state record that with the fs itself.
-	ld, tombs, err := mb.rebuildState()
+	ld, tombs, _ := mb.rebuildState()
 	if ld != nil {
 		fs.addLostData(ld)
 	}
-	// Collect all tombstones.
-	if err == nil && len(tombs) > 0 {
+	// Collect all tombstones. A scan can stop with an error (e.g. a torn tail
+	// after a power cut), but every tombstone record before that point has
+	// already passed its checksum verification and represents a durable delete
+	// from the last sync point. Dropping them here would resurrect the deleted
+	// messages after recovery.
+	if len(tombs) > 0 {
 		fs.tombs = append(fs.tombs, tombs...)
 	}
 
@@ -6425,8 +6429,21 @@ func (mb *msgBlock) flushPendingMsgsLocked() (*LostStreamData, error) {
 		return fsLostData, mb.werr
 	}
 
-	// Sync what we just appended.
-	mb.mfd.Sync()
+	// Sync what we just appended. With SyncAlways every flush (which in
+	// flush-in-place mode is every write) must hit disk. In the default
+	// configuration we only push the bytes to the OS page cache and let the
+	// periodic sync timer (and a clean stop) fsync the block; syncing on every
+	// single write serializes each message behind a disk flush and tanks the
+	// write rate.
+	if mb.syncAlways {
+		if err := mb.mfd.Sync(); err != nil {
+			mb.dirtyCloseWithRemove(false)
+			mb.werr = err
+			return fsLostData, err
+		}
+	} else {
+		mb.needSync = true
+	}
 
 	// Check for additional writes while we were writing to the disk.
 	moreBytes := len(mb.cache.buf) - mb.cache.wp - lob
@@ -9072,7 +9089,12 @@ func (fs *fileStore) stop(delete, writeState bool) error {
 	if writeState {
 		fs.checkAndFlushAllBlocks()
 	}
-	fs.closeAllMsgBlocks(false)
+	// A clean stop is a sync point for the default (non-SyncAlways)
+	// configuration: flushes above only pushed records into the page cache and
+	// marked blocks needSync, so sync the block files as we close them to make
+	// sure every write and delete completed before shutdown survives a power
+	// loss. The delete path has already closed and dropped its blocks.
+	fs.closeAllMsgBlocks(writeState)
 
 	fs.cancelSyncTimer()
 	fs.cancelAgeChk()
