@@ -70,8 +70,31 @@ type TextParser struct {
 	// le, ...), so metrics share a single string per distinct value.
 	labelValues map[string]*string
 
+	// labelNameValues does for label names what labelValues does for label
+	// values. First occurrences are also collected in the same way as the
+	// labelValues map entries.
+	labelNameValues map[string]*string
+
+	// Cached method values for the state machine. Returning p.startX as a
+	// stateFn binds the receiver and allocates a closure on every transition;
+	// binding each state once in reset avoids that without changing the
+	// states themselves.
+	startOfLineFn       stateFn
+	startCommentFn      stateFn
+	readingMetricNameFn stateFn
+	readingLabelsFn     stateFn
+	startLabelNameFn    stateFn
+	startLabelValueFn   stateFn
+	readingValueFn      stateFn
+	startTimestampFn    stateFn
+	readingHelpFn       stateFn
+	readingTypeFn       stateFn
+
 	// The remaining member variables are only used for summaries/histograms.
 	currentLabels map[string]string // All labels including '__name__' but excluding 'quantile'/'le'
+	// labelNameSet tracks the real label names seen in the current metric, so
+	// that duplicates can be rejected without rebuilding a map for each label.
+	labelNameSet map[string]struct{}
 	// Summary specific.
 	summaries       map[uint64]*dto.Metric // Key is created with LabelsToSignature.
 	currentQuantile float64
@@ -121,7 +144,7 @@ func NewTextParser(nameValidationScheme model.ValidationScheme) TextParser {
 // input concurrently, instantiate a separate Parser for each goroutine.
 func (p *TextParser) TextToMetricFamilies(in io.Reader) (map[string]*dto.MetricFamily, error) {
 	p.reset(in)
-	for nextState := p.startOfLine; nextState != nil; nextState = nextState() {
+	for nextState := p.startOfLineFn; nextState != nil; nextState = nextState() {
 		// Magic happens here...
 	}
 	// Get rid of empty metric families.
@@ -183,6 +206,23 @@ func (p *TextParser) reset(in io.Reader) {
 	} else {
 		clear(p.labelValues)
 	}
+	if p.labelNameValues == nil {
+		p.labelNameValues = map[string]*string{}
+	} else {
+		clear(p.labelNameValues)
+	}
+	if p.startOfLineFn == nil {
+		p.startOfLineFn = p.startOfLine
+		p.startCommentFn = p.startComment
+		p.readingMetricNameFn = p.readingMetricName
+		p.readingLabelsFn = p.readingLabels
+		p.startLabelNameFn = p.startLabelName
+		p.startLabelValueFn = p.startLabelValue
+		p.readingValueFn = p.readingValue
+		p.startTimestampFn = p.startTimestamp
+		p.readingHelpFn = p.readingHelp
+		p.readingTypeFn = p.readingType
+	}
 	if p.buf == nil {
 		p.buf = bufio.NewReader(in)
 	} else {
@@ -206,6 +246,7 @@ func (p *TextParser) reset(in io.Reader) {
 func (p *TextParser) startOfLine() stateFn {
 	p.lineCount++
 	p.currentMetric = nil
+	p.currentLabelPairs = p.currentLabelPairs[:0]
 	p.currentMetricIsInsideBraces = false
 	p.currentMetricInsideBracesIsPresent = false
 	if p.skipBlankTab(); p.err != nil {
@@ -220,14 +261,14 @@ func (p *TextParser) startOfLine() stateFn {
 	}
 	switch p.currentByte {
 	case '#':
-		return p.startComment
+		return p.startCommentFn
 	case '\n':
-		return p.startOfLine // Empty line, start the next one.
+		return p.startOfLineFn // Empty line, start the next one.
 	case '{':
 		p.currentMetricIsInsideBraces = true
-		return p.readingLabels
+		return p.readingLabelsFn
 	}
-	return p.readingMetricName
+	return p.readingMetricNameFn
 }
 
 // startComment represents the state where the next byte read from p.buf is the
@@ -237,7 +278,7 @@ func (p *TextParser) startComment() stateFn {
 		return nil // Unexpected end of input.
 	}
 	if p.currentByte == '\n' {
-		return p.startOfLine
+		return p.startOfLineFn
 	}
 	if p.readTokenUntilWhitespace(); p.err != nil {
 		return nil // Unexpected end of input.
@@ -245,7 +286,7 @@ func (p *TextParser) startComment() stateFn {
 	// If we have hit the end of line already, there is nothing left
 	// to do. This is not considered a syntax error.
 	if p.currentByte == '\n' {
-		return p.startOfLine
+		return p.startOfLineFn
 	}
 	keyword := p.currentToken.String()
 	if keyword != "HELP" && keyword != "TYPE" {
@@ -255,7 +296,7 @@ func (p *TextParser) startComment() stateFn {
 				return nil // Unexpected end of input.
 			}
 		}
-		return p.startOfLine
+		return p.startOfLineFn
 	}
 	// There is something. Next has to be a metric name.
 	if p.skipBlankTab(); p.err != nil {
@@ -267,7 +308,7 @@ func (p *TextParser) startComment() stateFn {
 	if p.currentByte == '\n' {
 		// At the end of the line already.
 		// Again, this is not considered a syntax error.
-		return p.startOfLine
+		return p.startOfLineFn
 	}
 	if !isBlankOrTab(p.currentByte) {
 		p.parseError("invalid metric name in comment")
@@ -283,13 +324,13 @@ func (p *TextParser) startComment() stateFn {
 	if p.currentByte == '\n' {
 		// At the end of the line already.
 		// Again, this is not considered a syntax error.
-		return p.startOfLine
+		return p.startOfLineFn
 	}
 	switch keyword {
 	case "HELP":
-		return p.readingHelp
+		return p.readingHelpFn
 	case "TYPE":
-		return p.readingType
+		return p.readingTypeFn
 	}
 	panic(fmt.Sprintf("code error: unexpected keyword %q", keyword))
 }
@@ -320,7 +361,7 @@ func (p *TextParser) readingMetricName() stateFn {
 	if p.skipBlankTabIfCurrentBlankTab(); p.err != nil {
 		return nil // Unexpected end of input.
 	}
-	return p.readingLabels
+	return p.readingLabelsFn
 }
 
 // readingLabels represents the state where the last byte read (now in
@@ -333,15 +374,24 @@ func (p *TextParser) readingLabels() stateFn {
 	if p.currentMF.GetType() == dto.MetricType_SUMMARY ||
 		p.currentMF.GetType() == dto.MetricType_HISTOGRAM ||
 		p.currentMF.GetType() == dto.MetricType_GAUGE_HISTOGRAM {
-		p.currentLabels = map[string]string{}
+		if p.currentLabels == nil {
+			p.currentLabels = make(map[string]string, 8)
+		} else {
+			clear(p.currentLabels)
+		}
 		p.currentLabels[string(model.MetricNameLabel)] = p.currentMF.GetName()
 		p.currentQuantile = math.NaN()
 		p.currentBucket = math.NaN()
 	}
-	if p.currentByte != '{' {
-		return p.readingValue
+	if p.labelNameSet == nil {
+		p.labelNameSet = make(map[string]struct{}, 8)
+	} else {
+		clear(p.labelNameSet)
 	}
-	return p.startLabelName
+	if p.currentByte != '{' {
+		return p.readingValueFn
+	}
+	return p.startLabelNameFn
 }
 
 // startLabelName represents the state where the next byte read from p.buf is
@@ -365,7 +415,7 @@ func (p *TextParser) startLabelName() stateFn {
 		if p.skipBlankTab(); p.err != nil {
 			return nil // Unexpected end of input.
 		}
-		return p.readingValue
+		return p.readingValueFn
 	}
 	if p.readTokenAsLabelName(); p.err != nil {
 		return nil // Unexpected end of input.
@@ -394,7 +444,7 @@ func (p *TextParser) startLabelName() stateFn {
 				}
 				p.currentMetric = &dto.Metric{}
 				p.currentMetricInsideBracesIsPresent = true
-				return p.startLabelName
+				return p.startLabelNameFn
 			case '}':
 				p.setOrCreateCurrentMF()
 				if p.err != nil {
@@ -410,7 +460,7 @@ func (p *TextParser) startLabelName() stateFn {
 				if p.skipBlankTab(); p.err != nil {
 					return nil // Unexpected end of input.
 				}
-				return p.readingValue
+				return p.readingValueFn
 			default:
 				p.parseError(fmt.Sprintf("unexpected end of metric name %q", p.currentByte))
 				return nil
@@ -420,7 +470,7 @@ func (p *TextParser) startLabelName() stateFn {
 		p.currentLabelPairs = nil
 		return nil
 	}
-	p.currentLabelPair = &dto.LabelPair{Name: proto.String(p.currentToken.String())}
+	p.currentLabelPair = &dto.LabelPair{Name: p.internLabelName(p.currentToken.Bytes())}
 	if p.currentLabelPair.GetName() == string(model.MetricNameLabel) {
 		p.parseError(fmt.Sprintf("label name %q is reserved", model.MetricNameLabel))
 		p.currentLabelPairs = nil
@@ -439,18 +489,23 @@ func (p *TextParser) startLabelName() stateFn {
 			p.currentLabelPair.GetName() != model.BucketLabel) {
 		p.currentLabelPairs = append(p.currentLabelPairs, p.currentLabelPair)
 	}
-	// Check for duplicate label names.
-	labels := make(map[string]struct{})
+	// Check for duplicate label names. Only the labels appended above are
+	// checked, exactly as before; the set is reused across metrics.
+	if p.labelNameSet == nil {
+		p.labelNameSet = make(map[string]struct{}, 8)
+	} else {
+		clear(p.labelNameSet)
+	}
 	for _, l := range p.currentLabelPairs {
 		lName := l.GetName()
-		if _, exists := labels[lName]; exists {
+		if _, exists := p.labelNameSet[lName]; exists {
 			p.parseError(fmt.Sprintf("duplicate label names for metric %q", p.currentMF.GetName()))
 			p.currentLabelPairs = nil
 			return nil
 		}
-		labels[lName] = struct{}{}
+		p.labelNameSet[lName] = struct{}{}
 	}
-	return p.startLabelValue
+	return p.startLabelValueFn
 }
 
 // startLabelValue represents the state where the next byte read from p.buf is
@@ -499,7 +554,7 @@ func (p *TextParser) startLabelValue() stateFn {
 	}
 	switch p.currentByte {
 	case ',':
-		return p.startLabelName
+		return p.startLabelNameFn
 
 	case '}':
 		if p.currentMetric == nil {
@@ -511,7 +566,7 @@ func (p *TextParser) startLabelValue() stateFn {
 		if p.skipBlankTab(); p.err != nil {
 			return nil // Unexpected end of input.
 		}
-		return p.readingValue
+		return p.readingValueFn
 	default:
 		p.parseError(fmt.Sprintf("unexpected end of label value %q", p.currentLabelPair.GetValue()))
 		p.currentLabelPairs = nil
@@ -617,9 +672,9 @@ func (p *TextParser) readingValue() stateFn {
 		p.err = fmt.Errorf("unexpected type for metric name %q", p.currentMF.GetName())
 	}
 	if p.currentByte == '\n' {
-		return p.startOfLine
+		return p.startOfLineFn
 	}
-	return p.startTimestamp
+	return p.startTimestampFn
 }
 
 // startTimestamp represents the state where the next byte read from p.buf is
@@ -645,7 +700,7 @@ func (p *TextParser) startTimestamp() stateFn {
 		p.parseError(fmt.Sprintf("spurious string after timestamp: %q", p.currentToken.String()))
 		return nil
 	}
-	return p.startOfLine
+	return p.startOfLineFn
 }
 
 // readingHelp represents the state where the last byte read (now in
@@ -660,7 +715,7 @@ func (p *TextParser) readingHelp() stateFn {
 		return nil // Unexpected end of input.
 	}
 	p.currentMF.Help = proto.String(p.currentToken.String())
-	return p.startOfLine
+	return p.startOfLineFn
 }
 
 // readingType represents the state where the last byte read (now in
@@ -688,7 +743,7 @@ func (p *TextParser) readingType() stateFn {
 		metricType = int32(dto.MetricType_GAUGE_HISTOGRAM)
 	}
 	p.currentMF.Type = dto.MetricType(metricType).Enum()
-	return p.startOfLine
+	return p.startOfLineFn
 }
 
 // parseError sets p.err to a ParseError at the current line with the given
@@ -873,64 +928,196 @@ func (p *TextParser) readTokenAsLabelName() {
 // p.currentByte and starts with reading a new byte from p.buf. The closing
 // quote is copied into p.currentByte.
 //
-// The value is scanned directly in the buffered bytes of p.buf. A value that
-// is complete in the buffer and needs no unescaping is looked up without
-// copying; everything else is assembled in p.currentToken.
+// The bytes are consumed from the buffered window of p.buf in chunks, but the
+// result must not depend on where the window boundaries happen to fall, i.e.
+// on how the underlying reader splits the input. In particular, a multi-byte
+// UTF-8 rune may be split across windows; such a trailing partial rune is
+// held over in pending until the next window completes it (or until the end
+// of the value proves it invalid). An escape sequence may be split as well;
+// escaped survives across windows for that reason.
+//
+// The decoded value is assembled in p.currentToken so that error messages can
+// always report the complete label value.
 func (p *TextParser) readTokenAsLabelValue() {
 	p.currentToken.Reset()
 	p.currentLabelValue = nil
+	var pending [utf8.UTFMax]byte // Trailing bytes of a possibly split UTF-8 rune.
+	pendingLen := 0
+	invalid := false
+	escaped := false
 	for {
 		window, err := p.buffered()
 		if err != nil {
+			// Premature end of input, regardless of how far the value got.
 			p.err = err
 			return
 		}
-		i := bytes.IndexAny(window, "\"\\\n")
-		if i < 0 {
-			if !p.validLabelValueBytes(window) {
+		if escaped {
+			// The escape target byte, which may have been split off from
+			// the backslash by a window boundary.
+			escaped = false
+			b := window[0]
+			p.buf.Discard(1)
+			if pendingLen > 0 {
+				// An escape can never continue a multi-byte rune.
+				invalid = true
+				pendingLen = 0
+			}
+			if !p.writeLabelValueEscape(b) {
 				return
 			}
-			p.currentToken.Write(window)
+			continue
+		}
+		i := bytes.IndexAny(window, "\"\\\n")
+		if i < 0 {
+			p.appendLabelValueRun(window, &pending, &pendingLen, &invalid)
 			p.buf.Discard(len(window))
 			continue
 		}
-		run := window[:i]
-		if !p.validLabelValueBytes(run) {
-			return
+		if i > 0 {
+			p.appendLabelValueRun(window[:i], &pending, &pendingLen, &invalid)
 		}
 		switch window[i] {
 		case '"':
-			if p.currentToken.Len() == 0 {
-				p.currentLabelValue = p.internLabelValue(run)
-			} else {
-				p.currentToken.Write(run)
-				p.currentLabelValue = p.internLabelValue(p.currentToken.Bytes())
-			}
-			p.currentByte = '"'
 			p.buf.Discard(i + 1)
+			p.currentByte = '"'
+			if invalid || pendingLen > 0 {
+				p.parseError(fmt.Sprintf("invalid label value %q", p.currentToken.String()))
+				return
+			}
+			p.currentLabelValue = p.internLabelValue(p.currentToken.Bytes())
 			return
 		case '\n':
-			p.currentToken.Write(run)
 			p.buf.Discard(i + 1)
+			if invalid || pendingLen > 0 {
+				// The value is complete in the sense that the line ends here,
+				// so report its full contents. As in a one-piece parse, the
+				// encoding of the value is checked before the newline.
+				p.parseError(fmt.Sprintf("invalid label value %q", p.currentToken.String()))
+				return
+			}
 			p.parseError(fmt.Sprintf("label value %q contains unescaped new-line", p.currentToken.String()))
 			return
 		default: // '\\'
-			p.currentToken.Write(run)
-			if i+1 < len(window) {
-				if !p.writeLabelValueEscape(window[i+1]) {
-					return
-				}
-				p.buf.Discard(i + 2)
-				continue
-			}
-			// The escaped byte is not buffered yet.
 			p.buf.Discard(i + 1)
-			if p.currentByte, p.err = p.buf.ReadByte(); p.err != nil {
+			if invalid || pendingLen > 0 {
+				// A backslash can never continue a multi-byte rune, and the
+				// bytes so far are already ill-formed. Report the value
+				// rather than whatever the escape turns out to be, which is
+				// also what parsing the complete input in one piece does.
+				p.parseError(fmt.Sprintf("invalid label value %q", p.currentToken.String()))
 				return
 			}
-			p.currentToken.WriteByte(p.currentByte)
+			escaped = true
 		}
 	}
+}
+
+// appendLabelValueRun appends the unescaped bytes in run to p.currentToken and
+// advances the UTF-8 validation state. pending holds the trailing bytes of a
+// possibly incomplete rune seen at the end of a previous window. invalid is
+// sticky once an ill-formed sequence has been seen; the caller reports it
+// after having consumed the complete value.
+func (p *TextParser) appendLabelValueRun(run []byte, pending *[utf8.UTFMax]byte, pendingLen *int, invalid *bool) {
+	if len(run) == 0 {
+		return
+	}
+	p.currentToken.Write(run)
+	if *invalid {
+		*pendingLen = 0
+		return
+	}
+	if *pendingLen > 0 {
+		// Complete the rune left over from the previous window.
+		need := utf8RuneLen((*pending)[0]) - *pendingLen
+		if need <= len(run) {
+			var buf [utf8.UTFMax]byte
+			copy(buf[:], (*pending)[:*pendingLen])
+			copy(buf[*pendingLen:], run[:need])
+			if !utf8.Valid(buf[:*pendingLen+need]) {
+				*invalid = true
+				*pendingLen = 0
+				return
+			}
+			*pendingLen = 0
+			run = run[need:]
+		} else {
+			for _, b := range run {
+				if b&0xC0 != 0x80 {
+					*invalid = true
+					*pendingLen = 0
+					return
+				}
+			}
+			copy((*pending)[*pendingLen:], run)
+			*pendingLen += len(run)
+			return
+		}
+	}
+	if len(run) == 0 {
+		return
+	}
+	partial := utf8IncompleteSuffix(run)
+	if partial > 0 {
+		if !utf8.Valid(run[:len(run)-partial]) {
+			*invalid = true
+			*pendingLen = 0
+			return
+		}
+		copy((*pending)[:], run[len(run)-partial:])
+		*pendingLen = partial
+		return
+	}
+	if !utf8.Valid(run) {
+		*invalid = true
+	}
+}
+
+// utf8RuneLen returns the expected length in bytes of the UTF-8 rune starting
+// with b, or 0 if b cannot start a UTF-8 rune.
+func utf8RuneLen(b byte) int {
+	switch {
+	case b < 0x80:
+		return 1
+	case b >= 0xC2 && b <= 0xDF:
+		return 2
+	case b >= 0xE0 && b <= 0xEF:
+		return 3
+	case b >= 0xF0 && b <= 0xF4:
+		return 4
+	default:
+		return 0
+	}
+}
+
+// utf8IncompleteSuffix returns the length (1 to 3) of the trailing bytes in b
+// that form the beginning of a multi-byte UTF-8 rune which is not complete
+// yet, or 0 if b does not end in such a partial rune. Whether the partial
+// bytes are ultimately valid (e.g. not overlong) can only be decided once the
+// rune is complete.
+func utf8IncompleteSuffix(b []byte) int {
+	for k := 1; k <= utf8.UTFMax && k <= len(b); k++ {
+		c := b[len(b)-k]
+		if c < 0x80 {
+			return 0
+		}
+		if expected := utf8RuneLen(c); expected != 0 {
+			if expected > k {
+				for _, x := range b[len(b)-k+1:] {
+					if x&0xC0 != 0x80 {
+						return 0
+					}
+				}
+				return k
+			}
+			return 0
+		}
+		if c&0xC0 != 0x80 {
+			// Neither an ASCII byte, a rune start, nor a continuation.
+			return 0
+		}
+	}
+	return 0
 }
 
 // buffered returns the bytes currently buffered in p.buf, filling the buffer
@@ -959,21 +1146,23 @@ func (p *TextParser) writeLabelValueEscape(b byte) bool {
 	return true
 }
 
-func (p *TextParser) validLabelValueBytes(b []byte) bool {
-	if utf8.Valid(b) {
-		return true
-	}
-	p.currentToken.Write(b)
-	p.parseError(fmt.Sprintf("invalid label value %q", p.currentToken.String()))
-	return false
-}
-
 func (p *TextParser) internLabelValue(b []byte) *string {
 	if v, ok := p.labelValues[string(b)]; ok {
 		return v
 	}
 	v := string(b)
 	p.labelValues[v] = &v
+	return &v
+}
+
+// internLabelName is like internLabelValue, but for label names, which repeat
+// even more heavily than label values.
+func (p *TextParser) internLabelName(b []byte) *string {
+	if v, ok := p.labelNameValues[string(b)]; ok {
+		return v
+	}
+	v := string(b)
+	p.labelNameValues[v] = &v
 	return &v
 }
 
