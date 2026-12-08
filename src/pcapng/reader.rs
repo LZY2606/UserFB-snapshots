@@ -106,10 +106,6 @@ where
     buffer: Buffer,
     consumed: usize,
     reader_exhausted: bool,
-    // total length of the block currently being assembled, once its header has been seen
-    pending: Option<usize>,
-    // number of bytes requested by the last `Incomplete`, 0 if unknown
-    wanted: usize,
 }
 
 impl<R> PcapNGReader<R>
@@ -126,16 +122,31 @@ where
         mut buffer: Buffer,
         mut reader: R,
     ) -> Result<PcapNGReader<R>, PcapError<&'static [u8]>> {
-        let sz = reader.read(buffer.space()).or(Err(PcapError::ReadError))?;
-        buffer.fill(sz);
-        // just check that first block is a valid one
-        let (_rem, _shb) = match parse_sectionheaderblock(buffer.data()) {
-            Ok((r, h)) => Ok((r, h)),
-            Err(nom::Err::Error(e)) | Err(nom::Err::Failure(e)) => Err(e.to_owned_vec()),
-            Err(nom::Err::Incomplete(Needed::Size(n))) => Err(PcapError::Incomplete(n.into())),
-            Err(nom::Err::Incomplete(Needed::Unknown)) => Err(PcapError::Incomplete(0)),
-        }?;
-        let info = CurrentSectionInfo::default();
+        // The first block of a pcap-ng stream is always a Section Header Block.
+        // A single `Read` is not guaranteed to return the whole SHB: live
+        // sockets and pipes, as well as chunking readers, may deliver only a
+        // handful of bytes on the first call. Keep filling the buffer until
+        // the SHB can be parsed, the source reaches EOF, or a definitive
+        // parse error is encountered. The buffer stays bounded by its capacity.
+        let info = loop {
+            match parse_sectionheaderblock(buffer.data()) {
+                Ok((_rem, shb)) => {
+                    let mut info = CurrentSectionInfo::default();
+                    info.big_endian = shb.big_endian();
+                    break info;
+                }
+                Err(nom::Err::Error(e)) | Err(nom::Err::Failure(e)) => {
+                    return Err(e.to_owned_vec());
+                }
+                Err(nom::Err::Incomplete(needed)) => {
+                    let sz = fill_buffer(&mut buffer, &mut reader)?;
+                    if sz == 0 {
+                        // Source ended before the first SHB was complete.
+                        return Err(Self::incomplete_error(needed));
+                    }
+                }
+            }
+        };
         // do not consume
         Ok(PcapNGReader {
             info,
@@ -143,10 +154,64 @@ where
             buffer,
             consumed: 0,
             reader_exhausted: false,
-            pending: None,
-            wanted: 0,
         })
     }
+
+    /// Map a nom `Incomplete` hint to the crate error.
+    fn incomplete_error(needed: Needed) -> PcapError<&'static [u8]> {
+        match needed {
+            Needed::Size(n) => PcapError::Incomplete(n.into()),
+            Needed::Unknown => PcapError::Incomplete(0),
+        }
+    }
+
+    /// Decode the total length of the block starting at `data[0]`, once the
+    /// 8-byte block header (and, for a Section Header, its Byte-Order Magic)
+    /// is available.
+    ///
+    /// Endianness is taken from the block itself. A multi-section file can
+    /// switch byte order at any SHB, so decoding a half-buffered new SHB with
+    /// the *previous* section's flag would yield a bogus length (for example
+    /// `00 00 00 38` read little-endian) and a spurious `BufferTooSmall`.
+    fn declared_block_len(data: &[u8], section_big_endian: bool) -> Option<usize> {
+        if data.len() < 8 {
+            return None;
+        }
+        let big_endian = if data[..4] == SHB_MAGIC.to_le_bytes() {
+            // The SHB block type has identical wire bytes in both byte orders;
+            // the Byte-Order Magic at offset 8 determines the order, so all 12
+            // header bytes must be present before decoding the length field.
+            if data.len() < 12 {
+                return None;
+            }
+            data[8..12] != BOM_MAGIC.to_le_bytes()
+        } else {
+            section_big_endian
+        };
+        Some(read_u32_e!(&data[4..8], big_endian) as usize)
+    }
+}
+
+/// Compact the buffer and perform one read into all the contiguous free space.
+///
+/// Returns the number of bytes read (`0` means the source reached EOF). A
+/// blocking `Read` returns as soon as some data is available and never waits
+/// for the destination slice to fill, so requesting the whole free space lets
+/// sockets and pipes deliver large chunks instead of one syscall per block.
+fn fill_buffer<R: Read>(
+    buffer: &mut Buffer,
+    reader: &mut R,
+) -> Result<usize, PcapError<&'static [u8]>> {
+    buffer.shift();
+    let space = buffer.space();
+    if space.is_empty() {
+        // The capacity is fully occupied while the parser still wants more
+        // bytes: the current block cannot fit in the configured buffer.
+        return Err(PcapError::BufferTooSmall);
+    }
+    let sz = reader.read(space).or(Err(PcapError::ReadError))?;
+    buffer.fill(sz);
+    Ok(sz)
 }
 
 impl<R> PcapReaderIterator for PcapNGReader<R>
@@ -154,26 +219,12 @@ where
     R: Read,
 {
     fn next(&mut self) -> Result<(usize, PcapBlockOwned<'_>), PcapError<&[u8]>> {
-        // Return EOF if
-        // 1) all bytes have been read
-        // 2) no more data is available
-        if self.buffer.available_data() == 0
-            && (self.buffer.position() == 0 && self.reader_exhausted)
-        {
+        // All buffered bytes have been consumed and the underlying reader is
+        // exhausted: the stream is finished.
+        if self.buffer.available_data() == 0 && self.reader_exhausted {
             return Err(PcapError::Eof);
         }
         let data = self.buffer.data();
-        if let Some(total) = self.pending {
-            // the header of this block was already decoded: do not parse again until
-            // the whole block is buffered
-            if data.len() < total {
-                if self.reader_exhausted {
-                    return Err(PcapError::UnexpectedEof);
-                }
-                self.wanted = total - data.len();
-                return Err(PcapError::Incomplete(self.wanted));
-            }
-        }
         let parse = if self.info.big_endian {
             parse_block_be
         } else {
@@ -183,62 +234,40 @@ where
             Ok((rem, b)) => {
                 let offset = data.offset(rem);
                 if let Block::SectionHeader(ref shb) = b {
+                    // a new section may switch byte order
                     self.info.big_endian = shb.big_endian();
                 }
-                self.pending = None;
-                self.wanted = 0;
                 Ok((offset, PcapBlockOwned::from(b)))
             }
-            Err(nom::Err::Error(e)) | Err(nom::Err::Failure(e)) => {
-                self.pending = None;
-                Err(e)
-            }
-            Err(nom::Err::Incomplete(n)) => {
+            Err(nom::Err::Error(e)) | Err(nom::Err::Failure(e)) => Err(e),
+            Err(nom::Err::Incomplete(needed)) => {
                 if self.reader_exhausted {
                     // expected more bytes but reader is EOF, truncated pcap?
                     return Err(PcapError::UnexpectedEof);
                 }
-                if data.len() >= 8 {
-                    // remember the total block length, so that retries are cheap
-                    let mut big_endian = self.info.big_endian;
-                    if data.len() >= 12 && data[..4] == SHB_MAGIC.to_le_bytes() {
-                        // a new section may switch byte order
-                        big_endian = data[8..12] != BOM_MAGIC.to_le_bytes();
-                    }
-                    let total = read_u32_e!(&data[4..8], big_endian) as usize;
+                // If the header advertises a block larger than the buffer
+                // capacity, no refill can ever assemble it: report the
+                // dedicated error instead of looping forever.
+                if let Some(total) = Self::declared_block_len(data, self.info.big_endian) {
                     if total > self.buffer.capacity() {
                         return Err(PcapError::BufferTooSmall);
                     }
-                    if total > data.len() {
-                        self.pending = Some(total);
-                        self.wanted = total - data.len();
-                        return Err(PcapError::Incomplete(self.wanted));
-                    }
                 }
-                match n {
-                    Needed::Size(n) => {
-                        if self.buffer.available_data() + usize::from(n)
-                            >= self.buffer.capacity()
-                        {
-                            Err(PcapError::BufferTooSmall)
-                        } else {
-                            self.wanted = n.into();
-                            Err(PcapError::Incomplete(n.into()))
-                        }
-                    }
-                    Needed::Unknown => {
-                        self.wanted = 0;
-                        Err(PcapError::Incomplete(0))
-                    }
-                }
+                Err(match needed {
+                    Needed::Size(n) => PcapError::Incomplete(n.into()),
+                    Needed::Unknown => PcapError::Incomplete(0),
+                })
             }
         }
     }
     fn consume(&mut self, offset: usize) {
         self.consumed += offset;
+        // Advance the read position. `Buffer::consume` moves the remaining
+        // data to the front once the position passes half the capacity; we
+        // must not shift on every block, because memmoving the whole buffered
+        // prefix for each small block makes throughput degrade as the buffer
+        // grows.
         self.buffer.consume(offset);
-        // keep the free space contiguous for the next refill
-        self.buffer.shift();
     }
     fn consume_noshift(&mut self, offset: usize) {
         self.consumed += offset;
@@ -255,15 +284,7 @@ where
         if space.is_empty() {
             return Ok(());
         }
-        // only ask the source for what the parser is waiting for, so that
-        // live captures (pipes, sockets) do not block on data we do not need yet
-        let len = match self.wanted {
-            0 => space.len(),
-            n => n.min(space.len()),
-        };
-        let sz = self.reader
-            .read(&mut space[..len])
-            .or(Err(PcapError::ReadError))?;
+        let sz = self.reader.read(space).or(Err(PcapError::ReadError))?;
         self.reader_exhausted = sz == 0;
         self.buffer.fill(sz);
         Ok(())
