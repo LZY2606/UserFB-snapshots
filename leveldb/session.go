@@ -166,6 +166,14 @@ func (s *session) recover() (err error) {
 			}
 			return errors.SetFd(err, fd)
 		}
+		if jr.Corrupted() != nil {
+			// The manifest is an append-only version log: stop at the first
+			// damaged frame and keep the last fully committed state. The
+			// page-aligned commit protocol guarantees that every committed
+			// record is in the intact prefix.
+			s.logf("manifest recovery stop at corrupted frame: %v", jr.Corrupted())
+			break
+		}
 
 		err = rec.decode(r)
 		if err == nil {
@@ -180,7 +188,8 @@ func (s *session) recover() (err error) {
 			if strict || !errors.IsCorrupted(err) {
 				return
 			}
-			s.logf("manifest error: %v (skipped)", errors.SetFd(err, fd))
+			s.logf("manifest error: %v (stop replay)", errors.SetFd(err, fd))
+			break
 		}
 		rec.resetCompPtrs()
 		rec.resetAddedTables()

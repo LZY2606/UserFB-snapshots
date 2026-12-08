@@ -568,8 +568,14 @@ func (db *DB) recoverJournal() error {
 				ofd = storage.FileDesc{}
 			}
 
-			// Replay journal to memdb.
+			// Replay journal to memdb. The journal is a prefix log under the
+			// power-cut medium model: once a damaged frame is reached, the
+			// rest of the file may contain out-of-order or torn pages and
+			// must not be skipped over (that would create holes in the
+			// recovered prefix). All acknowledged commits live in the
+			// page-isolated stable prefix before the damaged tail.
 			mdb.Reset()
+		replay:
 			for {
 				r, err := jr.Next()
 				if err != nil {
@@ -580,12 +586,17 @@ func (db *DB) recoverJournal() error {
 					fr.Close()
 					return errors.SetFd(err, fd)
 				}
+				if jr.Corrupted() != nil {
+					db.s.logf("journal@recovery stop at corrupted frame @%d: %v", fd.Num, jr.Corrupted())
+					break replay
+				}
 
 				buf.Reset()
 				if _, err := buf.ReadFrom(r); err != nil {
 					if err == io.ErrUnexpectedEOF {
-						// This is error returned due to corruption, with strict == false.
-						continue
+						// Torn final record: everything decoded so far is a
+						// complete prefix.
+						break replay
 					}
 
 					fr.Close()
@@ -594,9 +605,8 @@ func (db *DB) recoverJournal() error {
 				batchSeq, batchLen, err = decodeBatchToMem(buf.Bytes(), db.seq, mdb)
 				if err != nil {
 					if !strict && errors.IsCorrupted(err) {
-						db.s.logf("journal error: %v (skipped)", err)
-						// We won't apply sequence number as it might be corrupted.
-						continue
+						db.s.logf("journal error: %v (stop replay)", err)
+						break replay
 					}
 
 					fr.Close()

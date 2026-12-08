@@ -134,6 +134,23 @@ func (db *DB) newMem(n int) (mem *memDB, err error) {
 		return nil, errHasFrozenMem
 	}
 
+	// Seal the outgoing journal before switching to the new one. Every record
+	// in the old journal has already been flushed by the writer; page-align
+	// its end and Sync it so the whole sealed file is stable and page-isolated
+	// on the medium. Without this barrier a power cut could damage the old
+	// journal's unsynced tail while the new journal (which follows it in
+	// sequence) survives, and recovery would replay a gappy prefix. The old
+	// journal is never written again after the switch (it is removed once the
+	// frozen mem is flushed and its manifest commit lands).
+	if db.journal != nil {
+		if err := db.journal.AlignToPage(mediumPageSize); err != nil {
+			return nil, err
+		}
+		if err := db.journalWriter.Sync(); err != nil {
+			return nil, err
+		}
+	}
+
 	if db.journal == nil {
 		db.journal = journal.NewWriter(w)
 	} else {

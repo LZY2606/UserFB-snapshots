@@ -93,6 +93,12 @@ const (
 	firstChunkType  = 2
 	middleChunkType = 3
 	lastChunkType   = 4
+
+	// paddingChunkType is a forward-compatible skip marker. A padding chunk
+	// carries no journal record; readers simply advance past it. It is used
+	// to pad commit streams to the medium's page boundary so that committed
+	// pages are never rewritten by a later append.
+	paddingChunkType = 5
 )
 
 const (
@@ -144,6 +150,16 @@ type Reader struct {
 	err error
 	// buf is the buffer.
 	buf [blockSize]byte
+
+	// corruptErr latches the first framing corruption encountered while
+	// reading. It is nil for a clean stream (padding chunks do not count).
+	corruptErr error
+}
+
+// Corrupted returns the first framing corruption observed by the reader,
+// or nil if the stream parsed cleanly.
+func (r *Reader) Corrupted() error {
+	return r.corruptErr
 }
 
 // NewReader returns a new reader. The dropper may be nil, and if
@@ -162,11 +178,15 @@ func NewReader(r io.Reader, dropper Dropper, strict, checksum bool) *Reader {
 var errSkip = errors.New("leveldb/journal: skipped")
 
 func (r *Reader) corrupt(n int, reason string, skip bool) error {
+	cerr := errors.NewErrCorrupted(storage.FileDesc{}, &ErrCorrupted{n, reason})
+	if r.corruptErr == nil {
+		r.corruptErr = cerr
+	}
 	if r.dropper != nil {
 		r.dropper.Drop(&ErrCorrupted{n, reason})
 	}
 	if r.strict && !skip {
-		r.err = errors.NewErrCorrupted(storage.FileDesc{}, &ErrCorrupted{n, reason})
+		r.err = cerr
 		return r.err
 	}
 	return errSkip
@@ -187,7 +207,7 @@ func (r *Reader) nextChunk(first bool) error {
 				r.j = r.n
 				return r.corrupt(unprocBlock, "zero header", false)
 			}
-			if chunkType < fullChunkType || chunkType > lastChunkType {
+			if chunkType != paddingChunkType && (chunkType < fullChunkType || chunkType > lastChunkType) {
 				// Drop entire block.
 				r.i = r.n
 				r.j = r.n
@@ -205,6 +225,11 @@ func (r *Reader) nextChunk(first bool) error {
 				r.i = r.n
 				r.j = r.n
 				return r.corrupt(unprocBlock, "checksum mismatch", false)
+			}
+			if chunkType == paddingChunkType {
+				// Padding marker: no journal record, advance past the chunk.
+				r.i = r.j
+				return errSkip
 			}
 			if first && chunkType != fullChunkType && chunkType != firstChunkType {
 				chunkLength := (r.j - r.i) + headerSize
@@ -275,6 +300,7 @@ func (r *Reader) Reset(reader io.Reader, dropper Dropper, strict, checksum bool)
 	r.n = 0
 	r.last = true
 	r.err = nil
+	r.corruptErr = nil
 	return err
 }
 
@@ -360,6 +386,8 @@ type Writer struct {
 	first bool
 	// pending is whether a chunk is buffered but not yet written.
 	pending bool
+	// padding marks the current chunk as a page-alignment padding marker.
+	padding bool
 	// err is any accumulated error.
 	err error
 	// buf is the buffer.
@@ -380,13 +408,17 @@ func (w *Writer) fillHeader(last bool) {
 	if w.i+headerSize > w.j || w.j > blockSize {
 		panic("leveldb/journal: bad writer state")
 	}
-	if last {
+	switch {
+	case w.padding:
+		// Padding markers are always standalone skip chunks.
+		w.buf[w.i+6] = paddingChunkType
+	case last:
 		if w.first {
 			w.buf[w.i+6] = fullChunkType
 		} else {
 			w.buf[w.i+6] = lastChunkType
 		}
-	} else {
+	default:
 		if w.first {
 			w.buf[w.i+6] = firstChunkType
 		} else {
@@ -416,6 +448,7 @@ func (w *Writer) writePending() {
 	if w.pending {
 		w.fillHeader(true)
 		w.pending = false
+		w.padding = false
 	}
 	_, w.err = w.w.Write(w.buf[w.written:w.j])
 	w.written = w.j
@@ -463,6 +496,7 @@ func (w *Writer) Reset(writer io.Writer) (err error) {
 	w.blockNumber = 0
 	w.first = false
 	w.pending = false
+	w.padding = false
 	w.err = nil
 	return
 }
@@ -470,6 +504,16 @@ func (w *Writer) Reset(writer io.Writer) (err error) {
 // Next returns a writer for the next journal. The writer returned becomes stale
 // after the next Close, Flush or Next call, and should no longer be used.
 func (w *Writer) Next() (io.Writer, error) {
+	return w.next(false)
+}
+
+// NextPadding returns a writer for a padding marker chunk. The chunk is
+// framed with the paddingChunkType and is silently skipped by Reader.
+func (w *Writer) NextPadding() (io.Writer, error) {
+	return w.next(true)
+}
+
+func (w *Writer) next(padding bool) (io.Writer, error) {
 	w.seq++
 	if w.err != nil {
 		return nil, w.err
@@ -492,7 +536,45 @@ func (w *Writer) Next() (io.Writer, error) {
 	}
 	w.first = true
 	w.pending = true
+	w.padding = padding
 	return singleWriter{w, w.seq}, nil
+}
+
+// AlignToPage appends padding marker chunks so that the stream offset of the
+// underlying writer is a multiple of pageSize (unless it already is). The
+// padding fills the remainder of the current page, so the following record
+// starts on a fresh page. It must be called after Flush and before Sync; the
+// padding itself is part of the data stabilized by that Sync.
+//
+// The padding is encoded as skip chunks understood by Reader, so recovery
+// ignores it.
+func (w *Writer) AlignToPage(pageSize int) error {
+	if w == nil || pageSize <= 0 || w.err != nil {
+		return w.err
+	}
+	off := w.Size()
+	rem := int(off % int64(pageSize))
+	if rem == 0 {
+		return nil
+	}
+	gap := pageSize - rem // bytes from off to the next page boundary
+	payload := gap - headerSize
+	if payload < 0 {
+		// The gap is smaller than a chunk header; emit a minimal marker and
+		// let it cross the boundary. This only happens for a handful of
+		// byte offsets.
+		payload = 0
+	}
+	pw, err := w.NextPadding()
+	if err != nil {
+		return err
+	}
+	if payload > 0 {
+		if _, err := pw.Write(make([]byte, payload)); err != nil {
+			return err
+		}
+	}
+	return w.Flush()
 }
 
 // Size returns the current size of the file.

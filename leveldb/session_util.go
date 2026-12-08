@@ -456,6 +456,11 @@ func (s *session) newManifest(rec *sessionRecord, v *version) (err error) {
 		return
 	}
 	if !s.o.GetNoSync() {
+		// Page-align the manifest commit so committed metadata pages are
+		// never re-dirtied by a later manifest append.
+		if err = jw.AlignToPage(mediumPageSize); err != nil {
+			return
+		}
 		err = writer.Sync()
 		if err != nil {
 			return
@@ -481,6 +486,11 @@ func (s *session) flushManifest(rec *sessionRecord) (err error) {
 		return
 	}
 	if !s.o.GetNoSync() {
+		// Page-align the manifest commit so the pages holding the committed
+		// version edit are isolated from later appends.
+		if err = s.manifest.AlignToPage(mediumPageSize); err != nil {
+			return
+		}
 		err = s.manifestWriter.Sync()
 		if err != nil {
 			return

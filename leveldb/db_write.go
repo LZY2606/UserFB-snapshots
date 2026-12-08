@@ -27,6 +27,14 @@ func (db *DB) writeJournal(batches []*Batch, seq uint64, sync bool) error {
 		return err
 	}
 	if sync {
+		// Pad the commit stream to a medium page boundary before Sync. This
+		// makes the pages holding this acknowledged commit page-isolated:
+		// later appends start on fresh pages and can never tear a page that
+		// already holds a durable commit. The padding is framed as journal
+		// skip chunks and is ignored during recovery.
+		if err := db.journal.AlignToPage(mediumPageSize); err != nil {
+			return err
+		}
 		return db.journalWriter.Sync()
 	}
 	return nil
@@ -270,8 +278,11 @@ func (db *DB) Write(batch *Batch, wo *opt.WriteOptions) error {
 
 	// If the batch size is larger than write buffer, it may justified to write
 	// using transaction instead. Using transaction the batch will be written
-	// into tables directly, skipping the journaling.
-	if batch.internalLen > db.s.o.GetWriteBuffer() && !db.s.o.GetDisableLargeBatchTransaction() {
+	// into tables directly, skipping the journaling. Batches that span many
+	// medium pages take the same path even when the WriteBuffer is larger, so
+	// their commit is page-isolated on the non-power-safe flash medium.
+	if !db.s.o.GetDisableLargeBatchTransaction() &&
+		(batch.internalLen > db.s.o.GetWriteBuffer() || batch.internalLen >= largeBatchTxThreshold) {
 		tr, err := db.OpenTransaction()
 		if err != nil {
 			return err
