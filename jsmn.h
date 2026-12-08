@@ -79,11 +79,35 @@ typedef struct jsmntok {
 /**
  * JSON parser. Contains an array of token blocks available. Also stores
  * the string being parsed now and current position in that string.
+ *
+ * The extra fields below are internal incremental-parsing state.  They do
+ * not change the meaning of any token or the jsmn_init()/jsmn_parse()
+ * signatures.
  */
+#ifndef JSMN_OPEN_STACK_DEPTH
+/* Maximum nesting depth tracked without scanning the token table.  Deeper
+ * documents still parse correctly: the parser falls back to the original
+ * backward token scans once this bound is exceeded. */
+#define JSMN_OPEN_STACK_DEPTH 1024
+#endif
+
 typedef struct jsmn_parser {
   unsigned int pos;     /* offset in the JSON string */
   unsigned int toknext; /* next token to allocate */
   int toksuper;         /* superior token node, e.g. parent object or array */
+  /* Index of a primitive that was tentatively committed because its scan
+   * reached the end of the current buffer without seeing a terminator.
+   * Such a token is rolled back on the next jsmn_parse() call so that a
+   * growing buffer is re-parsed from the primitive's first byte, keeping
+   * repeated incremental calls identical to one-shot parsing.  -1 means no
+   * pending rollback. */
+  int tail_prim;
+  /* Stack of token indices of currently open objects/arrays, used to close
+   * containers and detect unfinished input in O(1) instead of scanning the
+   * whole token table on every closing bracket / parse call. */
+  unsigned int open_top;
+  unsigned int open_scan; /* set once the stack bound is exceeded: use scans */
+  unsigned int open_stack[JSMN_OPEN_STACK_DEPTH];
 } jsmn_parser;
 
 /**
@@ -130,6 +154,84 @@ static void jsmn_fill_token(jsmntok_t *token, const jsmntype_t type,
 }
 
 /**
+ * Undo a primitive that the previous call tentatively committed at the end
+ * of its buffer.  When a buffer is grown and jsmn_parse() is called again
+ * with the same parser, that primitive may actually continue (e.g. a number
+ * split across reads).  Dropping its token and its parent's size increment
+ * and rewinding the position to its first byte makes the following parse
+ * reproduce the exact token a one-shot parse of the complete buffer would
+ * have produced.  This is a no-op for a fresh parser or when no such
+ * tentative token exists.
+ */
+static void jsmn_rollback_tail_primitive(jsmn_parser *parser,
+                                          jsmntok_t *tokens) {
+  int idx = parser->tail_prim;
+  jsmntok_t *tail;
+  jsmntok_t *parent;
+  parser->tail_prim = -1;
+  if (idx < 0 || tokens == NULL) {
+    return;
+  }
+  if ((unsigned int)idx >= parser->toknext) {
+    return;
+  }
+  tail = &tokens[idx];
+  if (tail->type != JSMN_PRIMITIVE || tail->start == -1 || tail->end == -1) {
+    return;
+  }
+  /* The tentative token ended exactly at the previous buffer end, which is
+   * where the parser position was left. */
+  if ((unsigned int)tail->end != parser->pos) {
+    return;
+  }
+  if (parser->toksuper != -1) {
+    parent = &tokens[parser->toksuper];
+    if (parent->size > 0) {
+      parent->size--;
+    }
+  }
+  parser->toknext = (unsigned int)idx;
+  parser->pos = (unsigned int)tail->start;
+}
+
+/**
+ * Records a newly opened container on the open-container stack.  If the
+ * nesting depth exceeds the fixed stack capacity the parser switches to the
+ * legacy backward token scans, which stay correct for any depth.
+ */
+static void jsmn_push_open(jsmn_parser *parser, const unsigned int index) {
+  if (parser->open_scan) {
+    return;
+  }
+  if (parser->open_top >= JSMN_OPEN_STACK_DEPTH) {
+    parser->open_scan = 1;
+    return;
+  }
+  parser->open_stack[parser->open_top++] = index;
+}
+
+/**
+ * Removes the innermost open container from the stack after a matching
+ * closing bracket.  Returns the index of the new innermost open container
+ * (the enclosing parent), or -1 when the top level was closed.
+ */
+static int jsmn_pop_open(jsmn_parser *parser, const unsigned int closed) {
+  if (parser->open_scan || parser->open_top == 0) {
+    return parser->toksuper;
+  }
+  if (parser->open_stack[parser->open_top - 1] != closed) {
+    /* Stack/table mismatch (malformed input): leave the stack untouched and
+     * let the caller's error handling decide. */
+    return parser->toksuper;
+  }
+  parser->open_top--;
+  if (parser->open_top > 0) {
+    return (int)parser->open_stack[parser->open_top - 1];
+  }
+  return -1;
+}
+
+/**
  * Fills next available token with JSON primitive.
  */
 static int jsmn_parse_primitive(jsmn_parser *parser, const char *js,
@@ -165,6 +267,7 @@ static int jsmn_parse_primitive(jsmn_parser *parser, const char *js,
   }
 #ifdef JSMN_STRICT
   /* In strict mode primitive must be followed by a comma/object/array */
+  parser->tail_prim = -1;
   parser->pos = start;
   return JSMN_ERROR_PART;
 #endif
@@ -183,6 +286,12 @@ found:
 #ifdef JSMN_PARENT_LINKS
   token->parent = parser->toksuper;
 #endif
+  /* A primitive that runs to the end of the supplied buffer without a
+   * terminator is only tentatively complete: remember it so the next call
+   * on a grown buffer can roll it back and re-parse the whole primitive. */
+  parser->tail_prim = ((size_t)parser->pos >= len)
+                          ? (int)(parser->toknext - 1)
+                          : -1;
   parser->pos--;
   return 0;
 }
@@ -272,6 +381,11 @@ JSMN_API int jsmn_parse(jsmn_parser *parser, const char *js, const size_t len,
   jsmntok_t *token;
   int count = parser->toknext;
 
+  /* Repeated calls on a growing buffer: undo any primitive that the previous
+   * call tentatively committed at the old buffer end before resuming. */
+  jsmn_rollback_tail_primitive(parser, tokens);
+  count = parser->toknext;
+
   for (; parser->pos < len && js[parser->pos] != '\0'; parser->pos++) {
     char c;
     jsmntype_t type;
@@ -304,6 +418,7 @@ JSMN_API int jsmn_parse(jsmn_parser *parser, const char *js, const size_t len,
       token->type = (c == '{' ? JSMN_OBJECT : JSMN_ARRAY);
       token->start = parser->pos;
       parser->toksuper = parser->toknext - 1;
+      jsmn_push_open(parser, parser->toknext - 1);
       break;
     case '}':
     case ']':
@@ -323,6 +438,7 @@ JSMN_API int jsmn_parse(jsmn_parser *parser, const char *js, const size_t len,
           }
           token->end = parser->pos + 1;
           parser->toksuper = token->parent;
+          jsmn_pop_open(parser, (unsigned int)(token - tokens));
           break;
         }
         if (token->parent == -1) {
@@ -334,26 +450,37 @@ JSMN_API int jsmn_parse(jsmn_parser *parser, const char *js, const size_t len,
         token = &tokens[token->parent];
       }
 #else
-      for (i = parser->toknext - 1; i >= 0; i--) {
-        token = &tokens[i];
-        if (token->start != -1 && token->end == -1) {
-          if (token->type != type) {
-            return JSMN_ERROR_INVAL;
-          }
-          parser->toksuper = -1;
-          token->end = parser->pos + 1;
-          break;
+      if (!parser->open_scan && parser->open_top > 0) {
+        /* O(1) close: the innermost open container is the stack top. */
+        unsigned int closed = parser->open_stack[parser->open_top - 1];
+        token = &tokens[closed];
+        if (token->start == -1 || token->end != -1 || token->type != type) {
+          return JSMN_ERROR_INVAL;
         }
-      }
-      /* Error if unmatched closing bracket */
-      if (i == -1) {
-        return JSMN_ERROR_INVAL;
-      }
-      for (; i >= 0; i--) {
-        token = &tokens[i];
-        if (token->start != -1 && token->end == -1) {
-          parser->toksuper = i;
-          break;
+        token->end = parser->pos + 1;
+        parser->toksuper = jsmn_pop_open(parser, closed);
+      } else {
+        for (i = parser->toknext - 1; i >= 0; i--) {
+          token = &tokens[i];
+          if (token->start != -1 && token->end == -1) {
+            if (token->type != type) {
+              return JSMN_ERROR_INVAL;
+            }
+            parser->toksuper = -1;
+            token->end = parser->pos + 1;
+            break;
+          }
+        }
+        /* Error if unmatched closing bracket */
+        if (i == -1) {
+          return JSMN_ERROR_INVAL;
+        }
+        for (; i >= 0; i--) {
+          token = &tokens[i];
+          if (token->start != -1 && token->end == -1) {
+            parser->toksuper = i;
+            break;
+          }
         }
       }
 #endif
@@ -441,11 +568,16 @@ JSMN_API int jsmn_parse(jsmn_parser *parser, const char *js, const size_t len,
   }
 
   if (tokens != NULL) {
-    for (i = parser->toknext - 1; i >= 0; i--) {
-      /* Unmatched opened object or array */
-      if (tokens[i].start != -1 && tokens[i].end == -1) {
-        return JSMN_ERROR_PART;
+    if (parser->open_scan) {
+      for (i = parser->toknext - 1; i >= 0; i--) {
+        /* Unmatched opened object or array */
+        if (tokens[i].start != -1 && tokens[i].end == -1) {
+          return JSMN_ERROR_PART;
+        }
       }
+    } else if (parser->open_top > 0) {
+      /* Unmatched opened object or array */
+      return JSMN_ERROR_PART;
     }
   }
 
@@ -460,6 +592,9 @@ JSMN_API void jsmn_init(jsmn_parser *parser) {
   parser->pos = 0;
   parser->toknext = 0;
   parser->toksuper = -1;
+  parser->tail_prim = -1;
+  parser->open_top = 0;
+  parser->open_scan = 0;
 }
 
 #endif /* JSMN_HEADER */

@@ -23,6 +23,13 @@ static inline void *realloc_it(void *ptrmem, size_t size) {
 /*
  * An example of reading JSON from stdin and printing its content to stdout.
  * The output looks like YAML, but I'm not sure if it's really compatible.
+ *
+ * The parser is driven incrementally: a single jsmn_parser and a single
+ * token table live for the whole feed.  Each read chunk is appended to the
+ * accumulated buffer and jsmn_parse() is called again with the same parser
+ * (JSMN_ERROR_PART just means "feed more bytes"; JSMN_ERROR_NOMEM means
+ * "grow the token table and retry").  Every top-level value whose last byte
+ * has arrived is dumped immediately, followed by a line with "...".
  */
 
 static int dump(const char *js, jsmntok_t *t, size_t count, int indent) {
@@ -82,21 +89,73 @@ static unsigned long next_rand(unsigned long *state) {
   return (*state >> 33);
 }
 
+/* A root token is ready to print once its value is fully contained in the
+ * buffer.  Containers and strings get their end set only when the closing
+ * bracket/quote is parsed.  A primitive is normally terminated by a
+ * delimiter inside the buffer (its end is the delimiter offset, strictly
+ * before jslen); but in the lenient non-strict build a primitive that runs
+ * to the very end of the current buffer is tentatively committed with
+ * end == jslen - it may still grow with the next chunk, so it is withheld
+ * unless this is the final flush after EOF. */
+static int root_is_complete(const size_t jslen, const jsmntok_t *t,
+                            const int final_flush) {
+  if (t->type == JSMN_OBJECT || t->type == JSMN_ARRAY ||
+      t->type == JSMN_STRING) {
+    return t->end != -1;
+  }
+  if (t->type == JSMN_PRIMITIVE) {
+    if (t->end == -1) {
+      return 0;
+    }
+    if ((size_t)t->end < jslen) {
+      return 1;
+    }
+    return final_flush;
+  }
+  return 0;
+}
+
+/* Dump every not-yet-printed top-level value that is complete.  *printed is
+ * a token-index cursor: dump() returns the number of tokens occupied by the
+ * whole root subtree, so the next root starts at tok[*printed]. */
+static void emit_ready(const char *js, const size_t jslen, jsmntok_t *tok,
+                       const unsigned int toknext, unsigned int *printed,
+                       const int final_flush) {
+  int n;
+  while (*printed < toknext) {
+    jsmntok_t *root = &tok[*printed];
+    if (!root_is_complete(jslen, root, final_flush)) {
+      break;
+    }
+    n = dump(js, root, (size_t)toknext - *printed, 0);
+    if (n <= 0) {
+      break;
+    }
+    *printed += (unsigned int)n;
+    printf("\n...\n");
+  }
+}
+
 int main(int argc, char **argv) {
-  int r;
   int opt;
-  int eof_expected = 0;
   char *js = NULL;
   size_t jslen = 0;
+  size_t jscap = 0;
   size_t maxread = BUFSIZ;
+  size_t newcap;
+  unsigned int newcount;
+  jsmntok_t *newtok;
+  char *newjs;
   unsigned long rstate = 0;
   int randomize = 0;
   char *buf;
   unsigned int printed = 0;
+  int got_data = 0;
+  int last_r = JSMN_ERROR_PART;
 
   jsmn_parser p;
   jsmntok_t *tok;
-  size_t tokcount = 2;
+  unsigned int tokcount = 256;
 
   while ((opt = getopt(argc, argv, "b:s:h")) != -1) {
     switch (opt) {
@@ -123,10 +182,10 @@ int main(int argc, char **argv) {
     return 3;
   }
 
-  /* Prepare parser */
+  /* Prepare parser: one parser instance for the whole stream. */
   jsmn_init(&p);
 
-  /* Allocate some tokens as a start */
+  /* Allocate some tokens as a start; grown on JSMN_ERROR_NOMEM. */
   tok = malloc(sizeof(*tok) * tokcount);
   if (tok == NULL) {
     fprintf(stderr, "malloc(): errno=%d\n", errno);
@@ -135,67 +194,88 @@ int main(int argc, char **argv) {
 
   for (;;) {
     size_t want = maxread;
+    ssize_t nread;
     if (randomize) {
       want = 1 + next_rand(&rstate) % maxread;
     }
     /* Read another chunk; a pipe may hand over less than asked for */
     do {
-      r = read(STDIN_FILENO, buf, want);
-    } while (r < 0 && errno == EINTR);
-    if (r < 0) {
-      fprintf(stderr, "read(): %d, errno=%d\n", r, errno);
+      nread = read(STDIN_FILENO, buf, want);
+    } while (nread < 0 && errno == EINTR);
+    if (nread < 0) {
+      fprintf(stderr, "read(): %zd, errno=%d\n", nread, errno);
       return 1;
     }
-    if (r == 0) {
-      if (eof_expected != 0) {
-        return 0;
-      } else {
-        fprintf(stderr, "read(): unexpected EOF\n");
-        return 2;
-      }
+    if (nread == 0) {
+      break;
     }
+    got_data = 1;
 
-    js = realloc_it(js, jslen + r + 1);
-    if (js == NULL) {
-      return 3;
+    /* Append the chunk to the accumulated buffer, doubling capacity. */
+    if (jslen + (size_t)nread + 1 > jscap) {
+      newcap = jscap ? jscap : 4096;
+      while (newcap < jslen + (size_t)nread + 1) {
+        newcap *= 2;
+      }
+      newjs = realloc_it(js, newcap);
+      if (newjs == NULL) {
+        return 3;
+      }
+      js = newjs;
+      jscap = newcap;
     }
-    memcpy(js + jslen, buf, r);
-    jslen = jslen + r;
+    memcpy(js + jslen, buf, (size_t)nread);
+    jslen += (size_t)nread;
     js[jslen] = '\0';
 
-    jsmn_init(&p);
-  again:
-    r = jsmn_parse(&p, js, jslen, tok, tokcount);
-    if (r < 0) {
-      if (r == JSMN_ERROR_NOMEM) {
-        tokcount = tokcount * 2;
-        tok = realloc_it(tok, sizeof(*tok) * tokcount);
-        if (tok == NULL) {
-          return 3;
-        }
-        goto again;
-      }
-      if (r != JSMN_ERROR_PART) {
-        fprintf(stderr, "jsmn_parse(): error %d at offset %u\n", r, p.pos);
-        return 4;
-      }
-      eof_expected = 0;
-    } else {
-      eof_expected = 1;
-    }
-
-    /* Print every top-level value that has been completed since the
-     * previous call, even if a later value is still open. */
-    while (printed < p.toknext && tok[printed].end != -1) {
-      int n = dump(js, tok + printed, p.toknext - printed, 0);
-      if (n <= 0) {
+    /* Parse the growing buffer with the persistent parser.  NOMEM means the
+     * token table is too small: grow it and call jsmn_parse again with the
+     * same parser state, as documented. */
+    for (;;) {
+      last_r = jsmn_parse(&p, js, jslen, tok, tokcount);
+      if (last_r != JSMN_ERROR_NOMEM) {
         break;
       }
-      printed += n;
-      printf("\n...\n");
+      newcount = tokcount * 2;
+      newtok = realloc_it(tok, sizeof(*tok) * newcount);
+      if (newtok == NULL) {
+        return 3;
+      }
+      tok = newtok;
+      tokcount = newcount;
     }
+
+    if (last_r == JSMN_ERROR_INVAL) {
+      fprintf(stderr, "jsmn_parse(): error %d at offset %u\n", last_r,
+              p.pos);
+      return 4;
+    }
+
+    /* Print every top-level value completed by this chunk; a value still
+     * open (or a primitive tentatively cut at the buffer end) waits. */
+    emit_ready(js, jslen, tok, p.toknext, &printed, 0);
     fflush(stdout);
   }
+
+  /* EOF reached.  No bytes at all is the same "unexpected EOF" condition
+   * the whole-read prototype reported. */
+  if (!got_data) {
+    fprintf(stderr, "read(): unexpected EOF\n");
+    return 2;
+  }
+
+  if (last_r == JSMN_ERROR_PART) {
+    /* Truncated JSON: the completed top-level values were already emitted
+     * as they finished; report the truncation with the historical code. */
+    fflush(stdout);
+    fprintf(stderr, "read(): unexpected EOF\n");
+    return 2;
+  }
+
+  /* The final parse succeeded: flush a trailing primitive that only became
+   * known-complete at EOF (e.g. a final number with no trailing newline). */
+  emit_ready(js, jslen, tok, p.toknext, &printed, 1);
+  fflush(stdout);
 
   return EXIT_SUCCESS;
 }
