@@ -36,6 +36,11 @@ type defaultHandler struct {
 	signal chan struct{}
 	ch     chan *lj.Batch
 
+	// kaTimer is reused across batches for keepalive zero-ACK timeouts so
+	// that a high rate of single-event windows does not allocate a fresh
+	// timer (and its channel) per batch. It is only touched by the ack loop.
+	kaTimer *time.Timer
+
 	stopGuard sync.Once
 }
 
@@ -163,19 +168,50 @@ func (h *defaultHandler) waitACK(batch *lj.Batch) error {
 				return h.writer.ACK(n)
 			}
 		}
-	} else {
-		for {
-			select {
-			case <-h.signal:
-				return nil
-			case <-batch.Await():
-				// send ack
-				return h.writer.ACK(n)
-			case <-time.After(h.keepalive):
-				if err := h.writer.Keepalive(0); err != nil {
-					return err
-				}
+	}
+
+	t := h.keepaliveTimer()
+	for {
+		armTimer(t, h.keepalive)
+		select {
+		case <-h.signal: // return on client/server shutdown
+			return nil
+		case <-batch.Await():
+			// send ack
+			stopTimer(t)
+			return h.writer.ACK(n)
+		case <-t.C:
+			if err := h.writer.Keepalive(0); err != nil {
+				return err
 			}
+		}
+	}
+}
+
+// keepaliveTimer returns the connection-wide timer used for keepalive
+// timeouts, creating it once. The ack loop is the only caller.
+func (h *defaultHandler) keepaliveTimer() *time.Timer {
+	if h.kaTimer == nil {
+		h.kaTimer = time.NewTimer(h.keepalive)
+		stopTimer(h.kaTimer)
+	}
+	return h.kaTimer
+}
+
+// armTimer resets t to fire after d, discarding any value still pending in
+// its channel from a previous cycle.
+func armTimer(t *time.Timer, d time.Duration) {
+	stopTimer(t)
+	t.Reset(d)
+}
+
+// stopTimer stops t and drains a pending expiry so a later Reset starts from
+// a clean state.
+func stopTimer(t *time.Timer) {
+	if !t.Stop() {
+		select {
+		case <-t.C:
+		default:
 		}
 	}
 }
