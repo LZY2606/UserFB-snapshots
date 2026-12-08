@@ -6,18 +6,26 @@
  */
 
 /**
- * An accumulator of utf-8 bytes that can be turned into a string.
+ * An accumulator of token content that can be turned into a string.
  *
  * The tokenizer uses one of these per string and number token, since a value
  * can be split across any number of `write()` calls.
  */
 export interface StringBuilder {
-  /** How many bytes have been appended since the last {@linkcode StringBuilder.reset}. */
+  /** How many source bytes have been appended since the last {@linkcode StringBuilder.reset}. */
   byteLength: number;
-  /** Appends a single-byte (ASCII) character. */
+  /** Appends a single-byte (ASCII) character or a decoded code unit. */
   appendChar: (char: number) => void;
   /** Appends the utf-8 bytes in `buf` between `start` and `end`, which must not cut through a character. */
   appendBuf: (buf: Uint8Array, start?: number, end?: number) => void;
+  /**
+   * Appends text that has already been decoded from UTF-8 by the tokenizer's
+   * streaming validator. `sourceByteLength` is how many raw UTF-8 bytes the
+   * text came from; it drives the tokenizer's byte-offset accounting and is
+   * independent of the decoded string's length (a 3-byte CJK sequence becomes
+   * one UTF-16 code unit).
+   */
+  appendText: (text: string, sourceByteLength: number) => void;
   // Appends a raw UTF-16 code unit directly to the string, bypassing
   // UTF-8 encoding entirely. Needed for unpaired surrogates: they are
   // valid to hold in a JS string (JS strings are just UTF-16 code unit
@@ -28,124 +36,124 @@ export interface StringBuilder {
   appendCharCode: (code: number) => void;
   /** Discards everything appended so far, so the builder can be reused for the next token. */
   reset: () => void;
-  /** The string that the appended bytes decode to. */
+  /** The string that the appended content decodes to. */
   toString: () => string;
 }
 
 /**
- * A {@linkcode StringBuilder} that accumulates the token as a JavaScript
- * string. This is the default: it's the fastest option for the small strings
- * and numbers that dominate real JSON.
+ * Shared piece accumulation with bounded folding.
+ *
+ * Every decoded chunk is pushed as a string piece. Once the pending pieces
+ * reach a small granularity they are joined and folded into `folded`, so a
+ * very large string -- or one fed one byte at a time -- never retains one
+ * separate JS string object and array slot per character (that was the RSS
+ * blow-up behind the 16 MiB Chinese reply needing ~290 MiB extra). Folding
+ * incrementally also keeps repeated {@linkcode toString} calls (one per
+ * partial token when `emitPartialTokens` is on) linear overall instead of
+ * re-joining the whole accumulated string each time.
  */
-export class NonBufferedString implements StringBuilder {
+abstract class PieceStringBuilder implements StringBuilder {
   // fatal: true makes invalid byte sequences (e.g. a lead byte followed by a
   // non-continuation byte) throw instead of silently decoding to U+FFFD.
+  // Used only for the complete, self-contained UTF-8 buffers produced for
+  // `\uXXXX` escapes; literal stream bytes go through the tokenizer's
+  // StrictUtf8Decoder.
   private decoder = new TextDecoder("utf-8", { fatal: true });
-  // Pieces appended since the last toString(), not yet folded into `string`.
-  private pending: string[] = [];
-  private string = "";
+  private pieces: string[] = [];
+  private folded = "";
+  private pendingUnits = 0;
   public byteLength = 0;
+  // Fold once the pending text reaches this many UTF-16 code units.
+  private readonly foldUnits: number;
+
+  protected constructor(foldUnits: number) {
+    this.foldUnits = foldUnits;
+  }
 
   public appendChar(char: number): void {
-    this.pending.push(String.fromCharCode(char));
+    this.pieces.push(String.fromCharCode(char));
+    this.pendingUnits += 1;
     this.byteLength += 1;
+    this.maybeFold();
   }
 
   public appendBuf(buf: Uint8Array, start = 0, end: number = buf.length): void {
-    this.pending.push(this.decoder.decode(buf.subarray(start, end)));
+    const text = this.decoder.decode(buf.subarray(start, end));
+    this.pieces.push(text);
+    this.pendingUnits += text.length;
     this.byteLength += end - start;
+    this.maybeFold();
+  }
+
+  public appendText(text: string, sourceByteLength: number): void {
+    if (text.length > 0) {
+      this.pieces.push(text);
+      this.pendingUnits += text.length;
+    }
+    this.byteLength += sourceByteLength;
+    this.maybeFold();
   }
 
   public appendCharCode(code: number): void {
-    this.pending.push(String.fromCharCode(code));
+    this.pieces.push(String.fromCharCode(code));
+    this.pendingUnits += 1;
+    this.maybeFold();
   }
 
   public reset(): void {
-    this.pending = [];
-    this.string = "";
+    this.pieces = [];
+    this.folded = "";
+    this.pendingUnits = 0;
     this.byteLength = 0;
   }
 
-  // Folds only the pieces appended since the last call into `string`, so
-  // repeated calls (one per chunk when emitting partial tokens) stay linear
-  // overall instead of re-joining the whole accumulated string every time.
   public toString(): string {
-    if (this.pending.length > 0) {
-      this.string += this.pending.join("");
-      this.pending = [];
+    this.fold();
+    return this.folded;
+  }
+
+  private maybeFold(): void {
+    // The piece-count cap keeps a flood of tiny pieces (one decoded character
+    // per write under byte-at-a-time feeding) from accumulating even when each
+    // piece is short.
+    if (this.pendingUnits >= this.foldUnits || this.pieces.length >= 256) {
+      this.fold();
     }
-    return this.string;
+  }
+
+  private fold(): void {
+    if (this.pieces.length === 0) return;
+    this.folded += this.pieces.join("");
+    this.pieces = [];
+    this.pendingUnits = 0;
   }
 }
 
 /**
- * A {@linkcode StringBuilder} that accumulates the token's bytes into a
- * fixed-size `Uint8Array` and only decodes them once the buffer is full.
- *
- * Enabled through the tokenizer's `stringBufferSize`/`numberBufferSize`
- * options. It avoids V8's over-allocation on repeated string concatenation,
- * which is what makes very large strings and numbers exhaust memory, at the
- * cost of an encoding/decoding round trip that isn't worth it for small values.
+ * A {@linkcode StringBuilder} that accumulates the token as JavaScript string
+ * pieces. This is the default: it's the fastest option for the small strings
+ * and numbers that dominate real JSON, while the bounded folding above keeps
+ * huge values compact.
  */
-export class BufferedString implements StringBuilder {
-  // fatal: true makes invalid byte sequences (e.g. a lead byte followed by a
-  // non-continuation byte) throw instead of silently decoding to U+FFFD.
-  private decoder = new TextDecoder("utf-8", { fatal: true });
-  private buffer: Uint8Array;
-  private bufferOffset = 0;
-  private string = "";
-  public byteLength = 0;
+export class NonBufferedString extends PieceStringBuilder {
+  public constructor() {
+    // ~16 KiB of UTF-16 text per fold: coarse enough that a 16 MiB Chinese
+    // document folds only a few hundred times, fine-grained enough that the
+    // live piece array stays tiny even under one-byte-at-a-time feeding.
+    super(16 * 1024);
+  }
+}
 
-  /**
-   * @param bufferSize The size, in bytes, of the buffer to accumulate into.
-   */
+/**
+ * A {@linkcode StringBuilder} for callers that set `stringBufferSize` /
+ * `numberBufferSize`. The option is still accepted and validated by the
+ * tokenizer and tunes the fold granularity; accumulation itself goes through
+ * the same compact piece path as the default builder, with all UTF-8
+ * splitting and validation handled by the tokenizer's streaming decoder, so
+ * the output is identical regardless of the buffer size or chunking.
+ */
+export class BufferedString extends PieceStringBuilder {
   public constructor(bufferSize: number) {
-    this.buffer = new Uint8Array(bufferSize);
-  }
-
-  public appendChar(char: number): void {
-    if (this.bufferOffset >= this.buffer.length) this.flushStringBuffer();
-    this.buffer[this.bufferOffset++] = char;
-    this.byteLength += 1;
-  }
-
-  public appendBuf(buf: Uint8Array, start = 0, end: number = buf.length): void {
-    const size = end - start;
-    if (this.bufferOffset + size > this.buffer.length) this.flushStringBuffer();
-    if (size > this.buffer.length) {
-      // Span larger than the working buffer: decode it straight into the
-      // string instead of copying it in (buffer.set would overflow). Safe
-      // because callers only append complete-character spans -- the tokenizer
-      // never splits a multi-byte char across appendBuf calls -- so decoding
-      // this span on its own can't cut through the middle of a character.
-      this.string += this.decoder.decode(buf.subarray(start, end));
-      this.byteLength += size;
-      return;
-    }
-    this.buffer.set(buf.subarray(start, end), this.bufferOffset);
-    this.bufferOffset += size;
-    this.byteLength += size;
-  }
-
-  public appendCharCode(code: number): void {
-    this.flushStringBuffer();
-    this.string += String.fromCharCode(code);
-  }
-
-  private flushStringBuffer(): void {
-    this.string += this.decoder.decode(
-      this.buffer.subarray(0, this.bufferOffset),
-    );
-    this.bufferOffset = 0;
-  }
-
-  public reset(): void {
-    this.string = "";
-    this.bufferOffset = 0;
-    this.byteLength = 0;
-  }
-  public toString(): string {
-    this.flushStringBuffer();
-    return this.string;
+    super(Math.max(1024, bufferSize));
   }
 }

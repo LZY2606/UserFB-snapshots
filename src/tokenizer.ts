@@ -24,6 +24,7 @@ import {
 import type { ParsedTokenInfo } from "./utils/types/parsedTokenInfo.ts";
 import TokenType from "./utils/types/tokenType.ts";
 import { charset, escapedSequences } from "./utils/utf-8.ts";
+import { StrictUtf8Decoder } from "./utils/utf8Stream.ts";
 
 // Tokenizer States
 const TokenizerStates = Object.freeze({
@@ -158,15 +159,6 @@ function validateBufferSize(name: string, size: number | undefined): void {
   }
 }
 
-// Byte length of the UTF-8 character starting with `leadByte`. Invalid or
-// continuation lead bytes fall through to 3/4 here and are rejected later by
-// the fatal TextDecoder when the bytes are actually decoded.
-function utf8SequenceLength(leadByte: number): number {
-  if (leadByte >= 194 && leadByte <= 223) return 2;
-  if (leadByte <= 239) return 3;
-  return 4;
-}
-
 /**
  * A JSON-compliant tokenizer that turns a utf-8 stream into JSON tokens.
  *
@@ -205,15 +197,20 @@ export default class Tokenizer {
 
   private unicode?: string; // unicode escapes
   private highSurrogate?: number;
-  private bytes_remaining = 0; // number of bytes remaining in multi byte utf8 char to read after split boundary
-  private bytes_in_sequence = 0; // bytes in multi byte utf8 char to read
-  private char_split_buffer = new Uint8Array(4); // for rebuilding chars split before boundary is reached
+  // Strict streaming UTF-8 decoder for the literal bytes of the string
+  // currently being tokenized. It carries a multi-byte sequence that is cut
+  // by a chunk boundary across as many subsequent write() calls as needed and
+  // rejects malformed UTF-8 (truncated sequences, orphan continuation bytes,
+  // overlong encodings, surrogate encodings) regardless of chunking.
+  private utf8Decoder = new StrictUtf8Decoder();
   // A raw (non-escaped) surrogate pair split across two separate string
-  // `write()` calls: a lone trailing high surrogate held back from the end
-  // of a string chunk, to be prepended to the next string chunk before
-  // encoding. Encoding each chunk independently would otherwise replace the
-  // unpaired surrogate with U+FFFD, since TextEncoder always produces
-  // well-formed UTF-8 and lone surrogates have no valid UTF-8 encoding.
+  // `write()` calls that receive JavaScript strings (not byte chunks): a lone
+  // trailing high surrogate held back from the end of a string chunk, to be
+  // prepended to the next string chunk before encoding. Encoding each chunk
+  // independently would otherwise replace the unpaired surrogate with
+  // U+FFFD, since TextEncoder always produces well-formed UTF-8 and lone
+  // surrogates have no valid UTF-8 encoding. Byte chunks (the TCP path) go
+  // through utf8Decoder instead and never need this.
   private pendingStringSurrogate?: string;
   private encoder = new TextEncoder();
   private offset = -1;
@@ -305,13 +302,38 @@ export default class Tokenizer {
     }
   }
 
-  // Stash the leading bytes of a multi-byte character split across the chunk
-  // boundary; STRING_INCOMPLETE_CHAR completes it from the next chunk.
-  private startIncompleteChar(buffer: Uint8Array, start: number): void {
-    this.bytes_in_sequence = utf8SequenceLength(buffer[start]);
-    this.bytes_remaining = start + this.bytes_in_sequence - buffer.length;
-    this.char_split_buffer.set(buffer.subarray(start));
-    this.state = TokenizerStates.STRING_INCOMPLETE_CHAR;
+  // Decodes a span of literal string bytes through the strict streaming
+  // UTF-8 decoder, turning the native decoder's TypeError into the
+  // tokenizer's own error type with stream position context.
+  private decodeStringSpan(
+    buffer: Uint8Array,
+    start: number,
+    end: number,
+  ): string {
+    try {
+      return this.utf8Decoder.decodeSpan(buffer, start, end);
+    } catch (err) {
+      throw new TokenizerError(
+        `Invalid UTF-8 in string at byte position "${
+          this.streamByteLength + start
+        }": ${(err as Error).message}`,
+      );
+    }
+  }
+
+  // Flushes the streaming decoder when the closing quote is reached: a
+  // multi-byte sequence still missing continuation bytes here is truncated
+  // input and must be reported, never decoded as a replacement character.
+  private finishStringUtf8(quotePosition: number): void {
+    try {
+      this.utf8Decoder.finish();
+    } catch (err) {
+      throw new TokenizerError(
+        `Invalid or truncated UTF-8 in string near byte position "${
+          this.streamByteLength + quotePosition
+        }": ${(err as Error).message}`,
+      );
+    }
   }
 
   /**
@@ -501,6 +523,7 @@ export default class Tokenizer {
 
             if (n === charset.QUOTATION_MARK) {
               this.bufferedString.reset();
+              this.utf8Decoder.reset();
               this.escapedCharsByteLength = 0;
               this.state = TokenizerStates.STRING_DEFAULT;
               continue;
@@ -532,6 +555,10 @@ export default class Tokenizer {
           case TokenizerStates.STRING_DEFAULT:
             if (n === charset.QUOTATION_MARK) {
               this.flushPendingHighSurrogate();
+              // Any bytes still held by the streaming decoder form a
+              // truncated multi-byte sequence at the closing quote: reject
+              // them instead of emitting a string with a replacement char.
+              this.finishStringUtf8(i);
               const string = this.bufferedString.toString();
               this.state = TokenizerStates.START;
               this.onToken({
@@ -551,65 +578,41 @@ export default class Tokenizer {
               continue;
             }
 
-            if (n >= 128) {
-              this.flushPendingHighSurrogate();
-              // Parse multi byte (>=128) chars one at a time
-              const seqLength = utf8SequenceLength(n);
-              if (i + seqLength > buffer.length) {
-                // A character straddling the chunk boundary is carried over to
-                // the next chunk via STRING_INCOMPLETE_CHAR.
-                this.startIncompleteChar(buffer, i);
-                i = buffer.length - 1;
-                continue;
-              }
-              this.bufferedString.appendBuf(buffer, i, i + seqLength);
-              i += seqLength - 1;
-              continue;
+            if (n < charset.SPACE) {
+              // A raw control character (U+0000..U+001F) inside a string is
+              // invalid JSON; leave the switch to reach the generic error.
+              break;
             }
 
-            if (n >= charset.SPACE) {
-              this.flushPendingHighSurrogate();
-              let j = i;
-              while (j < buffer.length) {
-                const b = buffer[j];
-                if (
-                  b < charset.SPACE ||
-                  b >= 128 ||
-                  b === charset.QUOTATION_MARK ||
-                  b === charset.REVERSE_SOLIDUS
-                )
-                  break;
-                j += 1;
+            // Ordinary string content: scan the longest run of bytes that are
+            // neither structural ('"' or '\') nor control characters. This
+            // covers every byte >= 0x80 as well (the lead and continuation
+            // bytes of multi-byte UTF-8 sequences), so the run may end in the
+            // middle of a character at the chunk boundary. The strict
+            // streaming decoder carries those bytes into the next write()
+            // call -- across however many chunks the sequence is spread over
+            // -- and validates the encoding as it completes, instead of the
+            // tokenizer reassembling a half sequence itself (which used to
+            // inject NUL/replacement bytes and throw on 1–4 byte chunks).
+            this.flushPendingHighSurrogate();
+            let j = i;
+            while (j < buffer.length) {
+              const b = buffer[j];
+              if (
+                b < charset.SPACE ||
+                b === charset.QUOTATION_MARK ||
+                b === charset.REVERSE_SOLIDUS
+              ) {
+                break;
               }
-              // appendBuf is one TextDecoder call: worth it only once the run is
-              // long enough to amortize that fixed cost. Short strings (keys,
-              // ids) dominate real JSON, so append those char-by-char instead --
-              // always-appendBuf regresses key/record-heavy JSON ~12%.
-              if (j - i >= 16) {
-                this.bufferedString.appendBuf(buffer, i, j);
-              } else {
-                for (let k = i; k < j; k += 1)
-                  this.bufferedString.appendChar(buffer[k]);
-              }
-              i = j - 1;
-              continue;
+              j += 1;
             }
-
-            break;
-          case TokenizerStates.STRING_INCOMPLETE_CHAR:
-            // check for carry over of a multi byte char split between data chunks
-            // & fill temp buffer it with start of this data chunk up to the boundary limit set in the last iteration
-            this.char_split_buffer.set(
-              buffer.subarray(i, i + this.bytes_remaining),
-              this.bytes_in_sequence - this.bytes_remaining,
-            );
-            this.bufferedString.appendBuf(
-              this.char_split_buffer,
-              0,
-              this.bytes_in_sequence,
-            );
-            i = this.bytes_remaining - 1;
-            this.state = TokenizerStates.STRING_DEFAULT;
+            const decoded = this.decodeStringSpan(buffer, i, j);
+            // byteLength accounts for the raw source bytes (including any
+            // carried partial sequence), which the offset arithmetic needs;
+            // the decoded text may be shorter in UTF-16 units for CJK.
+            this.bufferedString.appendText(decoded, j - i);
+            i = j - 1;
             continue;
           case TokenizerStates.STRING_AFTER_BACKSLASH: {
             const controlChar = escapedSequences[n];
