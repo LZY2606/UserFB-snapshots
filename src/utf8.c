@@ -147,6 +147,76 @@ void cmark_utf8proc_check(cmark_strbuf *ob, const uint8_t *line,
   }
 }
 
+void cmark_utf8proc_check_stream(cmark_strbuf *ob, const uint8_t *line,
+                                 ptrdiff_t size, uint8_t *pending,
+                                 bufsize_t *pending_len, bool final) {
+  ptrdiff_t i = 0;
+
+  // Replays cmark_utf8proc_check's decisions piece by piece.  A decision
+  // about a lead byte is only made once all bytes of its sequence are
+  // available (or final is set), because utf8proc_valid treats a
+  // sequence truncated by the end of the buffer differently from one
+  // broken by a non-continuation byte.
+  while (i < size || (final && *pending_len > 0)) {
+    if (*pending_len == 0) {
+      // bulk-copy the ASCII run
+      ptrdiff_t start = i;
+      while (i < size && line[i] < 0x80 && line[i] != 0) {
+        i++;
+      }
+      if (i > start) {
+        cmark_strbuf_put(ob, line + start, i - start);
+        continue;
+      }
+    }
+    // gather enough bytes for one decision
+    while (*pending_len < 4 && i < size) {
+      pending[(*pending_len)++] = line[i++];
+    }
+    if (*pending_len == 0) {
+      break;
+    }
+
+    uint8_t c = pending[0];
+    ptrdiff_t consume;
+    if (c < 0x80 && c != 0) {
+      cmark_strbuf_putc(ob, c);
+      consume = 1;
+    } else if (c == 0) {
+      // ASCII NUL is technically valid but rejected for security reasons.
+      encode_unknown(ob);
+      consume = 1;
+    } else {
+      int length = utf8proc_utf8class[c];
+      if (length == 0) {
+        encode_unknown(ob);
+        consume = 1;
+      } else if (*pending_len < length) {
+        if (!final) {
+          break; // incomplete sequence; wait for more input
+        }
+        // truncated by the end of the input: invalid, consumes
+        // everything that is left, as utf8proc_valid would
+        encode_unknown(ob);
+        consume = *pending_len;
+      } else {
+        int charlen = utf8proc_valid(pending, length);
+        if (charlen > 0) {
+          cmark_strbuf_put(ob, pending, charlen);
+          consume = charlen;
+        } else {
+          encode_unknown(ob);
+          consume = -charlen;
+        }
+      }
+    }
+    *pending_len -= (bufsize_t)consume;
+    if (*pending_len > 0) {
+      memmove(pending, pending + consume, *pending_len);
+    }
+  }
+}
+
 int cmark_utf8proc_iterate(const uint8_t *str, bufsize_t str_len,
                            int32_t *dst) {
   int length;

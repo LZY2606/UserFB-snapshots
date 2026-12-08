@@ -51,7 +51,13 @@ void cmark_strbuf_grow(cmark_strbuf *buf, ptrdiff_t target_size) {
   }
 
   bufsize_t new_size = (bufsize_t)target_size;
-  new_size += 1;
+  // Overallocation: leave room for 25% more than requested, so that
+  // repeatedly appending small pieces (e.g. a line fed byte by byte
+  // through cmark_parser_feed) costs a logarithmic, not linear, number
+  // of reallocations.  The slack is proportional to the request rather
+  // than to the old allocation, so a buffer grown in one large request
+  // is never smaller than one grown incrementally to the same size.
+  new_size += 1 + (new_size >> 2);
   new_size = (new_size + 7) & ~7;
 
   buf->ptr = (unsigned char *)buf->mem->realloc(buf->asize ? buf->ptr : NULL,

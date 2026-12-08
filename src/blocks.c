@@ -24,7 +24,6 @@
 #include "chunk.h"
 
 #define CODE_INDENT 4
-#define MAX_LINEBUF_SIZE (32 * 1024)
 #define TAB_STOP 4
 
 #ifndef MIN
@@ -67,8 +66,7 @@ static inline bool S_is_space_or_tab(char c) {
 static void S_parser_feed(cmark_parser *parser, const unsigned char *buffer,
                           size_t len, bool eof);
 
-static void S_process_line(cmark_parser *parser, const unsigned char *buffer,
-                           ptrdiff_t bytes);
+static void S_process_line(cmark_parser *parser);
 
 static cmark_node *make_block(cmark_mem *mem, cmark_node_type tag,
                               int start_line, int start_column) {
@@ -96,7 +94,6 @@ cmark_parser *cmark_parser_new_with_mem_into_root(int options, cmark_mem *mem, c
   parser->mem = mem;
 
   cmark_strbuf_init(mem, &parser->curline, 256);
-  cmark_strbuf_init(mem, &parser->linebuf, 0);
   cmark_strbuf_init(mem, &parser->content, 0);
 
   root->flags = CMARK_NODE__OPEN;
@@ -116,6 +113,8 @@ cmark_parser *cmark_parser_new_with_mem_into_root(int options, cmark_mem *mem, c
   parser->last_line_length = 0;
   parser->options = options;
   parser->last_buffer_ended_with_cr = false;
+  parser->bom_checked = false;
+  parser->utf8_pending_len = 0;
 
   return parser;
 }
@@ -133,7 +132,6 @@ cmark_parser *cmark_parser_new(int options) {
 void cmark_parser_free(cmark_parser *parser) {
   cmark_mem *mem = parser->mem;
   cmark_strbuf_free(&parser->curline);
-  cmark_strbuf_free(&parser->linebuf);
   cmark_reference_map_free(parser->refmap);
   mem->free(parser);
 }
@@ -582,10 +580,25 @@ void cmark_parser_feed(cmark_parser *parser, const char *buffer, size_t len) {
   S_parser_feed(parser, (const unsigned char *)buffer, len, false);
 }
 
+// Append raw input bytes to the line being assembled in parser->curline.
+// With CMARK_OPT_VALIDATE_UTF8 the bytes are validated (and invalid
+// sequences replaced) on the way; final flushes the holdback for an
+// incomplete sequence at the end of a line.
+static void S_consume_bytes(cmark_parser *parser, const unsigned char *data,
+                            ptrdiff_t len, bool final) {
+  if (parser->options & CMARK_OPT_VALIDATE_UTF8)
+    cmark_utf8proc_check_stream(&parser->curline, data, len,
+                                parser->utf8_pending,
+                                &parser->utf8_pending_len, final);
+  else
+    cmark_strbuf_put(&parser->curline, data, len);
+}
+
 static void S_parser_feed(cmark_parser *parser, const unsigned char *buffer,
                           size_t len, bool eof) {
   const unsigned char *end = buffer + len;
   static const uint8_t repl[] = {239, 191, 189};
+  static const unsigned char bom[] = {0xEF, 0xBB, 0xBF};
 
   // An empty chunk has nothing to process. Returning here also preserves
   // last_buffer_ended_with_cr and avoids reading past the end of buffer.
@@ -597,12 +610,38 @@ static void S_parser_feed(cmark_parser *parser, const unsigned char *buffer,
   else
     parser->total_size += (int)len;
 
-  // Skip UTF-8 BOM if present; see #334
-  if (parser->line_number == 0 && parser->column == 0 && len >= 3 &&
-      *buffer == 0xEF && *(buffer + 1) == 0xBB &&
-      *(buffer + 2) == 0xBF) {
-    buffer += 3;
-  } else if (parser->last_buffer_ended_with_cr && *buffer == '\n') {
+  // Skip UTF-8 BOM if present; see #334.  The BOM may be split across
+  // chunks, so until 3 bytes have arrived we can only stash bytes that
+  // match the BOM prefix and decide later.  The stash is the UTF-8
+  // holdback buffer when validating (the bytes still need validation if
+  // they turn out not to be a BOM), and curline otherwise.
+  if (!parser->bom_checked) {
+    bool validate = (parser->options & CMARK_OPT_VALIDATE_UTF8) != 0;
+    bufsize_t stashed =
+        validate ? parser->utf8_pending_len : parser->curline.size;
+    while (buffer < end && stashed < 3) {
+      if (*buffer != bom[stashed]) {
+        parser->bom_checked = true;
+        break;
+      }
+      if (validate)
+        parser->utf8_pending[parser->utf8_pending_len++] = *buffer;
+      else
+        cmark_strbuf_putc(&parser->curline, *buffer);
+      buffer++;
+      stashed++;
+    }
+    if (stashed == 3) {
+      // it was a BOM; drop it
+      if (validate)
+        parser->utf8_pending_len = 0;
+      else
+        cmark_strbuf_clear(&parser->curline);
+      parser->bom_checked = true;
+    }
+  }
+
+  if (parser->last_buffer_ended_with_cr && buffer < end && *buffer == '\n') {
     // skip NL if last buffer ended with CR ; see #117
     buffer++;
   }
@@ -627,25 +666,18 @@ static void S_parser_feed(cmark_parser *parser, const unsigned char *buffer,
 
     chunk_len = (eol - buffer);
     if (process) {
-      if (parser->linebuf.size > 0) {
-        cmark_strbuf_put(&parser->linebuf, buffer, chunk_len);
-        S_process_line(parser, parser->linebuf.ptr, parser->linebuf.size);
-        cmark_strbuf_free(&parser->linebuf);
-      } else {
-        S_process_line(parser, buffer, chunk_len);
-      }
+      // end of line: an incomplete UTF-8 sequence is invalid
+      S_consume_bytes(parser, buffer, chunk_len, true);
+      S_process_line(parser);
     } else {
       if (eol < end && *eol == '\0') {
         // omit NULL byte
-        cmark_strbuf_put(&parser->linebuf, buffer, chunk_len);
-        // add replacement character
-        cmark_strbuf_put(&parser->linebuf, repl, 3);
+        S_consume_bytes(parser, buffer, chunk_len, false);
+        // add replacement character (it is validated like any other
+        // input, so it may complete a held UTF-8 sequence)
+        S_consume_bytes(parser, repl, 3, false);
       } else {
-        cmark_strbuf_put(&parser->linebuf, buffer, chunk_len);
-      }
-      if (parser->linebuf.size >= MAX_LINEBUF_SIZE) {
-        S_process_line(parser, parser->linebuf.ptr, parser->linebuf.size);
-        cmark_strbuf_free(&parser->linebuf);
+        S_consume_bytes(parser, buffer, chunk_len, false);
       }
     }
 
@@ -1303,20 +1335,14 @@ static void add_text_to_container(cmark_parser *parser, cmark_node *container,
   }
 }
 
-/* See http://spec.commonmark.org/0.24/#phase-1-block-structure */
-static void S_process_line(cmark_parser *parser, const unsigned char *buffer,
-                           ptrdiff_t bytes) {
+/* See http://spec.commonmark.org/0.24/#phase-1-block-structure.
+ * Processes the line assembled in parser->curline. */
+static void S_process_line(cmark_parser *parser) {
   cmark_node *last_matched_container;
   bool all_matched = true;
   cmark_node *container;
   cmark_chunk input;
-
-  if (parser->options & CMARK_OPT_VALIDATE_UTF8)
-    cmark_utf8proc_check(&parser->curline, buffer, bytes);
-  else
-    cmark_strbuf_put(&parser->curline, buffer, bytes);
-
-  bytes = parser->curline.size;
+  ptrdiff_t bytes = parser->curline.size;
 
   // ensure line ends with a newline:
   if (bytes == 0 || !S_is_line_end_char(parser->curline.ptr[bytes - 1]))
@@ -1360,9 +1386,15 @@ finished:
 }
 
 cmark_node *cmark_parser_finish(cmark_parser *parser) {
-  if (parser->linebuf.size) {
-    S_process_line(parser, parser->linebuf.ptr, parser->linebuf.size);
-    cmark_strbuf_clear(&parser->linebuf);
+  if (parser->utf8_pending_len) {
+    // an incomplete UTF-8 sequence at the end of input is invalid
+    cmark_utf8proc_check(&parser->curline, parser->utf8_pending,
+                         parser->utf8_pending_len);
+    parser->utf8_pending_len = 0;
+  }
+  if (parser->curline.size) {
+    // a final line that had no line ending
+    S_process_line(parser);
   }
 
   finalize_document(parser);

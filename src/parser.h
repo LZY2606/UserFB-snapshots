@@ -28,10 +28,14 @@ struct cmark_parser {
   bool partially_consumed_tab;
   cmark_strbuf curline;
   bufsize_t last_line_length;
-  cmark_strbuf linebuf;
   cmark_strbuf content;
   int options;
   bool last_buffer_ended_with_cr;
+  bool bom_checked;
+  // tail of an incomplete UTF-8 sequence held back for the next chunk
+  // (only used with CMARK_OPT_VALIDATE_UTF8)
+  uint8_t utf8_pending[4];
+  bufsize_t utf8_pending_len;
   unsigned int total_size;
 };
 
