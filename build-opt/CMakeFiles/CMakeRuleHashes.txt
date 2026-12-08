@@ -1,0 +1,5 @@
+# Hashes of file build rules.
+037ad0e2ba9abd1a3cba63fb5f98332f CMakeFiles/dist
+ace7457813ab0f8bb6f883426b78fa0e CMakeFiles/distcheck
+cd5be04c08fe03f58d18cdf18242a4bf lib/zip_err_str.c
+1a1a46261647d131045f7203c4e2de3c ossfuzz/CMakeFiles/list-fuzzers

@@ -1,0 +1,1 @@
+/usr/bin/cc -O2 -g -DNDEBUG -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/zip_source_stack_fuzzer.dir/zip_source_stack_fuzzer.c.o CMakeFiles/zip_source_stack_fuzzer.dir/fuzz_main.c.o -o zip_source_stack_fuzzer  ../lib/libzip.a /Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/lib/libz.tbd

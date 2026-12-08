@@ -299,7 +299,7 @@ static bool _zip_read_cdir(zip_t *za, zip_buffer_t *buffer, zip_uint64_t buf_off
         return false;
     }
 
-    if (buf_offset + eocd_offset >= EOCD64LOCLEN && memcmp(_zip_buffer_data(buffer) + eocd_offset - EOCD64LOCLEN, EOCD64LOC_MAGIC, 4) == 0) {
+    if (eocd_offset >= EOCD64LOCLEN && memcmp(_zip_buffer_data(buffer) + eocd_offset - EOCD64LOCLEN, EOCD64LOC_MAGIC, 4) == 0) {
         eocd64_found = true;
         _zip_buffer_set_offset(buffer, eocd_offset - EOCD64LOCLEN);
         switch (_zip_read_eocd64(cd, za->src, buffer, buf_offset, za->open_flags, error)) {
@@ -415,71 +415,102 @@ static bool _zip_read_cdir(zip_t *za, zip_buffer_t *buffer, zip_uint64_t buf_off
         }
     }
 
-    if (!_zip_cdir_grow(cd, cd->num_entries, error)) {
-        _zip_cdir_free(cd);
-        _zip_buffer_free(cd_buffer);
-        return true;
-    }
-    left = (zip_uint64_t)cd->size;
-    i = 0;
-    while (left > 0) {
-        bool grown = false;
-        zip_int64_t entry_size;
+    /*
+       Allocate the entry array as entries are actually read instead of
+       pre-allocating cd->num_entries slots.  The count declared in the
+       EOCD/EOCD64 is untrusted: a tiny archive can claim millions of
+       entries without its central directory containing that many
+       records (a ZIP64 EOCD count is not bounded by the directory size).
+       Sizing the array by the declared count would make opening such an
+       archive consume memory proportional to the bogus count.  Growth is
+       geometric so parsing a large real directory stays linear.
+    */
+    {
+        zip_uint64_t expected = cd->num_entries;
 
-        if (i == cd->nentry) {
-            /* InfoZIP has a hack to avoid using Zip64: it stores nentries % 0x10000 */
-            /* This hack isn't applicable if we're using Zip64, or if there is no central directory entry following. */
+        left = (zip_uint64_t)cd->size;
+        i = 0;
+        while (left > 0) {
+            bool grown = false;
+            zip_int64_t entry_size;
 
-            if (cd->is_zip64 || left < CDENTRYSIZE) {
-                break;
+            /* Make sure there is a slot for the entry we are about to read. */
+            if (i >= cd->nentry_alloc) {
+                zip_uint64_t new_alloc = cd->nentry_alloc == 0 ? 16 : cd->nentry_alloc * 2;
+
+                if (new_alloc < i + 1) {
+                    new_alloc = i + 1;
+                }
+                if (!_zip_cdir_grow(cd, new_alloc - cd->nentry_alloc, error)) {
+                    _zip_cdir_free(cd);
+                    _zip_buffer_free(cd_buffer);
+                    return true;
+                }
             }
 
-            if (!_zip_cdir_grow(cd, 0x10000, error)) {
+            if (i == expected) {
+                /* InfoZIP has a hack to avoid using Zip64: it stores nentries % 0x10000 */
+                /* This hack isn't applicable if we're using Zip64, or if there is no central directory entry following. */
+
+                if (cd->is_zip64 || left < CDENTRYSIZE) {
+                    break;
+                }
+
+                /* Make room for the entries wrapped by the modulo count. */
+                if (cd->nentry_alloc < expected + 0x10000) {
+                    if (!_zip_cdir_grow(cd, expected + 0x10000 - cd->nentry_alloc, error)) {
+                        _zip_cdir_free(cd);
+                        _zip_buffer_free(cd_buffer);
+                        return true;
+                    }
+                }
+                expected += 0x10000;
+                grown = true;
+            }
+
+            if (left < CDENTRYSIZE) {
+                if (grown) {
+                    zip_error_set(error, ZIP_ER_INCONS, MAKE_DETAIL_WITH_INDEX(ZIP_ER_DETAIL_CDIR_ENTRY_INVALID, i));
+                }
+                else {
+                    zip_error_set(error, ZIP_ER_NOZIP, 0);
+                }
                 _zip_cdir_free(cd);
                 _zip_buffer_free(cd_buffer);
                 return true;
             }
-            grown = true;
+
+            if ((cd->entry[i].orig = _zip_dirent_new()) == NULL || (entry_size = _zip_dirent_read(cd->entry[i].orig, za->src, cd_buffer, false, cd->is_zip64, 0, za->open_flags & ZIP_CHECKCONS, error)) < 0) {
+                if (zip_error_code_zip(error) == ZIP_ER_INCONS) {
+                    zip_error_set(error, ZIP_ER_INCONS, ADD_INDEX_TO_DETAIL(zip_error_code_system(error), i));
+                }
+                else if (grown && zip_error_code_zip(error) == ZIP_ER_NOZIP) {
+                    zip_error_set(error, ZIP_ER_INCONS, MAKE_DETAIL_WITH_INDEX(ZIP_ER_DETAIL_CDIR_ENTRY_INVALID, i));
+                }
+                _zip_cdir_free(cd);
+                _zip_buffer_free(cd_buffer);
+                return true;
+            }
+            i++;
+            if (!ASSIGN_UNSIGNED_SUBTRACT_FITS(left, left, (zip_uint64_t)entry_size)) {
+                zip_error_set(error, ZIP_ER_INCONS, MAKE_DETAIL_WITH_INDEX(ZIP_ER_DETAIL_VARIABLE_SIZE_OVERFLOW, i));
+                _zip_cdir_free(cd);
+                _zip_buffer_free(cd_buffer);
+                return true;
+            }
         }
 
-        if (left < CDENTRYSIZE) {
-            if (grown) {
-                zip_error_set(error, ZIP_ER_INCONS, MAKE_DETAIL_WITH_INDEX(ZIP_ER_DETAIL_CDIR_ENTRY_INVALID, i));
-            }
-            else {
-                zip_error_set(error, ZIP_ER_NOZIP, 0);
-            }
-            _zip_cdir_free(cd);
+        /* The central directory stream must contain exactly the expected
+           number of entries (including any InfoZIP wrap-around chunks),
+           with no bytes left over. */
+        if (i != expected || left > 0) {
+            zip_error_set(error, ZIP_ER_INCONS, ZIP_ER_DETAIL_CDIR_WRONG_ENTRIES_COUNT);
             _zip_buffer_free(cd_buffer);
+            _zip_cdir_free(cd);
             return true;
         }
 
-        if ((cd->entry[i].orig = _zip_dirent_new()) == NULL || (entry_size = _zip_dirent_read(cd->entry[i].orig, za->src, cd_buffer, false, cd->is_zip64, 0, za->open_flags & ZIP_CHECKCONS, error)) < 0) {
-            if (zip_error_code_zip(error) == ZIP_ER_INCONS) {
-                zip_error_set(error, ZIP_ER_INCONS, ADD_INDEX_TO_DETAIL(zip_error_code_system(error), i));
-            }
-            else if (grown && zip_error_code_zip(error) == ZIP_ER_NOZIP) {
-                zip_error_set(error, ZIP_ER_INCONS, MAKE_DETAIL_WITH_INDEX(ZIP_ER_DETAIL_CDIR_ENTRY_INVALID, i));
-            }
-            _zip_cdir_free(cd);
-            _zip_buffer_free(cd_buffer);
-            return true;
-        }
-        i++;
-        if (!ASSIGN_UNSIGNED_SUBTRACT_FITS(left, left, (zip_uint64_t)entry_size)) {
-            zip_error_set(error, ZIP_ER_INCONS, MAKE_DETAIL_WITH_INDEX(ZIP_ER_DETAIL_VARIABLE_SIZE_OVERFLOW, i));
-            _zip_cdir_free(cd);
-            _zip_buffer_free(cd_buffer);
-            return true;
-        }
-    }
-
-    /* If we didn't fill all we grew, cd->num_entries was wrong. */
-    if (i != cd->nentry || left > 0) {
-        zip_error_set(error, ZIP_ER_INCONS, ZIP_ER_DETAIL_CDIR_WRONG_ENTRIES_COUNT);
-        _zip_buffer_free(cd_buffer);
-        _zip_cdir_free(cd);
-        return true;
+        cd->nentry = i;
     }
 
     if (za->open_flags & ZIP_CHECKCONS) {

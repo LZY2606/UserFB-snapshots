@@ -195,6 +195,17 @@ bool _zip_ef_parse(const zip_uint8_t *data, zip_uint16_t len, zip_flags_t flags,
         flen = _zip_buffer_get_16(buffer);
         ef_data = _zip_buffer_data(buffer) + _zip_buffer_offset(buffer);
 
+        /* The declared payload length must fit inside the extra-field
+           block we were given.  Check this before _zip_ef_new() copies
+           flen bytes from ef_data, otherwise a length field larger than
+           the remaining block causes an out-of-bounds read. */
+        if (flen > _zip_buffer_left(buffer)) {
+            zip_error_set(error, ZIP_ER_INCONS, ZIP_ER_DETAIL_INVALID_EF_LENGTH);
+            _zip_buffer_free(buffer);
+            _zip_ef_free(ef_head);
+            return false;
+        }
+
         if ((ef2 = _zip_ef_new(fid, flen, ef_data)) == NULL) {
             zip_error_set(error, ZIP_ER_MEMORY, 0);
             _zip_buffer_free(buffer);
