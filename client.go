@@ -20,10 +20,11 @@ import (
 )
 
 var (
-	headerID    = []byte("id:")
-	headerData  = []byte("data:")
-	headerEvent = []byte("event:")
-	headerRetry = []byte("retry:")
+	headerID       = []byte("id:")
+	headerData     = []byte("data:")
+	headerEvent    = []byte("event:")
+	headerRetry    = []byte("retry:")
+	headerDataBare = []byte("data")
 )
 
 func ClientMaxBufferSize(s int) func(c *Client) {
@@ -232,20 +233,38 @@ func (c *Client) readLoop(reader *EventStreamReader, outCh chan *Event, erChan c
 		}
 
 		// If we get an error, ignore it.
-		var msg *Event
-		if msg, err = c.processEvent(event); err == nil {
-			if len(msg.ID) > 0 {
-				c.LastEventID.Store(msg.ID)
-			} else {
-				msg.ID, _ = c.LastEventID.Load().([]byte)
-			}
-
-			// Send downstream if the event has something useful
-			if msg.hasContent() {
-				outCh <- msg
-			}
+		if msg := c.handleEventBlock(event); msg != nil {
+			outCh <- msg
 		}
 	}
+}
+
+// handleEventBlock parses one framed event block, applies the
+// LastEventID inheritance rule and returns the event to deliver. It returns
+// nil for blocks that do not carry any event field, so that blank lines
+// and comment-only blocks are never pushed just because a previous event
+// left a LastEventID behind.
+func (c *Client) handleEventBlock(block []byte) *Event {
+	msg, err := c.processEvent(block)
+	if err != nil {
+		return nil
+	}
+
+	// Content is decided from the fields parsed from this block, before
+	// inheriting the last event ID: an empty block must not become a
+	// deliverable event merely by borrowing the previous ID.
+	hasContent := msg.hasContent()
+
+	if len(msg.ID) > 0 {
+		c.LastEventID.Store(msg.ID)
+	} else {
+		msg.ID, _ = c.LastEventID.Load().([]byte)
+	}
+
+	if !hasContent {
+		return nil
+	}
+	return msg
 }
 
 // SubscribeRaw to an sse endpoint
@@ -320,35 +339,92 @@ func (c *Client) request(ctx context.Context, stream string) (*http.Response, er
 }
 
 func (c *Client) processEvent(msg []byte) (event *Event, err error) {
-	var e Event
-
 	if len(msg) < 1 {
 		return nil, errors.New("event message was empty")
 	}
 
-	// Normalize the crlf to lf to make it easier to split the lines.
-	// Split the line by "\n" or "\r", per the spec.
-	for _, line := range bytes.FieldsFunc(msg, func(r rune) bool { return r == '\n' || r == '\r' }) {
+	// First pass over the block: resolve the last value of each
+	// single-value field and measure the assembled Data region. The value
+	// slices are views into msg; they are copied into the event's owned
+	// backing array before this function returns.
+	var idVal, eventVal, retryVal []byte
+	dataFields := 0
+	dataAppendLen := 0
+
+	for it := (lineIterator{data: msg}); ; {
+		line, ok := it.next()
+		if !ok {
+			break
+		}
 		switch {
 		case bytes.HasPrefix(line, headerID):
-			e.ID = append([]byte(nil), trimHeader(len(headerID), line)...)
+			idVal = trimHeader(len(headerID), line)
 		case bytes.HasPrefix(line, headerData):
-			// The spec allows for multiple data fields per event, concatenated them with "\n".
-			e.Data = append(e.Data[:], append(trimHeader(len(headerData), line), byte('\n'))...)
-		// The spec says that a line that simply contains the string "data" should be treated as a data field with an empty body.
-		case bytes.Equal(line, bytes.TrimSuffix(headerData, []byte(":"))):
-			e.Data = append(e.Data, byte('\n'))
+			v := trimHeader(len(headerData), line)
+			dataFields++
+			dataAppendLen += len(v) + 1
+		case bytes.Equal(line, headerDataBare):
+			// A line that simply contains the string "data" is treated as
+			// a data field with an empty body.
+			dataFields++
+			dataAppendLen++
 		case bytes.HasPrefix(line, headerEvent):
-			e.Event = append([]byte(nil), trimHeader(len(headerEvent), line)...)
+			eventVal = trimHeader(len(headerEvent), line)
 		case bytes.HasPrefix(line, headerRetry):
-			e.Retry = append([]byte(nil), trimHeader(len(headerRetry), line)...)
-		default:
-			// Ignore any garbage that doesn't match what we're looking for.
+			retryVal = trimHeader(len(headerRetry), line)
 		}
 	}
 
-	// Trim the last "\n" per the spec.
-	e.Data = bytes.TrimSuffix(e.Data, []byte("\n"))
+	// Each data field contributes value + "\n"; the assembled buffer's
+	// final "\n" is trimmed per the spec-compatible behaviour below.
+	dataLen := dataAppendLen
+	if dataFields > 0 {
+		dataLen--
+	}
+
+	// Pack every field into one owned allocation. The delivered Event must
+	// stay valid after the reader reuses its buffers (callers may process
+	// an event asynchronously), so no field may alias the input block.
+	arena := make([]byte, len(idVal)+len(eventVal)+len(retryVal)+dataAppendLen)
+	var e Event
+	off := 0
+	if len(idVal) > 0 {
+		e.ID = arena[off : off+len(idVal)]
+		copy(e.ID, idVal)
+		off += len(idVal)
+	}
+	if len(eventVal) > 0 {
+		e.Event = arena[off : off+len(eventVal)]
+		copy(e.Event, eventVal)
+		off += len(eventVal)
+	}
+	if len(retryVal) > 0 {
+		e.Retry = arena[off : off+len(retryVal)]
+		copy(e.Retry, retryVal)
+		off += len(retryVal)
+	}
+	if dataFields > 0 {
+		dataStart := off
+		w := off
+		for it := (lineIterator{data: msg}); ; {
+			line, ok := it.next()
+			if !ok {
+				break
+			}
+			switch {
+			case bytes.HasPrefix(line, headerData):
+				v := trimHeader(len(headerData), line)
+				copy(arena[w:], v)
+				w += len(v)
+				arena[w] = '\n'
+				w++
+			case bytes.Equal(line, headerDataBare):
+				arena[w] = '\n'
+				w++
+			}
+		}
+		e.Data = arena[dataStart : dataStart+dataLen]
+	}
 
 	if c.EncodingBase64 {
 		buf := make([]byte, base64.StdEncoding.DecodedLen(len(e.Data)))
@@ -356,10 +432,11 @@ func (c *Client) processEvent(msg []byte) (event *Event, err error) {
 		n, err := base64.StdEncoding.Decode(buf, e.Data)
 		if err != nil {
 			err = fmt.Errorf("failed to decode event message: %s", err)
+			return &e, err
 		}
 		e.Data = buf[:n]
 	}
-	return &e, err
+	return &e, nil
 }
 
 func (c *Client) cleanup(ch chan *Event) {
