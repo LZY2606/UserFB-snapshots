@@ -221,8 +221,8 @@ func TestParseElement(t *testing.T) {
 				{
 					ClusterElement,
 					ElementInfo{
-						ElementOffset: 15,
-						Offset:        20,
+						ElementOffset: 14,
+						Offset:        19,
 						Size:          3,
 						Level:         0,
 					},
@@ -231,8 +231,8 @@ func TestParseElement(t *testing.T) {
 				{
 					TimecodeElement,
 					ElementInfo{
-						ElementOffset: 20,
-						Offset:        22,
+						ElementOffset: 19,
+						Offset:        21,
 						Size:          1,
 						Level:         1,
 					},
@@ -241,8 +241,8 @@ func TestParseElement(t *testing.T) {
 				{
 					ClusterElement,
 					ElementInfo{
-						ElementOffset: 15,
-						Offset:        20,
+						ElementOffset: 14,
+						Offset:        19,
 						Size:          3,
 						Level:         0,
 					},
@@ -358,8 +358,8 @@ func TestParseMaster_Skips(t *testing.T) {
 				{
 					ClusterElement,
 					ElementInfo{
-						ElementOffset: 15,
-						Offset:        20,
+						ElementOffset: 14,
+						Offset:        19,
 						Size:          3,
 						Level:         0,
 					},
@@ -368,8 +368,8 @@ func TestParseMaster_Skips(t *testing.T) {
 				{
 					ClusterElement,
 					ElementInfo{
-						ElementOffset: 15,
-						Offset:        20,
+						ElementOffset: 14,
+						Offset:        19,
 						Size:          3,
 						Level:         0,
 					},
