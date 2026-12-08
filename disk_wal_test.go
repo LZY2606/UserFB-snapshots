@@ -30,13 +30,13 @@ func Test_diskWAL_append_read(t *testing.T) {
 	require.NoError(t, err)
 
 	// Append into two segments
-	err = wal.append(op, rows[:2])
+	_, _, err = wal.append(op, rows[:2])
 	require.NoError(t, err)
 
 	err = wal.punctuate()
 	require.NoError(t, err)
 
-	err = wal.append(op, rows[2:])
+	_, _, err = wal.append(op, rows[2:])
 	require.NoError(t, err)
 
 	err = wal.flush()
@@ -63,7 +63,7 @@ func Test_diskWAL_snappy_compressed(t *testing.T) {
 	rows := []Row{
 		{Metric: "metric-1", DataPoint: DataPoint{Value: 0.1, Timestamp: 1600000000}},
 	}
-	err = wal.append(operationInsert, rows)
+	_, _, err = wal.append(operationInsert, rows)
 	require.NoError(t, err)
 	err = wal.flush()
 	require.NoError(t, err)
@@ -85,9 +85,11 @@ func Test_diskWAL_snappy_compressed(t *testing.T) {
 func Test_diskWAL_removeOldest(t *testing.T) {
 	tmpDir, err := os.MkdirTemp("", "tstorage-test")
 	require.NoError(t, err)
+	// WAL segments are regular files named by their numeric index.
 	for i := 0; i < 3; i++ {
-		err := os.Mkdir(filepath.Join(tmpDir, strconv.Itoa(i)), os.ModePerm)
+		f, err := os.OpenFile(filepath.Join(tmpDir, strconv.Itoa(i)), os.O_CREATE, os.ModePerm)
 		require.NoError(t, err)
+		require.NoError(t, f.Close())
 	}
 	w := &diskWAL{
 		dir: tmpDir,
@@ -96,10 +98,44 @@ func Test_diskWAL_removeOldest(t *testing.T) {
 	require.NoError(t, err)
 	files, err := os.ReadDir(w.dir)
 	require.NoError(t, err)
-	want := []string{"1", "2"}
 	got := []string{}
 	for _, f := range files {
 		got = append(got, f.Name())
 	}
-	assert.Equal(t, want, got)
+	assert.Equal(t, []string{"1", "2"}, got)
+}
+
+func Test_diskWAL_removeOldest_numericOrder(t *testing.T) {
+	// Once indices reach two digits, lexicographic order would wrongly treat
+	// "10" as older than "2"; removal must follow the numeric index.
+	tmpDir, err := os.MkdirTemp("", "tstorage-test")
+	require.NoError(t, err)
+	for _, name := range []string{"2", "10", "11"} {
+		f, err := os.OpenFile(filepath.Join(tmpDir, name), os.O_CREATE, os.ModePerm)
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+	}
+	w := &diskWAL{dir: tmpDir}
+	require.NoError(t, w.removeOldest())
+	files, err := os.ReadDir(w.dir)
+	require.NoError(t, err)
+	got := []string{}
+	for _, f := range files {
+		got = append(got, f.Name())
+	}
+	assert.Equal(t, []string{"10", "11"}, got)
+}
+
+func Test_diskWAL_segmentIndices_numericOrder(t *testing.T) {
+	tmpDir, err := os.MkdirTemp("", "tstorage-test")
+	require.NoError(t, err)
+	for _, name := range []string{"9", "10", "3", "100"} {
+		f, err := os.OpenFile(filepath.Join(tmpDir, name), os.O_CREATE, os.ModePerm)
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+	}
+	w := &diskWAL{dir: tmpDir}
+	got, err := w.segmentIndices()
+	require.NoError(t, err)
+	assert.Equal(t, []uint32{3, 9, 10, 100}, got)
 }

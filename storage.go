@@ -242,11 +242,15 @@ func NewStorage(opts ...Option) (Storage, error) {
 	for _, p := range partitions {
 		s.newPartition(p, false)
 	}
-	// Start WAL recovery if there is.
+	// Replay any WAL segments left behind by a crash. The segments stay on
+	// disk as the durable record; recovered rows are only applied in memory.
 	if err := s.recoverWAL(walDir); err != nil {
 		return nil, fmt.Errorf("failed to recover WAL: %w", err)
 	}
-	s.newPartition(nil, false)
+	// Make sure there is always a writable head partition.
+	if err := s.newPartition(nil, false); err != nil {
+		return nil, err
+	}
 
 	// periodically check and permanently remove expired partitions.
 	go func() {
@@ -283,6 +287,14 @@ type storage struct {
 	// wg must be incremented to guarantee all writes are done gracefully.
 	wg sync.WaitGroup
 
+	// lifecycleMu coordinates WAL segment reclamation with in-flight inserts.
+	// Every InsertRows holds a read lock for its whole append+tag window, so
+	// many writers proceed concurrently; a background flush takes the write lock
+	// only while deciding which segments are unreferenced. This guarantees a
+	// segment that an insert just wrote to cannot be deleted before that insert
+	// has tagged its partition, even if a punctuate closed the segment meanwhile.
+	lifecycleMu sync.RWMutex
+
 	doneCh chan struct{}
 }
 
@@ -292,6 +304,10 @@ func (s *storage) InsertRows(rows []Row) error {
 
 	insert := func() error {
 		defer func() { <-s.workersLimitCh }()
+		// Hold the lifecycle read lock for the whole append+tag window so no
+		// background reclamation can remove a segment this write depends on.
+		s.lifecycleMu.RLock()
+		defer s.lifecycleMu.RUnlock()
 		if err := s.ensureActiveHead(); err != nil {
 			return err
 		}
@@ -489,9 +505,45 @@ func (s *storage) flushPartitions() error {
 		if err := s.partitionList.swap(part, newPart); err != nil {
 			return fmt.Errorf("failed to swap partitions: %w", err)
 		}
+	}
 
-		if err := s.wal.removeOldest(); err != nil {
-			return fmt.Errorf("failed to remove oldest WAL segment: %w", err)
+	// Reclaim WAL segments whose data is now fully persisted. A segment may back
+	// more than one in-memory partition when out-of-order rows were pushed down,
+	// so it can only be deleted once no remaining in-memory partition references
+	// it and it is no longer the active segment. The write lock waits for every
+	// in-flight insert to finish its append+tag window before removing anything.
+	s.lifecycleMu.Lock()
+	defer s.lifecycleMu.Unlock()
+	return s.reclaimWALSegments()
+}
+
+// reclaimWALSegments deletes every WAL segment that is not the active segment
+// and is not referenced by any in-memory partition still in the partition list.
+func (s *storage) reclaimWALSegments() error {
+	referenced := map[uint32]struct{}{}
+	iterator := s.partitionList.newIterator()
+	for iterator.next() {
+		if memPart, ok := iterator.value().(*memoryPartition); ok {
+			for _, idx := range memPart.backingWALSegments() {
+				referenced[idx] = struct{}{}
+			}
+		}
+	}
+	active, hasActive := s.wal.activeIndex()
+
+	onDisk, err := s.wal.segmentIndices()
+	if err != nil {
+		return err
+	}
+	for _, idx := range onDisk {
+		if hasActive && idx == active {
+			continue
+		}
+		if _, inUse := referenced[idx]; inUse {
+			continue
+		}
+		if err := s.wal.removeSegment(idx); err != nil {
+			return fmt.Errorf("failed to remove WAL segment %d: %w", idx, err)
 		}
 	}
 	return nil
@@ -511,7 +563,6 @@ func (s *storage) flush(dirPath string, m *memoryPartition) error {
 	if err != nil {
 		return fmt.Errorf("failed to create file %q: %w", dirPath, err)
 	}
-	defer f.Close()
 	encoder := newSeriesEncoder(f)
 
 	metrics := map[string]diskMetric{}
@@ -548,6 +599,17 @@ func (s *storage) flush(dirPath string, m *memoryPartition) error {
 		return true
 	})
 
+	// Force every data byte onto disk before the meta file is written. The meta
+	// file is the marker that the partition is complete; it must not be able to
+	// appear while the data it points at is still only in the page cache.
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return fmt.Errorf("failed to sync data file %q: %w", dirPath, err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("failed to close data file %q: %w", dirPath, err)
+	}
+
 	b, err := json.Marshal(&meta{
 		MinTimestamp:  m.minTimestamp(),
 		MaxTimestamp:  m.maxTimestamp(),
@@ -563,6 +625,21 @@ func (s *storage) flush(dirPath string, m *memoryPartition) error {
 	metaPath := filepath.Join(dirPath, metaFileName)
 	if err := os.WriteFile(metaPath, b, fs.ModePerm); err != nil {
 		return fmt.Errorf("failed to write metadata to %s: %w", metaPath, err)
+	}
+	// Persist both the meta file and the partition directory entry. Only after
+	// this is it safe to delete the WAL segment(s) backing this partition.
+	if mf, err := os.Open(metaPath); err == nil {
+		if err := mf.Sync(); err != nil {
+			mf.Close()
+			return fmt.Errorf("failed to sync metadata file %s: %w", metaPath, err)
+		}
+		mf.Close()
+	}
+	if err := syncDir(dirPath); err != nil {
+		return fmt.Errorf("failed to sync partition directory %q: %w", dirPath, err)
+	}
+	if err := syncDir(s.dataPath); err != nil {
+		return fmt.Errorf("failed to sync data directory %q: %w", s.dataPath, err)
 	}
 	return nil
 }
@@ -588,7 +665,20 @@ func (s *storage) removeExpiredPartitions() error {
 	return nil
 }
 
-// recoverWAL inserts all records within the given wal, and then removes all WAL segment files.
+// recoverWAL replays the rows left in WAL segments after a crash.
+//
+// It is deliberately non-destructive and idempotent:
+//   - Recovered rows are only applied in memory; they are never appended to the
+//     WAL again, so the on-disk segments remain the single durable copy. This
+//     means being killed again before a background flush cannot lose samples
+//     that were already acknowledged, and reopening the same directory replays
+//     the exact same rows without producing duplicates.
+//   - Each in-memory partition remembers which segment indices back it. A
+//     segment is deleted only after that partition has been compacted into a
+//     fully fsynced disk partition, so a segment whose data is already on disk
+//     cannot be replayed a second time on top of it.
+//   - A torn or zero-filled tail only truncates the single newest segment;
+//     every fully written block, and every other segment, is still recovered.
 func (s *storage) recoverWAL(walDir string) error {
 	reader, err := newDiskWALReader(walDir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -597,18 +687,158 @@ func (s *storage) recoverWAL(walDir string) error {
 	if err != nil {
 		return err
 	}
-
 	if err := reader.readAll(); err != nil {
 		return fmt.Errorf("failed to read WAL: %w", err)
 	}
 
-	if len(reader.rowsToInsert) == 0 {
-		return nil
+	// Timestamp ranges already held by complete disk partitions. A directory
+	// written by an older version can keep a WAL segment whose partition was
+	// already compacted to disk; replaying it would duplicate those points. Disk
+	// partitions are immutable and complete (a valid meta file is written last),
+	// so any recovered row whose timestamp falls inside one of these ranges is
+	// already durable on disk and must be skipped rather than re-inserted.
+	coverage := s.diskTimestampCoverage()
+
+	for _, seg := range reader.ordered {
+		rows := seg.rows
+		if len(coverage) > 0 && len(rows) > 0 {
+			// Fast paths based on the segment's timestamp span. A segment holds
+			// one partition's rows, so it is normally either entirely covered by
+			// disk partitions (a stale segment from an old version) or entirely
+			// uncovered (new data). Only a straddling segment pays the per-row
+			// cost of a binary search.
+			minTS, maxTS := rows[0].Timestamp, rows[0].Timestamp
+			for _, row := range rows[1:] {
+				if row.Timestamp < minTS {
+					minTS = row.Timestamp
+				}
+				if row.Timestamp > maxTS {
+					maxTS = row.Timestamp
+				}
+			}
+			switch {
+			case !rangeOverlaps(coverage, minTS, maxTS):
+				// New data not yet on disk: replay the whole segment unchanged.
+			case rangeFullyContains(coverage, minTS, maxTS):
+				// Every point is already durable in a disk partition: skip it.
+				continue
+			default:
+				filtered := rows[:0]
+				for _, row := range rows {
+					if !rangeContains(coverage, row.Timestamp) {
+						filtered = append(filtered, row)
+					}
+				}
+				rows = filtered
+			}
+		}
+		if len(rows) == 0 {
+			continue
+		}
+		if err := s.applyRecoveredRows(rows, seg.index); err != nil {
+			return fmt.Errorf("failed to recover WAL segment %d: %w", seg.index, err)
+		}
 	}
-	if err := s.InsertRows(reader.rowsToInsert); err != nil {
-		return fmt.Errorf("failed to insert rows recovered from WAL: %w", err)
+	return nil
+}
+
+// timeRange is a closed [min, max] timestamp interval.
+type timeRange struct {
+	min, max int64
+}
+
+// diskTimestampCoverage returns the closed timestamp intervals of every disk
+// partition, sorted by minimum timestamp. Disk partitions never overlap in a
+// healthy directory, but the slice is merged defensively so contains() stays
+// correct even if an older crash left overlapping ranges.
+func (s *storage) diskTimestampCoverage() []timeRange {
+	var ranges []timeRange
+	iterator := s.partitionList.newIterator()
+	for iterator.next() {
+		if _, ok := iterator.value().(*diskPartition); ok {
+			ranges = append(ranges, timeRange{
+				min: iterator.value().minTimestamp(),
+				max: iterator.value().maxTimestamp(),
+			})
+		}
 	}
-	return s.wal.refresh()
+	sort.Slice(ranges, func(i, j int) bool { return ranges[i].min < ranges[j].min })
+
+	merged := ranges[:0]
+	for _, r := range ranges {
+		if n := len(merged); n > 0 && r.min <= merged[n-1].max+1 {
+			if r.max > merged[n-1].max {
+				merged[n-1].max = r.max
+			}
+			continue
+		}
+		merged = append(merged, r)
+	}
+	return merged
+}
+
+// rangeContains reports whether ts belongs to one of the sorted, disjoint ranges.
+func rangeContains(ranges []timeRange, ts int64) bool {
+	i := sort.Search(len(ranges), func(i int) bool { return ranges[i].max >= ts })
+	return i < len(ranges) && ts >= ranges[i].min
+}
+
+// rangeOverlaps reports whether the closed interval [lo, hi] intersects any range.
+func rangeOverlaps(ranges []timeRange, lo, hi int64) bool {
+	i := sort.Search(len(ranges), func(i int) bool { return ranges[i].max >= lo })
+	return i < len(ranges) && ranges[i].min <= hi
+}
+
+// rangeFullyContains reports whether every point in the closed interval
+// [lo, hi] lies inside the coverage (the ranges are pre-merged and disjoint).
+func rangeFullyContains(ranges []timeRange, lo, hi int64) bool {
+	i := sort.Search(len(ranges), func(i int) bool { return ranges[i].max >= lo })
+	return i < len(ranges) && ranges[i].min <= lo && ranges[i].max >= hi
+}
+
+// applyRecoveredRows inserts rows replayed from one WAL segment into the
+// in-memory partitions without touching the WAL, tagging every partition that
+// receives rows with the segment's index. The routing mirrors InsertRows:
+// start at the head partition and push out-of-order rows into the next, older
+// writable partition; rows older than the writable window are dropped exactly
+// as a live insert would drop them.
+func (s *storage) applyRecoveredRows(rows []Row, segIndex uint32) error {
+	if err := s.ensureRecoveryHead(); err != nil {
+		return err
+	}
+	iterator := s.partitionList.newIterator()
+	n := s.partitionList.size()
+	rowsToInsert := rows
+	for i := 0; i < n && i < writablePartitionsNum && len(rowsToInsert) > 0; i++ {
+		if !iterator.next() {
+			break
+		}
+		part := iterator.value()
+		memPart, ok := part.(*memoryPartition)
+		if !ok {
+			// A disk partition is immutable. A surviving segment never overlaps
+			// one because a segment is deleted as soon as its partition is
+			// compacted to disk, so any rows left here fall outside the writable
+			// window and are dropped, matching live insert semantics.
+			break
+		}
+		rowsToInsert = memPart.insertRowsForRecovery(rowsToInsert)
+		memPart.addWALSegment(segIndex)
+	}
+	return nil
+}
+
+// ensureRecoveryHead makes sure the head is an active in-memory partition.
+// Unlike ensureActiveHead it never triggers a background flush: recovery runs
+// single-threaded before the storage starts accepting writes.
+func (s *storage) ensureRecoveryHead() error {
+	head := s.partitionList.getHead()
+	if head != nil && head.active() {
+		if _, ok := head.(*memoryPartition); ok {
+			return nil
+		}
+	}
+	return s.newPartition(nil, false)
 }
 
 func (s *storage) inMemoryMode() bool {

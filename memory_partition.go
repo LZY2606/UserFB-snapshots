@@ -22,6 +22,12 @@ type memoryPartition struct {
 
 	// Write ahead log.
 	wal wal
+	// walSegments are the indices of the WAL segments that hold the durable
+	// copy of this partition's rows. They are only deleted once the partition
+	// has been compacted into a fully fsynced disk partition.
+	// Protected by walMu because a background flush reads it while inserts append.
+	walMu       sync.RWMutex
+	walSegments []uint32
 	// The timestamp range of partitions after which they get persisted
 	partitionDuration  int64
 	timestampPrecision TimestampPrecision
@@ -58,11 +64,30 @@ func (m *memoryPartition) insertRows(rows []Row) ([]Row, error) {
 		return nil, fmt.Errorf("no rows given")
 	}
 	// FIXME: Just emitting log is enough
-	err := m.wal.append(operationInsert, rows)
+	segmentIndex, hasSegment, err := m.wal.append(operationInsert, rows)
 	if err != nil {
 		return nil, fmt.Errorf("failed to write to WAL: %w", err)
 	}
+	if hasSegment {
+		m.addWALSegment(segmentIndex)
+	}
+	return m.applyRows(rows), nil
+}
 
+// insertRowsForRecovery applies rows replayed from an existing WAL segment
+// without appending them again. During recovery the on-disk segment is still
+// the durable record, so writing it a second time into a new segment would
+// create two copies of every sample and would let an early delete lose data.
+func (m *memoryPartition) insertRowsForRecovery(rows []Row) []Row {
+	if len(rows) == 0 {
+		return nil
+	}
+	return m.applyRows(rows)
+}
+
+// applyRows performs the in-memory bookkeeping for the given rows. It does not
+// touch the WAL; callers are responsible for durability.
+func (m *memoryPartition) applyRows(rows []Row) []Row {
 	// Set min timestamp at only first.
 	m.once.Do(func() {
 		min := rows[0].Timestamp
@@ -102,7 +127,7 @@ func (m *memoryPartition) insertRows(rows []Row) ([]Row, error) {
 		atomic.SwapInt64(&m.maxT, maxTimestamp)
 	}
 
-	return outdatedRows, nil
+	return outdatedRows
 }
 
 func toUnix(t time.Time, precision TimestampPrecision) int64 {
@@ -155,6 +180,28 @@ func (m *memoryPartition) size() int {
 
 func (m *memoryPartition) active() bool {
 	return m.maxTimestamp()-m.minTimestamp()+1 < m.partitionDuration
+}
+
+// addWALSegment records that the given WAL segment holds a durable copy of
+// some rows in this partition. Indices are kept unique and ordered.
+func (m *memoryPartition) addWALSegment(index uint32) {
+	m.walMu.Lock()
+	defer m.walMu.Unlock()
+	for _, idx := range m.walSegments {
+		if idx == index {
+			return
+		}
+	}
+	m.walSegments = append(m.walSegments, index)
+}
+
+// backingWALSegments returns the WAL segment indices this partition depends on.
+func (m *memoryPartition) backingWALSegments() []uint32 {
+	m.walMu.RLock()
+	defer m.walMu.RUnlock()
+	out := make([]uint32, len(m.walSegments))
+	copy(out, m.walSegments)
+	return out
 }
 
 func (m *memoryPartition) clean() error {
