@@ -45,8 +45,13 @@ type FileBufReader struct {
 	fi fs.FileInfo
 }
 
+// fileBufReaderSize is the read-ahead buffer used when decoding WAL
+// segments. WAL files are read strictly sequentially, so a large buffer
+// turns thousands of small reads into a handful of syscalls.
+const fileBufReaderSize = 256 * 1024
+
 func NewFileBufReader(fr FileReader) *FileBufReader {
-	bufReader := bufio.NewReader(fr)
+	bufReader := bufio.NewReaderSize(fr, fileBufReaderSize)
 	fi, err := fr.FileInfo()
 	if err != nil {
 		// This should never happen.

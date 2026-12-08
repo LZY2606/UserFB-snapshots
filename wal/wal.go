@@ -958,7 +958,10 @@ func (w *WAL) Close() error {
 		w.fp = nil
 	}
 
-	if w.tail() != nil {
+	if w.tail() != nil && w.encoder != nil {
+		// The encoder is only created once ReadAll has completed, so a nil
+		// encoder means this handle never appended (nor zeroed) anything;
+		// there is nothing of ours to sync.
 		if err := w.sync(); err != nil {
 			return err
 		}

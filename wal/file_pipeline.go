@@ -18,6 +18,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 
 	"etcdwal/internal/zap"
 
@@ -34,6 +36,12 @@ type filePipeline struct {
 	size int64
 	// count number of files generated
 	count int
+
+	// once starts the allocation goroutine lazily on first use, so that
+	// opening a WAL (e.g. while recovering) does not create temp files
+	// that may never be needed.
+	once    sync.Once
+	started atomic.Bool
 
 	filec chan *fileutil.LockedFile
 	errc  chan error
@@ -52,14 +60,21 @@ func newFilePipeline(lg *zap.Logger, dir string, fileSize int64) *filePipeline {
 		errc:  make(chan error, 1),
 		donec: make(chan struct{}),
 	}
-	go fp.run()
 	return fp
+}
+
+func (fp *filePipeline) start() {
+	fp.once.Do(func() {
+		fp.started.Store(true)
+		go fp.run()
+	})
 }
 
 // Open returns a fresh file for writing. Rename the file before calling
 // Open again or there will be file collisions.
 // it will 'block' if the tmp file lock is already taken.
 func (fp *filePipeline) Open() (f *fileutil.LockedFile, err error) {
+	fp.start()
 	select {
 	case f = <-fp.filec:
 	case err = <-fp.errc:
@@ -68,6 +83,10 @@ func (fp *filePipeline) Open() (f *fileutil.LockedFile, err error) {
 }
 
 func (fp *filePipeline) Close() error {
+	if !fp.started.Load() {
+		// never allocated anything; nothing to shut down
+		return nil
+	}
 	close(fp.donec)
 	return <-fp.errc
 }
