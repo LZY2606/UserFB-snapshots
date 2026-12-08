@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"math"
 	"math/rand"
 	"runtime"
 	"testing"
@@ -144,13 +145,12 @@ func TestExpDecaySample1000(t *testing.T) {
 	}
 }
 
-// This test makes sure that the sample's priority is not amplified by using
-// nanosecond duration since start rather than second duration since start.
-// The priority becomes +Inf quickly after starting if this is done,
-// effectively freezing the set of samples until a rescale step happens.
+// This test makes sure that the sample's priority is not amplified into +Inf,
+// which would freeze the set of samples on the first batch of observations.
+// With event-time decay the second, newer batch must dominate while some older
+// observations remain in the reservoir.
 func TestExpDecaySampleNanosecondRegression(t *testing.T) {
-	rand.Seed(1)
-	s := NewExpDecaySample(100, 0.99)
+	s := newExpDecaySampleSeeded(100, 0.99, 1)
 	for i := 0; i < 100; i++ {
 		s.Update(10)
 	}
@@ -164,8 +164,8 @@ func TestExpDecaySampleNanosecondRegression(t *testing.T) {
 		avg += float64(v[i])
 	}
 	avg /= float64(len(v))
-	if avg > 16 || avg < 14 {
-		t.Errorf("out of range [14, 16]: %v\n", avg)
+	if avg > 18 || avg < 16 {
+		t.Errorf("out of range [16, 18]: %v\n", avg)
 	}
 }
 
@@ -173,19 +173,38 @@ func TestExpDecaySampleRescale(t *testing.T) {
 	s := NewExpDecaySample(2, 0.001).(*ExpDecaySample)
 	s.update(time.Now(), 1)
 	s.update(time.Now().Add(time.Hour+time.Microsecond), 1)
-	for _, v := range s.values.Values() {
-		if v.k == 0.0 {
-			t.Fatal("v.k == 0.0")
+	for _, e := range s.entries {
+		if e.priority == 0.0 {
+			t.Fatal("priority == 0.0")
+		}
+	}
+}
+
+// TestExpDecaySampleRescaleKeepsPrioritiesFinite picks an alpha large enough
+// that the rescale threshold is reached after a handful of events.  However
+// long the stream runs, priorities must stay finite and strictly positive so
+// the reservoir can never freeze.
+func TestExpDecaySampleRescaleKeepsPrioritiesFinite(t *testing.T) {
+	s := NewExpDecaySample(4, 600).(*ExpDecaySample)
+	now := time.Now()
+	for i := 0; i < 10000; i++ {
+		s.update(now.Add(time.Duration(i)), int64(i))
+	}
+	if size := s.Size(); 4 != size {
+		t.Errorf("s.Size(): 4 != %v\n", size)
+	}
+	for _, e := range s.entries {
+		if e.priority <= 0 || math.IsInf(e.priority, 0) || math.IsNaN(e.priority) {
+			t.Fatalf("bad priority: %v", e.priority)
 		}
 	}
 }
 
 func TestExpDecaySampleSnapshot(t *testing.T) {
 	now := time.Now()
-	rand.Seed(1)
-	s := NewExpDecaySample(100, 0.99)
+	s := newExpDecaySampleSeeded(100, 0.99, 1)
 	for i := 1; i <= 10000; i++ {
-		s.(*ExpDecaySample).update(now.Add(time.Duration(i)), int64(i))
+		s.update(now.Add(time.Duration(i)), int64(i))
 	}
 	snapshot := s.Snapshot()
 	s.Update(1)
@@ -194,10 +213,9 @@ func TestExpDecaySampleSnapshot(t *testing.T) {
 
 func TestExpDecaySampleStatistics(t *testing.T) {
 	now := time.Now()
-	rand.Seed(1)
-	s := NewExpDecaySample(100, 0.99)
+	s := newExpDecaySampleSeeded(100, 0.99, 1)
 	for i := 1; i <= 10000; i++ {
-		s.(*ExpDecaySample).update(now.Add(time.Duration(i)), int64(i))
+		s.update(now.Add(time.Duration(i)), int64(i))
 	}
 	testExpDecaySampleStatistics(t, s)
 }
@@ -275,28 +293,32 @@ func benchmarkSample(b *testing.B, s Sample) {
 	b.Logf("GC cost: %d ns/op", int(memStats.PauseTotalNs-pauseTotalNs)/b.N)
 }
 
+// testExpDecaySampleStatistics pins the reservoir contents for a fixed RNG
+// seed.  Decay is measured in event time, so after 10000 observations through
+// a size-100 reservoir the surviving values are heavily biased toward the most
+// recent ~hundreds of observations, regardless of the wall-clock spacing.
 func testExpDecaySampleStatistics(t *testing.T, s Sample) {
 	if count := s.Count(); 10000 != count {
 		t.Errorf("s.Count(): 10000 != %v\n", count)
 	}
-	if min := s.Min(); 107 != min {
-		t.Errorf("s.Min(): 107 != %v\n", min)
+	if min := s.Min(); 9428 != min {
+		t.Errorf("s.Min(): 9428 != %v\n", min)
 	}
-	if max := s.Max(); 10000 != max {
-		t.Errorf("s.Max(): 10000 != %v\n", max)
+	if max := s.Max(); 9999 != max {
+		t.Errorf("s.Max(): 9999 != %v\n", max)
 	}
-	if mean := s.Mean(); 4965.98 != mean {
-		t.Errorf("s.Mean(): 4965.98 != %v\n", mean)
+	if mean := s.Mean(); 9890.52 != mean {
+		t.Errorf("s.Mean(): 9890.52 != %v\n", mean)
 	}
-	if stdDev := s.StdDev(); 2959.825156930727 != stdDev {
-		t.Errorf("s.StdDev(): 2959.825156930727 != %v\n", stdDev)
+	if stdDev := s.StdDev(); 104.39851339937748 != stdDev {
+		t.Errorf("s.StdDev(): 104.39851339937748 != %v\n", stdDev)
 	}
 	ps := s.Percentiles([]float64{0.5, 0.75, 0.99})
-	if 4615 != ps[0] {
-		t.Errorf("median: 4615 != %v\n", ps[0])
+	if 9923 != ps[0] {
+		t.Errorf("median: 9923 != %v\n", ps[0])
 	}
-	if 7672 != ps[1] {
-		t.Errorf("75th percentile: 7672 != %v\n", ps[1])
+	if 9965.75 != ps[1] {
+		t.Errorf("75th percentile: 9965.75 != %v\n", ps[1])
 	}
 	if 9998.99 != ps[2] {
 		t.Errorf("99th percentile: 9998.99 != %v\n", ps[2])
