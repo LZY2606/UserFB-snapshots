@@ -1,0 +1,276 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed src="erp">
+  <item id="0" sku="SKU-36108" status='ok'>
+    <name>Cable 0</name>
+    <price cur="USD">76.16</price>
+    <desc><![CDATA[<b>bold</b> & raw]]></desc>
+    <stock/>
+  </item>
+  <item id="1" sku="SKU-86799" status='held'>
+    <name>Bolt &amp; Nut 1</name>
+    <price cur="USD">446.69</price>
+      <tag k="sale"/>
+    <stock/>
+  </item>
+  <item id="2" sku="SKU-84773" status='ok'>
+    <name>Lamp 2</name>
+    <price cur="USD">364.40</price>
+      <tag k="sale"/>
+      <tag k="eco"/>
+    <desc><![CDATA[<b>bold</b> & raw]]></desc>
+    <stock/>
+  </item>
+  <item id="3" sku="SKU-16526" status='held'>
+    <name>Bolt &amp; Nut 3</name>
+    <price cur="USD">27.30</price>
+    <!-- legacy row -->
+    <stock/>
+  </item>
+  <item id="4" sku="SKU-28864" status='ok'>
+    <name>Cable 4</name>
+    <price cur="USD">353.02</price>
+    <stock/>
+  </item>
+  <item id="5" sku="SKU-90857" status='held'>
+    <name>Bolt &amp; Nut 5</name>
+    <price cur="USD">65.79</price>
+      <tag k="new"/>
+    <!-- legacy row -->
+    <stock/>
+  </item>
+  <item id="6" sku="SKU-95243" status='held'>
+    <name>Widget 6</name>
+    <price cur="USD">51.62</price>
+      <tag k="sale"/>
+    <!-- legacy row -->
+    <stock/>
+  </item>
+  <item id="7" sku="SKU-62430" status='ok'>
+    <name>Bolt &amp; Nut 7</name>
+    <price cur="USD">81.54</price>
+    <stock/>
+  </item>
+  <item id="8" sku="SKU-01217" status='held'>
+    <name>Gadget 8</name>
+    <price cur="USD">110.39</price>
+      <tag k="sale"/>
+    <!-- legacy row -->
+    <stock/>
+  </item>
+  <item id="9" sku="SKU-86735" status='ok'>
+    <name>Widget 9</name>
+    <price cur="USD">36.76</price>
+      <tag k="sale"/>
+    <desc><![CDATA[<b>bold</b> & raw]]></desc>
+    <stock/>
+  </item>
+  <item id="10" sku="SKU-05274" status='ok'>
+    <name>Lamp 10</name>
+    <price cur="USD">262.21</price>
+      <tag k="sale"/>
+      <tag k="new"/>
+    <!-- legacy row -->
+    <stock/>
+  </item>
+  <item id="11" sku="SKU-30606" status='ok'>
+    <name>Gadget 11</name>
+    <price cur="USD">130.78</price>
+      <tag k="sale"/>
+    <!-- legacy row -->
+    <stock/>
+  </item>
+  <item id="12" sku="SKU-80711" status='held'>
+    <name>Widget 12</name>
+    <price cur="USD">420.21</price>
+      <tag k="sale"/>
+    <!-- legacy row -->
+    <stock/>
+  </item>
+  <item id="13" sku="SKU-40386" status='held'>
+    <name>Bolt &amp; Nut 13</name>
+    <price cur="USD">109.09</price>
+    <stock/>
+  </item>
+  <item id="14" sku="SKU-68938" status='ok'>
+    <name>Lamp 14</name>
+    <price cur="USD">329.00</price>
+      <tag k="eco"/>
+      <tag k="eco"/>
+    <!-- legacy row -->
+    <stock/>
+  </item>
+  <item id="15" sku="SKU-72075" status='ok'>
+    <name>Bolt &amp; Nut 15</name>
+    <price cur="USD">75.05</price>
+    <stock/>
+  </item>
+  <item id="16" sku="SKU-15600" status='ok'>
+    <name>Gadget 16</name>
+    <price cur="USD">318.57</price>
+      <tag k="eco"/>
+      <tag k="sale"/>
+    <desc><![CDATA[<b>bold</b> & raw]]></desc>
+    <stock/>
+  </item>
+  <item id="17" sku="SKU-71382" status='held'>
+    <name>Bolt &amp; Nut 17</name>
+    <price cur="USD">64.26</price>
+      <tag k="new"/>
+      <tag k="sale"/>
+    <!-- legacy row -->
+    <stock/>
+  </item>
+  <item id="18" sku="SKU-99805" status='ok'>
+    <name>Lamp 18</name>
+    <price cur="USD">71.56</price>
+      <tag k="new"/>
+    <!-- legacy row -->
+    <stock/>
+  </item>
+  <item id="19" sku="SKU-40776" status='held'>
+    <name>Bolt &amp; Nut 19</name>
+    <price cur="USD">330.83</price>
+      <tag k="sale"/>
+      <tag k="new"/>
+    <desc><![CDATA[<b>bold</b> & raw]]></desc>
+    <stock/>
+  </item>
+  <item id="20" sku="SKU-24843" status='ok'>
+    <name>Bolt &amp; Nut 20</name>
+    <price cur="USD">154.26</price>
+      <tag k="sale"/>
+      <tag k="new"/>
+    <desc><![CDATA[<b>bold</b> & raw]]></desc>
+    <stock/>
+  </item>
+  <item id="21" sku="SKU-84410" status='held'>
+    <name>Widget 21</name>
+    <price cur="USD">166.47</price>
+      <tag k="new"/>
+    <desc><![CDATA[<b>bold</b> & raw]]></desc>
+    <stock/>
+  </item>
+  <item id="22" sku="SKU-51156" status='held'>
+    <name>Gadget 22</name>
+    <price cur="USD">17.39</price>
+      <tag k="eco"/>
+      <tag k="new"/>
+    <stock/>
+  </item>
+  <item id="23" sku="SKU-56512" status='held'>
+    <name>Cable 23</name>
+    <price cur="USD">303.02</price>
+      <tag k="new"/>
+    <desc><![CDATA[<b>bold</b> & raw]]></desc>
+    <stock/>
+  </item>
+  <item id="24" sku="SKU-36602" status='held'>
+    <name>Lamp 24</name>
+    <price cur="USD">245.67</price>
+      <tag k="new"/>
+      <tag k="sale"/>
+    <!-- legacy row -->
+    <stock/>
+  </item>
+  <item id="25" sku="SKU-11231" status='held'>
+    <name>Lamp 25</name>
+    <price cur="USD">471.35</price>
+    <!-- legacy row -->
+    <stock/>
+  </item>
+  <item id="26" sku="SKU-75571" status='held'>
+    <name>Gadget 26</name>
+    <price cur="USD">476.14</price>
+      <tag k="sale"/>
+      <tag k="new"/>
+    <!-- legacy row -->
+    <stock/>
+  </item>
+  <item id="27" sku="SKU-62687" status='held'>
+    <name>Lamp 27</name>
+    <price cur="USD">467.70</price>
+      <tag k="sale"/>
+    <desc><![CDATA[<b>bold</b> & raw]]></desc>
+    <stock/>
+  </item>
+  <item id="28" sku="SKU-33792" status='held'>
+    <name>Bolt &amp; Nut 28</name>
+    <price cur="USD">70.65</price>
+      <tag k="new"/>
+    <stock/>
+  </item>
+  <item id="29" sku="SKU-81872" status='ok'>
+    <name>Widget 29</name>
+    <price cur="USD">165.97</price>
+      <tag k="new"/>
+      <tag k="sale"/>
+    <stock/>
+  </item>
+  <item id="30" sku="SKU-90350" status='ok'>
+    <name>Widget 30</name>
+    <price cur="USD">316.79</price>
+      <tag k="new"/>
+    <stock/>
+  </item>
+  <item id="31" sku="SKU-17636" status='held'>
+    <name>Cable 31</name>
+    <price cur="USD">37.67</price>
+      <tag k="new"/>
+    <!-- legacy row -->
+    <stock/>
+  </item>
+  <item id="32" sku="SKU-21683" status='ok'>
+    <name>Cable 32</name>
+    <price cur="USD">488.25</price>
+      <tag k="eco"/>
+      <tag k="eco"/>
+    <desc><![CDATA[<b>bold</b> & raw]]></desc>
+    <stock/>
+  </item>
+  <item id="33" sku="SKU-61850" status='held'>
+    <name>Cable 33</name>
+    <price cur="USD">158.11</price>
+      <tag k="new"/>
+    <stock/>
+  </item>
+  <item id="34" sku="SKU-20444" status='ok'>
+    <name>Cable 34</name>
+    <price cur="USD">289.54</price>
+      <tag k="sale"/>
+      <tag k="sale"/>
+    <desc><![CDATA[<b>bold</b> & raw]]></desc>
+    <stock/>
+  </item>
+  <item id="35" sku="SKU-58612" status='held'>
+    <name>Bolt &amp; Nut 35</name>
+    <price cur="USD">215.43</price>
+      <tag k="sale"/>
+      <tag k="eco"/>
+    <desc><![CDATA[<b>bold</b> & raw]]></desc>
+    <stock/>
+  </item>
+  <item id="36" sku="SKU-20809" status='ok'>
+    <name>Cable 36</name>
+    <price cur="USD">499.20</price>
+      <tag k="new"/>
+      <tag k="eco"/>
+    <desc><![CDATA[<b>bold</b> & raw]]></desc>
+    <stock/>
+  </item>
+  <item id="37" sku="SKU-18685" status='ok'>
+    <name>Gadget 37</name>
+    <price cur="USD">289.60</price>
+    <desc><![CDATA[<b>bold</b> & raw]]></desc>
+    <stock/>
+  </item>
+  <item id="38" sku="SKU-62405" status='ok'>
+    <name>Bolt &amp; Nut 38</name>
+    <price cur="USD">141.69</price>
+    <stock/>
+  </item>
+  <item id="39" sku="SKU-51780" status='ok'>
+    <name>Bolt &amp; Nut 39</name>
+    <price cur="USD">369.75</price>
+    <stock/>
+  </item>
+</feed>
