@@ -1,7 +1,7 @@
 use std::ops::Range;
 use std::str::{from_utf8, from_utf8_unchecked};
 
-use crate::errors::{JsonErrorType, JsonResult, json_err, json_error};
+use crate::errors::{JsonError, JsonErrorType, JsonResult, json_err, json_error};
 use crate::simd::decode_string_chunk;
 
 pub type Tape = Vec<u8>;
@@ -281,6 +281,225 @@ fn parse_u4(data: &[u8], mut index: usize) -> JsonResult<(u16, usize)> {
         n = (n << 4) + hex;
     }
     Ok((n, index))
+}
+
+/// What happened after an [`IncrementalString`] drove over the bytes available so far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StringEvent {
+    /// The closing quote was reached; the string is complete.
+    Closed,
+    /// The buffer ended in the middle of the string; more bytes may finish it.
+    Open,
+}
+
+/// A string decoded one feed at a time, the way [`crate::PartialJson`] receives its input.
+///
+/// It is an incremental restatement of [`StringDecoder`] plus `decode_to_tape`: plain runs are
+/// copied raw through the same [`decode_string_chunk`] scan, escapes go through the same
+/// [`parse_escape`], and UTF-8 is validated the same way [`to_str`] does, including truncating an
+/// incomplete tail in trailing-string mode. Every error therefore has the same type and index
+/// whichever way the bytes were cut.
+pub(crate) struct IncrementalString {
+    /// Decoded bytes so far: plain runs raw, escapes already resolved.
+    out: Vec<u8>,
+    /// Length up to which `out` is known valid UTF-8; the tail, if any, is an incomplete sequence.
+    valid_len: usize,
+    /// Index one byte past everything consumed in the document buffer.
+    next: usize,
+    /// The index just after the opening quote.
+    start: usize,
+    /// The last consumed byte was an unescaped backslash, so `next` points at the escape inner.
+    escaped: bool,
+    /// Whether an unterminated string is a value: true for trailing-string mode, false for
+    /// object keys (which always decode strictly) and for [`crate::PartialMode::On`] values.
+    trailing: bool,
+    /// First definite (not merely incomplete) UTF-8 error's document index, if any. It is only
+    /// raised when no higher-priority scan error (control character, bad escape) shows up, since
+    /// the one-piece parser scans the whole string before its `to_str` UTF-8 check.
+    utf8_error: Option<usize>,
+}
+
+impl IncrementalString {
+    /// Start just after the opening quote, which sits at `start - 1`. `trailing` mirrors the
+    /// `allow_partial` argument [`StringDecoder`] is given: object keys always pass false.
+    pub(crate) fn new(start: usize, trailing: bool) -> Self {
+        Self {
+            out: Vec::new(),
+            valid_len: 0,
+            next: start,
+            start,
+            escaped: false,
+            trailing,
+            utf8_error: None,
+        }
+    }
+
+    pub(crate) fn next_index(&self) -> usize {
+        self.next
+    }
+
+    /// The decoded prefix that is valid UTF-8, i.e. what a partial parse would return.
+    pub(crate) fn valid_prefix(&self) -> &str {
+        // SAFETY: `valid_len` is only advanced past slices that checked out as UTF-8.
+        unsafe { from_utf8_unchecked(&self.out[..self.valid_len]) }
+    }
+
+    /// A definite UTF-8 error recorded while the string is still open. In trailing-string mode a
+    /// one-piece parse reports it at an end-of-input pause, yet it can still be superseded by a
+    /// later scan-level error (control character, bad escape), so the caller must not treat it as
+    /// the stream's final error.
+    pub(crate) fn pending_utf8_error(&self) -> Option<JsonError> {
+        self.utf8_error.map(|index| json_error!(InvalidUnicodeCodePoint, index))
+    }
+
+    /// Resume decoding against the whole document buffer (previous feeds plus the newly appended
+    /// bytes). Whether an unterminated string is kept as a value was fixed at construction and
+    /// mirrors the `allow_partial` argument [`StringDecoder`] gets.
+    pub(crate) fn drive(&mut self, data: &[u8]) -> JsonResult<StringEvent> {
+        let mut index = self.next;
+        loop {
+            if self.escaped {
+                // Retried on every feed until the escape is complete, so a partial `\u` sequence
+                // is re-decoded from its `u` once the rest of it has arrived.
+                let Some(&inner) = data.get(index) else {
+                    self.next = index;
+                    if self.trailing {
+                        return Ok(StringEvent::Open);
+                    }
+                    return json_err!(EofWhileParsingString, data.len());
+                };
+                match inner {
+                    b'"' | b'\\' | b'/' => {
+                        self.out.push(inner);
+                        self.valid_len = self.out.len();
+                        index += 1;
+                        self.escaped = false;
+                    }
+                    b'b' => {
+                        self.out.push(0x08);
+                        self.valid_len = self.out.len();
+                        index += 1;
+                        self.escaped = false;
+                    }
+                    b'f' => {
+                        self.out.push(0x0C);
+                        self.valid_len = self.out.len();
+                        index += 1;
+                        self.escaped = false;
+                    }
+                    b'n' => {
+                        self.out.push(b'\n');
+                        self.valid_len = self.out.len();
+                        index += 1;
+                        self.escaped = false;
+                    }
+                    b'r' => {
+                        self.out.push(b'\r');
+                        self.valid_len = self.out.len();
+                        index += 1;
+                        self.escaped = false;
+                    }
+                    b't' => {
+                        self.out.push(b'\t');
+                        self.valid_len = self.out.len();
+                        index += 1;
+                        self.escaped = false;
+                    }
+                    b'u' => match parse_escape(data, index) {
+                        Ok((c, new_index)) => {
+                            self.out.extend_from_slice(c.encode_utf8(&mut [0_u8; 4]).as_bytes());
+                            self.valid_len = self.out.len();
+                            // `parse_escape` stops on the last hex digit; the escape occupies one
+                            // more byte, matching `decode_to_tape`'s `index = new_index; index += 1`.
+                            index = new_index + 1;
+                            self.escaped = false;
+                        }
+                        Err(e) if e.error_type == JsonErrorType::EofWhileParsingString => {
+                            if !self.trailing {
+                                return Err(e);
+                            }
+                            self.next = index;
+                            return Ok(StringEvent::Open);
+                        }
+                        Err(e) => return Err(e),
+                    },
+                    _ => return json_err!(InvalidEscape, index),
+                }
+            }
+
+            // Always scan leniently: the mode-specific EOF and UTF-8 handling lives in this
+            // struct, while control characters still come back as hard errors from here.
+            match decode_string_chunk(data, index, true, true)? {
+                (StringChunk::StringEnd, _, at) => {
+                    self.append_run(data, index, at);
+                    self.next = at;
+                    if at == data.len() {
+                        if self.trailing {
+                            // A definite UTF-8 error is reported at an end-of-input pause, but it
+                            // is not final: a control character or bad escape arriving in a later
+                            // feed must be able to supersede it, since a one-piece parse scans
+                            // the whole string before its UTF-8 check. Leave the string open and
+                            // let the caller surface `utf8_error` as a non-terminal error.
+                            return Ok(StringEvent::Open);
+                        }
+                        // Strict strings never run `to_str` on an unfinished string: an open
+                        // string ending here is always an EOF error, whatever its UTF-8 state.
+                        return json_err!(EofWhileParsingString, at);
+                    }
+                    // The closing quote was reached, so no scan error remains: a recorded UTF-8
+                    // error is now the strongest thing `to_str` could report, in either mode.
+                    if let Some(err_index) = self.utf8_error {
+                        return json_err!(InvalidUnicodeCodePoint, err_index);
+                    }
+                    if self.trailing {
+                        // An incomplete sequence at the quote is truncated, like `to_str` does.
+                        if let Err(e) = from_utf8(&self.out) {
+                            self.valid_len = e.valid_up_to();
+                        }
+                    } else if let Err(e) = from_utf8(&self.out) {
+                        // Strict strings validate the whole content only once the quote is found;
+                        // here an incomplete tail errors just like an invalid one.
+                        return json_err!(InvalidUnicodeCodePoint, self.start + e.valid_up_to());
+                    } else {
+                        self.valid_len = self.out.len();
+                    }
+                    self.next = at + 1;
+                    return Ok(StringEvent::Closed);
+                }
+                (StringChunk::Backslash, _, at) => {
+                    self.append_run(data, index, at);
+                    self.escaped = true;
+                    index = at + 1;
+                    self.next = index;
+                }
+            }
+        }
+    }
+
+    /// Copy a plain (unescaped) run and track the valid UTF-8 boundary. Hard errors are not raised
+    /// here: a control character later in the same feed must take precedence, so definite
+    /// invalidity is recorded and reported by [`drive`](Self::drive) at the next pause or quote.
+    fn append_run(&mut self, data: &[u8], start: usize, end: usize) {
+        self.out.extend_from_slice(&data[start..end]);
+        if self.valid_len == self.out.len() {
+            return;
+        }
+        match from_utf8(&self.out[self.valid_len..]) {
+            // a previously incomplete tail just became valid together with the new bytes
+            Ok(_) => self.valid_len = self.out.len(),
+            Err(e) if e.error_len().is_none() && self.trailing => {
+                // incomplete sequence at the end: keep its bytes, expose only the valid prefix
+                self.valid_len += e.valid_up_to();
+            }
+            Err(e) if e.error_len().is_some() && self.utf8_error.is_none() => {
+                // definite invalidity: remember the first one; keep all bytes for later scans.
+                // An incomplete tail is deliberately not recorded: it is truncated in trailing
+                // mode, or becomes an error only if a closing quote arrives before completion.
+                self.utf8_error = Some(self.start + self.valid_len + e.valid_up_to());
+            }
+            Err(_) => {}
+        }
+    }
 }
 
 /// A string decoder that returns the range of the string.

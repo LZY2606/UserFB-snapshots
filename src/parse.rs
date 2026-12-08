@@ -74,6 +74,19 @@ impl<'j> Parser<'j> {
         self.data.get(range)
     }
 
+    /// The whole buffer the parser is reading.
+    pub(crate) fn data(&self) -> &'j [u8] {
+        self.data
+    }
+
+    pub(crate) fn index(&self) -> usize {
+        self.index
+    }
+
+    pub(crate) fn set_index(&mut self, index: usize) {
+        self.index = index;
+    }
+
     pub fn current_position(&self) -> LinePosition {
         LinePosition::find(self.data, self.index)
     }
@@ -222,10 +235,16 @@ impl<'j> Parser<'j> {
     {
         let (output, index) = D::decode(self.data, self.index, tape, false)?;
         self.index = index;
+        self.expect_colon()?;
+        Ok(output)
+    }
+
+    /// Consume whitespace and the colon following an object key.
+    pub(crate) fn expect_colon(&mut self) -> JsonResult<()> {
         if let Some(next) = self.eat_whitespace() {
             if next == b':' {
                 self.index += 1;
-                Ok(output)
+                Ok(())
             } else {
                 json_err!(ExpectedColon, self.index)
             }

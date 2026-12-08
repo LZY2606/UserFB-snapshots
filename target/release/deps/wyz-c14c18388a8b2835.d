@@ -1,0 +1,11 @@
+/Users/lzy/pro/UserFB/workspace/B01802/attempts/20261208T173751197541Z/repo/target/release/deps/wyz-c14c18388a8b2835.d: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/wyz-0.5.1/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/wyz-0.5.1/src/bidi.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/wyz-0.5.1/src/comu.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/wyz-0.5.1/src/fmt.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/wyz-0.5.1/src/range.rs
+
+/Users/lzy/pro/UserFB/workspace/B01802/attempts/20261208T173751197541Z/repo/target/release/deps/libwyz-c14c18388a8b2835.rlib: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/wyz-0.5.1/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/wyz-0.5.1/src/bidi.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/wyz-0.5.1/src/comu.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/wyz-0.5.1/src/fmt.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/wyz-0.5.1/src/range.rs
+
+/Users/lzy/pro/UserFB/workspace/B01802/attempts/20261208T173751197541Z/repo/target/release/deps/libwyz-c14c18388a8b2835.rmeta: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/wyz-0.5.1/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/wyz-0.5.1/src/bidi.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/wyz-0.5.1/src/comu.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/wyz-0.5.1/src/fmt.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/wyz-0.5.1/src/range.rs
+
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/wyz-0.5.1/src/lib.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/wyz-0.5.1/src/bidi.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/wyz-0.5.1/src/comu.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/wyz-0.5.1/src/fmt.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/wyz-0.5.1/src/range.rs:
