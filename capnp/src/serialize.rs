@@ -294,11 +294,7 @@ where
     let Some(owned_segments_builder) = read_segment_table(&mut read, options)? else {
         return Err(Error::from_kind(ErrorKind::PrematureEndOfFile));
     };
-    read_segments(
-        &mut read,
-        owned_segments_builder.into_owned_segments(),
-        options,
-    )
+    read_segments(&mut read, owned_segments_builder, options)
 }
 
 /// Like `read_message()`, but returns None instead of an error if there are zero bytes left in
@@ -319,7 +315,7 @@ where
     };
     Ok(Some(read_segments(
         &mut read,
-        owned_segments_builder.into_owned_segments(),
+        owned_segments_builder,
         options,
     )?))
 }
@@ -466,7 +462,7 @@ where
 
     let segment_count = u32::from_le_bytes(buf[0..4].try_into().unwrap()).wrapping_add(1) as usize;
 
-    if segment_count == 0 {
+    if segment_count >= SEGMENTS_COUNT_LIMIT || segment_count == 0 {
         return Err(Error::from_kind(ErrorKind::InvalidNumberOfSegments(
             segment_count,
         )));
@@ -510,17 +506,117 @@ where
 }
 
 #[cfg(feature = "alloc")]
-/// Reads segments from `read`.
+/// Reads segments from `read` and assembles an [`OwnedSegments`] message.
 fn read_segments<R>(
     read: &mut R,
-    mut owned_segments: OwnedSegments,
+    segment_lengths_builder: SegmentLengthsBuilder,
     options: message::ReaderOptions,
 ) -> Result<message::Reader<OwnedSegments>>
 where
     R: Read,
 {
-    read.read_exact(&mut owned_segments[..])?;
-    Ok(crate::message::Reader::new(owned_segments, options))
+    let total_words = segment_lengths_builder.total_words();
+    let segment_indices = segment_lengths_builder.to_segment_indices();
+    let owned_space = read_body_words(read, total_words)?;
+    Ok(crate::message::Reader::new(
+        OwnedSegments {
+            segment_indices,
+            owned_space,
+        },
+        options,
+    ))
+}
+
+/// Maximum number of body bytes pulled from the underlying reader per `read()`
+/// call. Kept small so that a truncated message whose segment table claims a
+/// huge body only touches a small amount of heap before the short read is
+/// detected.
+#[cfg(feature = "alloc")]
+const BODY_READ_CHUNK_BYTES: usize = 64 * 1024;
+
+/// Reads exactly `total_words * BYTES_PER_WORD` body bytes from `read` into a
+/// freshly allocated [`crate::Word`] vector.
+///
+/// The vector's capacity grows as bytes are received instead of reserving the
+/// full claimed size up front. This matters for malformed/truncated input: a
+/// segment table can claim millions of words while the stream contains only a
+/// handful of body bytes, and eagerly allocating the claim would exhaust the
+/// per-message heap budget before the truncation is noticed. A clean early
+/// EOF returns [`ErrorKind::FailedToFillTheWholeBuffer`], the same category as
+/// [`Read::read_exact`].
+#[cfg(feature = "alloc")]
+fn read_body_words<R>(read: &mut R, total_words: usize) -> Result<alloc::vec::Vec<crate::Word>>
+where
+    R: Read,
+{
+    let total_bytes = total_words
+        .checked_mul(BYTES_PER_WORD)
+        .ok_or_else(|| Error::from_kind(ErrorKind::MessageSizeOverflow))?;
+
+    let mut owned_space: alloc::vec::Vec<crate::Word> = alloc::vec::Vec::new();
+    let mut chunk = [0u8; BODY_READ_CHUNK_BYTES];
+    let mut written = 0usize;
+
+    while written < total_bytes {
+        let want = core::cmp::min(chunk.len(), total_bytes - written);
+        let n = read.read(&mut chunk[..want])?;
+        if n == 0 {
+            return Err(Error::from_kind(ErrorKind::FailedToFillTheWholeBuffer));
+        }
+
+        // The vector's logical length stays zero until the complete body has
+        // been read; bytes are written through the raw pointer below. Grow the
+        // capacity to cover `written + n` bytes. Growth is geometric while data
+        // arrives, but the final growth lands on the known total word count so
+        // that a small remainder does not double the buffer past the message
+        // size.
+        let needed_words = (written + n).div_ceil(BYTES_PER_WORD);
+        ensure_body_capacity(&mut owned_space, needed_words, total_words);
+
+        // SAFETY: `ensure_body_capacity` guarantees capacity for at least
+        // `needed_words` `Word`s, i.e. `needed_words * BYTES_PER_WORD` bytes,
+        // and `needed_words * BYTES_PER_WORD >= written + n`. `Word` is
+        // `#[repr(C, align(8))]`, so the destination is suitably aligned for
+        // the byte copy and for the runtime's pointer casts.
+        unsafe {
+            let dst = owned_space.as_mut_ptr() as *mut u8;
+            core::ptr::copy_nonoverlapping(chunk.as_ptr(), dst.add(written), n);
+        }
+        written += n;
+    }
+
+    // SAFETY: exactly `total_bytes == total_words * BYTES_PER_WORD` bytes have
+    // been copied into the allocation, so setting the length to `total_words`
+    // exposes precisely the received body.
+    unsafe {
+        owned_space.set_len(total_words);
+    }
+    Ok(owned_space)
+}
+
+/// Ensures `vec` has capacity for at least `needed_words` words, using
+/// geometric growth that never targets more than the known `total_words` of
+/// the message body.
+#[cfg(feature = "alloc")]
+fn ensure_body_capacity(
+    vec: &mut alloc::vec::Vec<crate::Word>,
+    needed_words: usize,
+    total_words: usize,
+) {
+    if vec.capacity() >= needed_words {
+        return;
+    }
+    let target = if needed_words >= total_words {
+        total_words
+    } else {
+        let doubled = vec.capacity().saturating_mul(2);
+        if doubled >= total_words {
+            total_words
+        } else {
+            core::cmp::max(needed_words, doubled)
+        }
+    };
+    vec.reserve_exact(target);
 }
 
 /// Constructs a flat vector containing the entire message, including a segment header.

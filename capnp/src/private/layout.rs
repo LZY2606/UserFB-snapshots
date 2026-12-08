@@ -560,7 +560,11 @@ mod wire_helpers {
                 let ptr = seg_start
                     .wrapping_add((*reff).far_position_in_segment() as usize * BYTES_PER_WORD);
 
-                bounds_check(arena, far_segment_id, ptr, 1, WirePointerKind::Far)?;
+                // A double-far landing pad occupies two words: the inner far
+                // pointer and the tag word immediately following it. Check both
+                // before either is dereferenced.
+                let pad_words: usize = if (*reff).is_double_far() { 2 } else { 1 };
+                bounds_check(arena, far_segment_id, ptr, pad_words, WirePointerKind::Far)?;
 
                 let pad: *const WirePointer = ptr as *const _;
 
@@ -2496,6 +2500,12 @@ mod wire_helpers {
                 }
             }
 
+            if nesting_limit <= 0 {
+                return Err(Error::from_kind(
+                    ErrorKind::MessageIsTooDeeplyNestedOrContainsCycles,
+                ));
+            }
+
             let (ptr, reff, segment_id) = follow_fars(arena, reff, segment_id)?;
 
             let data_size_words = (*reff).struct_data_size();
@@ -2617,6 +2627,12 @@ mod wire_helpers {
                     let ptr_count = (*tag).struct_ptr_count();
                     let words_per_element = (*tag).struct_word_size();
 
+                    if words_per_element == 0 {
+                        // Watch out for lists of zero-sized structs, which can claim to be
+                        // arbitrarily large without having sent actual data.
+                        amplified_read(arena, u64::from(size))?;
+                    }
+
                     // If a struct list was not expected, then presumably a non-struct list was upgraded
                     // to a struct list. We need to manipulate the pointer to point at the first field
                     // of the struct. Together with the `step` field, this will allow the struct list to
@@ -2669,7 +2685,8 @@ mod wire_helpers {
                     let element_count = (*reff).list_element_count();
                     let step = data_size + pointer_count * u32::try_from(BITS_PER_POINTER).unwrap();
 
-                    let word_count = round_bits_up_to_words(u64::from(element_count * step));
+                    let word_count =
+                        round_bits_up_to_words(u64::from(element_count) * u64::from(step));
                     bounds_check(
                         arena,
                         segment_id,
