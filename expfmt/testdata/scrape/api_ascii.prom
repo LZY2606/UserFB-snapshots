@@ -1,0 +1,1428 @@
+# HELP app_rpc_latency_0 line1\nline2 follower follower follower timeout C:\\data\\wal follower C:\\data\\logs retry
+# TYPE app_rpc_latency_0 histogram
+app_rpc_latency_0_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",code="200",le="0.005"} 18
+app_rpc_latency_0_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",code="200",le="0.01"} 44
+app_rpc_latency_0_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",code="200",le="0.05"} 53
+app_rpc_latency_0_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",code="200",le="0.1"} 87
+app_rpc_latency_0_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",code="200",le="0.5"} 94
+app_rpc_latency_0_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",code="200",le="1"} 130
+app_rpc_latency_0_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",code="200",le="5"} 149
+app_rpc_latency_0_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",code="200",le="+Inf"} 184
+app_rpc_latency_0_sum{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",code="200"} 81.613
+app_rpc_latency_0_count{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",code="200"} 184
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="say \"follower\"",code="500",le="0.005"} 34
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="say \"follower\"",code="500",le="0.01"} 61
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="say \"follower\"",code="500",le="0.05"} 110
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="say \"follower\"",code="500",le="0.1"} 130
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="say \"follower\"",code="500",le="0.5"} 159
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="say \"follower\"",code="500",le="1"} 196
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="say \"follower\"",code="500",le="5"} 225
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="say \"follower\"",code="500",le="+Inf"} 248
+app_rpc_latency_0_sum{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="say \"follower\"",code="500"} 29.977
+app_rpc_latency_0_count{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="say \"follower\"",code="500"} 248
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.1.2:9100",detail="say \"shard-7\" total line1\nline2",code="500",le="0.005"} 26
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.1.2:9100",detail="say \"shard-7\" total line1\nline2",code="500",le="0.01"} 36
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.1.2:9100",detail="say \"shard-7\" total line1\nline2",code="500",le="0.05"} 84
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.1.2:9100",detail="say \"shard-7\" total line1\nline2",code="500",le="0.1"} 105
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.1.2:9100",detail="say \"shard-7\" total line1\nline2",code="500",le="0.5"} 114
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.1.2:9100",detail="say \"shard-7\" total line1\nline2",code="500",le="1"} 145
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.1.2:9100",detail="say \"shard-7\" total line1\nline2",code="500",le="5"} 171
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.1.2:9100",detail="say \"shard-7\" total line1\nline2",code="500",le="+Inf"} 173
+app_rpc_latency_0_sum{job="ingester",instance="10.0.1.2:9100",detail="say \"shard-7\" total line1\nline2",code="500"} 96.202
+app_rpc_latency_0_count{job="ingester",instance="10.0.1.2:9100",detail="say \"shard-7\" total line1\nline2",code="500"} 173
+app_rpc_latency_0_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="say \"follower\" ok total",le="0.005"} 42
+app_rpc_latency_0_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="say \"follower\" ok total",le="0.01"} 46
+app_rpc_latency_0_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="say \"follower\" ok total",le="0.05"} 49
+app_rpc_latency_0_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="say \"follower\" ok total",le="0.1"} 95
+app_rpc_latency_0_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="say \"follower\" ok total",le="0.5"} 139
+app_rpc_latency_0_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="say \"follower\" ok total",le="1"} 158
+app_rpc_latency_0_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="say \"follower\" ok total",le="5"} 199
+app_rpc_latency_0_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="say \"follower\" ok total",le="+Inf"} 235
+app_rpc_latency_0_sum{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="say \"follower\" ok total"} 99.310
+app_rpc_latency_0_count{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="say \"follower\" ok total"} 235
+app_rpc_latency_0_bucket{job="store-gateway",instance="10.0.0.2:9100",code="404",le="0.005"} 22
+app_rpc_latency_0_bucket{job="store-gateway",instance="10.0.0.2:9100",code="404",le="0.01"} 32
+app_rpc_latency_0_bucket{job="store-gateway",instance="10.0.0.2:9100",code="404",le="0.05"} 71
+app_rpc_latency_0_bucket{job="store-gateway",instance="10.0.0.2:9100",code="404",le="0.1"} 78
+app_rpc_latency_0_bucket{job="store-gateway",instance="10.0.0.2:9100",code="404",le="0.5"} 109
+app_rpc_latency_0_bucket{job="store-gateway",instance="10.0.0.2:9100",code="404",le="1"} 112
+app_rpc_latency_0_bucket{job="store-gateway",instance="10.0.0.2:9100",code="404",le="5"} 125
+app_rpc_latency_0_bucket{job="store-gateway",instance="10.0.0.2:9100",code="404",le="+Inf"} 174
+app_rpc_latency_0_sum{job="store-gateway",instance="10.0.0.2:9100",code="404"} 28.743
+app_rpc_latency_0_count{job="store-gateway",instance="10.0.0.2:9100",code="404"} 174
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.1.0:9100",path="/healthz",detail="C:\\data\\tsdb bytes total total",le="0.005"} 24
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.1.0:9100",path="/healthz",detail="C:\\data\\tsdb bytes total total",le="0.01"} 38
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.1.0:9100",path="/healthz",detail="C:\\data\\tsdb bytes total total",le="0.05"} 47
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.1.0:9100",path="/healthz",detail="C:\\data\\tsdb bytes total total",le="0.1"} 52
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.1.0:9100",path="/healthz",detail="C:\\data\\tsdb bytes total total",le="0.5"} 63
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.1.0:9100",path="/healthz",detail="C:\\data\\tsdb bytes total total",le="1"} 72
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.1.0:9100",path="/healthz",detail="C:\\data\\tsdb bytes total total",le="5"} 86
+app_rpc_latency_0_bucket{job="ingester",instance="10.0.1.0:9100",path="/healthz",detail="C:\\data\\tsdb bytes total total",le="+Inf"} 128
+app_rpc_latency_0_sum{job="ingester",instance="10.0.1.0:9100",path="/healthz",detail="C:\\data\\tsdb bytes total total"} 23.334
+app_rpc_latency_0_count{job="ingester",instance="10.0.1.0:9100",path="/healthz",detail="C:\\data\\tsdb bytes total total"} 128
+# HELP app_wal_fsync_1 timeout follower C:\\data\\logs retry seconds
+# TYPE app_wal_fsync_1 summary
+app_wal_fsync_1{job="api-server",instance="10.0.1.0:9100",quantile="0.5"} 0.7979
+app_wal_fsync_1{job="api-server",instance="10.0.1.0:9100",quantile="0.9"} 0.3924
+app_wal_fsync_1{job="api-server",instance="10.0.1.0:9100",quantile="0.99"} 0.3990
+app_wal_fsync_1_sum{job="api-server",instance="10.0.1.0:9100"} 10.354
+app_wal_fsync_1_count{job="api-server",instance="10.0.1.0:9100"} 650
+app_wal_fsync_1{job="store-gateway",instance="10.0.0.0:9100",path="/api/v1/series",detail="timeout",code="500",quantile="0.5"} 0.1513
+app_wal_fsync_1{job="store-gateway",instance="10.0.0.0:9100",path="/api/v1/series",detail="timeout",code="500",quantile="0.9"} 0.1015
+app_wal_fsync_1{job="store-gateway",instance="10.0.0.0:9100",path="/api/v1/series",detail="timeout",code="500",quantile="0.99"} 0.3636
+app_wal_fsync_1_sum{job="store-gateway",instance="10.0.0.0:9100",path="/api/v1/series",detail="timeout",code="500"} 2.550
+app_wal_fsync_1_count{job="store-gateway",instance="10.0.0.0:9100",path="/api/v1/series",detail="timeout",code="500"} 896
+app_wal_fsync_1{job="ingester",instance="10.0.1.1:9100",path="/metrics",quantile="0.5"} 0.4742
+app_wal_fsync_1{job="ingester",instance="10.0.1.1:9100",path="/metrics",quantile="0.9"} 0.1154
+app_wal_fsync_1{job="ingester",instance="10.0.1.1:9100",path="/metrics",quantile="0.99"} 0.4881
+app_wal_fsync_1_sum{job="ingester",instance="10.0.1.1:9100",path="/metrics"} 97.782
+app_wal_fsync_1_count{job="ingester",instance="10.0.1.1:9100",path="/metrics"} 492
+app_wal_fsync_1{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/query",quantile="0.5"} 0.4786
+app_wal_fsync_1{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/query",quantile="0.9"} 0.6921
+app_wal_fsync_1{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/query",quantile="0.99"} 0.5163
+app_wal_fsync_1_sum{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/query"} 20.522
+app_wal_fsync_1_count{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/query"} 975
+app_wal_fsync_1{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/query",code="500",quantile="0.5"} 0.8633
+app_wal_fsync_1{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/query",code="500",quantile="0.9"} 0.6962
+app_wal_fsync_1{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/query",code="500",quantile="0.99"} 0.2611
+app_wal_fsync_1_sum{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/query",code="500"} 36.670
+app_wal_fsync_1_count{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/query",code="500"} 172
+app_wal_fsync_1{job="query-frontend",instance="10.0.0.1:9100",path="/metrics",quantile="0.5"} 0.7884
+app_wal_fsync_1{job="query-frontend",instance="10.0.0.1:9100",path="/metrics",quantile="0.9"} 0.7583
+app_wal_fsync_1{job="query-frontend",instance="10.0.0.1:9100",path="/metrics",quantile="0.99"} 0.1951
+app_wal_fsync_1_sum{job="query-frontend",instance="10.0.0.1:9100",path="/metrics"} 23.939
+app_wal_fsync_1_count{job="query-frontend",instance="10.0.0.1:9100",path="/metrics"} 411
+# HELP app_rpc_latency_2 C:\\data\\wal total C:\\data\\wal total C:\\data\\logs total timeout retry leader line1\nline2
+# TYPE app_rpc_latency_2 gauge
+app_rpc_latency_2{job="api-server",instance="10.0.1.0:9100",detail="ok"} 0.25
+app_rpc_latency_2{job="store-gateway",instance="10.0.0.1:9100",path="/metrics",detail="C:\\data\\logs in-flight retry follower"} 42
+app_rpc_latency_2{job="store-gateway",instance="10.0.1.2:9100",detail="timeout say \"retry\""} 1
+app_rpc_latency_2{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series",code="500"} 1
+app_rpc_latency_2{job="query-frontend",instance="10.0.1.0:9100",path="/healthz"} 42 1733600019901
+app_rpc_latency_2{job="api-server",instance="10.0.1.0:9100"} 42 1733600018554
+# HELP app_wal_fsync_3 follower say "leader" ok
+# TYPE app_wal_fsync_3 counter
+app_wal_fsync_3{job="api-server",instance="10.0.0.1:9100",path="/api/v1/query"} 1
+app_wal_fsync_3{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/series"} 42
+app_wal_fsync_3{job="ingester",instance="10.0.1.2:9100",path="/metrics"} NaN 1733600058658
+app_wal_fsync_3{job="api-server",instance="10.0.1.0:9100",path="/api/v1/query"} 0.25 1733600039685
+app_wal_fsync_3{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series",code="200"} 0.25
+app_wal_fsync_3{job="ingester",instance="10.0.0.1:9100"} 1.5e+06
+# HELP app_queue_depth_4 leader C:\\data\\wal C:\\data\\logs
+# TYPE app_queue_depth_4 counter
+app_queue_depth_4{job="query-frontend",instance="10.0.1.1:9100",detail="ok shard-7",code="200"} 55345 1733600016981
+app_queue_depth_4{job="query-frontend",instance="10.0.1.0:9100",path="/healthz",code="200"} NaN
+app_queue_depth_4{job="api-server",instance="10.0.0.2:9100"} 1.5e+06 1733600029151
+app_queue_depth_4{job="api-server",instance="10.0.1.0:9100",path="/healthz",code="200"} 1 1733600093000
+app_queue_depth_4{job="ingester",instance="10.0.0.2:9100",path="/api/v1/series"} 1.5e+06
+app_queue_depth_4{job="store-gateway",instance="10.0.1.1:9100",path="/metrics",detail="ok",code="500"} 42
+# HELP app_rpc_latency_5 leader line1\nline2 say "leader" total fail retry C:\\data\\tsdb fail shard-7 C:\\data\\wal
+# TYPE app_rpc_latency_5 summary
+app_rpc_latency_5{job="store-gateway",instance="10.0.1.1:9100",path="/metrics",quantile="0.5"} 0.0452
+app_rpc_latency_5{job="store-gateway",instance="10.0.1.1:9100",path="/metrics",quantile="0.9"} 0.1854
+app_rpc_latency_5{job="store-gateway",instance="10.0.1.1:9100",path="/metrics",quantile="0.99"} 0.2690
+app_rpc_latency_5_sum{job="store-gateway",instance="10.0.1.1:9100",path="/metrics"} 0.362
+app_rpc_latency_5_count{job="store-gateway",instance="10.0.1.1:9100",path="/metrics"} 373
+app_rpc_latency_5{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",code="404",quantile="0.5"} 0.1830
+app_rpc_latency_5{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",code="404",quantile="0.9"} 0.3353
+app_rpc_latency_5{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",code="404",quantile="0.99"} 0.0839
+app_rpc_latency_5_sum{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",code="404"} 27.893
+app_rpc_latency_5_count{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",code="404"} 672
+# HELP app_rpc_latency_6 timeout follower timeout
+# TYPE app_rpc_latency_6 gauge
+app_rpc_latency_6{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/series"} 1.5e+06
+app_rpc_latency_6{job="store-gateway",instance="10.0.0.1:9100",path="/api/v1/series",detail="seconds follower seconds ok"} 93216
+app_rpc_latency_6{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series"} 42
+app_rpc_latency_6{job="api-server",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\wal"} 1
+# HELP app_http_requests_7 timeout fail fail leader C:\\data\\tsdb shard-7 seconds line1\nline2 follower shard-7
+# TYPE app_http_requests_7 untyped
+app_http_requests_7{job="ingester",instance="10.0.0.0:9100",path="/healthz",detail="in-flight"} NaN
+app_http_requests_7{job="store-gateway",instance="10.0.1.0:9100"} NaN
+app_http_requests_7{job="api-server",instance="10.0.0.2:9100",path="/healthz",code="200"} 18578 1733600011836
+app_http_requests_7{job="query-frontend",instance="10.0.0.2:9100",path="/metrics"} 1 1733600063719
+# HELP app_http_requests_8 bytes retry C:\\data\\tsdb shard-7 shard-7 ok fail in-flight shard-7 leader
+# TYPE app_http_requests_8 gauge
+app_http_requests_8{job="api-server",instance="10.0.0.2:9100"} 1.5e+06 1733600006765
+app_http_requests_8{job="ingester",instance="10.0.0.1:9100",detail="shard-7 bytes in-flight"} 42
+app_http_requests_8{job="ingester",instance="10.0.1.2:9100",path="/healthz",detail="line1\nline2 timeout"} NaN
+app_http_requests_8{job="store-gateway",instance="10.0.0.2:9100",path="/metrics"} 1.5e+06 1733600085982
+app_http_requests_8{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/query",detail="follower bytes"} NaN
+app_http_requests_8{job="store-gateway",instance="10.0.0.1:9100",path="/api/v1/series",detail="say \"shard-7\" shard-7 fail"} NaN
+# HELP app_wal_fsync_9 C:\\data\\tsdb bytes shard-7 follower say "retry" retry
+# TYPE app_wal_fsync_9 summary
+app_wal_fsync_9{job="store-gateway",instance="10.0.1.2:9100",path="/metrics",quantile="0.5"} 0.0218
+app_wal_fsync_9{job="store-gateway",instance="10.0.1.2:9100",path="/metrics",quantile="0.9"} 0.0322
+app_wal_fsync_9{job="store-gateway",instance="10.0.1.2:9100",path="/metrics",quantile="0.99"} 0.7095
+app_wal_fsync_9_sum{job="store-gateway",instance="10.0.1.2:9100",path="/metrics"} 89.570
+app_wal_fsync_9_count{job="store-gateway",instance="10.0.1.2:9100",path="/metrics"} 485
+app_wal_fsync_9{job="store-gateway",instance="10.0.0.0:9100",path="/healthz",code="200",quantile="0.5"} 0.2238
+app_wal_fsync_9{job="store-gateway",instance="10.0.0.0:9100",path="/healthz",code="200",quantile="0.9"} 0.1521
+app_wal_fsync_9{job="store-gateway",instance="10.0.0.0:9100",path="/healthz",code="200",quantile="0.99"} 0.9719
+app_wal_fsync_9_sum{job="store-gateway",instance="10.0.0.0:9100",path="/healthz",code="200"} 10.889
+app_wal_fsync_9_count{job="store-gateway",instance="10.0.0.0:9100",path="/healthz",code="200"} 846
+app_wal_fsync_9{job="store-gateway",instance="10.0.0.0:9100",path="/api/v1/query",detail="timeout line1\nline2",code="200",quantile="0.5"} 0.6265
+app_wal_fsync_9{job="store-gateway",instance="10.0.0.0:9100",path="/api/v1/query",detail="timeout line1\nline2",code="200",quantile="0.9"} 0.5283
+app_wal_fsync_9{job="store-gateway",instance="10.0.0.0:9100",path="/api/v1/query",detail="timeout line1\nline2",code="200",quantile="0.99"} 0.4374
+app_wal_fsync_9_sum{job="store-gateway",instance="10.0.0.0:9100",path="/api/v1/query",detail="timeout line1\nline2",code="200"} 76.384
+app_wal_fsync_9_count{job="store-gateway",instance="10.0.0.0:9100",path="/api/v1/query",detail="timeout line1\nline2",code="200"} 102
+app_wal_fsync_9{job="api-server",instance="10.0.0.2:9100",path="/api/v1/series",detail="ok shard-7",quantile="0.5"} 0.2786
+app_wal_fsync_9{job="api-server",instance="10.0.0.2:9100",path="/api/v1/series",detail="ok shard-7",quantile="0.9"} 0.3164
+app_wal_fsync_9{job="api-server",instance="10.0.0.2:9100",path="/api/v1/series",detail="ok shard-7",quantile="0.99"} 0.8394
+app_wal_fsync_9_sum{job="api-server",instance="10.0.0.2:9100",path="/api/v1/series",detail="ok shard-7"} 24.236
+app_wal_fsync_9_count{job="api-server",instance="10.0.0.2:9100",path="/api/v1/series",detail="ok shard-7"} 539
+app_wal_fsync_9{job="ingester",instance="10.0.1.1:9100",path="/healthz",code="200",quantile="0.5"} 0.1941
+app_wal_fsync_9{job="ingester",instance="10.0.1.1:9100",path="/healthz",code="200",quantile="0.9"} 0.8848
+app_wal_fsync_9{job="ingester",instance="10.0.1.1:9100",path="/healthz",code="200",quantile="0.99"} 0.6472
+app_wal_fsync_9_sum{job="ingester",instance="10.0.1.1:9100",path="/healthz",code="200"} 8.109
+app_wal_fsync_9_count{job="ingester",instance="10.0.1.1:9100",path="/healthz",code="200"} 234
+# HELP app_queue_depth_10 C:\\data\\logs leader C:\\data\\tsdb shard-7 seconds leader
+# TYPE app_queue_depth_10 summary
+app_queue_depth_10{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series",detail="follower C:\\data\\wal bytes",quantile="0.5"} 0.6653
+app_queue_depth_10{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series",detail="follower C:\\data\\wal bytes",quantile="0.9"} 0.9488
+app_queue_depth_10{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series",detail="follower C:\\data\\wal bytes",quantile="0.99"} 0.1464
+app_queue_depth_10_sum{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series",detail="follower C:\\data\\wal bytes"} 39.346
+app_queue_depth_10_count{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series",detail="follower C:\\data\\wal bytes"} 219
+app_queue_depth_10{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",code="404",quantile="0.5"} 0.8982
+app_queue_depth_10{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",code="404",quantile="0.9"} 0.8836
+app_queue_depth_10{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",code="404",quantile="0.99"} 0.7327
+app_queue_depth_10_sum{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",code="404"} 99.753
+app_queue_depth_10_count{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",code="404"} 954
+app_queue_depth_10{job="ingester",instance="10.0.0.2:9100",path="/healthz",detail="total C:\\data\\wal shard-7 leader",quantile="0.5"} 0.1237
+app_queue_depth_10{job="ingester",instance="10.0.0.2:9100",path="/healthz",detail="total C:\\data\\wal shard-7 leader",quantile="0.9"} 0.9643
+app_queue_depth_10{job="ingester",instance="10.0.0.2:9100",path="/healthz",detail="total C:\\data\\wal shard-7 leader",quantile="0.99"} 0.2074
+app_queue_depth_10_sum{job="ingester",instance="10.0.0.2:9100",path="/healthz",detail="total C:\\data\\wal shard-7 leader"} 35.663
+app_queue_depth_10_count{job="ingester",instance="10.0.0.2:9100",path="/healthz",detail="total C:\\data\\wal shard-7 leader"} 842
+# HELP app_cache_ops_11 leader follower fail leader
+# TYPE app_cache_ops_11 histogram
+app_cache_ops_11_bucket{job="store-gateway",instance="10.0.0.1:9100",code="200",le="0.005"} 29
+app_cache_ops_11_bucket{job="store-gateway",instance="10.0.0.1:9100",code="200",le="0.01"} 33
+app_cache_ops_11_bucket{job="store-gateway",instance="10.0.0.1:9100",code="200",le="0.05"} 36
+app_cache_ops_11_bucket{job="store-gateway",instance="10.0.0.1:9100",code="200",le="0.1"} 52
+app_cache_ops_11_bucket{job="store-gateway",instance="10.0.0.1:9100",code="200",le="0.5"} 64
+app_cache_ops_11_bucket{job="store-gateway",instance="10.0.0.1:9100",code="200",le="1"} 111
+app_cache_ops_11_bucket{job="store-gateway",instance="10.0.0.1:9100",code="200",le="5"} 115
+app_cache_ops_11_bucket{job="store-gateway",instance="10.0.0.1:9100",code="200",le="+Inf"} 153
+app_cache_ops_11_sum{job="store-gateway",instance="10.0.0.1:9100",code="200"} 33.907
+app_cache_ops_11_count{job="store-gateway",instance="10.0.0.1:9100",code="200"} 153
+app_cache_ops_11_bucket{job="query-frontend",instance="10.0.0.2:9100",code="500",le="0.005"} 44
+app_cache_ops_11_bucket{job="query-frontend",instance="10.0.0.2:9100",code="500",le="0.01"} 64
+app_cache_ops_11_bucket{job="query-frontend",instance="10.0.0.2:9100",code="500",le="0.05"} 81
+app_cache_ops_11_bucket{job="query-frontend",instance="10.0.0.2:9100",code="500",le="0.1"} 100
+app_cache_ops_11_bucket{job="query-frontend",instance="10.0.0.2:9100",code="500",le="0.5"} 100
+app_cache_ops_11_bucket{job="query-frontend",instance="10.0.0.2:9100",code="500",le="1"} 146
+app_cache_ops_11_bucket{job="query-frontend",instance="10.0.0.2:9100",code="500",le="5"} 194
+app_cache_ops_11_bucket{job="query-frontend",instance="10.0.0.2:9100",code="500",le="+Inf"} 232
+app_cache_ops_11_sum{job="query-frontend",instance="10.0.0.2:9100",code="500"} 91.646
+app_cache_ops_11_count{job="query-frontend",instance="10.0.0.2:9100",code="500"} 232
+# HELP app_http_requests_12 leader bytes bytes fail fail shard-7
+# TYPE app_http_requests_12 counter
+app_http_requests_12{job="ingester",instance="10.0.0.2:9100",detail="say \"leader\""} 1 1733600008484
+app_http_requests_12{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/series"} 42
+app_http_requests_12{job="api-server",instance="10.0.0.1:9100",path="/healthz"} NaN 1733600017423
+# HELP app_rpc_latency_13 total follower shard-7 fail
+# TYPE app_rpc_latency_13 untyped
+app_rpc_latency_13{job="ingester",instance="10.0.0.1:9100",path="/api/v1/series",detail="leader retry"} NaN 1733600013178
+app_rpc_latency_13{job="api-server",instance="10.0.0.0:9100",path="/api/v1/series"} 1 1733600038492
+app_rpc_latency_13{job="api-server",instance="10.0.0.1:9100",path="/api/v1/series",code="200"} 34071
+app_rpc_latency_13{job="api-server",instance="10.0.0.0:9100",path="/metrics",detail="timeout shard-7 retry"} 53607
+app_rpc_latency_13{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/query",detail="say \"timeout\" C:\\data\\tsdb line1\nline2 follower",code="200"} NaN
+# HELP app_queue_depth_14 total total C:\\data\\wal total line1\nline2 C:\\data\\tsdb timeout C:\\data\\wal C:\\data\\wal
+# TYPE app_queue_depth_14 histogram
+app_queue_depth_14_bucket{job="query-frontend",instance="10.0.1.0:9100",detail="say \"leader\"",code="500",le="0.005"} 23
+app_queue_depth_14_bucket{job="query-frontend",instance="10.0.1.0:9100",detail="say \"leader\"",code="500",le="0.01"} 70
+app_queue_depth_14_bucket{job="query-frontend",instance="10.0.1.0:9100",detail="say \"leader\"",code="500",le="0.05"} 102
+app_queue_depth_14_bucket{job="query-frontend",instance="10.0.1.0:9100",detail="say \"leader\"",code="500",le="0.1"} 112
+app_queue_depth_14_bucket{job="query-frontend",instance="10.0.1.0:9100",detail="say \"leader\"",code="500",le="0.5"} 121
+app_queue_depth_14_bucket{job="query-frontend",instance="10.0.1.0:9100",detail="say \"leader\"",code="500",le="1"} 143
+app_queue_depth_14_bucket{job="query-frontend",instance="10.0.1.0:9100",detail="say \"leader\"",code="500",le="5"} 161
+app_queue_depth_14_bucket{job="query-frontend",instance="10.0.1.0:9100",detail="say \"leader\"",code="500",le="+Inf"} 171
+app_queue_depth_14_sum{job="query-frontend",instance="10.0.1.0:9100",detail="say \"leader\"",code="500"} 52.116
+app_queue_depth_14_count{job="query-frontend",instance="10.0.1.0:9100",detail="say \"leader\"",code="500"} 171
+app_queue_depth_14_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/series",detail="bytes",code="500",le="0.005"} 40
+app_queue_depth_14_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/series",detail="bytes",code="500",le="0.01"} 64
+app_queue_depth_14_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/series",detail="bytes",code="500",le="0.05"} 69
+app_queue_depth_14_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/series",detail="bytes",code="500",le="0.1"} 114
+app_queue_depth_14_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/series",detail="bytes",code="500",le="0.5"} 153
+app_queue_depth_14_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/series",detail="bytes",code="500",le="1"} 197
+app_queue_depth_14_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/series",detail="bytes",code="500",le="5"} 207
+app_queue_depth_14_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/series",detail="bytes",code="500",le="+Inf"} 247
+app_queue_depth_14_sum{job="api-server",instance="10.0.0.0:9100",path="/api/v1/series",detail="bytes",code="500"} 78.583
+app_queue_depth_14_count{job="api-server",instance="10.0.0.0:9100",path="/api/v1/series",detail="bytes",code="500"} 247
+app_queue_depth_14_bucket{job="ingester",instance="10.0.1.1:9100",path="/api/v1/series",code="200",le="0.005"} 2
+app_queue_depth_14_bucket{job="ingester",instance="10.0.1.1:9100",path="/api/v1/series",code="200",le="0.01"} 27
+app_queue_depth_14_bucket{job="ingester",instance="10.0.1.1:9100",path="/api/v1/series",code="200",le="0.05"} 60
+app_queue_depth_14_bucket{job="ingester",instance="10.0.1.1:9100",path="/api/v1/series",code="200",le="0.1"} 70
+app_queue_depth_14_bucket{job="ingester",instance="10.0.1.1:9100",path="/api/v1/series",code="200",le="0.5"} 94
+app_queue_depth_14_bucket{job="ingester",instance="10.0.1.1:9100",path="/api/v1/series",code="200",le="1"} 116
+app_queue_depth_14_bucket{job="ingester",instance="10.0.1.1:9100",path="/api/v1/series",code="200",le="5"} 123
+app_queue_depth_14_bucket{job="ingester",instance="10.0.1.1:9100",path="/api/v1/series",code="200",le="+Inf"} 132
+app_queue_depth_14_sum{job="ingester",instance="10.0.1.1:9100",path="/api/v1/series",code="200"} 24.706
+app_queue_depth_14_count{job="ingester",instance="10.0.1.1:9100",path="/api/v1/series",code="200"} 132
+app_queue_depth_14_bucket{job="ingester",instance="10.0.0.0:9100",le="0.005"} 42
+app_queue_depth_14_bucket{job="ingester",instance="10.0.0.0:9100",le="0.01"} 62
+app_queue_depth_14_bucket{job="ingester",instance="10.0.0.0:9100",le="0.05"} 69
+app_queue_depth_14_bucket{job="ingester",instance="10.0.0.0:9100",le="0.1"} 93
+app_queue_depth_14_bucket{job="ingester",instance="10.0.0.0:9100",le="0.5"} 131
+app_queue_depth_14_bucket{job="ingester",instance="10.0.0.0:9100",le="1"} 160
+app_queue_depth_14_bucket{job="ingester",instance="10.0.0.0:9100",le="5"} 195
+app_queue_depth_14_bucket{job="ingester",instance="10.0.0.0:9100",le="+Inf"} 235
+app_queue_depth_14_sum{job="ingester",instance="10.0.0.0:9100"} 77.809
+app_queue_depth_14_count{job="ingester",instance="10.0.0.0:9100"} 235
+app_queue_depth_14_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/healthz",detail="C:\\data\\tsdb timeout line1\nline2",le="0.005"} 15
+app_queue_depth_14_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/healthz",detail="C:\\data\\tsdb timeout line1\nline2",le="0.01"} 43
+app_queue_depth_14_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/healthz",detail="C:\\data\\tsdb timeout line1\nline2",le="0.05"} 91
+app_queue_depth_14_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/healthz",detail="C:\\data\\tsdb timeout line1\nline2",le="0.1"} 130
+app_queue_depth_14_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/healthz",detail="C:\\data\\tsdb timeout line1\nline2",le="0.5"} 179
+app_queue_depth_14_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/healthz",detail="C:\\data\\tsdb timeout line1\nline2",le="1"} 208
+app_queue_depth_14_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/healthz",detail="C:\\data\\tsdb timeout line1\nline2",le="5"} 219
+app_queue_depth_14_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/healthz",detail="C:\\data\\tsdb timeout line1\nline2",le="+Inf"} 249
+app_queue_depth_14_sum{job="store-gateway",instance="10.0.0.2:9100",path="/healthz",detail="C:\\data\\tsdb timeout line1\nline2"} 40.034
+app_queue_depth_14_count{job="store-gateway",instance="10.0.0.2:9100",path="/healthz",detail="C:\\data\\tsdb timeout line1\nline2"} 249
+# HELP app_rpc_latency_15 C:\\data\\wal seconds say "timeout" retry shard-7 seconds follower in-flight
+# TYPE app_rpc_latency_15 counter
+app_rpc_latency_15{job="api-server",instance="10.0.0.0:9100"} 0.25 1733600064470
+app_rpc_latency_15{job="ingester",instance="10.0.0.0:9100",code="404"} NaN
+app_rpc_latency_15{job="ingester",instance="10.0.0.2:9100",path="/healthz",detail="line1\nline2 shard-7 retry"} 36463
+# HELP app_cache_ops_16 total follower shard-7 bytes say "follower"
+# TYPE app_cache_ops_16 histogram
+app_cache_ops_16_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/healthz",code="404",le="0.005"} 23
+app_cache_ops_16_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/healthz",code="404",le="0.01"} 59
+app_cache_ops_16_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/healthz",code="404",le="0.05"} 68
+app_cache_ops_16_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/healthz",code="404",le="0.1"} 91
+app_cache_ops_16_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/healthz",code="404",le="0.5"} 112
+app_cache_ops_16_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/healthz",code="404",le="1"} 160
+app_cache_ops_16_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/healthz",code="404",le="5"} 165
+app_cache_ops_16_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/healthz",code="404",le="+Inf"} 193
+app_cache_ops_16_sum{job="query-frontend",instance="10.0.1.1:9100",path="/healthz",code="404"} 23.005
+app_cache_ops_16_count{job="query-frontend",instance="10.0.1.1:9100",path="/healthz",code="404"} 193
+app_cache_ops_16_bucket{job="api-server",instance="10.0.0.2:9100",detail="in-flight retry leader",le="0.005"} 23
+app_cache_ops_16_bucket{job="api-server",instance="10.0.0.2:9100",detail="in-flight retry leader",le="0.01"} 26
+app_cache_ops_16_bucket{job="api-server",instance="10.0.0.2:9100",detail="in-flight retry leader",le="0.05"} 34
+app_cache_ops_16_bucket{job="api-server",instance="10.0.0.2:9100",detail="in-flight retry leader",le="0.1"} 65
+app_cache_ops_16_bucket{job="api-server",instance="10.0.0.2:9100",detail="in-flight retry leader",le="0.5"} 79
+app_cache_ops_16_bucket{job="api-server",instance="10.0.0.2:9100",detail="in-flight retry leader",le="1"} 118
+app_cache_ops_16_bucket{job="api-server",instance="10.0.0.2:9100",detail="in-flight retry leader",le="5"} 159
+app_cache_ops_16_bucket{job="api-server",instance="10.0.0.2:9100",detail="in-flight retry leader",le="+Inf"} 161
+app_cache_ops_16_sum{job="api-server",instance="10.0.0.2:9100",detail="in-flight retry leader"} 2.229
+app_cache_ops_16_count{job="api-server",instance="10.0.0.2:9100",detail="in-flight retry leader"} 161
+# HELP app_wal_fsync_17 follower C:\\data\\wal C:\\data\\tsdb say "retry" C:\\data\\tsdb timeout fail bytes
+# TYPE app_wal_fsync_17 counter
+app_wal_fsync_17{job="api-server",instance="10.0.1.2:9100",path="/metrics",detail="ok line1\nline2 say \"shard-7\""} 42
+app_wal_fsync_17{job="store-gateway",instance="10.0.0.1:9100",path="/api/v1/query",detail="C:\\data\\wal",code="200"} 0.25 1733600072210
+# HELP app_cache_ops_18 say "follower" line1\nline2 C:\\data\\logs shard-7 timeout in-flight
+# TYPE app_cache_ops_18 gauge
+app_cache_ops_18{job="api-server",instance="10.0.1.0:9100"} 0.25
+app_cache_ops_18{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="total line1\nline2 line1\nline2"} 1.5e+06
+app_cache_ops_18{job="ingester",instance="10.0.0.0:9100",detail="in-flight retry total",code="404"} NaN
+app_cache_ops_18{job="store-gateway",instance="10.0.1.0:9100"} 0.25
+app_cache_ops_18{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/query",code="200"} 0.25 1733600013982
+# HELP app_rpc_latency_19 retry in-flight timeout
+# TYPE app_rpc_latency_19 histogram
+app_rpc_latency_19_bucket{job="api-server",instance="10.0.1.1:9100",detail="in-flight",le="0.005"} 6
+app_rpc_latency_19_bucket{job="api-server",instance="10.0.1.1:9100",detail="in-flight",le="0.01"} 21
+app_rpc_latency_19_bucket{job="api-server",instance="10.0.1.1:9100",detail="in-flight",le="0.05"} 34
+app_rpc_latency_19_bucket{job="api-server",instance="10.0.1.1:9100",detail="in-flight",le="0.1"} 47
+app_rpc_latency_19_bucket{job="api-server",instance="10.0.1.1:9100",detail="in-flight",le="0.5"} 54
+app_rpc_latency_19_bucket{job="api-server",instance="10.0.1.1:9100",detail="in-flight",le="1"} 56
+app_rpc_latency_19_bucket{job="api-server",instance="10.0.1.1:9100",detail="in-flight",le="5"} 58
+app_rpc_latency_19_bucket{job="api-server",instance="10.0.1.1:9100",detail="in-flight",le="+Inf"} 106
+app_rpc_latency_19_sum{job="api-server",instance="10.0.1.1:9100",detail="in-flight"} 63.417
+app_rpc_latency_19_count{job="api-server",instance="10.0.1.1:9100",detail="in-flight"} 106
+app_rpc_latency_19_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/api/v1/query",le="0.005"} 18
+app_rpc_latency_19_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/api/v1/query",le="0.01"} 38
+app_rpc_latency_19_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/api/v1/query",le="0.05"} 59
+app_rpc_latency_19_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/api/v1/query",le="0.1"} 86
+app_rpc_latency_19_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/api/v1/query",le="0.5"} 102
+app_rpc_latency_19_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/api/v1/query",le="1"} 103
+app_rpc_latency_19_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/api/v1/query",le="5"} 125
+app_rpc_latency_19_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/api/v1/query",le="+Inf"} 141
+app_rpc_latency_19_sum{job="query-frontend",instance="10.0.1.0:9100",path="/api/v1/query"} 93.010
+app_rpc_latency_19_count{job="query-frontend",instance="10.0.1.0:9100",path="/api/v1/query"} 141
+# HELP app_queue_depth_20 seconds say "shard-7" line1\nline2 leader follower total C:\\data\\wal say "retry"
+# TYPE app_queue_depth_20 counter
+app_queue_depth_20{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series",detail="leader",code="500"} NaN
+app_queue_depth_20{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",detail="fail C:\\data\\wal"} 64263
+# HELP app_http_requests_21 C:\\data\\tsdb in-flight timeout C:\\data\\tsdb follower say "leader" in-flight leader
+# TYPE app_http_requests_21 untyped
+app_http_requests_21{job="api-server",instance="10.0.0.2:9100",path="/api/v1/series"} 0.25
+app_http_requests_21{job="store-gateway",instance="10.0.1.0:9100",path="/metrics",code="404"} 0.25
+app_http_requests_21{job="ingester",instance="10.0.0.2:9100",path="/api/v1/series"} 42
+# HELP app_rpc_latency_22 retry timeout timeout retry total bytes
+# TYPE app_rpc_latency_22 histogram
+app_rpc_latency_22_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="C:\\data\\wal C:\\data\\tsdb seconds total",le="0.005"} 9
+app_rpc_latency_22_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="C:\\data\\wal C:\\data\\tsdb seconds total",le="0.01"} 25
+app_rpc_latency_22_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="C:\\data\\wal C:\\data\\tsdb seconds total",le="0.05"} 63
+app_rpc_latency_22_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="C:\\data\\wal C:\\data\\tsdb seconds total",le="0.1"} 110
+app_rpc_latency_22_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="C:\\data\\wal C:\\data\\tsdb seconds total",le="0.5"} 135
+app_rpc_latency_22_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="C:\\data\\wal C:\\data\\tsdb seconds total",le="1"} 135
+app_rpc_latency_22_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="C:\\data\\wal C:\\data\\tsdb seconds total",le="5"} 182
+app_rpc_latency_22_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="C:\\data\\wal C:\\data\\tsdb seconds total",le="+Inf"} 197
+app_rpc_latency_22_sum{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="C:\\data\\wal C:\\data\\tsdb seconds total"} 90.800
+app_rpc_latency_22_count{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="C:\\data\\wal C:\\data\\tsdb seconds total"} 197
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",le="0.005"} 41
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",le="0.01"} 90
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",le="0.05"} 131
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",le="0.1"} 175
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",le="0.5"} 212
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",le="1"} 226
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",le="5"} 269
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",le="+Inf"} 280
+app_rpc_latency_22_sum{job="store-gateway",instance="10.0.1.2:9100",path="/healthz"} 64.154
+app_rpc_latency_22_count{job="store-gateway",instance="10.0.1.2:9100",path="/healthz"} 280
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.0:9100",path="/api/v1/query",code="404",le="0.005"} 45
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.0:9100",path="/api/v1/query",code="404",le="0.01"} 90
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.0:9100",path="/api/v1/query",code="404",le="0.05"} 130
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.0:9100",path="/api/v1/query",code="404",le="0.1"} 140
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.0:9100",path="/api/v1/query",code="404",le="0.5"} 156
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.0:9100",path="/api/v1/query",code="404",le="1"} 183
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.0:9100",path="/api/v1/query",code="404",le="5"} 213
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.0:9100",path="/api/v1/query",code="404",le="+Inf"} 242
+app_rpc_latency_22_sum{job="store-gateway",instance="10.0.1.0:9100",path="/api/v1/query",code="404"} 1.966
+app_rpc_latency_22_count{job="store-gateway",instance="10.0.1.0:9100",path="/api/v1/query",code="404"} 242
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/series",code="200",le="0.005"} 24
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/series",code="200",le="0.01"} 55
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/series",code="200",le="0.05"} 61
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/series",code="200",le="0.1"} 63
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/series",code="200",le="0.5"} 79
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/series",code="200",le="1"} 113
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/series",code="200",le="5"} 126
+app_rpc_latency_22_bucket{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/series",code="200",le="+Inf"} 136
+app_rpc_latency_22_sum{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/series",code="200"} 71.622
+app_rpc_latency_22_count{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/series",code="200"} 136
+# HELP app_wal_fsync_23 follower C:\\data\\wal seconds shard-7 say "leader" bytes retry C:\\data\\wal
+# TYPE app_wal_fsync_23 gauge
+app_wal_fsync_23{job="query-frontend",instance="10.0.1.2:9100",path="/metrics",detail="leader"} 1.5e+06
+app_wal_fsync_23{job="query-frontend",instance="10.0.0.0:9100",path="/healthz"} 0.25 1733600051375
+app_wal_fsync_23{job="ingester",instance="10.0.0.1:9100",detail="C:\\data\\logs fail",code="500"} NaN
+app_wal_fsync_23{job="query-frontend",instance="10.0.1.1:9100",path="/healthz",detail="leader bytes"} 1.5e+06
+app_wal_fsync_23{job="query-frontend",instance="10.0.0.1:9100",path="/metrics",detail="line1\nline2 shard-7 shard-7 ok",code="500"} 42
+app_wal_fsync_23{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query",detail="line1\nline2",code="200"} 0.25
+# HELP app_queue_depth_24 leader fail line1\nline2 ok line1\nline2
+# TYPE app_queue_depth_24 summary
+app_queue_depth_24{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series",quantile="0.5"} 0.4386
+app_queue_depth_24{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series",quantile="0.9"} 0.8827
+app_queue_depth_24{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series",quantile="0.99"} 0.5551
+app_queue_depth_24_sum{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series"} 26.449
+app_queue_depth_24_count{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series"} 240
+app_queue_depth_24{job="ingester",instance="10.0.1.0:9100",path="/api/v1/query",detail="fail C:\\data\\logs",quantile="0.5"} 0.7346
+app_queue_depth_24{job="ingester",instance="10.0.1.0:9100",path="/api/v1/query",detail="fail C:\\data\\logs",quantile="0.9"} 0.1604
+app_queue_depth_24{job="ingester",instance="10.0.1.0:9100",path="/api/v1/query",detail="fail C:\\data\\logs",quantile="0.99"} 0.3207
+app_queue_depth_24_sum{job="ingester",instance="10.0.1.0:9100",path="/api/v1/query",detail="fail C:\\data\\logs"} 69.589
+app_queue_depth_24_count{job="ingester",instance="10.0.1.0:9100",path="/api/v1/query",detail="fail C:\\data\\logs"} 510
+app_queue_depth_24{job="query-frontend",instance="10.0.1.0:9100",path="/healthz",quantile="0.5"} 0.1805
+app_queue_depth_24{job="query-frontend",instance="10.0.1.0:9100",path="/healthz",quantile="0.9"} 0.3604
+app_queue_depth_24{job="query-frontend",instance="10.0.1.0:9100",path="/healthz",quantile="0.99"} 0.6465
+app_queue_depth_24_sum{job="query-frontend",instance="10.0.1.0:9100",path="/healthz"} 2.056
+app_queue_depth_24_count{job="query-frontend",instance="10.0.1.0:9100",path="/healthz"} 47
+app_queue_depth_24{job="query-frontend",instance="10.0.0.0:9100",path="/healthz",code="200",quantile="0.5"} 0.7182
+app_queue_depth_24{job="query-frontend",instance="10.0.0.0:9100",path="/healthz",code="200",quantile="0.9"} 0.6253
+app_queue_depth_24{job="query-frontend",instance="10.0.0.0:9100",path="/healthz",code="200",quantile="0.99"} 0.3386
+app_queue_depth_24_sum{job="query-frontend",instance="10.0.0.0:9100",path="/healthz",code="200"} 86.169
+app_queue_depth_24_count{job="query-frontend",instance="10.0.0.0:9100",path="/healthz",code="200"} 375
+app_queue_depth_24{job="query-frontend",instance="10.0.1.0:9100",quantile="0.5"} 0.2842
+app_queue_depth_24{job="query-frontend",instance="10.0.1.0:9100",quantile="0.9"} 0.3420
+app_queue_depth_24{job="query-frontend",instance="10.0.1.0:9100",quantile="0.99"} 0.2516
+app_queue_depth_24_sum{job="query-frontend",instance="10.0.1.0:9100"} 5.272
+app_queue_depth_24_count{job="query-frontend",instance="10.0.1.0:9100"} 297
+app_queue_depth_24{job="query-frontend",instance="10.0.0.2:9100",detail="total in-flight C:\\data\\wal",code="404",quantile="0.5"} 0.7132
+app_queue_depth_24{job="query-frontend",instance="10.0.0.2:9100",detail="total in-flight C:\\data\\wal",code="404",quantile="0.9"} 0.1276
+app_queue_depth_24{job="query-frontend",instance="10.0.0.2:9100",detail="total in-flight C:\\data\\wal",code="404",quantile="0.99"} 0.9727
+app_queue_depth_24_sum{job="query-frontend",instance="10.0.0.2:9100",detail="total in-flight C:\\data\\wal",code="404"} 8.758
+app_queue_depth_24_count{job="query-frontend",instance="10.0.0.2:9100",detail="total in-flight C:\\data\\wal",code="404"} 42
+# HELP app_wal_fsync_25 say "timeout" C:\\data\\wal retry bytes line1\nline2 line1\nline2 seconds line1\nline2 line1\nline2
+# TYPE app_wal_fsync_25 summary
+app_wal_fsync_25{job="api-server",instance="10.0.0.1:9100",path="/healthz",code="500",quantile="0.5"} 0.1813
+app_wal_fsync_25{job="api-server",instance="10.0.0.1:9100",path="/healthz",code="500",quantile="0.9"} 0.0370
+app_wal_fsync_25{job="api-server",instance="10.0.0.1:9100",path="/healthz",code="500",quantile="0.99"} 0.7745
+app_wal_fsync_25_sum{job="api-server",instance="10.0.0.1:9100",path="/healthz",code="500"} 91.408
+app_wal_fsync_25_count{job="api-server",instance="10.0.0.1:9100",path="/healthz",code="500"} 672
+app_wal_fsync_25{job="api-server",instance="10.0.0.2:9100",detail="say \"shard-7\" fail C:\\data\\tsdb",code="500",quantile="0.5"} 0.6418
+app_wal_fsync_25{job="api-server",instance="10.0.0.2:9100",detail="say \"shard-7\" fail C:\\data\\tsdb",code="500",quantile="0.9"} 0.9339
+app_wal_fsync_25{job="api-server",instance="10.0.0.2:9100",detail="say \"shard-7\" fail C:\\data\\tsdb",code="500",quantile="0.99"} 0.0546
+app_wal_fsync_25_sum{job="api-server",instance="10.0.0.2:9100",detail="say \"shard-7\" fail C:\\data\\tsdb",code="500"} 56.751
+app_wal_fsync_25_count{job="api-server",instance="10.0.0.2:9100",detail="say \"shard-7\" fail C:\\data\\tsdb",code="500"} 41
+app_wal_fsync_25{job="api-server",instance="10.0.1.0:9100",path="/healthz",detail="line1\nline2",quantile="0.5"} 0.9931
+app_wal_fsync_25{job="api-server",instance="10.0.1.0:9100",path="/healthz",detail="line1\nline2",quantile="0.9"} 0.6594
+app_wal_fsync_25{job="api-server",instance="10.0.1.0:9100",path="/healthz",detail="line1\nline2",quantile="0.99"} 0.1553
+app_wal_fsync_25_sum{job="api-server",instance="10.0.1.0:9100",path="/healthz",detail="line1\nline2"} 76.989
+app_wal_fsync_25_count{job="api-server",instance="10.0.1.0:9100",path="/healthz",detail="line1\nline2"} 562
+app_wal_fsync_25{job="api-server",instance="10.0.0.0:9100",path="/api/v1/series",quantile="0.5"} 0.4270
+app_wal_fsync_25{job="api-server",instance="10.0.0.0:9100",path="/api/v1/series",quantile="0.9"} 0.0093
+app_wal_fsync_25{job="api-server",instance="10.0.0.0:9100",path="/api/v1/series",quantile="0.99"} 0.6694
+app_wal_fsync_25_sum{job="api-server",instance="10.0.0.0:9100",path="/api/v1/series"} 98.665
+app_wal_fsync_25_count{job="api-server",instance="10.0.0.0:9100",path="/api/v1/series"} 880
+app_wal_fsync_25{job="api-server",instance="10.0.0.1:9100",detail="follower",code="500",quantile="0.5"} 0.7442
+app_wal_fsync_25{job="api-server",instance="10.0.0.1:9100",detail="follower",code="500",quantile="0.9"} 0.9228
+app_wal_fsync_25{job="api-server",instance="10.0.0.1:9100",detail="follower",code="500",quantile="0.99"} 0.3659
+app_wal_fsync_25_sum{job="api-server",instance="10.0.0.1:9100",detail="follower",code="500"} 74.724
+app_wal_fsync_25_count{job="api-server",instance="10.0.0.1:9100",detail="follower",code="500"} 712
+app_wal_fsync_25{job="ingester",instance="10.0.1.2:9100",detail="C:\\data\\tsdb ok ok follower",code="404",quantile="0.5"} 0.3125
+app_wal_fsync_25{job="ingester",instance="10.0.1.2:9100",detail="C:\\data\\tsdb ok ok follower",code="404",quantile="0.9"} 0.6001
+app_wal_fsync_25{job="ingester",instance="10.0.1.2:9100",detail="C:\\data\\tsdb ok ok follower",code="404",quantile="0.99"} 0.9577
+app_wal_fsync_25_sum{job="ingester",instance="10.0.1.2:9100",detail="C:\\data\\tsdb ok ok follower",code="404"} 83.492
+app_wal_fsync_25_count{job="ingester",instance="10.0.1.2:9100",detail="C:\\data\\tsdb ok ok follower",code="404"} 624
+# HELP app_queue_depth_26 in-flight C:\\data\\logs timeout C:\\data\\logs leader C:\\data\\tsdb seconds shard-7
+# TYPE app_queue_depth_26 counter
+app_queue_depth_26{job="query-frontend",instance="10.0.1.1:9100",detail="line1\nline2 leader"} NaN 1733600050771
+app_queue_depth_26{job="ingester",instance="10.0.1.0:9100",path="/api/v1/query",detail="C:\\data\\logs ok retry"} 0.25
+# HELP app_wal_fsync_27 timeout say "leader" fail in-flight fail timeout line1\nline2 C:\\data\\wal seconds bytes
+# TYPE app_wal_fsync_27 histogram
+app_wal_fsync_27_bucket{job="api-server",instance="10.0.1.1:9100",code="500",le="0.005"} 33
+app_wal_fsync_27_bucket{job="api-server",instance="10.0.1.1:9100",code="500",le="0.01"} 49
+app_wal_fsync_27_bucket{job="api-server",instance="10.0.1.1:9100",code="500",le="0.05"} 82
+app_wal_fsync_27_bucket{job="api-server",instance="10.0.1.1:9100",code="500",le="0.1"} 102
+app_wal_fsync_27_bucket{job="api-server",instance="10.0.1.1:9100",code="500",le="0.5"} 132
+app_wal_fsync_27_bucket{job="api-server",instance="10.0.1.1:9100",code="500",le="1"} 164
+app_wal_fsync_27_bucket{job="api-server",instance="10.0.1.1:9100",code="500",le="5"} 201
+app_wal_fsync_27_bucket{job="api-server",instance="10.0.1.1:9100",code="500",le="+Inf"} 213
+app_wal_fsync_27_sum{job="api-server",instance="10.0.1.1:9100",code="500"} 18.915
+app_wal_fsync_27_count{job="api-server",instance="10.0.1.1:9100",code="500"} 213
+app_wal_fsync_27_bucket{job="ingester",instance="10.0.0.0:9100",path="/metrics",detail="C:\\data\\logs fail leader",code="200",le="0.005"} 23
+app_wal_fsync_27_bucket{job="ingester",instance="10.0.0.0:9100",path="/metrics",detail="C:\\data\\logs fail leader",code="200",le="0.01"} 63
+app_wal_fsync_27_bucket{job="ingester",instance="10.0.0.0:9100",path="/metrics",detail="C:\\data\\logs fail leader",code="200",le="0.05"} 92
+app_wal_fsync_27_bucket{job="ingester",instance="10.0.0.0:9100",path="/metrics",detail="C:\\data\\logs fail leader",code="200",le="0.1"} 142
+app_wal_fsync_27_bucket{job="ingester",instance="10.0.0.0:9100",path="/metrics",detail="C:\\data\\logs fail leader",code="200",le="0.5"} 147
+app_wal_fsync_27_bucket{job="ingester",instance="10.0.0.0:9100",path="/metrics",detail="C:\\data\\logs fail leader",code="200",le="1"} 156
+app_wal_fsync_27_bucket{job="ingester",instance="10.0.0.0:9100",path="/metrics",detail="C:\\data\\logs fail leader",code="200",le="5"} 176
+app_wal_fsync_27_bucket{job="ingester",instance="10.0.0.0:9100",path="/metrics",detail="C:\\data\\logs fail leader",code="200",le="+Inf"} 214
+app_wal_fsync_27_sum{job="ingester",instance="10.0.0.0:9100",path="/metrics",detail="C:\\data\\logs fail leader",code="200"} 3.036
+app_wal_fsync_27_count{job="ingester",instance="10.0.0.0:9100",path="/metrics",detail="C:\\data\\logs fail leader",code="200"} 214
+app_wal_fsync_27_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",detail="say \"retry\" shard-7 C:\\data\\tsdb seconds",le="0.005"} 16
+app_wal_fsync_27_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",detail="say \"retry\" shard-7 C:\\data\\tsdb seconds",le="0.01"} 18
+app_wal_fsync_27_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",detail="say \"retry\" shard-7 C:\\data\\tsdb seconds",le="0.05"} 39
+app_wal_fsync_27_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",detail="say \"retry\" shard-7 C:\\data\\tsdb seconds",le="0.1"} 51
+app_wal_fsync_27_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",detail="say \"retry\" shard-7 C:\\data\\tsdb seconds",le="0.5"} 62
+app_wal_fsync_27_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",detail="say \"retry\" shard-7 C:\\data\\tsdb seconds",le="1"} 86
+app_wal_fsync_27_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",detail="say \"retry\" shard-7 C:\\data\\tsdb seconds",le="5"} 91
+app_wal_fsync_27_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",detail="say \"retry\" shard-7 C:\\data\\tsdb seconds",le="+Inf"} 92
+app_wal_fsync_27_sum{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",detail="say \"retry\" shard-7 C:\\data\\tsdb seconds"} 5.100
+app_wal_fsync_27_count{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",detail="say \"retry\" shard-7 C:\\data\\tsdb seconds"} 92
+app_wal_fsync_27_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query",le="0.005"} 7
+app_wal_fsync_27_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query",le="0.01"} 52
+app_wal_fsync_27_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query",le="0.05"} 57
+app_wal_fsync_27_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query",le="0.1"} 73
+app_wal_fsync_27_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query",le="0.5"} 93
+app_wal_fsync_27_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query",le="1"} 129
+app_wal_fsync_27_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query",le="5"} 143
+app_wal_fsync_27_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query",le="+Inf"} 184
+app_wal_fsync_27_sum{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query"} 8.978
+app_wal_fsync_27_count{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query"} 184
+app_wal_fsync_27_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/api/v1/series",detail="fail shard-7",le="0.005"} 3
+app_wal_fsync_27_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/api/v1/series",detail="fail shard-7",le="0.01"} 38
+app_wal_fsync_27_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/api/v1/series",detail="fail shard-7",le="0.05"} 39
+app_wal_fsync_27_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/api/v1/series",detail="fail shard-7",le="0.1"} 42
+app_wal_fsync_27_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/api/v1/series",detail="fail shard-7",le="0.5"} 58
+app_wal_fsync_27_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/api/v1/series",detail="fail shard-7",le="1"} 108
+app_wal_fsync_27_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/api/v1/series",detail="fail shard-7",le="5"} 140
+app_wal_fsync_27_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/api/v1/series",detail="fail shard-7",le="+Inf"} 185
+app_wal_fsync_27_sum{job="store-gateway",instance="10.0.0.1:9100",path="/api/v1/series",detail="fail shard-7"} 73.957
+app_wal_fsync_27_count{job="store-gateway",instance="10.0.0.1:9100",path="/api/v1/series",detail="fail shard-7"} 185
+# HELP app_http_requests_28 timeout in-flight seconds say "timeout"
+# TYPE app_http_requests_28 summary
+app_http_requests_28{job="query-frontend",instance="10.0.0.2:9100",path="/api/v1/query",detail="retry in-flight bytes fail",quantile="0.5"} 0.1570
+app_http_requests_28{job="query-frontend",instance="10.0.0.2:9100",path="/api/v1/query",detail="retry in-flight bytes fail",quantile="0.9"} 0.8328
+app_http_requests_28{job="query-frontend",instance="10.0.0.2:9100",path="/api/v1/query",detail="retry in-flight bytes fail",quantile="0.99"} 0.0778
+app_http_requests_28_sum{job="query-frontend",instance="10.0.0.2:9100",path="/api/v1/query",detail="retry in-flight bytes fail"} 61.865
+app_http_requests_28_count{job="query-frontend",instance="10.0.0.2:9100",path="/api/v1/query",detail="retry in-flight bytes fail"} 383
+app_http_requests_28{job="ingester",instance="10.0.1.0:9100",code="200",quantile="0.5"} 0.6284
+app_http_requests_28{job="ingester",instance="10.0.1.0:9100",code="200",quantile="0.9"} 0.4523
+app_http_requests_28{job="ingester",instance="10.0.1.0:9100",code="200",quantile="0.99"} 0.3398
+app_http_requests_28_sum{job="ingester",instance="10.0.1.0:9100",code="200"} 82.306
+app_http_requests_28_count{job="ingester",instance="10.0.1.0:9100",code="200"} 489
+app_http_requests_28{job="api-server",instance="10.0.1.2:9100",path="/metrics",detail="leader",quantile="0.5"} 0.1447
+app_http_requests_28{job="api-server",instance="10.0.1.2:9100",path="/metrics",detail="leader",quantile="0.9"} 0.8707
+app_http_requests_28{job="api-server",instance="10.0.1.2:9100",path="/metrics",detail="leader",quantile="0.99"} 0.2664
+app_http_requests_28_sum{job="api-server",instance="10.0.1.2:9100",path="/metrics",detail="leader"} 41.178
+app_http_requests_28_count{job="api-server",instance="10.0.1.2:9100",path="/metrics",detail="leader"} 160
+app_http_requests_28{job="api-server",instance="10.0.0.2:9100",path="/metrics",detail="timeout leader",code="500",quantile="0.5"} 0.0569
+app_http_requests_28{job="api-server",instance="10.0.0.2:9100",path="/metrics",detail="timeout leader",code="500",quantile="0.9"} 0.8950
+app_http_requests_28{job="api-server",instance="10.0.0.2:9100",path="/metrics",detail="timeout leader",code="500",quantile="0.99"} 0.6683
+app_http_requests_28_sum{job="api-server",instance="10.0.0.2:9100",path="/metrics",detail="timeout leader",code="500"} 21.116
+app_http_requests_28_count{job="api-server",instance="10.0.0.2:9100",path="/metrics",detail="timeout leader",code="500"} 489
+app_http_requests_28{job="query-frontend",instance="10.0.0.0:9100",path="/api/v1/series",quantile="0.5"} 0.2615
+app_http_requests_28{job="query-frontend",instance="10.0.0.0:9100",path="/api/v1/series",quantile="0.9"} 0.2387
+app_http_requests_28{job="query-frontend",instance="10.0.0.0:9100",path="/api/v1/series",quantile="0.99"} 0.2381
+app_http_requests_28_sum{job="query-frontend",instance="10.0.0.0:9100",path="/api/v1/series"} 39.015
+app_http_requests_28_count{job="query-frontend",instance="10.0.0.0:9100",path="/api/v1/series"} 426
+# HELP app_http_requests_29 timeout C:\\data\\logs retry C:\\data\\logs shard-7 C:\\data\\tsdb follower
+# TYPE app_http_requests_29 gauge
+app_http_requests_29{job="ingester",instance="10.0.0.1:9100",path="/api/v1/series",code="200"} 79764
+app_http_requests_29{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/series"} 1.5e+06
+app_http_requests_29{job="ingester",instance="10.0.0.0:9100",path="/healthz"} 1.5e+06
+# HELP app_cache_ops_30 leader shard-7 follower total
+# TYPE app_cache_ops_30 histogram
+app_cache_ops_30_bucket{job="ingester",instance="10.0.1.2:9100",path="/api/v1/query",detail="ok retry total bytes",le="0.005"} 3
+app_cache_ops_30_bucket{job="ingester",instance="10.0.1.2:9100",path="/api/v1/query",detail="ok retry total bytes",le="0.01"} 21
+app_cache_ops_30_bucket{job="ingester",instance="10.0.1.2:9100",path="/api/v1/query",detail="ok retry total bytes",le="0.05"} 27
+app_cache_ops_30_bucket{job="ingester",instance="10.0.1.2:9100",path="/api/v1/query",detail="ok retry total bytes",le="0.1"} 73
+app_cache_ops_30_bucket{job="ingester",instance="10.0.1.2:9100",path="/api/v1/query",detail="ok retry total bytes",le="0.5"} 104
+app_cache_ops_30_bucket{job="ingester",instance="10.0.1.2:9100",path="/api/v1/query",detail="ok retry total bytes",le="1"} 132
+app_cache_ops_30_bucket{job="ingester",instance="10.0.1.2:9100",path="/api/v1/query",detail="ok retry total bytes",le="5"} 164
+app_cache_ops_30_bucket{job="ingester",instance="10.0.1.2:9100",path="/api/v1/query",detail="ok retry total bytes",le="+Inf"} 165
+app_cache_ops_30_sum{job="ingester",instance="10.0.1.2:9100",path="/api/v1/query",detail="ok retry total bytes"} 53.051
+app_cache_ops_30_count{job="ingester",instance="10.0.1.2:9100",path="/api/v1/query",detail="ok retry total bytes"} 165
+app_cache_ops_30_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="shard-7 timeout",code="500",le="0.005"} 47
+app_cache_ops_30_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="shard-7 timeout",code="500",le="0.01"} 59
+app_cache_ops_30_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="shard-7 timeout",code="500",le="0.05"} 75
+app_cache_ops_30_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="shard-7 timeout",code="500",le="0.1"} 76
+app_cache_ops_30_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="shard-7 timeout",code="500",le="0.5"} 114
+app_cache_ops_30_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="shard-7 timeout",code="500",le="1"} 154
+app_cache_ops_30_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="shard-7 timeout",code="500",le="5"} 190
+app_cache_ops_30_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="shard-7 timeout",code="500",le="+Inf"} 219
+app_cache_ops_30_sum{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="shard-7 timeout",code="500"} 52.291
+app_cache_ops_30_count{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="shard-7 timeout",code="500"} 219
+# HELP app_http_requests_31 in-flight shard-7 leader say "shard-7" timeout C:\\data\\wal say "retry" fail
+# TYPE app_http_requests_31 summary
+app_http_requests_31{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/query",code="404",quantile="0.5"} 0.5970
+app_http_requests_31{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/query",code="404",quantile="0.9"} 0.6028
+app_http_requests_31{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/query",code="404",quantile="0.99"} 0.0362
+app_http_requests_31_sum{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/query",code="404"} 97.049
+app_http_requests_31_count{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/query",code="404"} 54
+app_http_requests_31{job="query-frontend",instance="10.0.0.2:9100",path="/metrics",quantile="0.5"} 0.5644
+app_http_requests_31{job="query-frontend",instance="10.0.0.2:9100",path="/metrics",quantile="0.9"} 0.9858
+app_http_requests_31{job="query-frontend",instance="10.0.0.2:9100",path="/metrics",quantile="0.99"} 0.3206
+app_http_requests_31_sum{job="query-frontend",instance="10.0.0.2:9100",path="/metrics"} 40.059
+app_http_requests_31_count{job="query-frontend",instance="10.0.0.2:9100",path="/metrics"} 575
+app_http_requests_31{job="api-server",instance="10.0.0.2:9100",path="/metrics",detail="line1\nline2 timeout say \"timeout\" retry",quantile="0.5"} 0.0208
+app_http_requests_31{job="api-server",instance="10.0.0.2:9100",path="/metrics",detail="line1\nline2 timeout say \"timeout\" retry",quantile="0.9"} 0.1394
+app_http_requests_31{job="api-server",instance="10.0.0.2:9100",path="/metrics",detail="line1\nline2 timeout say \"timeout\" retry",quantile="0.99"} 0.9697
+app_http_requests_31_sum{job="api-server",instance="10.0.0.2:9100",path="/metrics",detail="line1\nline2 timeout say \"timeout\" retry"} 77.658
+app_http_requests_31_count{job="api-server",instance="10.0.0.2:9100",path="/metrics",detail="line1\nline2 timeout say \"timeout\" retry"} 960
+app_http_requests_31{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/query",detail="seconds follower ok",quantile="0.5"} 0.2506
+app_http_requests_31{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/query",detail="seconds follower ok",quantile="0.9"} 0.5203
+app_http_requests_31{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/query",detail="seconds follower ok",quantile="0.99"} 0.4337
+app_http_requests_31_sum{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/query",detail="seconds follower ok"} 95.087
+app_http_requests_31_count{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/query",detail="seconds follower ok"} 295
+app_http_requests_31{job="api-server",instance="10.0.0.2:9100",path="/api/v1/series",detail="follower say \"retry\" C:\\data\\logs",code="404",quantile="0.5"} 0.9156
+app_http_requests_31{job="api-server",instance="10.0.0.2:9100",path="/api/v1/series",detail="follower say \"retry\" C:\\data\\logs",code="404",quantile="0.9"} 0.5773
+app_http_requests_31{job="api-server",instance="10.0.0.2:9100",path="/api/v1/series",detail="follower say \"retry\" C:\\data\\logs",code="404",quantile="0.99"} 0.2741
+app_http_requests_31_sum{job="api-server",instance="10.0.0.2:9100",path="/api/v1/series",detail="follower say \"retry\" C:\\data\\logs",code="404"} 73.593
+app_http_requests_31_count{job="api-server",instance="10.0.0.2:9100",path="/api/v1/series",detail="follower say \"retry\" C:\\data\\logs",code="404"} 759
+app_http_requests_31{job="query-frontend",instance="10.0.1.0:9100",path="/api/v1/series",code="500",quantile="0.5"} 0.3668
+app_http_requests_31{job="query-frontend",instance="10.0.1.0:9100",path="/api/v1/series",code="500",quantile="0.9"} 0.8918
+app_http_requests_31{job="query-frontend",instance="10.0.1.0:9100",path="/api/v1/series",code="500",quantile="0.99"} 0.3037
+app_http_requests_31_sum{job="query-frontend",instance="10.0.1.0:9100",path="/api/v1/series",code="500"} 47.786
+app_http_requests_31_count{job="query-frontend",instance="10.0.1.0:9100",path="/api/v1/series",code="500"} 839
+# HELP app_http_requests_32 retry say "leader" bytes shard-7 retry shard-7
+# TYPE app_http_requests_32 histogram
+app_http_requests_32_bucket{job="query-frontend",instance="10.0.0.2:9100",detail="fail",le="0.005"} 38
+app_http_requests_32_bucket{job="query-frontend",instance="10.0.0.2:9100",detail="fail",le="0.01"} 60
+app_http_requests_32_bucket{job="query-frontend",instance="10.0.0.2:9100",detail="fail",le="0.05"} 88
+app_http_requests_32_bucket{job="query-frontend",instance="10.0.0.2:9100",detail="fail",le="0.1"} 130
+app_http_requests_32_bucket{job="query-frontend",instance="10.0.0.2:9100",detail="fail",le="0.5"} 133
+app_http_requests_32_bucket{job="query-frontend",instance="10.0.0.2:9100",detail="fail",le="1"} 166
+app_http_requests_32_bucket{job="query-frontend",instance="10.0.0.2:9100",detail="fail",le="5"} 190
+app_http_requests_32_bucket{job="query-frontend",instance="10.0.0.2:9100",detail="fail",le="+Inf"} 218
+app_http_requests_32_sum{job="query-frontend",instance="10.0.0.2:9100",detail="fail"} 35.411
+app_http_requests_32_count{job="query-frontend",instance="10.0.0.2:9100",detail="fail"} 218
+app_http_requests_32_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/series",detail="retry line1\nline2 seconds",code="500",le="0.005"} 48
+app_http_requests_32_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/series",detail="retry line1\nline2 seconds",code="500",le="0.01"} 78
+app_http_requests_32_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/series",detail="retry line1\nline2 seconds",code="500",le="0.05"} 95
+app_http_requests_32_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/series",detail="retry line1\nline2 seconds",code="500",le="0.1"} 145
+app_http_requests_32_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/series",detail="retry line1\nline2 seconds",code="500",le="0.5"} 185
+app_http_requests_32_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/series",detail="retry line1\nline2 seconds",code="500",le="1"} 230
+app_http_requests_32_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/series",detail="retry line1\nline2 seconds",code="500",le="5"} 270
+app_http_requests_32_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/series",detail="retry line1\nline2 seconds",code="500",le="+Inf"} 315
+app_http_requests_32_sum{job="api-server",instance="10.0.1.1:9100",path="/api/v1/series",detail="retry line1\nline2 seconds",code="500"} 12.727
+app_http_requests_32_count{job="api-server",instance="10.0.1.1:9100",path="/api/v1/series",detail="retry line1\nline2 seconds",code="500"} 315
+app_http_requests_32_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",detail="C:\\data\\tsdb seconds",code="404",le="0.005"} 44
+app_http_requests_32_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",detail="C:\\data\\tsdb seconds",code="404",le="0.01"} 73
+app_http_requests_32_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",detail="C:\\data\\tsdb seconds",code="404",le="0.05"} 91
+app_http_requests_32_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",detail="C:\\data\\tsdb seconds",code="404",le="0.1"} 137
+app_http_requests_32_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",detail="C:\\data\\tsdb seconds",code="404",le="0.5"} 159
+app_http_requests_32_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",detail="C:\\data\\tsdb seconds",code="404",le="1"} 177
+app_http_requests_32_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",detail="C:\\data\\tsdb seconds",code="404",le="5"} 199
+app_http_requests_32_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",detail="C:\\data\\tsdb seconds",code="404",le="+Inf"} 224
+app_http_requests_32_sum{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",detail="C:\\data\\tsdb seconds",code="404"} 52.612
+app_http_requests_32_count{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",detail="C:\\data\\tsdb seconds",code="404"} 224
+app_http_requests_32_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",detail="shard-7 bytes say \"follower\"",code="404",le="0.005"} 20
+app_http_requests_32_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",detail="shard-7 bytes say \"follower\"",code="404",le="0.01"} 58
+app_http_requests_32_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",detail="shard-7 bytes say \"follower\"",code="404",le="0.05"} 73
+app_http_requests_32_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",detail="shard-7 bytes say \"follower\"",code="404",le="0.1"} 93
+app_http_requests_32_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",detail="shard-7 bytes say \"follower\"",code="404",le="0.5"} 106
+app_http_requests_32_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",detail="shard-7 bytes say \"follower\"",code="404",le="1"} 133
+app_http_requests_32_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",detail="shard-7 bytes say \"follower\"",code="404",le="5"} 133
+app_http_requests_32_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",detail="shard-7 bytes say \"follower\"",code="404",le="+Inf"} 134
+app_http_requests_32_sum{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",detail="shard-7 bytes say \"follower\"",code="404"} 4.744
+app_http_requests_32_count{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",detail="shard-7 bytes say \"follower\"",code="404"} 134
+app_http_requests_32_bucket{job="store-gateway",instance="10.0.0.2:9100",le="0.005"} 27
+app_http_requests_32_bucket{job="store-gateway",instance="10.0.0.2:9100",le="0.01"} 60
+app_http_requests_32_bucket{job="store-gateway",instance="10.0.0.2:9100",le="0.05"} 93
+app_http_requests_32_bucket{job="store-gateway",instance="10.0.0.2:9100",le="0.1"} 139
+app_http_requests_32_bucket{job="store-gateway",instance="10.0.0.2:9100",le="0.5"} 182
+app_http_requests_32_bucket{job="store-gateway",instance="10.0.0.2:9100",le="1"} 209
+app_http_requests_32_bucket{job="store-gateway",instance="10.0.0.2:9100",le="5"} 233
+app_http_requests_32_bucket{job="store-gateway",instance="10.0.0.2:9100",le="+Inf"} 262
+app_http_requests_32_sum{job="store-gateway",instance="10.0.0.2:9100"} 35.771
+app_http_requests_32_count{job="store-gateway",instance="10.0.0.2:9100"} 262
+# HELP app_queue_depth_33 in-flight retry shard-7 say "follower" fail bytes C:\\data\\tsdb seconds follower ok
+# TYPE app_queue_depth_33 untyped
+app_queue_depth_33{job="query-frontend",instance="10.0.0.2:9100",path="/api/v1/query"} 1.5e+06 1733600038655
+app_queue_depth_33{job="store-gateway",instance="10.0.1.2:9100",path="/metrics",code="200"} 7886
+app_queue_depth_33{job="api-server",instance="10.0.0.2:9100",path="/api/v1/query",code="200"} 42
+# HELP app_queue_depth_34 seconds timeout leader seconds follower say "retry" say "leader" line1\nline2 follower
+# TYPE app_queue_depth_34 counter
+app_queue_depth_34{job="api-server",instance="10.0.0.0:9100",path="/api/v1/series"} 1
+app_queue_depth_34{job="api-server",instance="10.0.1.2:9100",detail="C:\\data\\wal timeout"} 1.5e+06
+app_queue_depth_34{job="ingester",instance="10.0.1.0:9100",path="/api/v1/query",detail="say \"timeout\" C:\\data\\logs retry follower"} 1.5e+06
+app_queue_depth_34{job="store-gateway",instance="10.0.1.1:9100",path="/healthz",code="500"} 42
+app_queue_depth_34{job="ingester",instance="10.0.1.0:9100",path="/healthz",detail="retry C:\\data\\wal",code="404"} 1
+app_queue_depth_34{job="query-frontend",instance="10.0.1.1:9100",detail="bytes"} NaN
+# HELP app_cache_ops_35 leader timeout retry retry shard-7 say "retry" say "leader"
+# TYPE app_cache_ops_35 gauge
+app_cache_ops_35{job="ingester",instance="10.0.0.2:9100",path="/healthz",detail="leader say \"retry\""} 1.5e+06
+app_cache_ops_35{job="store-gateway",instance="10.0.1.1:9100"} 1
+app_cache_ops_35{job="api-server",instance="10.0.1.1:9100"} 0.25 1733600094139
+# HELP app_http_requests_36 in-flight retry timeout shard-7 total shard-7 shard-7 leader leader
+# TYPE app_http_requests_36 histogram
+app_http_requests_36_bucket{job="ingester",instance="10.0.0.2:9100",path="/metrics",le="0.005"} 22
+app_http_requests_36_bucket{job="ingester",instance="10.0.0.2:9100",path="/metrics",le="0.01"} 48
+app_http_requests_36_bucket{job="ingester",instance="10.0.0.2:9100",path="/metrics",le="0.05"} 49
+app_http_requests_36_bucket{job="ingester",instance="10.0.0.2:9100",path="/metrics",le="0.1"} 91
+app_http_requests_36_bucket{job="ingester",instance="10.0.0.2:9100",path="/metrics",le="0.5"} 136
+app_http_requests_36_bucket{job="ingester",instance="10.0.0.2:9100",path="/metrics",le="1"} 180
+app_http_requests_36_bucket{job="ingester",instance="10.0.0.2:9100",path="/metrics",le="5"} 209
+app_http_requests_36_bucket{job="ingester",instance="10.0.0.2:9100",path="/metrics",le="+Inf"} 224
+app_http_requests_36_sum{job="ingester",instance="10.0.0.2:9100",path="/metrics"} 99.994
+app_http_requests_36_count{job="ingester",instance="10.0.0.2:9100",path="/metrics"} 224
+app_http_requests_36_bucket{job="store-gateway",instance="10.0.0.2:9100",detail="follower in-flight line1\nline2",le="0.005"} 38
+app_http_requests_36_bucket{job="store-gateway",instance="10.0.0.2:9100",detail="follower in-flight line1\nline2",le="0.01"} 48
+app_http_requests_36_bucket{job="store-gateway",instance="10.0.0.2:9100",detail="follower in-flight line1\nline2",le="0.05"} 75
+app_http_requests_36_bucket{job="store-gateway",instance="10.0.0.2:9100",detail="follower in-flight line1\nline2",le="0.1"} 87
+app_http_requests_36_bucket{job="store-gateway",instance="10.0.0.2:9100",detail="follower in-flight line1\nline2",le="0.5"} 135
+app_http_requests_36_bucket{job="store-gateway",instance="10.0.0.2:9100",detail="follower in-flight line1\nline2",le="1"} 154
+app_http_requests_36_bucket{job="store-gateway",instance="10.0.0.2:9100",detail="follower in-flight line1\nline2",le="5"} 163
+app_http_requests_36_bucket{job="store-gateway",instance="10.0.0.2:9100",detail="follower in-flight line1\nline2",le="+Inf"} 187
+app_http_requests_36_sum{job="store-gateway",instance="10.0.0.2:9100",detail="follower in-flight line1\nline2"} 73.832
+app_http_requests_36_count{job="store-gateway",instance="10.0.0.2:9100",detail="follower in-flight line1\nline2"} 187
+app_http_requests_36_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/series",code="404",le="0.005"} 45
+app_http_requests_36_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/series",code="404",le="0.01"} 78
+app_http_requests_36_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/series",code="404",le="0.05"} 94
+app_http_requests_36_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/series",code="404",le="0.1"} 121
+app_http_requests_36_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/series",code="404",le="0.5"} 163
+app_http_requests_36_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/series",code="404",le="1"} 206
+app_http_requests_36_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/series",code="404",le="5"} 242
+app_http_requests_36_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/series",code="404",le="+Inf"} 264
+app_http_requests_36_sum{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/series",code="404"} 93.567
+app_http_requests_36_count{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/series",code="404"} 264
+app_http_requests_36_bucket{job="api-server",instance="10.0.1.2:9100",path="/api/v1/query",le="0.005"} 44
+app_http_requests_36_bucket{job="api-server",instance="10.0.1.2:9100",path="/api/v1/query",le="0.01"} 47
+app_http_requests_36_bucket{job="api-server",instance="10.0.1.2:9100",path="/api/v1/query",le="0.05"} 62
+app_http_requests_36_bucket{job="api-server",instance="10.0.1.2:9100",path="/api/v1/query",le="0.1"} 105
+app_http_requests_36_bucket{job="api-server",instance="10.0.1.2:9100",path="/api/v1/query",le="0.5"} 112
+app_http_requests_36_bucket{job="api-server",instance="10.0.1.2:9100",path="/api/v1/query",le="1"} 114
+app_http_requests_36_bucket{job="api-server",instance="10.0.1.2:9100",path="/api/v1/query",le="5"} 164
+app_http_requests_36_bucket{job="api-server",instance="10.0.1.2:9100",path="/api/v1/query",le="+Inf"} 184
+app_http_requests_36_sum{job="api-server",instance="10.0.1.2:9100",path="/api/v1/query"} 21.014
+app_http_requests_36_count{job="api-server",instance="10.0.1.2:9100",path="/api/v1/query"} 184
+app_http_requests_36_bucket{job="query-frontend",instance="10.0.1.2:9100",detail="seconds total say \"shard-7\" bytes",le="0.005"} 21
+app_http_requests_36_bucket{job="query-frontend",instance="10.0.1.2:9100",detail="seconds total say \"shard-7\" bytes",le="0.01"} 65
+app_http_requests_36_bucket{job="query-frontend",instance="10.0.1.2:9100",detail="seconds total say \"shard-7\" bytes",le="0.05"} 97
+app_http_requests_36_bucket{job="query-frontend",instance="10.0.1.2:9100",detail="seconds total say \"shard-7\" bytes",le="0.1"} 144
+app_http_requests_36_bucket{job="query-frontend",instance="10.0.1.2:9100",detail="seconds total say \"shard-7\" bytes",le="0.5"} 188
+app_http_requests_36_bucket{job="query-frontend",instance="10.0.1.2:9100",detail="seconds total say \"shard-7\" bytes",le="1"} 228
+app_http_requests_36_bucket{job="query-frontend",instance="10.0.1.2:9100",detail="seconds total say \"shard-7\" bytes",le="5"} 268
+app_http_requests_36_bucket{job="query-frontend",instance="10.0.1.2:9100",detail="seconds total say \"shard-7\" bytes",le="+Inf"} 296
+app_http_requests_36_sum{job="query-frontend",instance="10.0.1.2:9100",detail="seconds total say \"shard-7\" bytes"} 50.866
+app_http_requests_36_count{job="query-frontend",instance="10.0.1.2:9100",detail="seconds total say \"shard-7\" bytes"} 296
+# HELP app_cache_ops_37 C:\\data\\wal follower follower retry say "retry"
+# TYPE app_cache_ops_37 gauge
+app_cache_ops_37{job="ingester",instance="10.0.0.2:9100",path="/api/v1/query",detail="leader line1\nline2 retry",code="500"} 1.5e+06
+app_cache_ops_37{job="query-frontend",instance="10.0.0.1:9100",detail="timeout say \"retry\""} 0.25 1733600060447
+# HELP app_queue_depth_38 C:\\data\\wal shard-7 timeout
+# TYPE app_queue_depth_38 counter
+app_queue_depth_38{job="store-gateway",instance="10.0.0.0:9100",path="/healthz",detail="follower timeout C:\\data\\tsdb",code="500"} 42
+app_queue_depth_38{job="query-frontend",instance="10.0.0.0:9100",path="/healthz",detail="timeout line1\nline2 line1\nline2"} 32953
+app_queue_depth_38{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="total C:\\data\\logs say \"retry\" shard-7"} 24188
+app_queue_depth_38{job="query-frontend",instance="10.0.0.2:9100",path="/api/v1/series",code="404"} 42 1733600005407
+# HELP app_http_requests_39 C:\\data\\tsdb total line1\nline2 line1\nline2 retry leader
+# TYPE app_http_requests_39 summary
+app_http_requests_39{job="api-server",instance="10.0.0.0:9100",detail="ok follower",quantile="0.5"} 0.7869
+app_http_requests_39{job="api-server",instance="10.0.0.0:9100",detail="ok follower",quantile="0.9"} 0.4254
+app_http_requests_39{job="api-server",instance="10.0.0.0:9100",detail="ok follower",quantile="0.99"} 0.2833
+app_http_requests_39_sum{job="api-server",instance="10.0.0.0:9100",detail="ok follower"} 66.163
+app_http_requests_39_count{job="api-server",instance="10.0.0.0:9100",detail="ok follower"} 527
+app_http_requests_39{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/query",quantile="0.5"} 0.9040
+app_http_requests_39{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/query",quantile="0.9"} 0.1645
+app_http_requests_39{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/query",quantile="0.99"} 0.2957
+app_http_requests_39_sum{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/query"} 44.316
+app_http_requests_39_count{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/query"} 577
+app_http_requests_39{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",quantile="0.5"} 0.4284
+app_http_requests_39{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",quantile="0.9"} 0.5347
+app_http_requests_39{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",quantile="0.99"} 0.6257
+app_http_requests_39_sum{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query"} 15.436
+app_http_requests_39_count{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query"} 411
+app_http_requests_39{job="api-server",instance="10.0.0.0:9100",detail="say \"leader\" bytes line1\nline2",code="404",quantile="0.5"} 0.5304
+app_http_requests_39{job="api-server",instance="10.0.0.0:9100",detail="say \"leader\" bytes line1\nline2",code="404",quantile="0.9"} 0.6337
+app_http_requests_39{job="api-server",instance="10.0.0.0:9100",detail="say \"leader\" bytes line1\nline2",code="404",quantile="0.99"} 0.8481
+app_http_requests_39_sum{job="api-server",instance="10.0.0.0:9100",detail="say \"leader\" bytes line1\nline2",code="404"} 22.248
+app_http_requests_39_count{job="api-server",instance="10.0.0.0:9100",detail="say \"leader\" bytes line1\nline2",code="404"} 758
+app_http_requests_39{job="store-gateway",instance="10.0.1.2:9100",path="/metrics",quantile="0.5"} 0.3600
+app_http_requests_39{job="store-gateway",instance="10.0.1.2:9100",path="/metrics",quantile="0.9"} 0.2402
+app_http_requests_39{job="store-gateway",instance="10.0.1.2:9100",path="/metrics",quantile="0.99"} 0.4414
+app_http_requests_39_sum{job="store-gateway",instance="10.0.1.2:9100",path="/metrics"} 26.108
+app_http_requests_39_count{job="store-gateway",instance="10.0.1.2:9100",path="/metrics"} 233
+# HELP app_rpc_latency_40 shard-7 line1\nline2 shard-7 fail
+# TYPE app_rpc_latency_40 gauge
+app_rpc_latency_40{job="store-gateway",instance="10.0.0.1:9100",path="/api/v1/query"} 53480
+app_rpc_latency_40{job="api-server",instance="10.0.1.0:9100",path="/api/v1/query"} 60291
+app_rpc_latency_40{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/series"} NaN 1733600081105
+app_rpc_latency_40{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query"} 15799
+app_rpc_latency_40{job="ingester",instance="10.0.1.0:9100",detail="say \"shard-7\" shard-7"} 1.5e+06
+app_rpc_latency_40{job="api-server",instance="10.0.0.1:9100",path="/metrics",code="500"} 42
+# HELP app_wal_fsync_41 retry retry ok seconds
+# TYPE app_wal_fsync_41 histogram
+app_wal_fsync_41_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",code="500",le="0.005"} 18
+app_wal_fsync_41_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",code="500",le="0.01"} 61
+app_wal_fsync_41_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",code="500",le="0.05"} 103
+app_wal_fsync_41_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",code="500",le="0.1"} 127
+app_wal_fsync_41_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",code="500",le="0.5"} 136
+app_wal_fsync_41_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",code="500",le="1"} 173
+app_wal_fsync_41_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",code="500",le="5"} 189
+app_wal_fsync_41_bucket{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",code="500",le="+Inf"} 223
+app_wal_fsync_41_sum{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",code="500"} 99.727
+app_wal_fsync_41_count{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",code="500"} 223
+app_wal_fsync_41_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",le="0.005"} 30
+app_wal_fsync_41_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",le="0.01"} 32
+app_wal_fsync_41_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",le="0.05"} 34
+app_wal_fsync_41_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",le="0.1"} 38
+app_wal_fsync_41_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",le="0.5"} 49
+app_wal_fsync_41_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",le="1"} 88
+app_wal_fsync_41_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",le="5"} 129
+app_wal_fsync_41_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",le="+Inf"} 172
+app_wal_fsync_41_sum{job="query-frontend",instance="10.0.1.0:9100",path="/metrics"} 59.997
+app_wal_fsync_41_count{job="query-frontend",instance="10.0.1.0:9100",path="/metrics"} 172
+app_wal_fsync_41_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",detail="C:\\data\\logs",code="200",le="0.005"} 37
+app_wal_fsync_41_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",detail="C:\\data\\logs",code="200",le="0.01"} 76
+app_wal_fsync_41_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",detail="C:\\data\\logs",code="200",le="0.05"} 78
+app_wal_fsync_41_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",detail="C:\\data\\logs",code="200",le="0.1"} 91
+app_wal_fsync_41_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",detail="C:\\data\\logs",code="200",le="0.5"} 101
+app_wal_fsync_41_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",detail="C:\\data\\logs",code="200",le="1"} 124
+app_wal_fsync_41_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",detail="C:\\data\\logs",code="200",le="5"} 170
+app_wal_fsync_41_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",detail="C:\\data\\logs",code="200",le="+Inf"} 199
+app_wal_fsync_41_sum{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",detail="C:\\data\\logs",code="200"} 33.137
+app_wal_fsync_41_count{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",detail="C:\\data\\logs",code="200"} 199
+app_wal_fsync_41_bucket{job="store-gateway",instance="10.0.1.0:9100",detail="say \"shard-7\" retry C:\\data\\logs",code="200",le="0.005"} 46
+app_wal_fsync_41_bucket{job="store-gateway",instance="10.0.1.0:9100",detail="say \"shard-7\" retry C:\\data\\logs",code="200",le="0.01"} 88
+app_wal_fsync_41_bucket{job="store-gateway",instance="10.0.1.0:9100",detail="say \"shard-7\" retry C:\\data\\logs",code="200",le="0.05"} 97
+app_wal_fsync_41_bucket{job="store-gateway",instance="10.0.1.0:9100",detail="say \"shard-7\" retry C:\\data\\logs",code="200",le="0.1"} 114
+app_wal_fsync_41_bucket{job="store-gateway",instance="10.0.1.0:9100",detail="say \"shard-7\" retry C:\\data\\logs",code="200",le="0.5"} 138
+app_wal_fsync_41_bucket{job="store-gateway",instance="10.0.1.0:9100",detail="say \"shard-7\" retry C:\\data\\logs",code="200",le="1"} 155
+app_wal_fsync_41_bucket{job="store-gateway",instance="10.0.1.0:9100",detail="say \"shard-7\" retry C:\\data\\logs",code="200",le="5"} 159
+app_wal_fsync_41_bucket{job="store-gateway",instance="10.0.1.0:9100",detail="say \"shard-7\" retry C:\\data\\logs",code="200",le="+Inf"} 191
+app_wal_fsync_41_sum{job="store-gateway",instance="10.0.1.0:9100",detail="say \"shard-7\" retry C:\\data\\logs",code="200"} 99.136
+app_wal_fsync_41_count{job="store-gateway",instance="10.0.1.0:9100",detail="say \"shard-7\" retry C:\\data\\logs",code="200"} 191
+app_wal_fsync_41_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",code="500",le="0.005"} 49
+app_wal_fsync_41_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",code="500",le="0.01"} 55
+app_wal_fsync_41_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",code="500",le="0.05"} 67
+app_wal_fsync_41_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",code="500",le="0.1"} 116
+app_wal_fsync_41_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",code="500",le="0.5"} 143
+app_wal_fsync_41_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",code="500",le="1"} 183
+app_wal_fsync_41_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",code="500",le="5"} 219
+app_wal_fsync_41_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",code="500",le="+Inf"} 259
+app_wal_fsync_41_sum{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",code="500"} 9.899
+app_wal_fsync_41_count{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",code="500"} 259
+# HELP app_rpc_latency_42 total total seconds fail C:\\data\\logs
+# TYPE app_rpc_latency_42 histogram
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.0.0:9100",le="0.005"} 50
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.0.0:9100",le="0.01"} 80
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.0.0:9100",le="0.05"} 112
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.0.0:9100",le="0.1"} 135
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.0.0:9100",le="0.5"} 150
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.0.0:9100",le="1"} 165
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.0.0:9100",le="5"} 187
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.0.0:9100",le="+Inf"} 196
+app_rpc_latency_42_sum{job="query-frontend",instance="10.0.0.0:9100"} 13.562
+app_rpc_latency_42_count{job="query-frontend",instance="10.0.0.0:9100"} 196
+app_rpc_latency_42_bucket{job="api-server",instance="10.0.1.2:9100",path="/healthz",detail="seconds shard-7 total",le="0.005"} 35
+app_rpc_latency_42_bucket{job="api-server",instance="10.0.1.2:9100",path="/healthz",detail="seconds shard-7 total",le="0.01"} 77
+app_rpc_latency_42_bucket{job="api-server",instance="10.0.1.2:9100",path="/healthz",detail="seconds shard-7 total",le="0.05"} 98
+app_rpc_latency_42_bucket{job="api-server",instance="10.0.1.2:9100",path="/healthz",detail="seconds shard-7 total",le="0.1"} 102
+app_rpc_latency_42_bucket{job="api-server",instance="10.0.1.2:9100",path="/healthz",detail="seconds shard-7 total",le="0.5"} 114
+app_rpc_latency_42_bucket{job="api-server",instance="10.0.1.2:9100",path="/healthz",detail="seconds shard-7 total",le="1"} 151
+app_rpc_latency_42_bucket{job="api-server",instance="10.0.1.2:9100",path="/healthz",detail="seconds shard-7 total",le="5"} 156
+app_rpc_latency_42_bucket{job="api-server",instance="10.0.1.2:9100",path="/healthz",detail="seconds shard-7 total",le="+Inf"} 193
+app_rpc_latency_42_sum{job="api-server",instance="10.0.1.2:9100",path="/healthz",detail="seconds shard-7 total"} 17.874
+app_rpc_latency_42_count{job="api-server",instance="10.0.1.2:9100",path="/healthz",detail="seconds shard-7 total"} 193
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/healthz",le="0.005"} 31
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/healthz",le="0.01"} 51
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/healthz",le="0.05"} 62
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/healthz",le="0.1"} 79
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/healthz",le="0.5"} 95
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/healthz",le="1"} 129
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/healthz",le="5"} 130
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/healthz",le="+Inf"} 178
+app_rpc_latency_42_sum{job="query-frontend",instance="10.0.1.0:9100",path="/healthz"} 16.457
+app_rpc_latency_42_count{job="query-frontend",instance="10.0.1.0:9100",path="/healthz"} 178
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.0.1:9100",detail="C:\\data\\logs follower line1\nline2 timeout",le="0.005"} 38
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.0.1:9100",detail="C:\\data\\logs follower line1\nline2 timeout",le="0.01"} 41
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.0.1:9100",detail="C:\\data\\logs follower line1\nline2 timeout",le="0.05"} 46
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.0.1:9100",detail="C:\\data\\logs follower line1\nline2 timeout",le="0.1"} 50
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.0.1:9100",detail="C:\\data\\logs follower line1\nline2 timeout",le="0.5"} 86
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.0.1:9100",detail="C:\\data\\logs follower line1\nline2 timeout",le="1"} 107
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.0.1:9100",detail="C:\\data\\logs follower line1\nline2 timeout",le="5"} 153
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.0.1:9100",detail="C:\\data\\logs follower line1\nline2 timeout",le="+Inf"} 161
+app_rpc_latency_42_sum{job="query-frontend",instance="10.0.0.1:9100",detail="C:\\data\\logs follower line1\nline2 timeout"} 0.505
+app_rpc_latency_42_count{job="query-frontend",instance="10.0.0.1:9100",detail="C:\\data\\logs follower line1\nline2 timeout"} 161
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",le="0.005"} 13
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",le="0.01"} 33
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",le="0.05"} 53
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",le="0.1"} 100
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",le="0.5"} 101
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",le="1"} 142
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",le="5"} 173
+app_rpc_latency_42_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query",le="+Inf"} 198
+app_rpc_latency_42_sum{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query"} 60.979
+app_rpc_latency_42_count{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/query"} 198
+# HELP app_rpc_latency_43 ok follower leader
+# TYPE app_rpc_latency_43 histogram
+app_rpc_latency_43_bucket{job="store-gateway",instance="10.0.0.2:9100",code="404",le="0.005"} 36
+app_rpc_latency_43_bucket{job="store-gateway",instance="10.0.0.2:9100",code="404",le="0.01"} 77
+app_rpc_latency_43_bucket{job="store-gateway",instance="10.0.0.2:9100",code="404",le="0.05"} 97
+app_rpc_latency_43_bucket{job="store-gateway",instance="10.0.0.2:9100",code="404",le="0.1"} 100
+app_rpc_latency_43_bucket{job="store-gateway",instance="10.0.0.2:9100",code="404",le="0.5"} 126
+app_rpc_latency_43_bucket{job="store-gateway",instance="10.0.0.2:9100",code="404",le="1"} 165
+app_rpc_latency_43_bucket{job="store-gateway",instance="10.0.0.2:9100",code="404",le="5"} 210
+app_rpc_latency_43_bucket{job="store-gateway",instance="10.0.0.2:9100",code="404",le="+Inf"} 256
+app_rpc_latency_43_sum{job="store-gateway",instance="10.0.0.2:9100",code="404"} 83.492
+app_rpc_latency_43_count{job="store-gateway",instance="10.0.0.2:9100",code="404"} 256
+app_rpc_latency_43_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="C:\\data\\tsdb",le="0.005"} 34
+app_rpc_latency_43_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="C:\\data\\tsdb",le="0.01"} 77
+app_rpc_latency_43_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="C:\\data\\tsdb",le="0.05"} 114
+app_rpc_latency_43_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="C:\\data\\tsdb",le="0.1"} 149
+app_rpc_latency_43_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="C:\\data\\tsdb",le="0.5"} 158
+app_rpc_latency_43_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="C:\\data\\tsdb",le="1"} 200
+app_rpc_latency_43_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="C:\\data\\tsdb",le="5"} 238
+app_rpc_latency_43_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="C:\\data\\tsdb",le="+Inf"} 274
+app_rpc_latency_43_sum{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="C:\\data\\tsdb"} 33.084
+app_rpc_latency_43_count{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="C:\\data\\tsdb"} 274
+app_rpc_latency_43_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query",code="500",le="0.005"} 45
+app_rpc_latency_43_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query",code="500",le="0.01"} 74
+app_rpc_latency_43_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query",code="500",le="0.05"} 109
+app_rpc_latency_43_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query",code="500",le="0.1"} 126
+app_rpc_latency_43_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query",code="500",le="0.5"} 149
+app_rpc_latency_43_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query",code="500",le="1"} 182
+app_rpc_latency_43_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query",code="500",le="5"} 215
+app_rpc_latency_43_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query",code="500",le="+Inf"} 232
+app_rpc_latency_43_sum{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query",code="500"} 13.186
+app_rpc_latency_43_count{job="query-frontend",instance="10.0.1.2:9100",path="/api/v1/query",code="500"} 232
+app_rpc_latency_43_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="C:\\data\\wal seconds",code="200",le="0.005"} 34
+app_rpc_latency_43_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="C:\\data\\wal seconds",code="200",le="0.01"} 66
+app_rpc_latency_43_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="C:\\data\\wal seconds",code="200",le="0.05"} 79
+app_rpc_latency_43_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="C:\\data\\wal seconds",code="200",le="0.1"} 114
+app_rpc_latency_43_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="C:\\data\\wal seconds",code="200",le="0.5"} 163
+app_rpc_latency_43_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="C:\\data\\wal seconds",code="200",le="1"} 174
+app_rpc_latency_43_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="C:\\data\\wal seconds",code="200",le="5"} 190
+app_rpc_latency_43_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="C:\\data\\wal seconds",code="200",le="+Inf"} 228
+app_rpc_latency_43_sum{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="C:\\data\\wal seconds",code="200"} 36.561
+app_rpc_latency_43_count{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="C:\\data\\wal seconds",code="200"} 228
+app_rpc_latency_43_bucket{job="ingester",instance="10.0.0.1:9100",le="0.005"} 33
+app_rpc_latency_43_bucket{job="ingester",instance="10.0.0.1:9100",le="0.01"} 34
+app_rpc_latency_43_bucket{job="ingester",instance="10.0.0.1:9100",le="0.05"} 56
+app_rpc_latency_43_bucket{job="ingester",instance="10.0.0.1:9100",le="0.1"} 105
+app_rpc_latency_43_bucket{job="ingester",instance="10.0.0.1:9100",le="0.5"} 150
+app_rpc_latency_43_bucket{job="ingester",instance="10.0.0.1:9100",le="1"} 165
+app_rpc_latency_43_bucket{job="ingester",instance="10.0.0.1:9100",le="5"} 193
+app_rpc_latency_43_bucket{job="ingester",instance="10.0.0.1:9100",le="+Inf"} 224
+app_rpc_latency_43_sum{job="ingester",instance="10.0.0.1:9100"} 21.314
+app_rpc_latency_43_count{job="ingester",instance="10.0.0.1:9100"} 224
+app_rpc_latency_43_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",code="500",le="0.005"} 46
+app_rpc_latency_43_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",code="500",le="0.01"} 46
+app_rpc_latency_43_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",code="500",le="0.05"} 50
+app_rpc_latency_43_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",code="500",le="0.1"} 91
+app_rpc_latency_43_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",code="500",le="0.5"} 116
+app_rpc_latency_43_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",code="500",le="1"} 159
+app_rpc_latency_43_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",code="500",le="5"} 181
+app_rpc_latency_43_bucket{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",code="500",le="+Inf"} 184
+app_rpc_latency_43_sum{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",code="500"} 22.812
+app_rpc_latency_43_count{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",code="500"} 184
+# HELP app_cache_ops_44 in-flight ok shard-7 fail retry leader line1\nline2 leader follower
+# TYPE app_cache_ops_44 summary
+app_cache_ops_44{job="store-gateway",instance="10.0.0.2:9100",detail="shard-7 retry follower",quantile="0.5"} 0.4530
+app_cache_ops_44{job="store-gateway",instance="10.0.0.2:9100",detail="shard-7 retry follower",quantile="0.9"} 0.5792
+app_cache_ops_44{job="store-gateway",instance="10.0.0.2:9100",detail="shard-7 retry follower",quantile="0.99"} 0.8829
+app_cache_ops_44_sum{job="store-gateway",instance="10.0.0.2:9100",detail="shard-7 retry follower"} 20.982
+app_cache_ops_44_count{job="store-gateway",instance="10.0.0.2:9100",detail="shard-7 retry follower"} 905
+app_cache_ops_44{job="query-frontend",instance="10.0.0.0:9100",code="200",quantile="0.5"} 0.9948
+app_cache_ops_44{job="query-frontend",instance="10.0.0.0:9100",code="200",quantile="0.9"} 0.2976
+app_cache_ops_44{job="query-frontend",instance="10.0.0.0:9100",code="200",quantile="0.99"} 0.0244
+app_cache_ops_44_sum{job="query-frontend",instance="10.0.0.0:9100",code="200"} 11.156
+app_cache_ops_44_count{job="query-frontend",instance="10.0.0.0:9100",code="200"} 998
+app_cache_ops_44{job="api-server",instance="10.0.0.1:9100",detail="retry C:\\data\\tsdb shard-7",quantile="0.5"} 0.6654
+app_cache_ops_44{job="api-server",instance="10.0.0.1:9100",detail="retry C:\\data\\tsdb shard-7",quantile="0.9"} 0.3967
+app_cache_ops_44{job="api-server",instance="10.0.0.1:9100",detail="retry C:\\data\\tsdb shard-7",quantile="0.99"} 0.3357
+app_cache_ops_44_sum{job="api-server",instance="10.0.0.1:9100",detail="retry C:\\data\\tsdb shard-7"} 89.498
+app_cache_ops_44_count{job="api-server",instance="10.0.0.1:9100",detail="retry C:\\data\\tsdb shard-7"} 600
+# HELP app_rpc_latency_45 follower say "follower" C:\\data\\wal
+# TYPE app_rpc_latency_45 gauge
+app_rpc_latency_45{job="api-server",instance="10.0.0.2:9100",path="/api/v1/query",detail="seconds C:\\data\\wal follower follower"} 1 1733600046343
+app_rpc_latency_45{job="query-frontend",instance="10.0.0.1:9100",code="200"} 1.5e+06 1733600023228
+# HELP app_http_requests_46 timeout C:\\data\\logs total
+# TYPE app_http_requests_46 histogram
+app_http_requests_46_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/healthz",le="0.005"} 44
+app_http_requests_46_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/healthz",le="0.01"} 70
+app_http_requests_46_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/healthz",le="0.05"} 117
+app_http_requests_46_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/healthz",le="0.1"} 162
+app_http_requests_46_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/healthz",le="0.5"} 179
+app_http_requests_46_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/healthz",le="1"} 204
+app_http_requests_46_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/healthz",le="5"} 231
+app_http_requests_46_bucket{job="query-frontend",instance="10.0.1.2:9100",path="/healthz",le="+Inf"} 251
+app_http_requests_46_sum{job="query-frontend",instance="10.0.1.2:9100",path="/healthz"} 54.000
+app_http_requests_46_count{job="query-frontend",instance="10.0.1.2:9100",path="/healthz"} 251
+app_http_requests_46_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",le="0.005"} 40
+app_http_requests_46_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",le="0.01"} 40
+app_http_requests_46_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",le="0.05"} 55
+app_http_requests_46_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",le="0.1"} 93
+app_http_requests_46_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",le="0.5"} 125
+app_http_requests_46_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",le="1"} 141
+app_http_requests_46_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",le="5"} 185
+app_http_requests_46_bucket{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",le="+Inf"} 224
+app_http_requests_46_sum{job="store-gateway",instance="10.0.0.1:9100",path="/healthz"} 73.000
+app_http_requests_46_count{job="store-gateway",instance="10.0.0.1:9100",path="/healthz"} 224
+# HELP app_rpc_latency_47 follower in-flight follower leader
+# TYPE app_rpc_latency_47 gauge
+app_rpc_latency_47{job="query-frontend",instance="10.0.1.0:9100",detail="say \"follower\" say \"leader\" leader C:\\data\\wal",code="500"} 1.5e+06 1733600086455
+app_rpc_latency_47{job="api-server",instance="10.0.1.2:9100"} NaN
+app_rpc_latency_47{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",code="500"} 42
+app_rpc_latency_47{job="ingester",instance="10.0.0.2:9100",path="/api/v1/series",detail="timeout shard-7 bytes retry"} 1.5e+06
+app_rpc_latency_47{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",detail="bytes line1\nline2 fail fail",code="200"} 68248
+app_rpc_latency_47{job="ingester",instance="10.0.1.1:9100",path="/metrics",code="500"} 1 1733600074783
+# HELP app_rpc_latency_48 total total leader leader fail shard-7 line1\nline2
+# TYPE app_rpc_latency_48 untyped
+app_rpc_latency_48{job="api-server",instance="10.0.1.2:9100",path="/metrics",detail="bytes line1\nline2 total",code="500"} 25114 1733600081075
+app_rpc_latency_48{job="query-frontend",instance="10.0.0.0:9100",path="/metrics",code="404"} NaN
+app_rpc_latency_48{job="store-gateway",instance="10.0.1.2:9100",detail="in-flight bytes fail bytes",code="200"} 1246
+app_rpc_latency_48{job="ingester",instance="10.0.1.2:9100",path="/api/v1/query",code="404"} 1
+# HELP app_rpc_latency_49 say "timeout" timeout fail say "timeout"
+# TYPE app_rpc_latency_49 counter
+app_rpc_latency_49{job="query-frontend",instance="10.0.1.0:9100"} NaN
+app_rpc_latency_49{job="api-server",instance="10.0.1.2:9100",path="/metrics",detail="follower",code="404"} 33426 1733600050295
+app_rpc_latency_49{job="query-frontend",instance="10.0.1.1:9100",path="/healthz",code="200"} 42
+# HELP app_queue_depth_50 retry say "shard-7" in-flight C:\\data\\logs shard-7 follower
+# TYPE app_queue_depth_50 histogram
+app_queue_depth_50_bucket{job="query-frontend",instance="10.0.0.0:9100",path="/healthz",le="0.005"} 2
+app_queue_depth_50_bucket{job="query-frontend",instance="10.0.0.0:9100",path="/healthz",le="0.01"} 19
+app_queue_depth_50_bucket{job="query-frontend",instance="10.0.0.0:9100",path="/healthz",le="0.05"} 33
+app_queue_depth_50_bucket{job="query-frontend",instance="10.0.0.0:9100",path="/healthz",le="0.1"} 83
+app_queue_depth_50_bucket{job="query-frontend",instance="10.0.0.0:9100",path="/healthz",le="0.5"} 111
+app_queue_depth_50_bucket{job="query-frontend",instance="10.0.0.0:9100",path="/healthz",le="1"} 129
+app_queue_depth_50_bucket{job="query-frontend",instance="10.0.0.0:9100",path="/healthz",le="5"} 141
+app_queue_depth_50_bucket{job="query-frontend",instance="10.0.0.0:9100",path="/healthz",le="+Inf"} 186
+app_queue_depth_50_sum{job="query-frontend",instance="10.0.0.0:9100",path="/healthz"} 20.936
+app_queue_depth_50_count{job="query-frontend",instance="10.0.0.0:9100",path="/healthz"} 186
+app_queue_depth_50_bucket{job="store-gateway",instance="10.0.1.0:9100",detail="leader ok",code="200",le="0.005"} 38
+app_queue_depth_50_bucket{job="store-gateway",instance="10.0.1.0:9100",detail="leader ok",code="200",le="0.01"} 69
+app_queue_depth_50_bucket{job="store-gateway",instance="10.0.1.0:9100",detail="leader ok",code="200",le="0.05"} 80
+app_queue_depth_50_bucket{job="store-gateway",instance="10.0.1.0:9100",detail="leader ok",code="200",le="0.1"} 80
+app_queue_depth_50_bucket{job="store-gateway",instance="10.0.1.0:9100",detail="leader ok",code="200",le="0.5"} 126
+app_queue_depth_50_bucket{job="store-gateway",instance="10.0.1.0:9100",detail="leader ok",code="200",le="1"} 161
+app_queue_depth_50_bucket{job="store-gateway",instance="10.0.1.0:9100",detail="leader ok",code="200",le="5"} 208
+app_queue_depth_50_bucket{job="store-gateway",instance="10.0.1.0:9100",detail="leader ok",code="200",le="+Inf"} 218
+app_queue_depth_50_sum{job="store-gateway",instance="10.0.1.0:9100",detail="leader ok",code="200"} 49.822
+app_queue_depth_50_count{job="store-gateway",instance="10.0.1.0:9100",detail="leader ok",code="200"} 218
+# HELP app_rpc_latency_51 retry say "leader" timeout bytes shard-7
+# TYPE app_rpc_latency_51 histogram
+app_rpc_latency_51_bucket{job="store-gateway",instance="10.0.0.1:9100",code="200",le="0.005"} 28
+app_rpc_latency_51_bucket{job="store-gateway",instance="10.0.0.1:9100",code="200",le="0.01"} 46
+app_rpc_latency_51_bucket{job="store-gateway",instance="10.0.0.1:9100",code="200",le="0.05"} 94
+app_rpc_latency_51_bucket{job="store-gateway",instance="10.0.0.1:9100",code="200",le="0.1"} 108
+app_rpc_latency_51_bucket{job="store-gateway",instance="10.0.0.1:9100",code="200",le="0.5"} 145
+app_rpc_latency_51_bucket{job="store-gateway",instance="10.0.0.1:9100",code="200",le="1"} 165
+app_rpc_latency_51_bucket{job="store-gateway",instance="10.0.0.1:9100",code="200",le="5"} 210
+app_rpc_latency_51_bucket{job="store-gateway",instance="10.0.0.1:9100",code="200",le="+Inf"} 245
+app_rpc_latency_51_sum{job="store-gateway",instance="10.0.0.1:9100",code="200"} 71.936
+app_rpc_latency_51_count{job="store-gateway",instance="10.0.0.1:9100",code="200"} 245
+app_rpc_latency_51_bucket{job="query-frontend",instance="10.0.0.2:9100",path="/api/v1/series",detail="C:\\data\\wal retry",le="0.005"} 14
+app_rpc_latency_51_bucket{job="query-frontend",instance="10.0.0.2:9100",path="/api/v1/series",detail="C:\\data\\wal retry",le="0.01"} 55
+app_rpc_latency_51_bucket{job="query-frontend",instance="10.0.0.2:9100",path="/api/v1/series",detail="C:\\data\\wal retry",le="0.05"} 89
+app_rpc_latency_51_bucket{job="query-frontend",instance="10.0.0.2:9100",path="/api/v1/series",detail="C:\\data\\wal retry",le="0.1"} 133
+app_rpc_latency_51_bucket{job="query-frontend",instance="10.0.0.2:9100",path="/api/v1/series",detail="C:\\data\\wal retry",le="0.5"} 138
+app_rpc_latency_51_bucket{job="query-frontend",instance="10.0.0.2:9100",path="/api/v1/series",detail="C:\\data\\wal retry",le="1"} 150
+app_rpc_latency_51_bucket{job="query-frontend",instance="10.0.0.2:9100",path="/api/v1/series",detail="C:\\data\\wal retry",le="5"} 179
+app_rpc_latency_51_bucket{job="query-frontend",instance="10.0.0.2:9100",path="/api/v1/series",detail="C:\\data\\wal retry",le="+Inf"} 188
+app_rpc_latency_51_sum{job="query-frontend",instance="10.0.0.2:9100",path="/api/v1/series",detail="C:\\data\\wal retry"} 72.824
+app_rpc_latency_51_count{job="query-frontend",instance="10.0.0.2:9100",path="/api/v1/series",detail="C:\\data\\wal retry"} 188
+app_rpc_latency_51_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/query",detail="retry seconds say \"shard-7\"",le="0.005"} 1
+app_rpc_latency_51_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/query",detail="retry seconds say \"shard-7\"",le="0.01"} 49
+app_rpc_latency_51_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/query",detail="retry seconds say \"shard-7\"",le="0.05"} 99
+app_rpc_latency_51_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/query",detail="retry seconds say \"shard-7\"",le="0.1"} 130
+app_rpc_latency_51_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/query",detail="retry seconds say \"shard-7\"",le="0.5"} 135
+app_rpc_latency_51_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/query",detail="retry seconds say \"shard-7\"",le="1"} 147
+app_rpc_latency_51_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/query",detail="retry seconds say \"shard-7\"",le="5"} 178
+app_rpc_latency_51_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/query",detail="retry seconds say \"shard-7\"",le="+Inf"} 195
+app_rpc_latency_51_sum{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/query",detail="retry seconds say \"shard-7\""} 86.399
+app_rpc_latency_51_count{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/query",detail="retry seconds say \"shard-7\""} 195
+app_rpc_latency_51_bucket{job="api-server",instance="10.0.0.1:9100",path="/metrics",le="0.005"} 14
+app_rpc_latency_51_bucket{job="api-server",instance="10.0.0.1:9100",path="/metrics",le="0.01"} 51
+app_rpc_latency_51_bucket{job="api-server",instance="10.0.0.1:9100",path="/metrics",le="0.05"} 70
+app_rpc_latency_51_bucket{job="api-server",instance="10.0.0.1:9100",path="/metrics",le="0.1"} 72
+app_rpc_latency_51_bucket{job="api-server",instance="10.0.0.1:9100",path="/metrics",le="0.5"} 109
+app_rpc_latency_51_bucket{job="api-server",instance="10.0.0.1:9100",path="/metrics",le="1"} 147
+app_rpc_latency_51_bucket{job="api-server",instance="10.0.0.1:9100",path="/metrics",le="5"} 153
+app_rpc_latency_51_bucket{job="api-server",instance="10.0.0.1:9100",path="/metrics",le="+Inf"} 153
+app_rpc_latency_51_sum{job="api-server",instance="10.0.0.1:9100",path="/metrics"} 34.430
+app_rpc_latency_51_count{job="api-server",instance="10.0.0.1:9100",path="/metrics"} 153
+app_rpc_latency_51_bucket{job="ingester",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\tsdb fail shard-7 in-flight",le="0.005"} 6
+app_rpc_latency_51_bucket{job="ingester",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\tsdb fail shard-7 in-flight",le="0.01"} 53
+app_rpc_latency_51_bucket{job="ingester",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\tsdb fail shard-7 in-flight",le="0.05"} 88
+app_rpc_latency_51_bucket{job="ingester",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\tsdb fail shard-7 in-flight",le="0.1"} 95
+app_rpc_latency_51_bucket{job="ingester",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\tsdb fail shard-7 in-flight",le="0.5"} 145
+app_rpc_latency_51_bucket{job="ingester",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\tsdb fail shard-7 in-flight",le="1"} 155
+app_rpc_latency_51_bucket{job="ingester",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\tsdb fail shard-7 in-flight",le="5"} 193
+app_rpc_latency_51_bucket{job="ingester",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\tsdb fail shard-7 in-flight",le="+Inf"} 218
+app_rpc_latency_51_sum{job="ingester",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\tsdb fail shard-7 in-flight"} 46.140
+app_rpc_latency_51_count{job="ingester",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\tsdb fail shard-7 in-flight"} 218
+# HELP app_http_requests_52 C:\\data\\logs follower ok C:\\data\\logs
+# TYPE app_http_requests_52 counter
+app_http_requests_52{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/query",detail="shard-7 retry leader follower",code="404"} 1 1733600074497
+app_http_requests_52{job="query-frontend",instance="10.0.0.2:9100",detail="fail seconds"} 1
+app_http_requests_52{job="api-server",instance="10.0.1.0:9100",code="500"} 0.25 1733600098309
+# HELP app_http_requests_53 C:\\data\\logs follower ok line1\nline2 retry say "follower" ok ok say "timeout"
+# TYPE app_http_requests_53 histogram
+app_http_requests_53_bucket{job="ingester",instance="10.0.1.1:9100",detail="leader say \"retry\" leader",le="0.005"} 2
+app_http_requests_53_bucket{job="ingester",instance="10.0.1.1:9100",detail="leader say \"retry\" leader",le="0.01"} 7
+app_http_requests_53_bucket{job="ingester",instance="10.0.1.1:9100",detail="leader say \"retry\" leader",le="0.05"} 57
+app_http_requests_53_bucket{job="ingester",instance="10.0.1.1:9100",detail="leader say \"retry\" leader",le="0.1"} 72
+app_http_requests_53_bucket{job="ingester",instance="10.0.1.1:9100",detail="leader say \"retry\" leader",le="0.5"} 81
+app_http_requests_53_bucket{job="ingester",instance="10.0.1.1:9100",detail="leader say \"retry\" leader",le="1"} 127
+app_http_requests_53_bucket{job="ingester",instance="10.0.1.1:9100",detail="leader say \"retry\" leader",le="5"} 159
+app_http_requests_53_bucket{job="ingester",instance="10.0.1.1:9100",detail="leader say \"retry\" leader",le="+Inf"} 202
+app_http_requests_53_sum{job="ingester",instance="10.0.1.1:9100",detail="leader say \"retry\" leader"} 16.714
+app_http_requests_53_count{job="ingester",instance="10.0.1.1:9100",detail="leader say \"retry\" leader"} 202
+app_http_requests_53_bucket{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series",le="0.005"} 4
+app_http_requests_53_bucket{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series",le="0.01"} 4
+app_http_requests_53_bucket{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series",le="0.05"} 54
+app_http_requests_53_bucket{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series",le="0.1"} 84
+app_http_requests_53_bucket{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series",le="0.5"} 86
+app_http_requests_53_bucket{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series",le="1"} 117
+app_http_requests_53_bucket{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series",le="5"} 150
+app_http_requests_53_bucket{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series",le="+Inf"} 199
+app_http_requests_53_sum{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series"} 33.000
+app_http_requests_53_count{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/series"} 199
+# HELP app_wal_fsync_54 timeout bytes shard-7 say "leader"
+# TYPE app_wal_fsync_54 counter
+app_wal_fsync_54{job="ingester",instance="10.0.0.2:9100"} 42
+app_wal_fsync_54{job="ingester",instance="10.0.1.0:9100",path="/metrics"} 1
+app_wal_fsync_54{job="api-server",instance="10.0.0.2:9100",code="500"} NaN
+app_wal_fsync_54{job="api-server",instance="10.0.1.0:9100",path="/healthz"} NaN
+app_wal_fsync_54{job="api-server",instance="10.0.0.1:9100",path="/metrics"} 1
+# HELP app_cache_ops_55 bytes C:\\data\\logs retry
+# TYPE app_cache_ops_55 histogram
+app_cache_ops_55_bucket{job="ingester",instance="10.0.0.0:9100",path="/healthz",code="200",le="0.005"} 17
+app_cache_ops_55_bucket{job="ingester",instance="10.0.0.0:9100",path="/healthz",code="200",le="0.01"} 28
+app_cache_ops_55_bucket{job="ingester",instance="10.0.0.0:9100",path="/healthz",code="200",le="0.05"} 72
+app_cache_ops_55_bucket{job="ingester",instance="10.0.0.0:9100",path="/healthz",code="200",le="0.1"} 100
+app_cache_ops_55_bucket{job="ingester",instance="10.0.0.0:9100",path="/healthz",code="200",le="0.5"} 126
+app_cache_ops_55_bucket{job="ingester",instance="10.0.0.0:9100",path="/healthz",code="200",le="1"} 168
+app_cache_ops_55_bucket{job="ingester",instance="10.0.0.0:9100",path="/healthz",code="200",le="5"} 202
+app_cache_ops_55_bucket{job="ingester",instance="10.0.0.0:9100",path="/healthz",code="200",le="+Inf"} 217
+app_cache_ops_55_sum{job="ingester",instance="10.0.0.0:9100",path="/healthz",code="200"} 12.071
+app_cache_ops_55_count{job="ingester",instance="10.0.0.0:9100",path="/healthz",code="200"} 217
+app_cache_ops_55_bucket{job="api-server",instance="10.0.1.0:9100",detail="retry C:\\data\\wal C:\\data\\logs",le="0.005"} 25
+app_cache_ops_55_bucket{job="api-server",instance="10.0.1.0:9100",detail="retry C:\\data\\wal C:\\data\\logs",le="0.01"} 44
+app_cache_ops_55_bucket{job="api-server",instance="10.0.1.0:9100",detail="retry C:\\data\\wal C:\\data\\logs",le="0.05"} 75
+app_cache_ops_55_bucket{job="api-server",instance="10.0.1.0:9100",detail="retry C:\\data\\wal C:\\data\\logs",le="0.1"} 95
+app_cache_ops_55_bucket{job="api-server",instance="10.0.1.0:9100",detail="retry C:\\data\\wal C:\\data\\logs",le="0.5"} 127
+app_cache_ops_55_bucket{job="api-server",instance="10.0.1.0:9100",detail="retry C:\\data\\wal C:\\data\\logs",le="1"} 177
+app_cache_ops_55_bucket{job="api-server",instance="10.0.1.0:9100",detail="retry C:\\data\\wal C:\\data\\logs",le="5"} 215
+app_cache_ops_55_bucket{job="api-server",instance="10.0.1.0:9100",detail="retry C:\\data\\wal C:\\data\\logs",le="+Inf"} 227
+app_cache_ops_55_sum{job="api-server",instance="10.0.1.0:9100",detail="retry C:\\data\\wal C:\\data\\logs"} 85.674
+app_cache_ops_55_count{job="api-server",instance="10.0.1.0:9100",detail="retry C:\\data\\wal C:\\data\\logs"} 227
+app_cache_ops_55_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/query",code="200",le="0.005"} 29
+app_cache_ops_55_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/query",code="200",le="0.01"} 65
+app_cache_ops_55_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/query",code="200",le="0.05"} 107
+app_cache_ops_55_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/query",code="200",le="0.1"} 123
+app_cache_ops_55_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/query",code="200",le="0.5"} 170
+app_cache_ops_55_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/query",code="200",le="1"} 192
+app_cache_ops_55_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/query",code="200",le="5"} 235
+app_cache_ops_55_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/query",code="200",le="+Inf"} 241
+app_cache_ops_55_sum{job="ingester",instance="10.0.1.0:9100",path="/api/v1/query",code="200"} 98.452
+app_cache_ops_55_count{job="ingester",instance="10.0.1.0:9100",path="/api/v1/query",code="200"} 241
+app_cache_ops_55_bucket{job="store-gateway",instance="10.0.0.1:9100",le="0.005"} 4
+app_cache_ops_55_bucket{job="store-gateway",instance="10.0.0.1:9100",le="0.01"} 36
+app_cache_ops_55_bucket{job="store-gateway",instance="10.0.0.1:9100",le="0.05"} 75
+app_cache_ops_55_bucket{job="store-gateway",instance="10.0.0.1:9100",le="0.1"} 96
+app_cache_ops_55_bucket{job="store-gateway",instance="10.0.0.1:9100",le="0.5"} 124
+app_cache_ops_55_bucket{job="store-gateway",instance="10.0.0.1:9100",le="1"} 141
+app_cache_ops_55_bucket{job="store-gateway",instance="10.0.0.1:9100",le="5"} 159
+app_cache_ops_55_bucket{job="store-gateway",instance="10.0.0.1:9100",le="+Inf"} 182
+app_cache_ops_55_sum{job="store-gateway",instance="10.0.0.1:9100"} 30.533
+app_cache_ops_55_count{job="store-gateway",instance="10.0.0.1:9100"} 182
+# HELP app_wal_fsync_56 bytes C:\\data\\logs ok
+# TYPE app_wal_fsync_56 summary
+app_wal_fsync_56{job="store-gateway",instance="10.0.1.0:9100",path="/api/v1/series",quantile="0.5"} 0.0351
+app_wal_fsync_56{job="store-gateway",instance="10.0.1.0:9100",path="/api/v1/series",quantile="0.9"} 0.3252
+app_wal_fsync_56{job="store-gateway",instance="10.0.1.0:9100",path="/api/v1/series",quantile="0.99"} 0.1370
+app_wal_fsync_56_sum{job="store-gateway",instance="10.0.1.0:9100",path="/api/v1/series"} 95.298
+app_wal_fsync_56_count{job="store-gateway",instance="10.0.1.0:9100",path="/api/v1/series"} 913
+app_wal_fsync_56{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/query",code="500",quantile="0.5"} 0.6415
+app_wal_fsync_56{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/query",code="500",quantile="0.9"} 0.2809
+app_wal_fsync_56{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/query",code="500",quantile="0.99"} 0.7625
+app_wal_fsync_56_sum{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/query",code="500"} 29.117
+app_wal_fsync_56_count{job="query-frontend",instance="10.0.0.1:9100",path="/api/v1/query",code="500"} 558
+# HELP app_cache_ops_57 line1\nline2 in-flight line1\nline2 C:\\data\\logs C:\\data\\tsdb follower C:\\data\\wal total fail
+# TYPE app_cache_ops_57 counter
+app_cache_ops_57{job="api-server",instance="10.0.0.1:9100",path="/api/v1/series"} 1.5e+06
+app_cache_ops_57{job="ingester",instance="10.0.0.2:9100",path="/healthz",detail="bytes shard-7 C:\\data\\tsdb",code="404"} NaN 1733600026735
+app_cache_ops_57{job="store-gateway",instance="10.0.1.2:9100",path="/metrics",detail="bytes line1\nline2 bytes"} NaN 1733600047545
+app_cache_ops_57{job="query-frontend",instance="10.0.1.2:9100",path="/healthz",code="500"} 42
+app_cache_ops_57{job="query-frontend",instance="10.0.0.2:9100"} NaN 1733600079005
+app_cache_ops_57{job="api-server",instance="10.0.0.2:9100",path="/api/v1/series"} NaN
+# HELP app_cache_ops_58 C:\\data\\tsdb retry fail say "follower" C:\\data\\tsdb shard-7 bytes timeout in-flight
+# TYPE app_cache_ops_58 histogram
+app_cache_ops_58_bucket{job="store-gateway",instance="10.0.1.0:9100",path="/metrics",le="0.005"} 8
+app_cache_ops_58_bucket{job="store-gateway",instance="10.0.1.0:9100",path="/metrics",le="0.01"} 17
+app_cache_ops_58_bucket{job="store-gateway",instance="10.0.1.0:9100",path="/metrics",le="0.05"} 31
+app_cache_ops_58_bucket{job="store-gateway",instance="10.0.1.0:9100",path="/metrics",le="0.1"} 73
+app_cache_ops_58_bucket{job="store-gateway",instance="10.0.1.0:9100",path="/metrics",le="0.5"} 121
+app_cache_ops_58_bucket{job="store-gateway",instance="10.0.1.0:9100",path="/metrics",le="1"} 136
+app_cache_ops_58_bucket{job="store-gateway",instance="10.0.1.0:9100",path="/metrics",le="5"} 168
+app_cache_ops_58_bucket{job="store-gateway",instance="10.0.1.0:9100",path="/metrics",le="+Inf"} 175
+app_cache_ops_58_sum{job="store-gateway",instance="10.0.1.0:9100",path="/metrics"} 89.834
+app_cache_ops_58_count{job="store-gateway",instance="10.0.1.0:9100",path="/metrics"} 175
+app_cache_ops_58_bucket{job="api-server",instance="10.0.1.2:9100",code="404",le="0.005"} 8
+app_cache_ops_58_bucket{job="api-server",instance="10.0.1.2:9100",code="404",le="0.01"} 49
+app_cache_ops_58_bucket{job="api-server",instance="10.0.1.2:9100",code="404",le="0.05"} 94
+app_cache_ops_58_bucket{job="api-server",instance="10.0.1.2:9100",code="404",le="0.1"} 139
+app_cache_ops_58_bucket{job="api-server",instance="10.0.1.2:9100",code="404",le="0.5"} 163
+app_cache_ops_58_bucket{job="api-server",instance="10.0.1.2:9100",code="404",le="1"} 202
+app_cache_ops_58_bucket{job="api-server",instance="10.0.1.2:9100",code="404",le="5"} 219
+app_cache_ops_58_bucket{job="api-server",instance="10.0.1.2:9100",code="404",le="+Inf"} 264
+app_cache_ops_58_sum{job="api-server",instance="10.0.1.2:9100",code="404"} 6.731
+app_cache_ops_58_count{job="api-server",instance="10.0.1.2:9100",code="404"} 264
+app_cache_ops_58_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",detail="line1\nline2 ok C:\\data\\logs",le="0.005"} 7
+app_cache_ops_58_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",detail="line1\nline2 ok C:\\data\\logs",le="0.01"} 27
+app_cache_ops_58_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",detail="line1\nline2 ok C:\\data\\logs",le="0.05"} 40
+app_cache_ops_58_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",detail="line1\nline2 ok C:\\data\\logs",le="0.1"} 40
+app_cache_ops_58_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",detail="line1\nline2 ok C:\\data\\logs",le="0.5"} 69
+app_cache_ops_58_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",detail="line1\nline2 ok C:\\data\\logs",le="1"} 109
+app_cache_ops_58_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",detail="line1\nline2 ok C:\\data\\logs",le="5"} 157
+app_cache_ops_58_bucket{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",detail="line1\nline2 ok C:\\data\\logs",le="+Inf"} 165
+app_cache_ops_58_sum{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",detail="line1\nline2 ok C:\\data\\logs"} 44.687
+app_cache_ops_58_count{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",detail="line1\nline2 ok C:\\data\\logs"} 165
+# HELP app_http_requests_59 say "follower" ok say "leader" retry shard-7 seconds say "retry" say "retry" follower say "timeout"
+# TYPE app_http_requests_59 untyped
+app_http_requests_59{job="ingester",instance="10.0.0.0:9100",detail="shard-7 seconds leader"} 29659
+app_http_requests_59{job="api-server",instance="10.0.0.2:9100",detail="leader say \"leader\" C:\\data\\logs"} 1.5e+06
+app_http_requests_59{job="ingester",instance="10.0.0.0:9100",path="/metrics",code="500"} 92240 1733600025913
+# HELP app_queue_depth_60 say "shard-7" ok in-flight line1\nline2 shard-7 timeout
+# TYPE app_queue_depth_60 gauge
+app_queue_depth_60{job="query-frontend",instance="10.0.1.1:9100",path="/api/v1/series",code="404"} 5798
+app_queue_depth_60{job="ingester",instance="10.0.1.2:9100",path="/api/v1/query"} 1.5e+06 1733600013985
+app_queue_depth_60{job="store-gateway",instance="10.0.1.0:9100"} 1
+app_queue_depth_60{job="query-frontend",instance="10.0.1.1:9100",path="/metrics",detail="fail"} NaN
+app_queue_depth_60{job="store-gateway",instance="10.0.0.1:9100",code="200"} 42 1733600095405
+app_queue_depth_60{job="store-gateway",instance="10.0.0.0:9100",path="/api/v1/query",detail="follower"} 42 1733600042384
+# HELP app_cache_ops_61 fail retry bytes ok say "retry" bytes C:\\data\\logs in-flight bytes seconds
+# TYPE app_cache_ops_61 untyped
+app_cache_ops_61{job="store-gateway",instance="10.0.0.1:9100",path="/api/v1/series"} 0.25
+app_cache_ops_61{job="api-server",instance="10.0.1.0:9100",path="/api/v1/query"} NaN
+# HELP app_rpc_latency_62 retry ok C:\\data\\tsdb
+# TYPE app_rpc_latency_62 untyped
+app_rpc_latency_62{job="ingester",instance="10.0.1.2:9100",path="/healthz",detail="C:\\data\\tsdb ok"} 0.25
+app_rpc_latency_62{job="ingester",instance="10.0.1.1:9100",path="/metrics",detail="ok timeout say \"timeout\" say \"follower\""} 1
+app_rpc_latency_62{job="api-server",instance="10.0.1.2:9100",path="/metrics",detail="say \"retry\"",code="500"} 0.25
+# HELP app_rpc_latency_63 seconds seconds say "timeout" retry ok shard-7 shard-7 follower say "shard-7"
+# TYPE app_rpc_latency_63 counter
+app_rpc_latency_63{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query"} NaN 1733600050511
+app_rpc_latency_63{job="ingester",instance="10.0.1.2:9100",detail="in-flight"} NaN
+app_rpc_latency_63{job="api-server",instance="10.0.0.1:9100",path="/metrics",detail="shard-7 ok",code="200"} 85723 1733600021356
+# HELP app_wal_fsync_64 retry follower retry say "shard-7" total retry ok say "timeout"
+# TYPE app_wal_fsync_64 summary
+app_wal_fsync_64{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",detail="fail",code="200",quantile="0.5"} 0.6499
+app_wal_fsync_64{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",detail="fail",code="200",quantile="0.9"} 0.5384
+app_wal_fsync_64{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",detail="fail",code="200",quantile="0.99"} 0.9379
+app_wal_fsync_64_sum{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",detail="fail",code="200"} 40.750
+app_wal_fsync_64_count{job="query-frontend",instance="10.0.1.0:9100",path="/metrics",detail="fail",code="200"} 936
+app_wal_fsync_64{job="api-server",instance="10.0.1.2:9100",path="/metrics",quantile="0.5"} 0.7143
+app_wal_fsync_64{job="api-server",instance="10.0.1.2:9100",path="/metrics",quantile="0.9"} 0.4314
+app_wal_fsync_64{job="api-server",instance="10.0.1.2:9100",path="/metrics",quantile="0.99"} 0.1183
+app_wal_fsync_64_sum{job="api-server",instance="10.0.1.2:9100",path="/metrics"} 94.766
+app_wal_fsync_64_count{job="api-server",instance="10.0.1.2:9100",path="/metrics"} 626
+# HELP app_wal_fsync_65 in-flight leader shard-7 ok fail
+# TYPE app_wal_fsync_65 summary
+app_wal_fsync_65{job="ingester",instance="10.0.1.2:9100",path="/api/v1/query",code="200",quantile="0.5"} 0.7296
+app_wal_fsync_65{job="ingester",instance="10.0.1.2:9100",path="/api/v1/query",code="200",quantile="0.9"} 0.5357
+app_wal_fsync_65{job="ingester",instance="10.0.1.2:9100",path="/api/v1/query",code="200",quantile="0.99"} 0.0734
+app_wal_fsync_65_sum{job="ingester",instance="10.0.1.2:9100",path="/api/v1/query",code="200"} 7.448
+app_wal_fsync_65_count{job="ingester",instance="10.0.1.2:9100",path="/api/v1/query",code="200"} 571
+app_wal_fsync_65{job="api-server",instance="10.0.1.2:9100",path="/metrics",quantile="0.5"} 0.8999
+app_wal_fsync_65{job="api-server",instance="10.0.1.2:9100",path="/metrics",quantile="0.9"} 0.2549
+app_wal_fsync_65{job="api-server",instance="10.0.1.2:9100",path="/metrics",quantile="0.99"} 0.3948
+app_wal_fsync_65_sum{job="api-server",instance="10.0.1.2:9100",path="/metrics"} 69.677
+app_wal_fsync_65_count{job="api-server",instance="10.0.1.2:9100",path="/metrics"} 178
+app_wal_fsync_65{job="store-gateway",instance="10.0.1.2:9100",quantile="0.5"} 0.3227
+app_wal_fsync_65{job="store-gateway",instance="10.0.1.2:9100",quantile="0.9"} 0.2061
+app_wal_fsync_65{job="store-gateway",instance="10.0.1.2:9100",quantile="0.99"} 0.3880
+app_wal_fsync_65_sum{job="store-gateway",instance="10.0.1.2:9100"} 78.450
+app_wal_fsync_65_count{job="store-gateway",instance="10.0.1.2:9100"} 110
+app_wal_fsync_65{job="ingester",instance="10.0.0.2:9100",path="/metrics",quantile="0.5"} 0.0726
+app_wal_fsync_65{job="ingester",instance="10.0.0.2:9100",path="/metrics",quantile="0.9"} 0.0895
+app_wal_fsync_65{job="ingester",instance="10.0.0.2:9100",path="/metrics",quantile="0.99"} 0.7824
+app_wal_fsync_65_sum{job="ingester",instance="10.0.0.2:9100",path="/metrics"} 66.165
+app_wal_fsync_65_count{job="ingester",instance="10.0.0.2:9100",path="/metrics"} 320
+# HELP app_rpc_latency_66 timeout ok C:\\data\\logs
+# TYPE app_rpc_latency_66 histogram
+app_rpc_latency_66_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="total C:\\data\\logs",code="404",le="0.005"} 50
+app_rpc_latency_66_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="total C:\\data\\logs",code="404",le="0.01"} 97
+app_rpc_latency_66_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="total C:\\data\\logs",code="404",le="0.05"} 113
+app_rpc_latency_66_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="total C:\\data\\logs",code="404",le="0.1"} 136
+app_rpc_latency_66_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="total C:\\data\\logs",code="404",le="0.5"} 159
+app_rpc_latency_66_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="total C:\\data\\logs",code="404",le="1"} 169
+app_rpc_latency_66_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="total C:\\data\\logs",code="404",le="5"} 202
+app_rpc_latency_66_bucket{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="total C:\\data\\logs",code="404",le="+Inf"} 244
+app_rpc_latency_66_sum{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="total C:\\data\\logs",code="404"} 11.147
+app_rpc_latency_66_count{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="total C:\\data\\logs",code="404"} 244
+app_rpc_latency_66_bucket{job="ingester",instance="10.0.0.1:9100",path="/healthz",code="500",le="0.005"} 12
+app_rpc_latency_66_bucket{job="ingester",instance="10.0.0.1:9100",path="/healthz",code="500",le="0.01"} 26
+app_rpc_latency_66_bucket{job="ingester",instance="10.0.0.1:9100",path="/healthz",code="500",le="0.05"} 74
+app_rpc_latency_66_bucket{job="ingester",instance="10.0.0.1:9100",path="/healthz",code="500",le="0.1"} 98
+app_rpc_latency_66_bucket{job="ingester",instance="10.0.0.1:9100",path="/healthz",code="500",le="0.5"} 121
+app_rpc_latency_66_bucket{job="ingester",instance="10.0.0.1:9100",path="/healthz",code="500",le="1"} 136
+app_rpc_latency_66_bucket{job="ingester",instance="10.0.0.1:9100",path="/healthz",code="500",le="5"} 177
+app_rpc_latency_66_bucket{job="ingester",instance="10.0.0.1:9100",path="/healthz",code="500",le="+Inf"} 207
+app_rpc_latency_66_sum{job="ingester",instance="10.0.0.1:9100",path="/healthz",code="500"} 26.292
+app_rpc_latency_66_count{job="ingester",instance="10.0.0.1:9100",path="/healthz",code="500"} 207
+# HELP app_http_requests_67 line1\nline2 fail leader C:\\data\\wal
+# TYPE app_http_requests_67 counter
+app_http_requests_67{job="store-gateway",instance="10.0.1.1:9100",detail="C:\\data\\wal"} 1
+app_http_requests_67{job="ingester",instance="10.0.0.0:9100",path="/healthz",detail="say \"timeout\" say \"leader\" seconds"} 1
+# HELP app_cache_ops_68 retry say "shard-7" timeout
+# TYPE app_cache_ops_68 counter
+app_cache_ops_68{job="query-frontend",instance="10.0.1.0:9100",detail="leader line1\nline2",code="404"} 1
+app_cache_ops_68{job="api-server",instance="10.0.1.2:9100",detail="say \"follower\" in-flight"} 70402
+app_cache_ops_68{job="ingester",instance="10.0.1.0:9100",path="/api/v1/series",code="404"} 48198
+app_cache_ops_68{job="ingester",instance="10.0.1.2:9100",path="/healthz",code="200"} NaN
+app_cache_ops_68{job="ingester",instance="10.0.0.1:9100",path="/metrics"} 0.25
+# HELP app_queue_depth_69 leader C:\\data\\logs C:\\data\\wal line1\nline2 leader leader shard-7 retry timeout say "retry"
+# TYPE app_queue_depth_69 counter
+app_queue_depth_69{job="api-server",instance="10.0.0.1:9100",path="/metrics"} 0.25
+app_queue_depth_69{job="query-frontend",instance="10.0.0.1:9100",path="/metrics",code="200"} 42
+app_queue_depth_69{job="query-frontend",instance="10.0.0.0:9100",path="/healthz",detail="total in-flight retry total"} 1
+# HELP app_http_requests_70 ok retry bytes
+# TYPE app_http_requests_70 summary
+app_http_requests_70{job="store-gateway",instance="10.0.0.2:9100",quantile="0.5"} 0.1166
+app_http_requests_70{job="store-gateway",instance="10.0.0.2:9100",quantile="0.9"} 0.2437
+app_http_requests_70{job="store-gateway",instance="10.0.0.2:9100",quantile="0.99"} 0.6581
+app_http_requests_70_sum{job="store-gateway",instance="10.0.0.2:9100"} 58.629
+app_http_requests_70_count{job="store-gateway",instance="10.0.0.2:9100"} 821
+app_http_requests_70{job="query-frontend",instance="10.0.1.1:9100",detail="say \"shard-7\"",quantile="0.5"} 0.1815
+app_http_requests_70{job="query-frontend",instance="10.0.1.1:9100",detail="say \"shard-7\"",quantile="0.9"} 0.6921
+app_http_requests_70{job="query-frontend",instance="10.0.1.1:9100",detail="say \"shard-7\"",quantile="0.99"} 0.2557
+app_http_requests_70_sum{job="query-frontend",instance="10.0.1.1:9100",detail="say \"shard-7\""} 23.656
+app_http_requests_70_count{job="query-frontend",instance="10.0.1.1:9100",detail="say \"shard-7\""} 376
+# HELP app_queue_depth_71 ok line1\nline2 C:\\data\\logs timeout
+# TYPE app_queue_depth_71 untyped
+app_queue_depth_71{job="store-gateway",instance="10.0.0.2:9100",path="/api/v1/series",detail="fail ok fail"} 17554
+app_queue_depth_71{job="ingester",instance="10.0.0.2:9100",detail="fail in-flight shard-7 follower",code="404"} 1
+app_queue_depth_71{job="store-gateway",instance="10.0.1.1:9100",path="/metrics",code="500"} 0.25
+app_queue_depth_71{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/series",detail="total"} 0.25
+app_queue_depth_71{job="ingester",instance="10.0.0.2:9100",detail="timeout line1\nline2 seconds",code="200"} 54035
+# HELP app_queue_depth_72 timeout ok ok
+# TYPE app_queue_depth_72 untyped
+app_queue_depth_72{job="ingester",instance="10.0.0.1:9100",path="/api/v1/series",detail="timeout"} 42 1733600043955
+app_queue_depth_72{job="query-frontend",instance="10.0.0.2:9100",path="/healthz",code="200"} 1 1733600034807
+app_queue_depth_72{job="api-server",instance="10.0.1.2:9100",detail="leader follower seconds"} NaN
+# HELP app_queue_depth_73 timeout ok retry
+# TYPE app_queue_depth_73 summary
+app_queue_depth_73{job="store-gateway",instance="10.0.1.0:9100",detail="bytes",quantile="0.5"} 0.1382
+app_queue_depth_73{job="store-gateway",instance="10.0.1.0:9100",detail="bytes",quantile="0.9"} 0.1927
+app_queue_depth_73{job="store-gateway",instance="10.0.1.0:9100",detail="bytes",quantile="0.99"} 0.5825
+app_queue_depth_73_sum{job="store-gateway",instance="10.0.1.0:9100",detail="bytes"} 10.790
+app_queue_depth_73_count{job="store-gateway",instance="10.0.1.0:9100",detail="bytes"} 650
+app_queue_depth_73{job="store-gateway",instance="10.0.0.1:9100",quantile="0.5"} 0.3318
+app_queue_depth_73{job="store-gateway",instance="10.0.0.1:9100",quantile="0.9"} 0.0571
+app_queue_depth_73{job="store-gateway",instance="10.0.0.1:9100",quantile="0.99"} 0.2288
+app_queue_depth_73_sum{job="store-gateway",instance="10.0.0.1:9100"} 2.351
+app_queue_depth_73_count{job="store-gateway",instance="10.0.0.1:9100"} 526
+app_queue_depth_73{job="query-frontend",instance="10.0.0.1:9100",path="/healthz",quantile="0.5"} 0.2046
+app_queue_depth_73{job="query-frontend",instance="10.0.0.1:9100",path="/healthz",quantile="0.9"} 0.3111
+app_queue_depth_73{job="query-frontend",instance="10.0.0.1:9100",path="/healthz",quantile="0.99"} 0.6625
+app_queue_depth_73_sum{job="query-frontend",instance="10.0.0.1:9100",path="/healthz"} 26.079
+app_queue_depth_73_count{job="query-frontend",instance="10.0.0.1:9100",path="/healthz"} 162
+# HELP app_rpc_latency_74 in-flight in-flight total C:\\data\\logs ok total timeout retry retry C:\\data\\wal
+# TYPE app_rpc_latency_74 counter
+app_rpc_latency_74{job="api-server",instance="10.0.1.1:9100"} 1
+app_rpc_latency_74{job="api-server",instance="10.0.1.2:9100",path="/healthz",detail="follower",code="404"} NaN
+app_rpc_latency_74{job="query-frontend",instance="10.0.1.1:9100",path="/metrics",code="404"} 1 1733600036515
+app_rpc_latency_74{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",detail="in-flight"} 0.25
+# HELP app_http_requests_75 retry say "timeout" follower
+# TYPE app_http_requests_75 summary
+app_http_requests_75{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",quantile="0.5"} 0.3380
+app_http_requests_75{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",quantile="0.9"} 0.1233
+app_http_requests_75{job="store-gateway",instance="10.0.0.1:9100",path="/healthz",quantile="0.99"} 0.2428
+app_http_requests_75_sum{job="store-gateway",instance="10.0.0.1:9100",path="/healthz"} 97.175
+app_http_requests_75_count{job="store-gateway",instance="10.0.0.1:9100",path="/healthz"} 120
+app_http_requests_75{job="api-server",instance="10.0.0.2:9100",quantile="0.5"} 0.3867
+app_http_requests_75{job="api-server",instance="10.0.0.2:9100",quantile="0.9"} 0.2265
+app_http_requests_75{job="api-server",instance="10.0.0.2:9100",quantile="0.99"} 0.1850
+app_http_requests_75_sum{job="api-server",instance="10.0.0.2:9100"} 81.087
+app_http_requests_75_count{job="api-server",instance="10.0.0.2:9100"} 777
+app_http_requests_75{job="store-gateway",instance="10.0.1.0:9100",code="200",quantile="0.5"} 0.9155
+app_http_requests_75{job="store-gateway",instance="10.0.1.0:9100",code="200",quantile="0.9"} 0.4910
+app_http_requests_75{job="store-gateway",instance="10.0.1.0:9100",code="200",quantile="0.99"} 0.8674
+app_http_requests_75_sum{job="store-gateway",instance="10.0.1.0:9100",code="200"} 51.304
+app_http_requests_75_count{job="store-gateway",instance="10.0.1.0:9100",code="200"} 822
+app_http_requests_75{job="ingester",instance="10.0.0.0:9100",path="/healthz",quantile="0.5"} 0.9762
+app_http_requests_75{job="ingester",instance="10.0.0.0:9100",path="/healthz",quantile="0.9"} 0.6154
+app_http_requests_75{job="ingester",instance="10.0.0.0:9100",path="/healthz",quantile="0.99"} 0.3134
+app_http_requests_75_sum{job="ingester",instance="10.0.0.0:9100",path="/healthz"} 72.938
+app_http_requests_75_count{job="ingester",instance="10.0.0.0:9100",path="/healthz"} 870
+app_http_requests_75{job="query-frontend",instance="10.0.1.2:9100",path="/healthz",detail="seconds",code="404",quantile="0.5"} 0.6065
+app_http_requests_75{job="query-frontend",instance="10.0.1.2:9100",path="/healthz",detail="seconds",code="404",quantile="0.9"} 0.8994
+app_http_requests_75{job="query-frontend",instance="10.0.1.2:9100",path="/healthz",detail="seconds",code="404",quantile="0.99"} 0.9520
+app_http_requests_75_sum{job="query-frontend",instance="10.0.1.2:9100",path="/healthz",detail="seconds",code="404"} 32.706
+app_http_requests_75_count{job="query-frontend",instance="10.0.1.2:9100",path="/healthz",detail="seconds",code="404"} 869
+app_http_requests_75{job="query-frontend",instance="10.0.0.2:9100",detail="C:\\data\\tsdb retry leader",quantile="0.5"} 0.7697
+app_http_requests_75{job="query-frontend",instance="10.0.0.2:9100",detail="C:\\data\\tsdb retry leader",quantile="0.9"} 0.5670
+app_http_requests_75{job="query-frontend",instance="10.0.0.2:9100",detail="C:\\data\\tsdb retry leader",quantile="0.99"} 0.9118
+app_http_requests_75_sum{job="query-frontend",instance="10.0.0.2:9100",detail="C:\\data\\tsdb retry leader"} 81.696
+app_http_requests_75_count{job="query-frontend",instance="10.0.0.2:9100",detail="C:\\data\\tsdb retry leader"} 660
+# HELP app_rpc_latency_76 total say "shard-7" C:\\data\\tsdb follower in-flight
+# TYPE app_rpc_latency_76 counter
+app_rpc_latency_76{job="query-frontend",instance="10.0.0.1:9100",code="500"} 71119
+app_rpc_latency_76{job="api-server",instance="10.0.1.1:9100"} 0.25
+# HELP app_queue_depth_77 timeout timeout ok timeout line1\nline2 C:\\data\\wal
+# TYPE app_queue_depth_77 histogram
+app_queue_depth_77_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",code="500",le="0.005"} 36
+app_queue_depth_77_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",code="500",le="0.01"} 66
+app_queue_depth_77_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",code="500",le="0.05"} 86
+app_queue_depth_77_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",code="500",le="0.1"} 108
+app_queue_depth_77_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",code="500",le="0.5"} 154
+app_queue_depth_77_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",code="500",le="1"} 173
+app_queue_depth_77_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",code="500",le="5"} 220
+app_queue_depth_77_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",code="500",le="+Inf"} 242
+app_queue_depth_77_sum{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",code="500"} 57.327
+app_queue_depth_77_count{job="store-gateway",instance="10.0.1.2:9100",path="/healthz",code="500"} 242
+app_queue_depth_77_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",detail="retry shard-7 say \"timeout\" line1\nline2",le="0.005"} 29
+app_queue_depth_77_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",detail="retry shard-7 say \"timeout\" line1\nline2",le="0.01"} 66
+app_queue_depth_77_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",detail="retry shard-7 say \"timeout\" line1\nline2",le="0.05"} 102
+app_queue_depth_77_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",detail="retry shard-7 say \"timeout\" line1\nline2",le="0.1"} 129
+app_queue_depth_77_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",detail="retry shard-7 say \"timeout\" line1\nline2",le="0.5"} 130
+app_queue_depth_77_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",detail="retry shard-7 say \"timeout\" line1\nline2",le="1"} 175
+app_queue_depth_77_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",detail="retry shard-7 say \"timeout\" line1\nline2",le="5"} 183
+app_queue_depth_77_bucket{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",detail="retry shard-7 say \"timeout\" line1\nline2",le="+Inf"} 210
+app_queue_depth_77_sum{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",detail="retry shard-7 say \"timeout\" line1\nline2"} 99.873
+app_queue_depth_77_count{job="api-server",instance="10.0.1.1:9100",path="/api/v1/query",detail="retry shard-7 say \"timeout\" line1\nline2"} 210
+app_queue_depth_77_bucket{job="ingester",instance="10.0.1.1:9100",path="/metrics",detail="leader",code="500",le="0.005"} 45
+app_queue_depth_77_bucket{job="ingester",instance="10.0.1.1:9100",path="/metrics",detail="leader",code="500",le="0.01"} 49
+app_queue_depth_77_bucket{job="ingester",instance="10.0.1.1:9100",path="/metrics",detail="leader",code="500",le="0.05"} 75
+app_queue_depth_77_bucket{job="ingester",instance="10.0.1.1:9100",path="/metrics",detail="leader",code="500",le="0.1"} 87
+app_queue_depth_77_bucket{job="ingester",instance="10.0.1.1:9100",path="/metrics",detail="leader",code="500",le="0.5"} 107
+app_queue_depth_77_bucket{job="ingester",instance="10.0.1.1:9100",path="/metrics",detail="leader",code="500",le="1"} 126
+app_queue_depth_77_bucket{job="ingester",instance="10.0.1.1:9100",path="/metrics",detail="leader",code="500",le="5"} 147
+app_queue_depth_77_bucket{job="ingester",instance="10.0.1.1:9100",path="/metrics",detail="leader",code="500",le="+Inf"} 179
+app_queue_depth_77_sum{job="ingester",instance="10.0.1.1:9100",path="/metrics",detail="leader",code="500"} 73.220
+app_queue_depth_77_count{job="ingester",instance="10.0.1.1:9100",path="/metrics",detail="leader",code="500"} 179
+# HELP app_cache_ops_78 line1\nline2 leader seconds
+# TYPE app_cache_ops_78 gauge
+app_cache_ops_78{job="ingester",instance="10.0.0.0:9100"} 1
+app_cache_ops_78{job="api-server",instance="10.0.0.1:9100",path="/api/v1/series"} 0.25
+app_cache_ops_78{job="store-gateway",instance="10.0.0.0:9100",path="/metrics",code="200"} 1
+# HELP app_http_requests_79 fail fail say "retry" say "retry" retry fail in-flight in-flight
+# TYPE app_http_requests_79 counter
+app_http_requests_79{job="ingester",instance="10.0.0.2:9100",detail="C:\\data\\wal"} 73311 1733600009127
+app_http_requests_79{job="store-gateway",instance="10.0.0.1:9100",path="/api/v1/series"} 0.25
+app_http_requests_79{job="ingester",instance="10.0.0.1:9100",path="/healthz",detail="retry line1\nline2 C:\\data\\wal shard-7",code="404"} 42 1733600062876
+app_http_requests_79{job="store-gateway",instance="10.0.1.0:9100",detail="C:\\data\\logs retry",code="404"} NaN
+app_http_requests_79{job="api-server",instance="10.0.0.2:9100",detail="line1\nline2 C:\\data\\logs say \"timeout\" in-flight"} 93356

@@ -1,0 +1,527 @@
+# HELP app_wal_fsync_0 Ελλάδα bytes line1\nline2 ok
+# TYPE app_wal_fsync_0 gauge
+app_wal_fsync_0{job="api-server",instance="10.0.1.0:9100",path="/café/menu"} 1 1733600029984
+app_wal_fsync_0{job="查询前端",instance="10.0.0.0:9100",path="/ui/静态/app.js"} NaN
+app_wal_fsync_0{job="api-server",instance="10.0.1.1:9100",path="/healthz"} 0.25
+app_wal_fsync_0{job="store-gateway",instance="10.0.0.2:9100",detail="København",code="404"} 42
+app_wal_fsync_0{job="store-gateway",instance="10.0.1.1:9100",code="500"} 42
+# HELP app_wal_fsync_1 C:\\data\\日志 bytes line1\nline2
+# TYPE app_wal_fsync_1 summary
+app_wal_fsync_1{job="查询前端",instance="10.0.0.0:9100",path="/api/v1/写入",detail="say \"🚀\" C:\\data\\日志",code="200",quantile="0.5"} 0.3085
+app_wal_fsync_1{job="查询前端",instance="10.0.0.0:9100",path="/api/v1/写入",detail="say \"🚀\" C:\\data\\日志",code="200",quantile="0.9"} 0.8483
+app_wal_fsync_1{job="查询前端",instance="10.0.0.0:9100",path="/api/v1/写入",detail="say \"🚀\" C:\\data\\日志",code="200",quantile="0.99"} 0.6148
+app_wal_fsync_1_sum{job="查询前端",instance="10.0.0.0:9100",path="/api/v1/写入",detail="say \"🚀\" C:\\data\\日志",code="200"} 57.818
+app_wal_fsync_1_count{job="查询前端",instance="10.0.0.0:9100",path="/api/v1/写入",detail="say \"🚀\" C:\\data\\日志",code="200"} 663
+app_wal_fsync_1{job="ingester",instance="10.0.0.1:9100",path="/api/v1/query",quantile="0.5"} 0.8603
+app_wal_fsync_1{job="ingester",instance="10.0.0.1:9100",path="/api/v1/query",quantile="0.9"} 0.2322
+app_wal_fsync_1{job="ingester",instance="10.0.0.1:9100",path="/api/v1/query",quantile="0.99"} 0.5138
+app_wal_fsync_1_sum{job="ingester",instance="10.0.0.1:9100",path="/api/v1/query"} 95.247
+app_wal_fsync_1_count{job="ingester",instance="10.0.0.1:9100",path="/api/v1/query"} 592
+app_wal_fsync_1{job="查询前端",instance="10.0.1.0:9100",quantile="0.5"} 0.7294
+app_wal_fsync_1{job="查询前端",instance="10.0.1.0:9100",quantile="0.9"} 0.3837
+app_wal_fsync_1{job="查询前端",instance="10.0.1.0:9100",quantile="0.99"} 0.8569
+app_wal_fsync_1_sum{job="查询前端",instance="10.0.1.0:9100"} 95.465
+app_wal_fsync_1_count{job="查询前端",instance="10.0.1.0:9100"} 961
+app_wal_fsync_1{job="ingester",instance="10.0.1.1:9100",detail="C:\\data\\tsdb",quantile="0.5"} 0.1998
+app_wal_fsync_1{job="ingester",instance="10.0.1.1:9100",detail="C:\\data\\tsdb",quantile="0.9"} 0.5047
+app_wal_fsync_1{job="ingester",instance="10.0.1.1:9100",detail="C:\\data\\tsdb",quantile="0.99"} 0.4849
+app_wal_fsync_1_sum{job="ingester",instance="10.0.1.1:9100",detail="C:\\data\\tsdb"} 35.679
+app_wal_fsync_1_count{job="ingester",instance="10.0.1.1:9100",detail="C:\\data\\tsdb"} 355
+# HELP app_wal_fsync_2 C:\\data\\wal in-flight 缓存 seconds total 队列 请求 C:\\data\\tsdb
+# TYPE app_wal_fsync_2 counter
+app_wal_fsync_2{job="查询前端",instance="10.0.0.0:9100",detail="缓存 缓存 line1\nline2"} NaN 1733600092094
+app_wal_fsync_2{job="store-gateway",instance="10.0.0.0:9100",path="/healthz",detail="エラー seconds"} 1
+app_wal_fsync_2{job="ingester",instance="10.0.0.0:9100",path="/api/v1/query",code="500"} 42
+# HELP app_wal_fsync_3 请求 C:\\data\\日志 in-flight line1\nline2 København 副本 total 队列 København bytes
+# TYPE app_wal_fsync_3 gauge
+app_wal_fsync_3{job="查询前端",instance="10.0.0.1:9100",path="/café/menu",detail="seconds C:\\data\\日志"} 1 1733600026267
+app_wal_fsync_3{job="ingester",instance="10.0.1.1:9100",path="/healthz"} 1.5e+06
+app_wal_fsync_3{job="store-gateway",instance="10.0.0.0:9100",path="/café/menu",detail="副本 seconds total"} 42 1733600012636
+app_wal_fsync_3{job="查询前端",instance="10.0.1.2:9100",path="/café/menu",code="500"} 0.25 1733600017434
+app_wal_fsync_3{job="ingester",instance="10.0.0.2:9100"} 1
+app_wal_fsync_3{job="查询前端",instance="10.0.0.1:9100"} 42
+# HELP app_http_requests_4 队列 C:\\data\\wal total 🚀 分片 say "エラー" C:\\data\\tsdb say "磁盘"
+# TYPE app_http_requests_4 untyped
+app_http_requests_4{job="查询前端",instance="10.0.0.0:9100",code="500"} 1 1733600054202
+app_http_requests_4{job="ingester",instance="10.0.0.1:9100",code="404"} 20833 1733600031643
+app_http_requests_4{job="api-server",instance="10.0.1.0:9100",detail="say \"Ελλάδα\" 副本 line1\nline2",code="200"} 38738
+app_http_requests_4{job="查询前端",instance="10.0.1.0:9100",path="/healthz",detail="bytes 副本 seconds"} 1.5e+06
+app_http_requests_4{job="ingester",instance="10.0.1.1:9100",path="/api/v1/series",detail="ok"} 42
+# HELP app_rpc_latency_5 ok naïve seconds total 磁盘 say "队列" 请求 bytes 队列
+# TYPE app_rpc_latency_5 histogram
+app_rpc_latency_5_bucket{job="api-server",instance="10.0.1.2:9100",path="/café/menu",le="0.005"} 9
+app_rpc_latency_5_bucket{job="api-server",instance="10.0.1.2:9100",path="/café/menu",le="0.01"} 15
+app_rpc_latency_5_bucket{job="api-server",instance="10.0.1.2:9100",path="/café/menu",le="0.05"} 47
+app_rpc_latency_5_bucket{job="api-server",instance="10.0.1.2:9100",path="/café/menu",le="0.1"} 96
+app_rpc_latency_5_bucket{job="api-server",instance="10.0.1.2:9100",path="/café/menu",le="0.5"} 146
+app_rpc_latency_5_bucket{job="api-server",instance="10.0.1.2:9100",path="/café/menu",le="1"} 166
+app_rpc_latency_5_bucket{job="api-server",instance="10.0.1.2:9100",path="/café/menu",le="5"} 170
+app_rpc_latency_5_bucket{job="api-server",instance="10.0.1.2:9100",path="/café/menu",le="+Inf"} 202
+app_rpc_latency_5_sum{job="api-server",instance="10.0.1.2:9100",path="/café/menu"} 94.923
+app_rpc_latency_5_count{job="api-server",instance="10.0.1.2:9100",path="/café/menu"} 202
+app_rpc_latency_5_bucket{job="ingester",instance="10.0.0.1:9100",le="0.005"} 20
+app_rpc_latency_5_bucket{job="ingester",instance="10.0.0.1:9100",le="0.01"} 39
+app_rpc_latency_5_bucket{job="ingester",instance="10.0.0.1:9100",le="0.05"} 45
+app_rpc_latency_5_bucket{job="ingester",instance="10.0.0.1:9100",le="0.1"} 90
+app_rpc_latency_5_bucket{job="ingester",instance="10.0.0.1:9100",le="0.5"} 122
+app_rpc_latency_5_bucket{job="ingester",instance="10.0.0.1:9100",le="1"} 160
+app_rpc_latency_5_bucket{job="ingester",instance="10.0.0.1:9100",le="5"} 178
+app_rpc_latency_5_bucket{job="ingester",instance="10.0.0.1:9100",le="+Inf"} 186
+app_rpc_latency_5_sum{job="ingester",instance="10.0.0.1:9100"} 89.376
+app_rpc_latency_5_count{job="ingester",instance="10.0.0.1:9100"} 186
+# HELP app_wal_fsync_6 seconds seconds in-flight
+# TYPE app_wal_fsync_6 gauge
+app_wal_fsync_6{job="ingester",instance="10.0.0.2:9100",path="/api/v1/series",detail="队列 bytes"} NaN
+app_wal_fsync_6{job="store-gateway",instance="10.0.0.0:9100",path="/metrics",detail="日志 ok Zürich say \"网络\"",code="404"} 0.25
+app_wal_fsync_6{job="api-server",instance="10.0.0.1:9100",path="/api/v1/series"} 57451
+# HELP app_rpc_latency_7 C:\\data\\tsdb in-flight C:\\data\\日志 line1\nline2 in-flight 分片 队列 in-flight
+# TYPE app_rpc_latency_7 gauge
+app_rpc_latency_7{job="ingester",instance="10.0.1.1:9100",code="500"} 0.25 1733600072393
+app_rpc_latency_7{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/query"} 0.25
+app_rpc_latency_7{job="查询前端",instance="10.0.1.0:9100",path="/api/v1/写入"} 51590
+app_rpc_latency_7{job="查询前端",instance="10.0.1.0:9100",path="/api/v1/series"} 1.5e+06
+# HELP app_queue_depth_8 fail seconds in-flight ok
+# TYPE app_queue_depth_8 counter
+app_queue_depth_8{job="ingester",instance="10.0.1.0:9100",code="404"} NaN
+app_queue_depth_8{job="ingester",instance="10.0.0.0:9100",path="/api/v1/写入",detail="line1\nline2",code="404"} 0.25
+app_queue_depth_8{job="store-gateway",instance="10.0.1.1:9100",path="/ui/静态/app.js",code="404"} 42 1733600037326
+app_queue_depth_8{job="ingester",instance="10.0.0.2:9100",path="/café/menu",detail="fail say \"Ελλάδα\" C:\\data\\wal seconds"} 1 1733600014174
+app_queue_depth_8{job="api-server",instance="10.0.1.1:9100",path="/ui/静态/app.js"} 42 1733600065584
+# HELP app_cache_ops_9 total λ-calc total 🚀 Ελλάδα 🚀 C:\\data\\日志 エラー
+# TYPE app_cache_ops_9 histogram
+app_cache_ops_9_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/写入",detail="bytes line1\nline2 say \"Zürich\"",le="0.005"} 43
+app_cache_ops_9_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/写入",detail="bytes line1\nline2 say \"Zürich\"",le="0.01"} 67
+app_cache_ops_9_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/写入",detail="bytes line1\nline2 say \"Zürich\"",le="0.05"} 104
+app_cache_ops_9_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/写入",detail="bytes line1\nline2 say \"Zürich\"",le="0.1"} 131
+app_cache_ops_9_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/写入",detail="bytes line1\nline2 say \"Zürich\"",le="0.5"} 156
+app_cache_ops_9_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/写入",detail="bytes line1\nline2 say \"Zürich\"",le="1"} 177
+app_cache_ops_9_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/写入",detail="bytes line1\nline2 say \"Zürich\"",le="5"} 216
+app_cache_ops_9_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/写入",detail="bytes line1\nline2 say \"Zürich\"",le="+Inf"} 253
+app_cache_ops_9_sum{job="ingester",instance="10.0.1.0:9100",path="/api/v1/写入",detail="bytes line1\nline2 say \"Zürich\""} 97.449
+app_cache_ops_9_count{job="ingester",instance="10.0.1.0:9100",path="/api/v1/写入",detail="bytes line1\nline2 say \"Zürich\""} 253
+app_cache_ops_9_bucket{job="api-server",instance="10.0.1.0:9100",detail="line1\nline2 C:\\data\\日志 🚀",le="0.005"} 11
+app_cache_ops_9_bucket{job="api-server",instance="10.0.1.0:9100",detail="line1\nline2 C:\\data\\日志 🚀",le="0.01"} 60
+app_cache_ops_9_bucket{job="api-server",instance="10.0.1.0:9100",detail="line1\nline2 C:\\data\\日志 🚀",le="0.05"} 64
+app_cache_ops_9_bucket{job="api-server",instance="10.0.1.0:9100",detail="line1\nline2 C:\\data\\日志 🚀",le="0.1"} 113
+app_cache_ops_9_bucket{job="api-server",instance="10.0.1.0:9100",detail="line1\nline2 C:\\data\\日志 🚀",le="0.5"} 151
+app_cache_ops_9_bucket{job="api-server",instance="10.0.1.0:9100",detail="line1\nline2 C:\\data\\日志 🚀",le="1"} 151
+app_cache_ops_9_bucket{job="api-server",instance="10.0.1.0:9100",detail="line1\nline2 C:\\data\\日志 🚀",le="5"} 173
+app_cache_ops_9_bucket{job="api-server",instance="10.0.1.0:9100",detail="line1\nline2 C:\\data\\日志 🚀",le="+Inf"} 189
+app_cache_ops_9_sum{job="api-server",instance="10.0.1.0:9100",detail="line1\nline2 C:\\data\\日志 🚀"} 79.830
+app_cache_ops_9_count{job="api-server",instance="10.0.1.0:9100",detail="line1\nline2 C:\\data\\日志 🚀"} 189
+app_cache_ops_9_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\tsdb say \"エラー\" say \"日志\"",code="200",le="0.005"} 42
+app_cache_ops_9_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\tsdb say \"エラー\" say \"日志\"",code="200",le="0.01"} 70
+app_cache_ops_9_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\tsdb say \"エラー\" say \"日志\"",code="200",le="0.05"} 71
+app_cache_ops_9_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\tsdb say \"エラー\" say \"日志\"",code="200",le="0.1"} 81
+app_cache_ops_9_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\tsdb say \"エラー\" say \"日志\"",code="200",le="0.5"} 113
+app_cache_ops_9_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\tsdb say \"エラー\" say \"日志\"",code="200",le="1"} 158
+app_cache_ops_9_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\tsdb say \"エラー\" say \"日志\"",code="200",le="5"} 168
+app_cache_ops_9_bucket{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\tsdb say \"エラー\" say \"日志\"",code="200",le="+Inf"} 212
+app_cache_ops_9_sum{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\tsdb say \"エラー\" say \"日志\"",code="200"} 9.305
+app_cache_ops_9_count{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/series",detail="C:\\data\\tsdb say \"エラー\" say \"日志\"",code="200"} 212
+app_cache_ops_9_bucket{job="查询前端",instance="10.0.1.1:9100",path="/api/v1/写入",detail="队列 seconds line1\nline2",le="0.005"} 35
+app_cache_ops_9_bucket{job="查询前端",instance="10.0.1.1:9100",path="/api/v1/写入",detail="队列 seconds line1\nline2",le="0.01"} 82
+app_cache_ops_9_bucket{job="查询前端",instance="10.0.1.1:9100",path="/api/v1/写入",detail="队列 seconds line1\nline2",le="0.05"} 85
+app_cache_ops_9_bucket{job="查询前端",instance="10.0.1.1:9100",path="/api/v1/写入",detail="队列 seconds line1\nline2",le="0.1"} 95
+app_cache_ops_9_bucket{job="查询前端",instance="10.0.1.1:9100",path="/api/v1/写入",detail="队列 seconds line1\nline2",le="0.5"} 114
+app_cache_ops_9_bucket{job="查询前端",instance="10.0.1.1:9100",path="/api/v1/写入",detail="队列 seconds line1\nline2",le="1"} 155
+app_cache_ops_9_bucket{job="查询前端",instance="10.0.1.1:9100",path="/api/v1/写入",detail="队列 seconds line1\nline2",le="5"} 202
+app_cache_ops_9_bucket{job="查询前端",instance="10.0.1.1:9100",path="/api/v1/写入",detail="队列 seconds line1\nline2",le="+Inf"} 247
+app_cache_ops_9_sum{job="查询前端",instance="10.0.1.1:9100",path="/api/v1/写入",detail="队列 seconds line1\nline2"} 99.637
+app_cache_ops_9_count{job="查询前端",instance="10.0.1.1:9100",path="/api/v1/写入",detail="队列 seconds line1\nline2"} 247
+app_cache_ops_9_bucket{job="查询前端",instance="10.0.0.2:9100",path="/api/v1/series",detail="エラー total total in-flight",code="500",le="0.005"} 1
+app_cache_ops_9_bucket{job="查询前端",instance="10.0.0.2:9100",path="/api/v1/series",detail="エラー total total in-flight",code="500",le="0.01"} 40
+app_cache_ops_9_bucket{job="查询前端",instance="10.0.0.2:9100",path="/api/v1/series",detail="エラー total total in-flight",code="500",le="0.05"} 65
+app_cache_ops_9_bucket{job="查询前端",instance="10.0.0.2:9100",path="/api/v1/series",detail="エラー total total in-flight",code="500",le="0.1"} 85
+app_cache_ops_9_bucket{job="查询前端",instance="10.0.0.2:9100",path="/api/v1/series",detail="エラー total total in-flight",code="500",le="0.5"} 112
+app_cache_ops_9_bucket{job="查询前端",instance="10.0.0.2:9100",path="/api/v1/series",detail="エラー total total in-flight",code="500",le="1"} 160
+app_cache_ops_9_bucket{job="查询前端",instance="10.0.0.2:9100",path="/api/v1/series",detail="エラー total total in-flight",code="500",le="5"} 175
+app_cache_ops_9_bucket{job="查询前端",instance="10.0.0.2:9100",path="/api/v1/series",detail="エラー total total in-flight",code="500",le="+Inf"} 225
+app_cache_ops_9_sum{job="查询前端",instance="10.0.0.2:9100",path="/api/v1/series",detail="エラー total total in-flight",code="500"} 26.909
+app_cache_ops_9_count{job="查询前端",instance="10.0.0.2:9100",path="/api/v1/series",detail="エラー total total in-flight",code="500"} 225
+app_cache_ops_9_bucket{job="api-server",instance="10.0.1.2:9100",le="0.005"} 37
+app_cache_ops_9_bucket{job="api-server",instance="10.0.1.2:9100",le="0.01"} 83
+app_cache_ops_9_bucket{job="api-server",instance="10.0.1.2:9100",le="0.05"} 92
+app_cache_ops_9_bucket{job="api-server",instance="10.0.1.2:9100",le="0.1"} 130
+app_cache_ops_9_bucket{job="api-server",instance="10.0.1.2:9100",le="0.5"} 146
+app_cache_ops_9_bucket{job="api-server",instance="10.0.1.2:9100",le="1"} 175
+app_cache_ops_9_bucket{job="api-server",instance="10.0.1.2:9100",le="5"} 208
+app_cache_ops_9_bucket{job="api-server",instance="10.0.1.2:9100",le="+Inf"} 218
+app_cache_ops_9_sum{job="api-server",instance="10.0.1.2:9100"} 13.862
+app_cache_ops_9_count{job="api-server",instance="10.0.1.2:9100"} 218
+# HELP app_cache_ops_10 🚀 副本 total 分片 C:\\data\\tsdb fail 请求 fail
+# TYPE app_cache_ops_10 gauge
+app_cache_ops_10{job="store-gateway",instance="10.0.1.2:9100",path="/ui/静态/app.js"} 1
+app_cache_ops_10{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series",detail="fail København C:\\data\\日志 C:\\data\\tsdb"} 1
+# HELP app_http_requests_11 请求 total seconds
+# TYPE app_http_requests_11 gauge
+app_http_requests_11{job="ingester",instance="10.0.1.0:9100",path="/café/menu",code="200"} 42 1733600019028
+app_http_requests_11{job="api-server",instance="10.0.1.1:9100",path="/api/v1/series",detail="ok say \"данные\" ok"} 1
+app_http_requests_11{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series"} NaN
+app_http_requests_11{job="store-gateway",instance="10.0.0.2:9100",path="/metrics",code="200"} 0.25
+# HELP app_cache_ops_12 seconds C:\\data\\wal seconds
+# TYPE app_cache_ops_12 histogram
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.2:9100",path="/api/v1/写入",le="0.005"} 16
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.2:9100",path="/api/v1/写入",le="0.01"} 27
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.2:9100",path="/api/v1/写入",le="0.05"} 33
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.2:9100",path="/api/v1/写入",le="0.1"} 42
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.2:9100",path="/api/v1/写入",le="0.5"} 45
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.2:9100",path="/api/v1/写入",le="1"} 58
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.2:9100",path="/api/v1/写入",le="5"} 85
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.2:9100",path="/api/v1/写入",le="+Inf"} 87
+app_cache_ops_12_sum{job="api-server",instance="10.0.1.2:9100",path="/api/v1/写入"} 5.281
+app_cache_ops_12_count{job="api-server",instance="10.0.1.2:9100",path="/api/v1/写入"} 87
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="延迟 C:\\data\\wal in-flight",le="0.005"} 28
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="延迟 C:\\data\\wal in-flight",le="0.01"} 29
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="延迟 C:\\data\\wal in-flight",le="0.05"} 76
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="延迟 C:\\data\\wal in-flight",le="0.1"} 109
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="延迟 C:\\data\\wal in-flight",le="0.5"} 126
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="延迟 C:\\data\\wal in-flight",le="1"} 131
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="延迟 C:\\data\\wal in-flight",le="5"} 147
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="延迟 C:\\data\\wal in-flight",le="+Inf"} 167
+app_cache_ops_12_sum{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="延迟 C:\\data\\wal in-flight"} 8.579
+app_cache_ops_12_count{job="api-server",instance="10.0.1.1:9100",path="/metrics",detail="延迟 C:\\data\\wal in-flight"} 167
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.0:9100",path="/metrics",detail="🚀 in-flight",code="404",le="0.005"} 15
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.0:9100",path="/metrics",detail="🚀 in-flight",code="404",le="0.01"} 47
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.0:9100",path="/metrics",detail="🚀 in-flight",code="404",le="0.05"} 82
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.0:9100",path="/metrics",detail="🚀 in-flight",code="404",le="0.1"} 95
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.0:9100",path="/metrics",detail="🚀 in-flight",code="404",le="0.5"} 116
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.0:9100",path="/metrics",detail="🚀 in-flight",code="404",le="1"} 137
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.0:9100",path="/metrics",detail="🚀 in-flight",code="404",le="5"} 169
+app_cache_ops_12_bucket{job="api-server",instance="10.0.1.0:9100",path="/metrics",detail="🚀 in-flight",code="404",le="+Inf"} 219
+app_cache_ops_12_sum{job="api-server",instance="10.0.1.0:9100",path="/metrics",detail="🚀 in-flight",code="404"} 39.109
+app_cache_ops_12_count{job="api-server",instance="10.0.1.0:9100",path="/metrics",detail="🚀 in-flight",code="404"} 219
+app_cache_ops_12_bucket{job="store-gateway",instance="10.0.0.0:9100",path="/café/menu",detail="total",le="0.005"} 12
+app_cache_ops_12_bucket{job="store-gateway",instance="10.0.0.0:9100",path="/café/menu",detail="total",le="0.01"} 35
+app_cache_ops_12_bucket{job="store-gateway",instance="10.0.0.0:9100",path="/café/menu",detail="total",le="0.05"} 59
+app_cache_ops_12_bucket{job="store-gateway",instance="10.0.0.0:9100",path="/café/menu",detail="total",le="0.1"} 92
+app_cache_ops_12_bucket{job="store-gateway",instance="10.0.0.0:9100",path="/café/menu",detail="total",le="0.5"} 112
+app_cache_ops_12_bucket{job="store-gateway",instance="10.0.0.0:9100",path="/café/menu",detail="total",le="1"} 118
+app_cache_ops_12_bucket{job="store-gateway",instance="10.0.0.0:9100",path="/café/menu",detail="total",le="5"} 144
+app_cache_ops_12_bucket{job="store-gateway",instance="10.0.0.0:9100",path="/café/menu",detail="total",le="+Inf"} 166
+app_cache_ops_12_sum{job="store-gateway",instance="10.0.0.0:9100",path="/café/menu",detail="total"} 12.637
+app_cache_ops_12_count{job="store-gateway",instance="10.0.0.0:9100",path="/café/menu",detail="total"} 166
+app_cache_ops_12_bucket{job="api-server",instance="10.0.0.0:9100",path="/café/menu",code="404",le="0.005"} 20
+app_cache_ops_12_bucket{job="api-server",instance="10.0.0.0:9100",path="/café/menu",code="404",le="0.01"} 42
+app_cache_ops_12_bucket{job="api-server",instance="10.0.0.0:9100",path="/café/menu",code="404",le="0.05"} 59
+app_cache_ops_12_bucket{job="api-server",instance="10.0.0.0:9100",path="/café/menu",code="404",le="0.1"} 79
+app_cache_ops_12_bucket{job="api-server",instance="10.0.0.0:9100",path="/café/menu",code="404",le="0.5"} 126
+app_cache_ops_12_bucket{job="api-server",instance="10.0.0.0:9100",path="/café/menu",code="404",le="1"} 173
+app_cache_ops_12_bucket{job="api-server",instance="10.0.0.0:9100",path="/café/menu",code="404",le="5"} 206
+app_cache_ops_12_bucket{job="api-server",instance="10.0.0.0:9100",path="/café/menu",code="404",le="+Inf"} 238
+app_cache_ops_12_sum{job="api-server",instance="10.0.0.0:9100",path="/café/menu",code="404"} 0.861
+app_cache_ops_12_count{job="api-server",instance="10.0.0.0:9100",path="/café/menu",code="404"} 238
+# HELP app_rpc_latency_13 total seconds エラー C:\\data\\tsdb bytes ok ok данные
+# TYPE app_rpc_latency_13 counter
+app_rpc_latency_13{job="查询前端",instance="10.0.0.1:9100",code="500"} NaN
+app_rpc_latency_13{job="查询前端",instance="10.0.1.1:9100",path="/api/v1/query",detail="say \"磁盘\" 日志"} 42
+app_rpc_latency_13{job="查询前端",instance="10.0.1.2:9100",path="/metrics",detail="fail"} 42 1733600056634
+app_rpc_latency_13{job="查询前端",instance="10.0.1.0:9100",detail="say \"分片\" C:\\data\\日志",code="200"} 1
+app_rpc_latency_13{job="查询前端",instance="10.0.1.0:9100",path="/ui/静态/app.js",code="404"} 42 1733600080719
+# HELP app_cache_ops_14 C:\\data\\tsdb København in-flight
+# TYPE app_cache_ops_14 untyped
+app_cache_ops_14{job="api-server",instance="10.0.0.2:9100",path="/ui/静态/app.js",detail="say \"данные\" C:\\data\\日志 say \"λ-calc\"",code="500"} 42
+app_cache_ops_14{job="ingester",instance="10.0.0.2:9100",path="/healthz"} 1.5e+06
+# HELP app_http_requests_15 bytes エラー total line1\nline2
+# TYPE app_http_requests_15 counter
+app_http_requests_15{job="查询前端",instance="10.0.1.0:9100",path="/api/v1/query",detail="C:\\data\\wal total",code="200"} NaN
+app_http_requests_15{job="查询前端",instance="10.0.1.1:9100",path="/healthz"} 0.25
+app_http_requests_15{job="store-gateway",instance="10.0.1.0:9100",detail="网络 请求",code="200"} NaN
+app_http_requests_15{job="ingester",instance="10.0.0.0:9100",path="/api/v1/写入",code="200"} 1
+app_http_requests_15{job="api-server",instance="10.0.1.2:9100",path="/healthz"} 1.5e+06
+# HELP app_cache_ops_16 in-flight line1\nline2 ok
+# TYPE app_cache_ops_16 gauge
+app_cache_ops_16{job="查询前端",instance="10.0.1.2:9100",path="/healthz",detail="🚀 line1\nline2 fail say \"日志\""} 1.5e+06
+app_cache_ops_16{job="store-gateway",instance="10.0.1.2:9100",code="500"} 1
+app_cache_ops_16{job="api-server",instance="10.0.1.2:9100",path="/ui/静态/app.js",detail="磁盘 エラー 分片 C:\\data\\wal",code="404"} 1
+app_cache_ops_16{job="ingester",instance="10.0.1.0:9100",path="/healthz",code="200"} NaN
+app_cache_ops_16{job="ingester",instance="10.0.0.2:9100",path="/café/menu",detail="say \"延迟\" say \"данные\" in-flight fail",code="404"} 0.25
+# HELP app_queue_depth_17 延迟 say "磁盘" 副本 say "København" C:\\data\\wal total
+# TYPE app_queue_depth_17 gauge
+app_queue_depth_17{job="ingester",instance="10.0.0.0:9100",detail="данные C:\\data\\wal 网络",code="200"} 1.5e+06
+app_queue_depth_17{job="api-server",instance="10.0.0.0:9100",detail="данные 请求 🚀",code="500"} 1
+app_queue_depth_17{job="查询前端",instance="10.0.0.2:9100",path="/metrics",code="500"} 42
+app_queue_depth_17{job="查询前端",instance="10.0.1.0:9100",path="/api/v1/写入"} NaN
+app_queue_depth_17{job="查询前端",instance="10.0.0.1:9100",path="/api/v1/写入",detail="副本"} 42 1733600002619
+app_queue_depth_17{job="查询前端",instance="10.0.1.1:9100",path="/api/v1/series",detail="ok"} 42
+# HELP app_wal_fsync_18 line1\nline2 C:\\data\\wal 网络
+# TYPE app_wal_fsync_18 untyped
+app_wal_fsync_18{job="store-gateway",instance="10.0.0.2:9100",path="/metrics",detail="bytes 网络 请求 say \"请求\""} 49742
+app_wal_fsync_18{job="api-server",instance="10.0.1.0:9100",path="/healthz"} NaN
+app_wal_fsync_18{job="store-gateway",instance="10.0.0.0:9100",path="/café/menu",detail="ok"} 42
+# HELP app_wal_fsync_19 in-flight 分片 Zürich ok in-flight Zürich 延迟 line1\nline2
+# TYPE app_wal_fsync_19 histogram
+app_wal_fsync_19_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/café/menu",detail="line1\nline2 say \"延迟\"",code="200",le="0.005"} 32
+app_wal_fsync_19_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/café/menu",detail="line1\nline2 say \"延迟\"",code="200",le="0.01"} 43
+app_wal_fsync_19_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/café/menu",detail="line1\nline2 say \"延迟\"",code="200",le="0.05"} 77
+app_wal_fsync_19_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/café/menu",detail="line1\nline2 say \"延迟\"",code="200",le="0.1"} 118
+app_wal_fsync_19_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/café/menu",detail="line1\nline2 say \"延迟\"",code="200",le="0.5"} 158
+app_wal_fsync_19_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/café/menu",detail="line1\nline2 say \"延迟\"",code="200",le="1"} 189
+app_wal_fsync_19_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/café/menu",detail="line1\nline2 say \"延迟\"",code="200",le="5"} 210
+app_wal_fsync_19_bucket{job="store-gateway",instance="10.0.0.2:9100",path="/café/menu",detail="line1\nline2 say \"延迟\"",code="200",le="+Inf"} 258
+app_wal_fsync_19_sum{job="store-gateway",instance="10.0.0.2:9100",path="/café/menu",detail="line1\nline2 say \"延迟\"",code="200"} 71.043
+app_wal_fsync_19_count{job="store-gateway",instance="10.0.0.2:9100",path="/café/menu",detail="line1\nline2 say \"延迟\"",code="200"} 258
+app_wal_fsync_19_bucket{job="api-server",instance="10.0.1.0:9100",detail="C:\\data\\wal naïve",le="0.005"} 21
+app_wal_fsync_19_bucket{job="api-server",instance="10.0.1.0:9100",detail="C:\\data\\wal naïve",le="0.01"} 63
+app_wal_fsync_19_bucket{job="api-server",instance="10.0.1.0:9100",detail="C:\\data\\wal naïve",le="0.05"} 78
+app_wal_fsync_19_bucket{job="api-server",instance="10.0.1.0:9100",detail="C:\\data\\wal naïve",le="0.1"} 128
+app_wal_fsync_19_bucket{job="api-server",instance="10.0.1.0:9100",detail="C:\\data\\wal naïve",le="0.5"} 171
+app_wal_fsync_19_bucket{job="api-server",instance="10.0.1.0:9100",detail="C:\\data\\wal naïve",le="1"} 200
+app_wal_fsync_19_bucket{job="api-server",instance="10.0.1.0:9100",detail="C:\\data\\wal naïve",le="5"} 247
+app_wal_fsync_19_bucket{job="api-server",instance="10.0.1.0:9100",detail="C:\\data\\wal naïve",le="+Inf"} 277
+app_wal_fsync_19_sum{job="api-server",instance="10.0.1.0:9100",detail="C:\\data\\wal naïve"} 36.955
+app_wal_fsync_19_count{job="api-server",instance="10.0.1.0:9100",detail="C:\\data\\wal naïve"} 277
+app_wal_fsync_19_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/写入",detail="fail 🚀 C:\\data\\wal line1\nline2",le="0.005"} 29
+app_wal_fsync_19_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/写入",detail="fail 🚀 C:\\data\\wal line1\nline2",le="0.01"} 78
+app_wal_fsync_19_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/写入",detail="fail 🚀 C:\\data\\wal line1\nline2",le="0.05"} 102
+app_wal_fsync_19_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/写入",detail="fail 🚀 C:\\data\\wal line1\nline2",le="0.1"} 144
+app_wal_fsync_19_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/写入",detail="fail 🚀 C:\\data\\wal line1\nline2",le="0.5"} 176
+app_wal_fsync_19_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/写入",detail="fail 🚀 C:\\data\\wal line1\nline2",le="1"} 194
+app_wal_fsync_19_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/写入",detail="fail 🚀 C:\\data\\wal line1\nline2",le="5"} 203
+app_wal_fsync_19_bucket{job="ingester",instance="10.0.1.0:9100",path="/api/v1/写入",detail="fail 🚀 C:\\data\\wal line1\nline2",le="+Inf"} 212
+app_wal_fsync_19_sum{job="ingester",instance="10.0.1.0:9100",path="/api/v1/写入",detail="fail 🚀 C:\\data\\wal line1\nline2"} 97.210
+app_wal_fsync_19_count{job="ingester",instance="10.0.1.0:9100",path="/api/v1/写入",detail="fail 🚀 C:\\data\\wal line1\nline2"} 212
+app_wal_fsync_19_bucket{job="api-server",instance="10.0.0.2:9100",path="/healthz",le="0.005"} 50
+app_wal_fsync_19_bucket{job="api-server",instance="10.0.0.2:9100",path="/healthz",le="0.01"} 64
+app_wal_fsync_19_bucket{job="api-server",instance="10.0.0.2:9100",path="/healthz",le="0.05"} 98
+app_wal_fsync_19_bucket{job="api-server",instance="10.0.0.2:9100",path="/healthz",le="0.1"} 142
+app_wal_fsync_19_bucket{job="api-server",instance="10.0.0.2:9100",path="/healthz",le="0.5"} 167
+app_wal_fsync_19_bucket{job="api-server",instance="10.0.0.2:9100",path="/healthz",le="1"} 167
+app_wal_fsync_19_bucket{job="api-server",instance="10.0.0.2:9100",path="/healthz",le="5"} 201
+app_wal_fsync_19_bucket{job="api-server",instance="10.0.0.2:9100",path="/healthz",le="+Inf"} 216
+app_wal_fsync_19_sum{job="api-server",instance="10.0.0.2:9100",path="/healthz"} 98.216
+app_wal_fsync_19_count{job="api-server",instance="10.0.0.2:9100",path="/healthz"} 216
+app_wal_fsync_19_bucket{job="ingester",instance="10.0.1.2:9100",path="/ui/静态/app.js",detail="请求 say \"日志\"",code="200",le="0.005"} 33
+app_wal_fsync_19_bucket{job="ingester",instance="10.0.1.2:9100",path="/ui/静态/app.js",detail="请求 say \"日志\"",code="200",le="0.01"} 79
+app_wal_fsync_19_bucket{job="ingester",instance="10.0.1.2:9100",path="/ui/静态/app.js",detail="请求 say \"日志\"",code="200",le="0.05"} 91
+app_wal_fsync_19_bucket{job="ingester",instance="10.0.1.2:9100",path="/ui/静态/app.js",detail="请求 say \"日志\"",code="200",le="0.1"} 135
+app_wal_fsync_19_bucket{job="ingester",instance="10.0.1.2:9100",path="/ui/静态/app.js",detail="请求 say \"日志\"",code="200",le="0.5"} 167
+app_wal_fsync_19_bucket{job="ingester",instance="10.0.1.2:9100",path="/ui/静态/app.js",detail="请求 say \"日志\"",code="200",le="1"} 211
+app_wal_fsync_19_bucket{job="ingester",instance="10.0.1.2:9100",path="/ui/静态/app.js",detail="请求 say \"日志\"",code="200",le="5"} 250
+app_wal_fsync_19_bucket{job="ingester",instance="10.0.1.2:9100",path="/ui/静态/app.js",detail="请求 say \"日志\"",code="200",le="+Inf"} 291
+app_wal_fsync_19_sum{job="ingester",instance="10.0.1.2:9100",path="/ui/静态/app.js",detail="请求 say \"日志\"",code="200"} 99.821
+app_wal_fsync_19_count{job="ingester",instance="10.0.1.2:9100",path="/ui/静态/app.js",detail="请求 say \"日志\"",code="200"} 291
+# HELP app_rpc_latency_20 ok say "延迟" C:\\data\\日志 Ελλάδα данные 请求 København C:\\data\\日志 C:\\data\\日志
+# TYPE app_rpc_latency_20 counter
+app_rpc_latency_20{job="查询前端",instance="10.0.1.1:9100",path="/api/v1/写入"} NaN
+app_rpc_latency_20{job="ingester",instance="10.0.1.0:9100",detail="エラー in-flight"} 0.25
+app_rpc_latency_20{job="查询前端",instance="10.0.0.2:9100",path="/healthz",detail="网络 fail 副本 say \"分片\""} 51290
+# HELP app_http_requests_21 延迟 🚀 C:\\data\\日志 网络
+# TYPE app_http_requests_21 gauge
+app_http_requests_21{job="api-server",instance="10.0.0.1:9100",detail="line1\nline2 total"} 0.25 1733600039038
+app_http_requests_21{job="查询前端",instance="10.0.1.0:9100",path="/api/v1/query",code="500"} 42
+app_http_requests_21{job="api-server",instance="10.0.1.1:9100",path="/healthz",detail="naïve",code="200"} 1
+app_http_requests_21{job="api-server",instance="10.0.1.0:9100",path="/api/v1/series"} 0.25
+app_http_requests_21{job="store-gateway",instance="10.0.1.2:9100",detail="in-flight 副本 seconds",code="404"} 1.5e+06
+app_http_requests_21{job="api-server",instance="10.0.1.2:9100",path="/ui/静态/app.js"} 35873
+# HELP app_cache_ops_22 C:\\data\\日志 fail 请求 C:\\data\\wal C:\\data\\tsdb seconds total
+# TYPE app_cache_ops_22 summary
+app_cache_ops_22{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",quantile="0.5"} 0.1888
+app_cache_ops_22{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",quantile="0.9"} 0.1732
+app_cache_ops_22{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query",quantile="0.99"} 0.5020
+app_cache_ops_22_sum{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query"} 84.735
+app_cache_ops_22_count{job="api-server",instance="10.0.0.0:9100",path="/api/v1/query"} 395
+app_cache_ops_22{job="查询前端",instance="10.0.0.1:9100",path="/ui/静态/app.js",quantile="0.5"} 0.7769
+app_cache_ops_22{job="查询前端",instance="10.0.0.1:9100",path="/ui/静态/app.js",quantile="0.9"} 0.0645
+app_cache_ops_22{job="查询前端",instance="10.0.0.1:9100",path="/ui/静态/app.js",quantile="0.99"} 0.9059
+app_cache_ops_22_sum{job="查询前端",instance="10.0.0.1:9100",path="/ui/静态/app.js"} 45.846
+app_cache_ops_22_count{job="查询前端",instance="10.0.0.1:9100",path="/ui/静态/app.js"} 855
+app_cache_ops_22{job="ingester",instance="10.0.0.1:9100",quantile="0.5"} 0.5833
+app_cache_ops_22{job="ingester",instance="10.0.0.1:9100",quantile="0.9"} 0.0649
+app_cache_ops_22{job="ingester",instance="10.0.0.1:9100",quantile="0.99"} 0.8660
+app_cache_ops_22_sum{job="ingester",instance="10.0.0.1:9100"} 56.543
+app_cache_ops_22_count{job="ingester",instance="10.0.0.1:9100"} 95
+# HELP app_wal_fsync_23 C:\\data\\tsdb C:\\data\\wal say "Ελλάδα" København say "naïve" seconds say "エラー"
+# TYPE app_wal_fsync_23 summary
+app_wal_fsync_23{job="查询前端",instance="10.0.1.0:9100",path="/api/v1/写入",quantile="0.5"} 0.1135
+app_wal_fsync_23{job="查询前端",instance="10.0.1.0:9100",path="/api/v1/写入",quantile="0.9"} 0.5738
+app_wal_fsync_23{job="查询前端",instance="10.0.1.0:9100",path="/api/v1/写入",quantile="0.99"} 0.0144
+app_wal_fsync_23_sum{job="查询前端",instance="10.0.1.0:9100",path="/api/v1/写入"} 90.221
+app_wal_fsync_23_count{job="查询前端",instance="10.0.1.0:9100",path="/api/v1/写入"} 345
+app_wal_fsync_23{job="查询前端",instance="10.0.1.1:9100",path="/metrics",quantile="0.5"} 0.6344
+app_wal_fsync_23{job="查询前端",instance="10.0.1.1:9100",path="/metrics",quantile="0.9"} 0.8471
+app_wal_fsync_23{job="查询前端",instance="10.0.1.1:9100",path="/metrics",quantile="0.99"} 0.4462
+app_wal_fsync_23_sum{job="查询前端",instance="10.0.1.1:9100",path="/metrics"} 50.008
+app_wal_fsync_23_count{job="查询前端",instance="10.0.1.1:9100",path="/metrics"} 830
+# HELP app_http_requests_24 total 网络 say "🚀" данные C:\\data\\tsdb
+# TYPE app_http_requests_24 untyped
+app_http_requests_24{job="查询前端",instance="10.0.1.1:9100",path="/ui/静态/app.js",detail="total bytes"} 1
+app_http_requests_24{job="api-server",instance="10.0.1.2:9100",path="/metrics",detail="エラー 磁盘",code="404"} 0.25 1733600067128
+app_http_requests_24{job="api-server",instance="10.0.1.1:9100",path="/metrics",code="404"} 1
+app_http_requests_24{job="api-server",instance="10.0.0.2:9100",path="/api/v1/series",code="500"} 42
+# HELP app_rpc_latency_25 网络 seconds エラー C:\\data\\wal C:\\data\\tsdb Zürich
+# TYPE app_rpc_latency_25 summary
+app_rpc_latency_25{job="api-server",instance="10.0.0.0:9100",detail="ok 队列 say \"缓存\"",code="500",quantile="0.5"} 0.2003
+app_rpc_latency_25{job="api-server",instance="10.0.0.0:9100",detail="ok 队列 say \"缓存\"",code="500",quantile="0.9"} 0.4430
+app_rpc_latency_25{job="api-server",instance="10.0.0.0:9100",detail="ok 队列 say \"缓存\"",code="500",quantile="0.99"} 0.2430
+app_rpc_latency_25_sum{job="api-server",instance="10.0.0.0:9100",detail="ok 队列 say \"缓存\"",code="500"} 50.589
+app_rpc_latency_25_count{job="api-server",instance="10.0.0.0:9100",detail="ok 队列 say \"缓存\"",code="500"} 333
+app_rpc_latency_25{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/写入",detail="seconds C:\\data\\tsdb C:\\data\\tsdb",code="200",quantile="0.5"} 0.6592
+app_rpc_latency_25{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/写入",detail="seconds C:\\data\\tsdb C:\\data\\tsdb",code="200",quantile="0.9"} 0.5780
+app_rpc_latency_25{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/写入",detail="seconds C:\\data\\tsdb C:\\data\\tsdb",code="200",quantile="0.99"} 0.6198
+app_rpc_latency_25_sum{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/写入",detail="seconds C:\\data\\tsdb C:\\data\\tsdb",code="200"} 84.592
+app_rpc_latency_25_count{job="store-gateway",instance="10.0.1.2:9100",path="/api/v1/写入",detail="seconds C:\\data\\tsdb C:\\data\\tsdb",code="200"} 848
+app_rpc_latency_25{job="查询前端",instance="10.0.0.2:9100",path="/healthz",detail="seconds say \"данные\" seconds seconds",quantile="0.5"} 0.7680
+app_rpc_latency_25{job="查询前端",instance="10.0.0.2:9100",path="/healthz",detail="seconds say \"данные\" seconds seconds",quantile="0.9"} 0.6037
+app_rpc_latency_25{job="查询前端",instance="10.0.0.2:9100",path="/healthz",detail="seconds say \"данные\" seconds seconds",quantile="0.99"} 0.1654
+app_rpc_latency_25_sum{job="查询前端",instance="10.0.0.2:9100",path="/healthz",detail="seconds say \"данные\" seconds seconds"} 26.827
+app_rpc_latency_25_count{job="查询前端",instance="10.0.0.2:9100",path="/healthz",detail="seconds say \"данные\" seconds seconds"} 840
+# HELP app_queue_depth_26 line1\nline2 København 延迟 bytes fail say "副本" total in-flight 日志
+# TYPE app_queue_depth_26 untyped
+app_queue_depth_26{job="api-server",instance="10.0.0.2:9100",code="500"} NaN
+app_queue_depth_26{job="api-server",instance="10.0.0.2:9100",path="/api/v1/写入"} 1.5e+06 1733600093924
+# HELP app_http_requests_27 total seconds 请求 in-flight seconds
+# TYPE app_http_requests_27 counter
+app_http_requests_27{job="查询前端",instance="10.0.0.2:9100",path="/healthz"} 0.25
+app_http_requests_27{job="store-gateway",instance="10.0.0.1:9100",path="/api/v1/写入",detail="🚀 C:\\data\\日志",code="404"} 1
+app_http_requests_27{job="查询前端",instance="10.0.1.0:9100",path="/ui/静态/app.js",detail="C:\\data\\tsdb seconds C:\\data\\日志",code="500"} 1.5e+06 1733600071834
+app_http_requests_27{job="store-gateway",instance="10.0.0.0:9100"} 79380 1733600028910
+app_http_requests_27{job="查询前端",instance="10.0.1.0:9100",path="/api/v1/series",detail="延迟 ok",code="500"} 1 1733600095909
+app_http_requests_27{job="api-server",instance="10.0.0.0:9100",path="/api/v1/写入",detail="line1\nline2"} 1.5e+06
+# HELP app_wal_fsync_28 fail 延迟 λ-calc naïve C:\\data\\wal say "данные" line1\nline2
+# TYPE app_wal_fsync_28 untyped
+app_wal_fsync_28{job="ingester",instance="10.0.0.1:9100",path="/café/menu",detail="fail λ-calc 延迟"} 42
+app_wal_fsync_28{job="api-server",instance="10.0.1.0:9100",path="/api/v1/series",code="200"} 1 1733600095467
+app_wal_fsync_28{job="ingester",instance="10.0.0.2:9100"} 1.5e+06
+# HELP app_queue_depth_29 C:\\data\\日志 bytes bytes 分片 bytes fail line1\nline2 队列
+# TYPE app_queue_depth_29 gauge
+app_queue_depth_29{job="查询前端",instance="10.0.1.1:9100",path="/metrics",code="404"} NaN
+app_queue_depth_29{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/series",detail="say \"网络\" 网络 队列"} 1.5e+06 1733600046655
+app_queue_depth_29{job="ingester",instance="10.0.0.2:9100",detail="Zürich ok in-flight 缓存"} 0.25 1733600006143
+app_queue_depth_29{job="查询前端",instance="10.0.1.2:9100"} 66008
+app_queue_depth_29{job="查询前端",instance="10.0.0.2:9100",path="/api/v1/series",code="404"} 0.25
+# HELP app_rpc_latency_30 🚀 延迟 København ok 网络 данные fail
+# TYPE app_rpc_latency_30 counter
+app_rpc_latency_30{job="ingester",instance="10.0.0.0:9100",path="/api/v1/写入"} NaN
+app_rpc_latency_30{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/series",code="404"} 0.25
+app_rpc_latency_30{job="ingester",instance="10.0.0.1:9100",path="/api/v1/series",detail="C:\\data\\wal ok line1\nline2 line1\nline2"} 0.25 1733600084387
+# HELP app_queue_depth_31 say "请求" Ελλάδα say "延迟" bytes say "网络"
+# TYPE app_queue_depth_31 untyped
+app_queue_depth_31{job="api-server",instance="10.0.1.1:9100",path="/ui/静态/app.js"} 42
+app_queue_depth_31{job="api-server",instance="10.0.1.0:9100",path="/café/menu",detail="in-flight"} 0.25 1733600023622
+app_queue_depth_31{job="查询前端",instance="10.0.0.2:9100",detail="bytes total København",code="404"} 0.25
+app_queue_depth_31{job="查询前端",instance="10.0.0.2:9100"} 0.25 1733600033541
+app_queue_depth_31{job="查询前端",instance="10.0.0.1:9100",path="/healthz",detail="C:\\data\\tsdb Ελλάδα"} 0.25 1733600095738
+# HELP app_http_requests_32 say "Ελλάδα" say "naïve" fail
+# TYPE app_http_requests_32 counter
+app_http_requests_32{job="store-gateway",instance="10.0.1.0:9100",path="/api/v1/写入"} 42
+app_http_requests_32{job="查询前端",instance="10.0.0.0:9100",detail="C:\\data\\日志 line1\nline2 say \"队列\""} 0.25
+app_http_requests_32{job="ingester",instance="10.0.1.0:9100",detail="say \"缓存\" say \"Ελλάδα\" 分片"} 58210
+app_http_requests_32{job="ingester",instance="10.0.1.1:9100",path="/healthz",code="404"} 0.25 1733600022191
+app_http_requests_32{job="ingester",instance="10.0.1.2:9100",path="/metrics",detail="C:\\data\\日志 say \"缓存\" say \"данные\" seconds"} 20263 1733600088274
+app_http_requests_32{job="api-server",instance="10.0.0.2:9100",path="/healthz"} 42 1733600057614
+# HELP app_queue_depth_33 磁盘 🚀 🚀 λ-calc say "延迟" say "λ-calc"
+# TYPE app_queue_depth_33 summary
+app_queue_depth_33{job="store-gateway",instance="10.0.0.2:9100",code="500",quantile="0.5"} 0.2733
+app_queue_depth_33{job="store-gateway",instance="10.0.0.2:9100",code="500",quantile="0.9"} 0.8775
+app_queue_depth_33{job="store-gateway",instance="10.0.0.2:9100",code="500",quantile="0.99"} 0.0276
+app_queue_depth_33_sum{job="store-gateway",instance="10.0.0.2:9100",code="500"} 6.056
+app_queue_depth_33_count{job="store-gateway",instance="10.0.0.2:9100",code="500"} 688
+app_queue_depth_33{job="api-server",instance="10.0.1.1:9100",path="/café/menu",detail="ok C:\\data\\日志 C:\\data\\tsdb",quantile="0.5"} 0.5075
+app_queue_depth_33{job="api-server",instance="10.0.1.1:9100",path="/café/menu",detail="ok C:\\data\\日志 C:\\data\\tsdb",quantile="0.9"} 0.1642
+app_queue_depth_33{job="api-server",instance="10.0.1.1:9100",path="/café/menu",detail="ok C:\\data\\日志 C:\\data\\tsdb",quantile="0.99"} 0.5410
+app_queue_depth_33_sum{job="api-server",instance="10.0.1.1:9100",path="/café/menu",detail="ok C:\\data\\日志 C:\\data\\tsdb"} 42.721
+app_queue_depth_33_count{job="api-server",instance="10.0.1.1:9100",path="/café/menu",detail="ok C:\\data\\日志 C:\\data\\tsdb"} 910
+app_queue_depth_33{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/series",detail="line1\nline2 副本",quantile="0.5"} 0.6496
+app_queue_depth_33{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/series",detail="line1\nline2 副本",quantile="0.9"} 0.1558
+app_queue_depth_33{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/series",detail="line1\nline2 副本",quantile="0.99"} 0.6992
+app_queue_depth_33_sum{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/series",detail="line1\nline2 副本"} 42.520
+app_queue_depth_33_count{job="store-gateway",instance="10.0.1.1:9100",path="/api/v1/series",detail="line1\nline2 副本"} 465
+app_queue_depth_33{job="ingester",instance="10.0.0.2:9100",path="/metrics",detail="C:\\data\\tsdb København line1\nline2 C:\\data\\tsdb",code="404",quantile="0.5"} 0.1797
+app_queue_depth_33{job="ingester",instance="10.0.0.2:9100",path="/metrics",detail="C:\\data\\tsdb København line1\nline2 C:\\data\\tsdb",code="404",quantile="0.9"} 0.1533
+app_queue_depth_33{job="ingester",instance="10.0.0.2:9100",path="/metrics",detail="C:\\data\\tsdb København line1\nline2 C:\\data\\tsdb",code="404",quantile="0.99"} 0.1055
+app_queue_depth_33_sum{job="ingester",instance="10.0.0.2:9100",path="/metrics",detail="C:\\data\\tsdb København line1\nline2 C:\\data\\tsdb",code="404"} 12.339
+app_queue_depth_33_count{job="ingester",instance="10.0.0.2:9100",path="/metrics",detail="C:\\data\\tsdb København line1\nline2 C:\\data\\tsdb",code="404"} 327
+app_queue_depth_33{job="查询前端",instance="10.0.1.0:9100",quantile="0.5"} 0.7236
+app_queue_depth_33{job="查询前端",instance="10.0.1.0:9100",quantile="0.9"} 0.3198
+app_queue_depth_33{job="查询前端",instance="10.0.1.0:9100",quantile="0.99"} 0.5923
+app_queue_depth_33_sum{job="查询前端",instance="10.0.1.0:9100"} 46.259
+app_queue_depth_33_count{job="查询前端",instance="10.0.1.0:9100"} 497
+# HELP app_wal_fsync_34 副本 fail naïve ok 请求 Zürich
+# TYPE app_wal_fsync_34 summary
+app_wal_fsync_34{job="store-gateway",instance="10.0.0.1:9100",code="200",quantile="0.5"} 0.3135
+app_wal_fsync_34{job="store-gateway",instance="10.0.0.1:9100",code="200",quantile="0.9"} 0.9955
+app_wal_fsync_34{job="store-gateway",instance="10.0.0.1:9100",code="200",quantile="0.99"} 0.3846
+app_wal_fsync_34_sum{job="store-gateway",instance="10.0.0.1:9100",code="200"} 77.365
+app_wal_fsync_34_count{job="store-gateway",instance="10.0.0.1:9100",code="200"} 9
+app_wal_fsync_34{job="store-gateway",instance="10.0.1.2:9100",quantile="0.5"} 0.7801
+app_wal_fsync_34{job="store-gateway",instance="10.0.1.2:9100",quantile="0.9"} 0.8398
+app_wal_fsync_34{job="store-gateway",instance="10.0.1.2:9100",quantile="0.99"} 0.2222
+app_wal_fsync_34_sum{job="store-gateway",instance="10.0.1.2:9100"} 6.588
+app_wal_fsync_34_count{job="store-gateway",instance="10.0.1.2:9100"} 627
+app_wal_fsync_34{job="查询前端",instance="10.0.1.0:9100",path="/café/menu",detail="Zürich 日志 ok say \"缓存\"",quantile="0.5"} 0.1443
+app_wal_fsync_34{job="查询前端",instance="10.0.1.0:9100",path="/café/menu",detail="Zürich 日志 ok say \"缓存\"",quantile="0.9"} 0.4370
+app_wal_fsync_34{job="查询前端",instance="10.0.1.0:9100",path="/café/menu",detail="Zürich 日志 ok say \"缓存\"",quantile="0.99"} 0.5422
+app_wal_fsync_34_sum{job="查询前端",instance="10.0.1.0:9100",path="/café/menu",detail="Zürich 日志 ok say \"缓存\""} 63.776
+app_wal_fsync_34_count{job="查询前端",instance="10.0.1.0:9100",path="/café/menu",detail="Zürich 日志 ok say \"缓存\""} 718
+app_wal_fsync_34{job="查询前端",instance="10.0.0.1:9100",path="/api/v1/series",code="200",quantile="0.5"} 0.1198
+app_wal_fsync_34{job="查询前端",instance="10.0.0.1:9100",path="/api/v1/series",code="200",quantile="0.9"} 0.5850
+app_wal_fsync_34{job="查询前端",instance="10.0.0.1:9100",path="/api/v1/series",code="200",quantile="0.99"} 0.1299
+app_wal_fsync_34_sum{job="查询前端",instance="10.0.0.1:9100",path="/api/v1/series",code="200"} 13.380
+app_wal_fsync_34_count{job="查询前端",instance="10.0.0.1:9100",path="/api/v1/series",code="200"} 342
+app_wal_fsync_34{job="查询前端",instance="10.0.1.1:9100",path="/metrics",code="500",quantile="0.5"} 0.4970
+app_wal_fsync_34{job="查询前端",instance="10.0.1.1:9100",path="/metrics",code="500",quantile="0.9"} 0.4887
+app_wal_fsync_34{job="查询前端",instance="10.0.1.1:9100",path="/metrics",code="500",quantile="0.99"} 0.9226
+app_wal_fsync_34_sum{job="查询前端",instance="10.0.1.1:9100",path="/metrics",code="500"} 8.976
+app_wal_fsync_34_count{job="查询前端",instance="10.0.1.1:9100",path="/metrics",code="500"} 546
+app_wal_fsync_34{job="store-gateway",instance="10.0.1.1:9100",detail="Zürich bytes",quantile="0.5"} 0.5290
+app_wal_fsync_34{job="store-gateway",instance="10.0.1.1:9100",detail="Zürich bytes",quantile="0.9"} 0.8872
+app_wal_fsync_34{job="store-gateway",instance="10.0.1.1:9100",detail="Zürich bytes",quantile="0.99"} 0.7191
+app_wal_fsync_34_sum{job="store-gateway",instance="10.0.1.1:9100",detail="Zürich bytes"} 20.614
+app_wal_fsync_34_count{job="store-gateway",instance="10.0.1.1:9100",detail="Zürich bytes"} 931
+# HELP app_queue_depth_35 данные 磁盘 ok
+# TYPE app_queue_depth_35 counter
+app_queue_depth_35{job="查询前端",instance="10.0.0.0:9100",path="/api/v1/写入"} NaN
+app_queue_depth_35{job="查询前端",instance="10.0.1.2:9100",path="/café/menu",detail="C:\\data\\日志 fail 分片 分片"} NaN
+app_queue_depth_35{job="api-server",instance="10.0.0.0:9100",path="/café/menu",code="404"} NaN
+app_queue_depth_35{job="ingester",instance="10.0.0.1:9100",path="/ui/静态/app.js",detail="seconds seconds C:\\data\\日志 total"} 32170
+app_queue_depth_35{job="api-server",instance="10.0.1.0:9100",code="200"} 1 1733600061913
+# HELP app_http_requests_36 данные 🚀 line1\nline2 say "日志" данные C:\\data\\日志 磁盘 Zürich Zürich
+# TYPE app_http_requests_36 summary
+app_http_requests_36{job="ingester",instance="10.0.0.0:9100",path="/api/v1/写入",detail="fail Ελλάδα line1\nline2 say \"København\"",code="200",quantile="0.5"} 0.6702
+app_http_requests_36{job="ingester",instance="10.0.0.0:9100",path="/api/v1/写入",detail="fail Ελλάδα line1\nline2 say \"København\"",code="200",quantile="0.9"} 0.0290
+app_http_requests_36{job="ingester",instance="10.0.0.0:9100",path="/api/v1/写入",detail="fail Ελλάδα line1\nline2 say \"København\"",code="200",quantile="0.99"} 0.9089
+app_http_requests_36_sum{job="ingester",instance="10.0.0.0:9100",path="/api/v1/写入",detail="fail Ελλάδα line1\nline2 say \"København\"",code="200"} 47.833
+app_http_requests_36_count{job="ingester",instance="10.0.0.0:9100",path="/api/v1/写入",detail="fail Ελλάδα line1\nline2 say \"København\"",code="200"} 225
+app_http_requests_36{job="查询前端",instance="10.0.0.2:9100",quantile="0.5"} 0.0547
+app_http_requests_36{job="查询前端",instance="10.0.0.2:9100",quantile="0.9"} 0.5137
+app_http_requests_36{job="查询前端",instance="10.0.0.2:9100",quantile="0.99"} 0.7452
+app_http_requests_36_sum{job="查询前端",instance="10.0.0.2:9100"} 43.797
+app_http_requests_36_count{job="查询前端",instance="10.0.0.2:9100"} 303
+# HELP app_wal_fsync_37 🚀 in-flight in-flight say "🚀" C:\\data\\日志
+# TYPE app_wal_fsync_37 untyped
+app_wal_fsync_37{job="查询前端",instance="10.0.0.0:9100",path="/api/v1/series",detail="total"} 1.5e+06
+app_wal_fsync_37{job="ingester",instance="10.0.0.0:9100",path="/api/v1/series"} 42
+app_wal_fsync_37{job="查询前端",instance="10.0.1.1:9100",path="/ui/静态/app.js"} 1
+# HELP app_queue_depth_38 line1\nline2 seconds seconds
+# TYPE app_queue_depth_38 summary
+app_queue_depth_38{job="api-server",instance="10.0.0.0:9100",path="/api/v1/写入",quantile="0.5"} 0.5728
+app_queue_depth_38{job="api-server",instance="10.0.0.0:9100",path="/api/v1/写入",quantile="0.9"} 0.8874
+app_queue_depth_38{job="api-server",instance="10.0.0.0:9100",path="/api/v1/写入",quantile="0.99"} 0.0915
+app_queue_depth_38_sum{job="api-server",instance="10.0.0.0:9100",path="/api/v1/写入"} 49.836
+app_queue_depth_38_count{job="api-server",instance="10.0.0.0:9100",path="/api/v1/写入"} 352
+app_queue_depth_38{job="api-server",instance="10.0.0.1:9100",path="/api/v1/写入",detail="данные",code="200",quantile="0.5"} 0.1619
+app_queue_depth_38{job="api-server",instance="10.0.0.1:9100",path="/api/v1/写入",detail="данные",code="200",quantile="0.9"} 0.1502
+app_queue_depth_38{job="api-server",instance="10.0.0.1:9100",path="/api/v1/写入",detail="данные",code="200",quantile="0.99"} 0.8656
+app_queue_depth_38_sum{job="api-server",instance="10.0.0.1:9100",path="/api/v1/写入",detail="данные",code="200"} 8.967
+app_queue_depth_38_count{job="api-server",instance="10.0.0.1:9100",path="/api/v1/写入",detail="данные",code="200"} 362
+app_queue_depth_38{job="store-gateway",instance="10.0.0.2:9100",path="/metrics",code="500",quantile="0.5"} 0.2649
+app_queue_depth_38{job="store-gateway",instance="10.0.0.2:9100",path="/metrics",code="500",quantile="0.9"} 0.9331
+app_queue_depth_38{job="store-gateway",instance="10.0.0.2:9100",path="/metrics",code="500",quantile="0.99"} 0.0218
+app_queue_depth_38_sum{job="store-gateway",instance="10.0.0.2:9100",path="/metrics",code="500"} 61.092
+app_queue_depth_38_count{job="store-gateway",instance="10.0.0.2:9100",path="/metrics",code="500"} 290
+app_queue_depth_38{job="store-gateway",instance="10.0.1.0:9100",path="/café/menu",detail="ok bytes",quantile="0.5"} 0.4145
+app_queue_depth_38{job="store-gateway",instance="10.0.1.0:9100",path="/café/menu",detail="ok bytes",quantile="0.9"} 0.9407
+app_queue_depth_38{job="store-gateway",instance="10.0.1.0:9100",path="/café/menu",detail="ok bytes",quantile="0.99"} 0.5116
+app_queue_depth_38_sum{job="store-gateway",instance="10.0.1.0:9100",path="/café/menu",detail="ok bytes"} 14.821
+app_queue_depth_38_count{job="store-gateway",instance="10.0.1.0:9100",path="/café/menu",detail="ok bytes"} 184
+app_queue_depth_38{job="ingester",instance="10.0.0.1:9100",detail="total",quantile="0.5"} 0.2191
+app_queue_depth_38{job="ingester",instance="10.0.0.1:9100",detail="total",quantile="0.9"} 0.1550
+app_queue_depth_38{job="ingester",instance="10.0.0.1:9100",detail="total",quantile="0.99"} 0.8914
+app_queue_depth_38_sum{job="ingester",instance="10.0.0.1:9100",detail="total"} 70.460
+app_queue_depth_38_count{job="ingester",instance="10.0.0.1:9100",detail="total"} 391
+# HELP app_cache_ops_39 C:\\data\\tsdb in-flight 副本
+# TYPE app_cache_ops_39 counter
+app_cache_ops_39{job="store-gateway",instance="10.0.1.2:9100",path="/café/menu",detail="Ελλάδα"} 42
+app_cache_ops_39{job="store-gateway",instance="10.0.0.1:9100",path="/api/v1/query",detail="say \"缓存\" C:\\data\\日志 line1\nline2 say \"日志\""} 1
+app_cache_ops_39{job="store-gateway",instance="10.0.0.1:9100",path="/api/v1/query",detail="line1\nline2 エラー C:\\data\\tsdb 磁盘",code="200"} 1.5e+06
