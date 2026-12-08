@@ -1,9 +1,11 @@
 use crate::lazy::any_encoding::IonEncoding;
+use crate::lazy::binary::stream_boundary::{first_incomplete_item, IncompleteAction};
 use crate::lazy::decoder::{Decoder, LazyRawReader};
 use crate::lazy::expanded::EncodingContextRef;
 use crate::lazy::raw_stream_item::LazyRawStreamItem;
 use crate::lazy::text::container_boundary::TextContainerBoundary;
 use crate::location::SourceLocationState;
+use crate::result::IonFailure;
 use crate::{IonError, IonResult, LazyRawValue, Span};
 use std::cell::{OnceCell, UnsafeCell};
 use std::fs::File;
@@ -45,6 +47,18 @@ pub struct StreamingRawReader<Encoding: Decoder, Input: IonInput> {
     //      fix is inbound, I think this use of `unsafe` is warranted for now.
     //
     input: UnsafeCell<Input::DataSource>,
+    // Number of bytes still belonging to a NOP pad whose header was fully parsed in a previous
+    // refill. Such a pad produces no value; its body bytes are discarded as they arrive instead
+    // of being buffered until the (potentially multi-megabyte) pad is complete.
+    skip_nop_pad_remaining: usize,
+    // Stream offset at which the pad currently being skipped began, used to report a truncation
+    // error at the same position the slice-based reader would.
+    skip_nop_pad_start: usize,
+    // Set once the buffered bytes are known to begin with an item that cannot be completed yet.
+    // While set, another `Incomplete` result needs no boundary rescan—the leading item is still
+    // the same one waiting for more bytes—so refills stay linear instead of quadratic on large
+    // values read in tiny chunks.
+    retry_at_incomplete_boundary: bool,
 }
 
 pub struct RawReaderState<'a> {
@@ -93,6 +107,9 @@ impl<Encoding: Decoder, Input: IonInput> StreamingRawReader<Encoding, Input> {
             detected_encoding: Encoding::INITIAL_ENCODING_EXPECTED,
             input: input.into_data_source().into(),
             stream_position: 0,
+            skip_nop_pad_remaining: 0,
+            skip_nop_pad_start: 0,
+            retry_at_incomplete_boundary: false,
         }
     }
 
@@ -106,6 +123,91 @@ impl<Encoding: Decoder, Input: IonInput> StreamingRawReader<Encoding, Input> {
     #[inline]
     fn buffer_is_empty(&mut self) -> bool {
         self.input.get_mut().buffer().is_empty()
+    }
+
+    /// Discards buffered bytes that belong to a NOP pad whose header was parsed in an earlier
+    /// refill. A NOP pad produces no value, so its interior is drained as it arrives instead of
+    /// being buffered until the whole pad—which can be several MiB—has been read.
+    ///
+    /// Returns `true` if at least one byte was discarded and the caller should re-parse from the
+    /// start of the shifted buffer. If the pad is still incomplete when the source is exhausted,
+    /// reports the same incomplete-NOP error the slice-based reader would.
+    #[inline]
+    fn drain_skipped_nop_padding(&mut self, input_source_exhausted: bool) -> IonResult<bool> {
+        if self.skip_nop_pad_remaining == 0 {
+            return Ok(false);
+        }
+        let buffered = self.input.get_mut().buffer().len();
+        if buffered > 0 {
+            let drained = buffered.min(self.skip_nop_pad_remaining);
+            self.input.get_mut().consume(drained);
+            self.stream_position += drained;
+            self.skip_nop_pad_remaining -= drained;
+            if self.skip_nop_pad_remaining == 0 {
+                // The whole pad has been skipped; the next buffered byte begins a new item.
+                self.retry_at_incomplete_boundary = false;
+            }
+            return Ok(true);
+        }
+        if input_source_exhausted {
+            // The stream ended in the middle of padding.
+            return Err(IonError::incomplete("a NOP", self.skip_nop_pad_start));
+        }
+        match self.pull_more_data_from_source()? {
+            0 => Err(IonError::incomplete("a NOP", self.skip_nop_pad_start)),
+            _ => Ok(true),
+        }
+    }
+
+    /// Invoked after a binary slice reader reported [`IonError::Incomplete`]. The error's own
+    /// position is not a safe release boundary: inside an annotations wrapper it may point past
+    /// the wrapper header, and discarding those bytes would make the wrapped value reappear without
+    /// its annotations after the refill. Instead, a structural scan locates the exact boundary
+    /// between validated items and the incomplete item, and only the validated prefix is released.
+    ///
+    /// A NOP pad whose header is complete but whose body is still arriving is drained incrementally
+    /// (see [`Self::drain_skipped_nop_padding`]) so multi-megabyte padding never has to be buffered.
+    fn release_validated_binary_prefix(
+        &mut self,
+        available_bytes: &[u8],
+        starting_position: usize,
+    ) -> IonResult<()> {
+        let Some(incomplete_item) = first_incomplete_item(available_bytes)? else {
+            // The scanner found only complete items; a retry should parse them.
+            self.retry_at_incomplete_boundary = false;
+            return Ok(());
+        };
+        let validated = incomplete_item.item_offset();
+        if validated > 0 {
+            self.input.get_mut().consume(validated);
+            self.stream_position += validated;
+        }
+        match incomplete_item.action() {
+            IncompleteAction::DrainableNopPad {
+                buffered,
+                remaining,
+            } => {
+                let pad_start = starting_position + validated;
+                self.input.get_mut().consume(*buffered);
+                self.stream_position += *buffered;
+                self.skip_nop_pad_remaining = *remaining;
+                self.skip_nop_pad_start = pad_start;
+                // The pad is now drained incrementally; the boundary scan is not needed again
+                // until the pad has been fully skipped.
+                self.retry_at_incomplete_boundary = false;
+            }
+            IncompleteAction::NopPadHeaderIncomplete => {
+                // The pad's own length field spans a refill. Keep its buffered bytes and re-scan
+                // after the next refill so draining starts as soon as the header is complete.
+                self.retry_at_incomplete_boundary = false;
+            }
+            IncompleteAction::Retain => {
+                // The buffer begins with an item known to be incomplete; repeated refills cannot
+                // release anything ahead of it until it is fully read, so skip the rescan.
+                self.retry_at_incomplete_boundary = true;
+            }
+        }
+        Ok(())
     }
 
     pub fn next<'top>(
@@ -146,6 +248,12 @@ impl<Encoding: Decoder, Input: IonInput> StreamingRawReader<Encoding, Input> {
             // modify it once we have that item.
             if self.buffer_is_empty() {
                 self.pull_more_data_from_source()?;
+            }
+
+            // A NOP pad whose header was parsed in an earlier refill has no value to yield; drain
+            // any bytes of its body that have arrived before attempting to parse anything.
+            if !is_peek && self.drain_skipped_nop_padding(input_source_exhausted)? {
+                continue;
             }
 
             // We're going to try to read a lazy value from the available input. If we
@@ -214,15 +322,20 @@ impl<Encoding: Decoder, Input: IonInput> StreamingRawReader<Encoding, Input> {
                 if input_source_exhausted {
                     // There's no more data, so the result is final.
                 } else {
-                    if let Err(IonError::Incomplete(ref incomplete)) = result {
-                        // Binary items are length-prefixed, so everything ahead of the item that
-                        // ran out of data (e.g. NOP padding) has already been validated. Release
-                        // those bytes now instead of carrying them across every refill.
-                        let item_start = incomplete.position().byte_offset();
-                        if !is_peek && old_encoding.is_binary() && item_start > starting_position {
-                            let validated = item_start - starting_position;
-                            self.input.get_mut().consume(validated);
-                            self.stream_position += validated;
+                    if let Err(IonError::Incomplete(_)) = result {
+                        if !is_peek
+                            && old_encoding.is_binary()
+                            && !self.retry_at_incomplete_boundary
+                        {
+                            // A structural scan finds the exact boundary between validated
+                            // items and the incomplete one. The raw error's position cannot be
+                            // trusted for this: inside an annotations wrapper it may point past
+                            // the wrapper header, and releasing those bytes would silently drop
+                            // the value's annotations.
+                            self.release_validated_binary_prefix(
+                                available_bytes,
+                                starting_position,
+                            )?;
                         }
                     }
                     if !boundary_checked
@@ -296,6 +409,9 @@ impl<Encoding: Decoder, Input: IonInput> StreamingRawReader<Encoding, Input> {
                     // Update the streaming reader's position to reflect the number of bytes we
                     // just read.
                     self.stream_position = end_position;
+                    // The item previously waiting for more data has now been parsed (or the stream
+                    // ended); future `Incomplete` results describe a different boundary.
+                    self.retry_at_incomplete_boundary = false;
                     // If the item read was an IVM, this will be a new value.
                     self.detected_encoding = new_encoding;
                 }
