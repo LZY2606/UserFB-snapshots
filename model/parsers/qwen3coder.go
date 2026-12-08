@@ -26,6 +26,16 @@ const (
 const (
 	qwenParserState_LookingForToolStart qwenParserState = iota
 	qwenParserState_CollectingToolContent
+	// qwenParserState_EatingWhitespaceAfterClose discards the whitespace that
+	// the one-shot parse trims from the start of the text following a closing
+	// tag. It is a separate state so the trim also applies when that whitespace
+	// arrives in later chunks.
+	qwenParserState_EatingWhitespaceAfterClose
+	// qwenParserState_WithholdingWhitespace accumulates a trailing run of
+	// whitespace that is held back in case a tool open tag follows. The run is
+	// tracked incrementally so a multi-KB whitespace degradation stream stays
+	// linear instead of being rescanned on every chunk.
+	qwenParserState_WithholdingWhitespace
 )
 
 type Qwen3CoderParser struct {
@@ -33,6 +43,13 @@ type Qwen3CoderParser struct {
 	acc       strings.Builder
 	tools     []api.Tool
 	callIndex int
+	// bodyScanned is the length of acc already searched for toolCloseTag while
+	// collecting a tool call; the last len(toolCloseTag)-1 bytes are rechecked
+	// so a tag split across chunks is never missed.
+	bodyScanned int
+	// wsKnown is the number of leading bytes of acc that are known to be
+	// whitespace while in qwenParserState_WithholdingWhitespace.
+	wsKnown int
 }
 
 func (p *Qwen3CoderParser) HasToolSupport() bool {
@@ -57,6 +74,10 @@ func (p *Qwen3CoderParser) PreservedTokens() []string {
 func (p *Qwen3CoderParser) Init(tools []api.Tool, lastMessage *api.Message, thinkValue *api.ThinkValue) []api.Tool {
 	p.tools = tools
 	p.callIndex = 0
+	p.state = qwenParserState_LookingForToolStart
+	p.acc.Reset()
+	p.bodyScanned = 0
+	p.wsKnown = 0
 	return tools // Qwen doesn't modify tools
 }
 
@@ -66,14 +87,19 @@ func (p *Qwen3CoderParser) Add(s string, done bool) (content string, thinking st
 	events := p.parseEvents()
 	if done {
 		switch p.state {
-		case qwenParserState_LookingForToolStart:
+		case qwenParserState_LookingForToolStart, qwenParserState_WithholdingWhitespace:
 			if p.acc.Len() > 0 {
 				events = append(events, qwenEventContent{content: p.acc.String()})
 			}
 		case qwenParserState_CollectingToolContent:
 			events = append(events, qwenEventContent{content: toolOpenTag + p.acc.String()})
+		case qwenParserState_EatingWhitespaceAfterClose:
+			// Leading whitespace after a closing tag is grammar-trimmed; any
+			// leftover run is dropped, matching the whole-input parse.
 		}
 		p.acc.Reset()
+		p.bodyScanned = 0
+		p.wsKnown = 0
 		p.state = qwenParserState_LookingForToolStart
 	}
 
@@ -151,42 +177,50 @@ func eat(p *Qwen3CoderParser) ([]qwenEvent, bool) {
 
 	switch p.state {
 	case qwenParserState_LookingForToolStart:
-		if strings.Contains(p.acc.String(), toolOpenTag) {
+		s := p.acc.String()
+		if idx := strings.Index(s, toolOpenTag); idx >= 0 {
 			// we found a full tool open tag, so we can emit the content before the
 			// tag, being sure to trim any trailing whitespace
-			split := strings.SplitN(p.acc.String(), toolOpenTag, 2)
-			before := split[0]
-			before = strings.TrimRightFunc(before, unicode.IsSpace)
+			before := strings.TrimRightFunc(s[:idx], unicode.IsSpace)
 			if len(before) > 0 {
 				events = append(events, qwenEventContent{content: before})
 			}
-			after := split[1]
+			after := s[idx+len(toolOpenTag):]
 			p.acc.Reset()
 			p.acc.WriteString(after)
+			p.bodyScanned = 0
+			p.wsKnown = 0
 			p.state = qwenParserState_CollectingToolContent
 			return events, true
-		} else if overlap := overlap(p.acc.String(), toolOpenTag); overlap > 0 {
+		} else if overlapLen := overlap(s, toolOpenTag); overlapLen > 0 {
 			// we found a partial tool open tag, so we can emit the unambiguous part,
 			// which is the (trailing-whitespace trimmed) content before the partial
 			// tool open tag
-			beforePartialTag := p.acc.String()[:len(p.acc.String())-overlap]
+			beforePartialTag := s[:len(s)-overlapLen]
 			trailingWhitespaceLen := trailingWhitespaceLen(beforePartialTag)
 			ambiguousStart := len(beforePartialTag) - trailingWhitespaceLen
-			unambiguous := p.acc.String()[:ambiguousStart]
-			ambiguous := p.acc.String()[ambiguousStart:]
+			unambiguous := s[:ambiguousStart]
+			ambiguous := s[ambiguousStart:]
 			p.acc.Reset()
 			p.acc.WriteString(ambiguous)
 			if len(unambiguous) > 0 {
 				events = append(events, qwenEventContent{content: unambiguous})
 			}
+			return events, false
+		} else if whitespaceLen := trailingWhitespaceLen(s); whitespaceLen == len(s) && len(s) > 0 {
+			// The whole pending buffer is a whitespace run that might be trimmed
+			// if a tool open tag follows. Track it incrementally so a run of
+			// many KB split into tiny chunks is not rescanned on every call.
+			p.wsKnown = len(s)
+			p.state = qwenParserState_WithholdingWhitespace
 			return events, false
 		} else {
 			// we found content that is entirely not a tool call. We should withhold
 			// any trailing whitespace in case this is the end of the content
-			whitespaceLen := trailingWhitespaceLen(p.acc.String())
-			ambiguousStart := len(p.acc.String()) - whitespaceLen
-			unambiguous := p.acc.String()[:ambiguousStart]
-			ambiguous := p.acc.String()[ambiguousStart:]
+			whitespaceLen := trailingWhitespaceLen(s)
+			ambiguousStart := len(s) - whitespaceLen
+			unambiguous := s[:ambiguousStart]
+			ambiguous := s[ambiguousStart:]
 			p.acc.Reset()
 			p.acc.WriteString(ambiguous)
 			if len(unambiguous) > 0 {
@@ -194,30 +228,75 @@ func eat(p *Qwen3CoderParser) ([]qwenEvent, bool) {
 			}
 			return events, false
 		}
-	case qwenParserState_CollectingToolContent:
-		if strings.Contains(p.acc.String(), toolCloseTag) {
-			split := strings.SplitN(p.acc.String(), toolCloseTag, 2)
-			before := split[0]
-			if len(before) == 0 {
-				slog.Warn("qwen tool call closing tag found but no content before it")
-			}
-			// remove any whitespace between the tool call and any content after it
-			after := strings.TrimLeftFunc(split[1], unicode.IsSpace)
-			p.acc.Reset()
-			p.acc.WriteString(after)
-			events = append(events, qwenEventRawToolCall{raw: before})
-			p.state = qwenParserState_LookingForToolStart
-			return events, true
-		} else {
-			// note that we don't need to check the overlap here because we only plan
-			// on parsing the tool call once we see the full closing tag. We don't
-			// stream back the unparsed tool content, so there's no need to be eager
-			// here
+	case qwenParserState_WithholdingWhitespace:
+		s := p.acc.String()
+		if len(s) <= p.wsKnown {
 			return events, false
 		}
+		newPart := s[p.wsKnown:]
+		if isAllWhitespace(newPart) {
+			p.wsKnown = len(s)
+			return events, false
+		}
+		// A non-whitespace byte arrived: the withheld run is ordinary interior
+		// whitespace and the whole buffer goes back through the looking state,
+		// which scans it once.
+		p.wsKnown = 0
+		p.state = qwenParserState_LookingForToolStart
+		return events, true
+	case qwenParserState_CollectingToolContent:
+		s := p.acc.String()
+		// Only search the unscanned tail plus a tag-length overlap: the tool
+		// body is accumulated in full for the XML parse, but must not be
+		// rescanned from the start on every tiny chunk (that was O(n^2)).
+		searchFrom := p.bodyScanned - (len(toolCloseTag) - 1)
+		if searchFrom < 0 {
+			searchFrom = 0
+		}
+		rel := strings.Index(s[searchFrom:], toolCloseTag)
+		if rel < 0 {
+			p.bodyScanned = len(s)
+			return events, false
+		}
+		idx := searchFrom + rel
+		before := s[:idx]
+		if len(before) == 0 {
+			slog.Warn("qwen tool call closing tag found but no content before it")
+		}
+		// Keep the text after the close tag untouched here; the
+		// EatingWhitespaceAfterClose state trims its leading whitespace and
+		// keeps doing so across later chunks.
+		after := s[idx+len(toolCloseTag):]
+		p.acc.Reset()
+		p.acc.WriteString(after)
+		p.bodyScanned = 0
+		p.wsKnown = 0
+		events = append(events, qwenEventRawToolCall{raw: before})
+		p.state = qwenParserState_EatingWhitespaceAfterClose
+		return events, true
+	case qwenParserState_EatingWhitespaceAfterClose:
+		s := p.acc.String()
+		trimmed := strings.TrimLeftFunc(s, unicode.IsSpace)
+		p.acc.Reset()
+		if trimmed == "" {
+			return events, false
+		}
+		p.acc.WriteString(trimmed)
+		p.state = qwenParserState_LookingForToolStart
+		return events, true
 	default:
 		panic("unreachable")
 	}
+}
+
+// isAllWhitespace reports whether s consists entirely of Unicode whitespace.
+func isAllWhitespace(s string) bool {
+	for _, r := range s {
+		if !unicode.IsSpace(r) {
+			return false
+		}
+	}
+	return true
 }
 
 type XMLFunctionCall struct {
