@@ -605,6 +605,7 @@ func (d *Decoder) nextBlockSync() (ok bool) {
 			}
 
 			d.syncStream.decodedFrame = 0
+			d.frame.history.fcs = d.frame.FrameContentSize
 			d.syncStream.inFrame = true
 		}
 		d.current.err = d.frame.next(d.current.d)
@@ -628,6 +629,7 @@ func (d *Decoder) nextBlockSync() (ok bool) {
 		}
 
 		b := d.frame.history.b[histBefore:]
+		d.frame.history.decoded = d.syncStream.decodedFrame + uint64(len(b))
 
 		// Check frame size (before CRC)
 		d.syncStream.decodedFrame += uint64(len(b))
@@ -848,6 +850,7 @@ func (d *Decoder) startStreamDecoder(ctx context.Context, r io.Reader, output ch
 				if hist.ring == nil {
 					hist.ring = frameRing
 				}
+				hist.fcs = block.async.fcs
 				fcs = block.async.fcs
 				decodedFrame = 0
 			}
@@ -899,6 +902,7 @@ func (d *Decoder) startStreamDecoder(ctx context.Context, r io.Reader, output ch
 			}
 			if !hasErr {
 				decodedFrame += uint64(len(do.b))
+				hist.decoded += uint64(len(do.b))
 				if decodedFrame > fcs {
 					println("fcs exceeded", block.Last, fcs, decodedFrame)
 					do.err = ErrFrameSizeExceeded
