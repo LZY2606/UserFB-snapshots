@@ -247,12 +247,15 @@ func (g *Group) Buffered() int {
 func (g *Group) FlushAndSync() error {
 	g.mtx.Lock()
 	defer g.mtx.Unlock()
-	if !g.dirty {
+	if !g.dirty && len(g.rotated) == 0 {
 		return nil
 	}
-	err := g.headBuf.Flush()
-	if err == nil {
-		err = g.Head.Sync()
+	var err error
+	if g.dirty {
+		err = g.headBuf.Flush()
+		if err == nil {
+			err = g.Head.Sync()
+		}
 	}
 	if err == nil {
 		err = g.syncRotatedLocked()
@@ -263,33 +266,30 @@ func (g *Group) FlushAndSync() error {
 	return err
 }
 
-// syncRotatedLocked makes sure the files sealed by RotateFile, and the
-// directory entries created by renaming them, reached stable storage.
+// syncRotatedLocked makes sure the directory entries created by renaming
+// sealed files reached stable storage. rotateFileLocked already fsync'd each
+// file's contents before renaming it, so only the directory itself needs to
+// be synced. The list is cleared afterwards: once the rename is durable there
+// is no reason to fsync the same files again on every subsequent flush.
 // CONTRACT: caller should hold g.mtx.
 func (g *Group) syncRotatedLocked() error {
 	if len(g.rotated) == 0 {
 		return nil
 	}
-	for _, path := range g.rotated {
-		f, err := os.Open(path)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue // already removed by checkTotalSizeLimit
-			}
-			return err
-		}
-		err = f.Sync()
-		f.Close()
-		if err != nil {
-			return err
-		}
-	}
 	dir, err := os.Open(g.Dir)
 	if err != nil {
 		return err
 	}
-	defer dir.Close()
-	return dir.Sync()
+	if err = dir.Sync(); err != nil {
+		dir.Close()
+		return err
+	}
+	if err = dir.Close(); err != nil {
+		return err
+	}
+	// Only forget the pending renames once they are known to be durable.
+	g.rotated = nil
+	return nil
 }
 
 func (g *Group) processTicks() {

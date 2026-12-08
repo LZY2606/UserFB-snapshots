@@ -113,15 +113,19 @@ func (wal *BaseWAL) SetLogger(l log.Logger) {
 }
 
 func (wal *BaseWAL) OnStart() error {
-	size, err := wal.group.Head.Size()
-	if err != nil {
-		return err
-	} else if size == 0 {
+	info := wal.group.ReadGroupInfo()
+	// Only an entirely empty group needs the genesis marker. A head that is
+	// empty because it was just rotated does not: the marker (and everything
+	// else) lives in the rolled files, and writing a new one here would add a
+	// record that was never written before the crash.
+	// MaxIndex is 0 only when no file has been rolled yet, so "empty" means no
+	// rolled files and an empty head.
+	if info.MaxIndex == 0 && info.HeadSize == 0 {
 		if err := wal.WriteSync(EndHeightMessage{0}); err != nil {
 			return err
 		}
 	}
-	err = wal.group.Start()
+	err := wal.group.Start()
 	if err != nil {
 		return err
 	}
@@ -215,8 +219,13 @@ type WALSearchOptions struct {
 }
 
 // SearchForEndHeight searches for the EndHeightMessage with the given height
-// and returns an auto.GroupReader, whenever it was found or not and an error.
-// Group reader will be nil if found equals false.
+// and returns a reader positioned right after it, whenever it was found or not
+// and an error. The reader will be nil if found equals false.
+//
+// The returned reader continues past the end of the segment the marker was
+// found in, through every newer segment up to the head, so that a caller can
+// replay everything written after the marker even when the group rotated
+// files between the marker and the end of the log.
 //
 // CONTRACT: caller must close group reader.
 func (wal *BaseWAL) SearchForEndHeight(
@@ -241,7 +250,8 @@ func (wal *BaseWAL) SearchForEndHeight(
 			return nil, false, err
 		}
 
-		dec := NewWALDecoder(gr)
+		cr := &countingReader{rd: gr}
+		dec := NewWALDecoder(cr)
 		for {
 			msg, err = dec.Decode()
 			if err == io.EOF {
@@ -266,7 +276,21 @@ func (wal *BaseWAL) SearchForEndHeight(
 				lastHeightFound = m.Height
 				if m.Height == height { // found
 					wal.Logger.Info("Found", "height", height, "index", index)
-					return gr, true, nil
+					gr.Close()
+					// Reopen the segment and skip the bytes already consumed
+					// (up to and including the marker), then continue reading
+					// into newer segments.
+					cur, err := wal.group.NewSegmentReader(index)
+					if err != nil {
+						return nil, false, err
+					}
+					return &segmentChainReader{
+						group: wal.group,
+						cur:   cur,
+						next:  index + 1,
+						last:  max,
+						skip:  cr.n,
+					}, true, nil
 				}
 			}
 		}
@@ -274,6 +298,82 @@ func (wal *BaseWAL) SearchForEndHeight(
 	}
 
 	return nil, false, nil
+}
+
+// countingReader counts the bytes a decoder has consumed from the underlying
+// reader, so the same segment can be reopened and advanced to the same
+// position.
+type countingReader struct {
+	rd io.Reader
+	n  int64
+}
+
+func (r *countingReader) Read(p []byte) (int, error) {
+	n, err := r.rd.Read(p)
+	r.n += int64(n)
+	return n, err
+}
+
+// segmentChainReader reads a group segment and, on EOF, continues with the
+// next segment, up to last. A group rotates files at record boundaries, so
+// concatenating segments yields the exact byte stream that was written.
+type segmentChainReader struct {
+	group *auto.Group
+	cur   *auto.SegmentReader
+	next  int
+	last  int
+	skip  int64
+	done  bool
+}
+
+func (r *segmentChainReader) Read(p []byte) (int, error) {
+	if r.done {
+		return 0, io.EOF
+	}
+	// Advance into the reopened first segment past the already-consumed
+	// records (the marker and everything before it).
+	if r.skip > 0 {
+		n, err := io.CopyN(io.Discard, r.cur, r.skip)
+		r.skip -= n
+		if err != nil {
+			return 0, err
+		}
+	}
+
+	var total int
+	for {
+		if len(p) == total {
+			return total, nil
+		}
+		n, err := r.cur.Read(p[total:])
+		total += n
+		if err != nil && err != io.EOF {
+			return total, err
+		}
+		if err == nil {
+			continue
+		}
+		// EOF on the current segment: move on to the next one.
+		_ = r.cur.Close()
+		if r.next > r.last {
+			r.done = true
+			if total == 0 {
+				return 0, io.EOF
+			}
+			return total, nil
+		}
+		next, err := r.group.NewSegmentReader(r.next)
+		if err != nil {
+			return total, err
+		}
+		r.cur = next
+		r.next++
+	}
+}
+
+func (r *segmentChainReader) Close() error {
+	r.done = true
+	return r.cur.Close()
 }
 
 // A WALEncoder writes custom-encoded WAL messages to an output stream.
