@@ -2661,8 +2661,7 @@ XML_ParseBuffer64(XML_Parser parser, size_t len, XML_Bool isFinal) {
   }
 
   start = parser->m_bufferPtr;
-  if (parser->m_positionPtr == NULL)
-    parser->m_positionPtr = start;
+  parser->m_positionPtr = start;
   parser->m_bufferEnd += len;
   parser->m_parseEndPtr = parser->m_bufferEnd;
   parser->m_parseEndByteIndex += len;
@@ -2691,6 +2690,9 @@ XML_ParseBuffer64(XML_Parser parser, size_t len, XML_Bool isFinal) {
   default:; /* should not happen */
   }
 
+  XmlUpdatePosition(parser->m_encoding, parser->m_positionPtr,
+                    parser->m_bufferPtr, &parser->m_position);
+  parser->m_positionPtr = parser->m_bufferPtr;
   advanceEventPtr(parser);
   return result;
 }
@@ -2772,25 +2774,19 @@ internalGetBuffer64(XML_Parser parser, size_t len) {
       return NULL;
     }
     size_t neededSize = len + leftUnparsed;
-    const size_t positionLag
-        = (parser->m_positionPtr && parser->m_bufferPtr)
-              ? EXPAT_SAFE_PTR_DIFF(parser->m_bufferPtr, parser->m_positionPtr)
-              : 0;
 #if XML_CONTEXT_BYTES > 0
     const size_t parsed
         = EXPAT_SAFE_PTR_DIFF(parser->m_bufferPtr, parser->m_buffer);
     size_t keep = parsed;
     if (keep > XML_CONTEXT_BYTES)
       keep = XML_CONTEXT_BYTES;
-    if (keep < positionLag)
-      keep = positionLag;
     /* Detect and prevent integer overflow */
     if (keep > SIZE_MAX - neededSize) {
       parser->m_errorCode = XML_ERROR_NO_MEMORY;
       return NULL;
     }
 #else
-    size_t keep = positionLag;
+    size_t keep = 0;
 #endif /* XML_CONTEXT_BYTES > 0 */
     neededSize += keep;
     if (parser->m_buffer && parser->m_bufferPtr
@@ -2805,19 +2801,14 @@ internalGetBuffer64(XML_Parser parser, size_t len) {
                 parser->m_bufferEnd - parser->m_bufferPtr + keep);
         parser->m_bufferEnd -= offset;
         parser->m_bufferPtr -= offset;
-        if (parser->m_positionPtr)
-          parser->m_positionPtr -= offset;
       }
 #else
-      memmove(parser->m_buffer, parser->m_bufferPtr - keep,
-              EXPAT_SAFE_PTR_DIFF(parser->m_bufferEnd, parser->m_bufferPtr)
-                  + keep);
+      memmove(parser->m_buffer, parser->m_bufferPtr,
+              EXPAT_SAFE_PTR_DIFF(parser->m_bufferEnd, parser->m_bufferPtr));
       parser->m_bufferEnd
-          = parser->m_buffer + keep
+          = parser->m_buffer
             + EXPAT_SAFE_PTR_DIFF(parser->m_bufferEnd, parser->m_bufferPtr);
-      parser->m_bufferPtr = parser->m_buffer + keep;
-      if (parser->m_positionPtr)
-        parser->m_positionPtr = parser->m_buffer;
+      parser->m_bufferPtr = parser->m_buffer;
 #endif /* XML_CONTEXT_BYTES > 0 */
     } else {
       size_t bufferSize
@@ -2838,10 +2829,9 @@ internalGetBuffer64(XML_Parser parser, size_t len) {
         return NULL;
       }
       setParserBuffer(parser, newBuf, bufferSize, keep);
-      if (parser->m_positionPtr)
-        parser->m_positionPtr = parser->m_bufferPtr;
     }
     parser->m_eventPtr = parser->m_eventEndPtr = NULL;
+    parser->m_positionPtr = NULL;
   }
   return parser->m_bufferEnd;
 }
