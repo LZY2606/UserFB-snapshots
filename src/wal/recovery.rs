@@ -162,10 +162,17 @@ pub(crate) fn replay_wal(
 				Ok((record_data, offset)) => {
 					last_valid_offset = offset as usize;
 					let batch = Batch::decode(record_data)?;
-					let batch_seq_num = batch.starting_seq_num;
+					// Track the HIGHEST sequence number consumed by this batch,
+					// not its starting sequence: a batch of N entries occupies
+					// starting..=starting+N-1. Using the start under-counts the
+					// recovered watermark by N-1, so the tail entries of the last
+					// replayed batch end up above the visible sequence and become
+					// invisible to reads after recovery — a committed transaction
+					// silently losing keys.
+					let batch_highest_seq = batch.get_highest_seq_num();
 
-					if batch_seq_num > max_seq_num {
-						max_seq_num = batch_seq_num;
+					if batch_highest_seq > max_seq_num {
+						max_seq_num = batch_highest_seq;
 					}
 
 					batches_in_segment += 1;
@@ -173,7 +180,7 @@ pub(crate) fn replay_wal(
 					log::debug!(
 						"Replayed batch from WAL #{:020}: seq_num={}, entries={}, offset={}",
 						segment_id,
-						batch_seq_num,
+						batch.starting_seq_num,
 						batch.count(),
 						offset
 					);
@@ -441,6 +448,52 @@ mod tests {
 			entry_count, 3,
 			"Memtables should contain all 3 entries from all 3 WAL segments"
 		);
+	}
+
+	/// Regression test for the "committed transaction loses keys after crash"
+	/// bug. A batch of N entries occupies sequence numbers
+	/// `starting..=starting+N-1`; recovery must publish the *highest* of those
+	/// as the WAL watermark. Tracking only `starting_seq_num` under-counted by
+	/// N-1, making the tail entries of the last batch invisible to reads after
+	/// recovery even though they were fully replayed into the memtable.
+	#[test]
+	fn test_replay_multi_entry_batch_returns_highest_seq() {
+		let temp_dir = TempDir::new().unwrap();
+		let wal_dir = temp_dir.path();
+		fs::create_dir_all(wal_dir).unwrap();
+
+		// One batch with four entries (the crash scenario writes 4 keys/txn),
+		// starting at seq 100, so it consumes 100..=103.
+		let mut batch = Batch::new(100);
+		batch.set(b"k0".to_vec(), b"v0".to_vec(), 0).unwrap();
+		batch.set(b"k1".to_vec(), b"v1".to_vec(), 0).unwrap();
+		batch.set(b"k2".to_vec(), b"v2".to_vec(), 0).unwrap();
+		batch.set(b"k3".to_vec(), b"v3".to_vec(), 0).unwrap();
+
+		let opts = Options::default();
+		let mut wal = Wal::open(wal_dir, opts).unwrap();
+		wal.append(&batch.encode().unwrap()).unwrap();
+		wal.close().unwrap();
+
+		let (max_seq_num_opt, memtables) = replay_wal(wal_dir, 0, 1024 * 1024).unwrap();
+
+		// The watermark must cover the LAST entry (103), not just the start (100).
+		assert_eq!(
+			max_seq_num_opt,
+			Some(103),
+			"recovered watermark must be the batch's highest seq"
+		);
+
+		// All four entries must be reachable in the replayed memtable.
+		assert_eq!(memtables.len(), 1);
+		let (memtable, _) = &memtables[0];
+		for i in 0..4u8 {
+			let key = format!("k{i}");
+			assert!(
+				memtable.get(key.as_bytes(), Some(103)).is_some(),
+				"entry {key} must be visible at the recovered watermark"
+			);
+		}
 	}
 
 	#[test]

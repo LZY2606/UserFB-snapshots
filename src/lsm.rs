@@ -365,12 +365,28 @@ impl CoreInner {
 		Ok(table)
 	}
 
-	/// Raises the manifest's `last_sequence` to `seq` and writes the manifest if it moved.
-	pub(crate) fn persist_last_sequence(&self, seq: u64) -> Result<()> {
-		let mut manifest = self.level_manifest.write()?;
-		if manifest.advance_last_sequence(seq) {
-			write_manifest_to_disk(&manifest)?;
-		}
+	/// Raises the manifest's in-memory `last_sequence` watermark to `seq`.
+	///
+	/// This deliberately does NOT rewrite the manifest file. The on-disk
+	/// watermark is only a high-water mark used to validate SST metadata; the
+	/// WAL is the source of truth for committed-but-not-flushed sequence
+	/// numbers, and replay on open restores the correct value via
+	/// `max(manifest, WAL)`. Persisting the manifest on every commit cost two
+	/// fsyncs per transaction and capped throughput at tens of commits/second;
+	/// the watermark is now persisted only where a manifest write already
+	/// happens — memtable flush, clean close, and checkpoint.
+	pub(crate) fn note_last_sequence(&self, seq: u64) {
+		let mut manifest = self.level_manifest.write().expect("level_manifest lock poisoned");
+		manifest.advance_last_sequence(seq);
+	}
+
+	/// Persists the current in-memory `last_sequence` watermark to the manifest
+	/// file if it advanced. Called from the manifest-write paths (flush, close)
+	/// where the extra durability work is amortized, never from the per-commit
+	/// hot path.
+	pub(crate) fn persist_last_sequence(&self) -> Result<()> {
+		let manifest = self.level_manifest.write()?;
+		write_manifest_to_disk(&manifest)?;
 		Ok(())
 	}
 
@@ -391,15 +407,14 @@ impl CoreInner {
 
 		log::debug!("rotate_memtable: rotating memtable size={}", active_memtable.size());
 
-		// Step 2: Rotate WAL while STILL holding memtable write lock
+		// Step 2: Rotate WAL while STILL holding memtable write lock.
+		// Go through WalManager::rotate (not the raw guard) so the group-commit
+		// durability watermark advances with the fsync the rotation performs.
 		let (flushed_wal_number, new_wal_number) = {
-			let mut wal_guard = self.wal.write();
-			let old_log_number = wal_guard.get_active_log_number();
-			wal_guard.rotate().map_err(|e| {
+			let old_log_number = self.wal.read().get_active_log_number();
+			let new_log_number = self.wal.rotate().map_err(|e| {
 				Error::Other(format!("Failed to rotate WAL before memtable rotation: {}", e))
 			})?;
-			let new_log_number = wal_guard.get_active_log_number();
-			drop(wal_guard);
 
 			log::debug!(
 				"WAL rotated during memtable rotation: {} -> {}",
@@ -945,18 +960,19 @@ impl CommitEnv for LsmCommitEnv {
 			processed_batch.add_record(entry.kind, entry.key.clone(), encoded_value, timestamp)?;
 		}
 
-		// Write to WAL for durability
+		// Write to WAL for durability. Durable commits (sync=true) join the WAL
+		// group-commit machinery: concurrent appends coalesce into one fsync
+		// instead of paying a full fsync per transaction.
 		let enc_bytes = processed_batch.encode()?;
-		let mut wal_guard = self.core.wal.write();
-		wal_guard.append(&enc_bytes)?;
-		if sync {
-			wal_guard.sync()?;
-		}
-		drop(wal_guard);
+		self.core.wal.append_and_maybe_sync(&enc_bytes, sync)?;
 
-		// Record the highest sequence number handed out in the manifest, so that a
-		// restart never reuses a sequence number that is already in the WAL.
-		self.core.persist_last_sequence(processed_batch.get_highest_seq_num())?;
+		// Track the highest sequence number handed out so a restart never reuses
+		// a sequence number already present in the WAL. This only updates the
+		// in-memory manifest here — rewriting the whole manifest (two fsyncs per
+		// commit) would serialize every transaction. The watermark is persisted
+		// on memtable flush and on clean close, and after a crash the WAL replay
+		// supplies the authoritative high-water mark.
+		self.core.note_last_sequence(processed_batch.get_highest_seq_num());
 
 		Ok(processed_batch)
 	}
@@ -1413,6 +1429,13 @@ impl Core {
 			log::info!("All memtables flushed successfully on shutdown");
 		}
 
+		// Persist the in-memory sequence watermark once on clean shutdown. On the
+		// commit path the watermark is kept in memory only; this (and the flush
+		// above, which rewrites the manifest anyway) is where it becomes durable.
+		self.inner.persist_last_sequence().map_err(|e| {
+			Error::Other(format!("Failed to persist sequence watermark during shutdown: {}", e))
+		})?;
+
 		// Step 4: Close the WAL to ensure all data is flushed
 		// This is safe now because all background tasks that could write to WAL are
 		// stopped NOTE: WAL must be closed BEFORE cleanup, otherwise cleanup may
@@ -1420,10 +1443,10 @@ impl Core {
 		let wal_log_number = self.inner.wal.read().get_active_log_number();
 		log::info!("Closing WAL: active_log_number={}", wal_log_number);
 
-		let mut wal_guard = self.inner.wal.write();
-		wal_guard.close().map_err(|e| Error::Other(format!("Failed to close WAL: {}", e)))?;
+		// WalManager::close fsyncs the segment and releases any group-commit
+		// waiters; it does not take the raw Wal write guard directly.
+		self.inner.wal.close().map_err(|e| Error::Other(format!("Failed to close WAL: {}", e)))?;
 		log::debug!("WAL #{:020} closed and synced", wal_log_number);
-		drop(wal_guard);
 
 		// Step 4.5: Clean up obsolete WAL files (synchronous cleanup)
 		// This happens AFTER closing the WAL to prevent deleting the active WAL file.
@@ -1611,13 +1634,13 @@ impl Tree {
 		let manifest_log_number = self.core.inner.level_manifest.read()?.get_log_number();
 
 		{
-			let mut wal_guard = self.core.inner.wal.write();
 			let new_wal = Wal::open_with_min_log_number(
 				&wal_path,
 				manifest_log_number,
 				wal::Options::default(),
 			)?;
-			*wal_guard = new_wal;
+			// Closes/fsyncs the old WAL and resets group-commit state.
+			self.core.inner.wal.replace_wal(new_wal);
 		}
 
 		// Replay any WAL entries that were restored

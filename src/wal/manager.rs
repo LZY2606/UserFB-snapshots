@@ -1,21 +1,13 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use super::writer::Writer;
 use super::{
-	get_segment_range,
-	segment_name,
-	BufferedFileWriter,
-	CompressionType,
-	Error,
-	IOError,
-	Options,
-	RecordType,
-	Result,
-	BLOCK_SIZE,
-	HEADER_SIZE,
+	get_segment_range, segment_name, BufferedFileWriter, CompressionType, Error, IOError, Options,
+	RecordType, Result, BLOCK_SIZE, HEADER_SIZE,
 };
 
 /// Write-Ahead Log (Wal) manager for coordinating WAL operations.
@@ -346,6 +338,10 @@ impl Wal {
 		Ok(0)
 	}
 
+	/// Syncs data to disk. Durable appends go through
+	/// [`WalManager::append_and_maybe_sync`] (group commit); this is retained
+	/// for callers that hold a raw `Wal` (e.g. tests).
+	#[allow(dead_code)]
 	pub(crate) fn sync(&mut self) -> Result<()> {
 		if self.closed {
 			return Ok(());
@@ -443,44 +439,203 @@ impl Drop for Wal {
 	}
 }
 
+/// Coalescing state for group commit (fsync batching).
+struct SyncState {
+	/// Highest flush ticket whose bytes are known to be covered by a completed
+	/// fsync. Any waiter holding a ticket `<= durable_seq` may return success.
+	durable_seq: u64,
+	/// A leader is currently running an fsync round.
+	leader_present: bool,
+}
+
 /// Thread-safe WAL handle that encapsulates lock management.
 ///
-/// Provides `sync()` and `flush()` methods that manage the internal
-/// RwLock, matching VLog's pattern. The expensive fsync in `sync()`
-/// is performed outside the write lock using a pre-cloned file
-/// descriptor, allowing concurrent WAL appends to proceed.
+/// Appends are serialized by an internal RwLock while the expensive fsync is
+/// executed *outside* that lock. Every flush of buffered bytes receives a
+/// monotonically increasing ticket ([`WalManager::flush_seq`]); durable commits
+/// then wait until a completed fsync publishes a watermark covering their
+/// ticket. The first waiter for an uncovered ticket becomes the round's leader
+/// and runs one fsync on behalf of the whole group — concurrent commits share a
+/// single durability round instead of paying for one fsync each.
 pub(crate) struct WalManager {
 	inner: parking_lot::RwLock<Wal>,
+	/// Tickets handed out after bytes have left the BufWriter for the OS page
+	/// cache. An fsync of the active file covers every ticket up to the value
+	/// snapshotted before the call.
+	flush_seq: AtomicU64,
+	sync: parking_lot::Mutex<SyncState>,
+	sync_cond: parking_lot::Condvar,
 }
 
 impl WalManager {
 	pub(crate) fn new(wal: Wal) -> Self {
 		Self {
 			inner: parking_lot::RwLock::new(wal),
+			flush_seq: AtomicU64::new(0),
+			sync: parking_lot::Mutex::new(SyncState {
+				durable_seq: 0,
+				leader_present: false,
+			}),
+			sync_cond: parking_lot::Condvar::new(),
 		}
 	}
 
-	/// Syncs WAL data to disk using two-phase pattern:
-	/// 1. Under write lock: flush BufWriter to OS page cache
-	/// 2. Outside lock: fsync to disk via pre-cloned fd
-	pub(crate) fn sync(&self) -> Result<()> {
-		let sync_fd = {
+	/// Appends a record and optionally waits for it to become durable.
+	///
+	/// * `sync == false`: the record is flushed to the OS page cache only
+	///   (fast; durability arrives with the next fsync or a clean close).
+	/// * `sync == true`: group commit — the record joins an fsync round and the
+	///   call returns only after an fsync covering its ticket has completed.
+	pub(crate) fn append_and_maybe_sync(&self, rec: &[u8], sync: bool) -> Result<()> {
+		let ticket = {
 			let mut wal = self.inner.write();
+			wal.append(rec)?;
+			// Push the record (and any coalesced predecessors) out of the
+			// BufWriter into the page cache while appends are serialized.
 			wal.flush()?;
-			wal.sync_fd()
+			self.flush_seq.fetch_add(1, Ordering::AcqRel) + 1
 		};
-		sync_fd.sync_all().map_err(|e| Error::IO(IOError::new(e.kind(), &e.to_string())))?;
+
+		if sync {
+			self.wait_until_durable(ticket)?;
+		}
 		Ok(())
 	}
 
-	/// Flushes WAL buffer to OS page cache (no fsync).
+	/// Blocks until `ticket` is covered by a completed fsync, leading the round
+	/// when no leader exists yet.
+	///
+	/// Invariant relied upon below: a leader snapshots the highest flush ticket
+	/// *before* calling fsync and only ever publishes that snapshot. Bytes
+	/// flushed afterwards get higher tickets and must survive another round, so
+	/// a ticket is never marked durable without an fsync actually covering it.
+	fn wait_until_durable(&self, ticket: u64) -> Result<()> {
+		// Phase 1: return early if already durable; otherwise win leadership of
+		// a round or wait for the active leader to finish.
+		{
+			let mut state = self.sync.lock();
+			loop {
+				if state.durable_seq >= ticket {
+					return Ok(());
+				}
+				if !state.leader_present {
+					state.leader_present = true;
+					break;
+				}
+				self.sync_cond.wait(&mut state);
+			}
+		}
+
+		// Phase 2: we lead. Run fsync rounds until our ticket is covered.
+		self.run_sync_rounds(ticket)
+	}
+
+	/// Performs fsync rounds as leader, returning once `ticket` is durable.
+	///
+	/// The leader snapshots the coverable ticket range before each fsync and
+	/// publishes exactly that range afterwards. On fsync failure it steps down
+	/// and wakes the waiters, one of which will then lead a retry.
+	fn run_sync_rounds(&self, ticket: u64) -> Result<()> {
+		loop {
+			// Snapshot the coverable ticket range BEFORE fsync. The fd is cloned
+			// under a read guard; fsync operates on the inode, so appends through
+			// the writer fd continue unblocked and are covered up to this snapshot.
+			let target = self.flush_seq.load(Ordering::Acquire);
+			let sync_fd = self.inner.read().sync_fd();
+			if let Err(e) = sync_fd.sync_all() {
+				let err = Error::IO(IOError::new(e.kind(), &e.to_string()));
+				let mut state = self.sync.lock();
+				state.leader_present = false;
+				self.sync_cond.notify_all();
+				return Err(err);
+			}
+
+			let mut state = self.sync.lock();
+			if target > state.durable_seq {
+				state.durable_seq = target;
+			}
+			if state.durable_seq >= ticket {
+				state.leader_present = false;
+				self.sync_cond.notify_all();
+				return Ok(());
+			}
+			// Our ticket landed after this snapshot (normally impossible, since
+			// the ticket was assigned before we became leader); keep leading and
+			// run another round rather than acknowledging early.
+			drop(state);
+		}
+	}
+
+	/// Flushes buffered WAL data to the OS page cache (no fsync).
 	pub(crate) fn flush(&self) -> Result<()> {
 		let mut wal = self.inner.write();
 		wal.flush()?;
+		self.flush_seq.fetch_add(1, Ordering::AcqRel);
 		Ok(())
 	}
 
-	/// Returns a write guard for direct WAL access (append, rotate, close).
+	/// Fsyncs the active WAL segment, coalescing with any in-flight group.
+	pub(crate) fn sync(&self) -> Result<()> {
+		let ticket = {
+			let mut wal = self.inner.write();
+			wal.flush()?;
+			self.flush_seq.fetch_add(1, Ordering::AcqRel) + 1
+		};
+		self.wait_until_durable(ticket)
+	}
+
+	/// Rotates the active WAL to a new segment.
+	///
+	/// `Wal::rotate` itself fsyncs the old segment and the directory while the
+	/// WAL write lock is held, so every ticket flushed before the rotation is
+	/// durable; publish the current flush watermark to release group-commit
+	/// waiters without a redundant round.
+	pub(crate) fn rotate(&self) -> Result<u64> {
+		let (new_log_number, target) = {
+			let mut wal = self.inner.write();
+			let new_log_number = wal.rotate()?;
+			// Holding the write lock means no flush can interleave here.
+			let target = self.flush_seq.load(Ordering::Acquire);
+			(new_log_number, target)
+		};
+		self.publish_durable(target);
+		Ok(new_log_number)
+	}
+
+	/// Syncs and closes the active WAL segment, then releases waiters.
+	pub(crate) fn close(&self) -> Result<()> {
+		let (result, target) = {
+			let mut wal = self.inner.write();
+			let result = wal.close();
+			let target = self.flush_seq.load(Ordering::Acquire);
+			(result, target)
+		};
+		// On success the close fsynced everything; advance the watermark. On
+		// failure only step down and wake waiters so they can retry — never
+		// publish a false durable point.
+		let mut state = self.sync.lock();
+		state.leader_present = false;
+		if result.is_ok() && target > state.durable_seq {
+			state.durable_seq = target;
+		}
+		self.sync_cond.notify_all();
+		drop(state);
+		result
+	}
+
+	/// Publishes a durability watermark and wakes every waiter. Used by
+	/// rotation, whose own internal fsync covers all bytes flushed beforehand.
+	fn publish_durable(&self, target: u64) {
+		let mut state = self.sync.lock();
+		state.leader_present = false;
+		if target > state.durable_seq {
+			state.durable_seq = target;
+		}
+		self.sync_cond.notify_all();
+	}
+
+	/// Returns a write guard for direct WAL access (rotate, close and tests).
+	#[allow(dead_code)]
 	pub(crate) fn write(&self) -> parking_lot::RwLockWriteGuard<'_, Wal> {
 		self.inner.write()
 	}
@@ -488,6 +643,27 @@ impl WalManager {
 	/// Returns a read guard for read-only WAL access.
 	pub(crate) fn read(&self) -> parking_lot::RwLockReadGuard<'_, Wal> {
 		self.inner.read()
+	}
+
+	/// Replaces the underlying WAL (used by checkpoint restore).
+	///
+	/// The old `Wal` is dropped, which fsyncs and closes it, so every flush
+	/// ticket handed out so far is durable. The durability watermark is advanced
+	/// to the current flush sequence and leader state is cleared for the new
+	/// segment. Callers must serialize this against concurrent commits (restore
+	/// takes the pipeline's write lock).
+	pub(crate) fn replace_wal(&self, wal: Wal) {
+		{
+			let mut guard = self.inner.write();
+			*guard = wal;
+		}
+		let current = self.flush_seq.load(Ordering::Acquire);
+		let mut state = self.sync.lock();
+		state.leader_present = false;
+		if current > state.durable_seq {
+			state.durable_seq = current;
+		}
+		self.sync_cond.notify_all();
 	}
 }
 
