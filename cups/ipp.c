@@ -60,6 +60,8 @@ static ssize_t		ipp_read_http(http_t *http, ipp_uchar_t *buffer, size_t length);
 static void		ipp_read_commit(_ipp_reader_t *r);
 static ssize_t		ipp_read_data(_ipp_reader_t *r, ipp_uchar_t *buffer, size_t length);
 static ipp_state_t	ipp_read_io(_ipp_reader_t *r, bool blocking, ipp_t *parent, ipp_t *ipp, int depth);
+static ipp_state_t	ipp_read_resumable(void *src, ipp_io_cb_t cb, ipp_t *ipp);
+static void		ipp_read_rctx_free(void *rctx);
 static bool		ipp_regex_begin(void);
 static void		ipp_regex_end(void);
 static void		ipp_set_error(ipp_status_t status, const char *format, ...);
@@ -1735,6 +1737,9 @@ ippDelete(ipp_t *ipp)			// I - IPP message
 
   _cupsStrFree(ipp->def_language);
 
+  ipp_read_rctx_free(ipp->rctx);
+  ipp->rctx = NULL;
+
   free(ipp->rbuf);
   free(ipp);
 }
@@ -2631,6 +2636,13 @@ ippReadIO(void        *src,		// I - Data source
   if (!src || !ipp)
     return (IPP_STATE_ERROR);
 
+  // The non-blocking, resumable path keeps the parse state (including the
+  // partially read field and nested collection frames) with the message so
+  // that each chunk is parsed exactly once.  The blocking path uses the
+  // original straight-through reader and keeps its established behavior.
+  if (!blocking && parent == NULL)
+    return (ipp_read_resumable(src, cb, ipp));
+
   r.src       = src;
   r.cb        = cb;
   r.top       = ipp;
@@ -2638,6 +2650,976 @@ ippReadIO(void        *src,		// I - Data source
   r.starved   = false;
 
   return (ipp_read_io(&r, blocking, parent, ipp, /*depth*/0));
+}
+
+
+//
+// Resumable (non-blocking) IPP reader.
+//
+// The public non-blocking contract is that `ippReadIO()` may be called again
+// with the same message whenever more bytes have arrived; the callback may
+// return fewer bytes than requested (including 0).  Unlike a replay-based
+// scheme that re-parses the current attribute from a buffer on every chunk,
+// this reader keeps the complete parser state in a heap frame attached to the
+// top-level message (`ipp->rctx`).  A field read that cannot be completed
+// from the bytes currently available suspends the state machine with the
+// partially filled destination and the read progress; the next call resumes
+// exactly where it stopped.  Every wire byte and every attribute is therefore
+// processed once, which keeps small-chunk reads linear in the message size.
+//
+// Nested collections are parsed by a stack of frames (one per `ipp_t`), so a
+// collection that spans many chunks is also parsed incrementally instead of
+// being discarded and re-parsed from its first byte.
+//
+
+typedef enum ir_pc_e			// Program counter for one parse frame
+{
+  IR_PC_HEADER = 0,			// Reading the 8-byte message header (root only)
+  IR_PC_TAG,				// Reading the 1-byte record/group tag
+  IR_PC_NAMELEN,			// Reading the 2-byte name length
+  IR_PC_NAME,				// Reading the attribute name
+  IR_PC_VALLEN,				// Reading the 2-byte value length
+  IR_PC_VALUE,				// Reading and decoding the value
+  IR_PC_AFTER_VALUE			// Record completed; advance to the next tag
+} ir_pc_t;
+
+typedef enum ir_result_e		// Result of running one frame
+{
+  IR_WAIT = 0,				// More bytes are needed; state saved
+  IR_ERROR,				// Hard parse/IO error
+  IR_PUSH_CHILD,			// A collection frame was pushed; run it
+  IR_FRAME_DONE,			// A collection frame saw its endCollection
+  IR_ROOT_DONE				// The top-level message saw IPP_TAG_END
+} ir_result_t;
+
+typedef struct _ipp_rframe_s		// Persistent parser frame for one ipp_t
+{
+  ipp_t			*msg;		// Message being parsed (top or collection)
+  struct _ipp_rframe_s	*parent;		// Parent frame (collection nesting)
+  int			depth;		// Nesting depth (0 for the top message)
+  unsigned char		*buf;		// Scratch buffer (IPP_BUF_SIZE bytes)
+  unsigned char		string[IPP_MAX_TEXT];
+					// Temp buffer for textWithLanguage values
+  ir_pc_t		pc;		// Current parse phase
+  int			vpc;		// Sub-phase inside IR_PC_VALUE
+  int			n;		// Length decoded from the header fields
+  ipp_tag_t		tag;		// Current record tag
+  ipp_tag_t		value_tag;	// Current attribute value tag
+  ipp_attribute_t	*attr;		// Attribute being built
+  _ipp_value_t		*value;		// Value slot being filled
+  unsigned char		*bufptr,	// Pointers for composite value parsing
+			*bufend;
+  unsigned char		*fill_dst;	// Destination of the suspended field read
+  size_t		fill_len,	// Total length of that field read
+			fill_got;	// Bytes already copied into fill_dst
+} _ipp_rframe_t;
+
+typedef struct _ipp_rctx_s		// Persistent reader context on the top ipp
+{
+  void			*src;		// Data source
+  ipp_io_cb_t		cb;		// Read callback
+  ipp_t			*top;		// Top-level message
+  _ipp_rframe_t		*frame;		// Deepest (currently active) frame
+} _ipp_rctx_t;
+
+
+//
+// 'ir_fill()' - Fill an exact-length field, resuming a suspended read.
+//
+// Returns 1 when `len` bytes are available at `dst`, 0 when the callback has
+// no more bytes right now (progress is kept in the frame), and -1 when the
+// callback reported an error.
+//
+
+static int
+ir_fill(_ipp_rctx_t *rc, _ipp_rframe_t *f, unsigned char *dst, size_t len)
+{
+  ssize_t	n;			// Bytes from the callback
+
+
+  if (f->fill_dst != dst || f->fill_len != len)
+  {
+    // New field read...
+    f->fill_dst = dst;
+    f->fill_len = len;
+    f->fill_got = 0;
+  }
+
+  while (f->fill_got < len)
+  {
+    if ((n = (*rc->cb)(rc->src, dst + f->fill_got, len - f->fill_got)) < 0)
+      return (-1);
+
+    if (n == 0)
+      return (0);
+
+    f->fill_got += (size_t)n;
+  }
+
+  f->fill_dst = NULL;
+  f->fill_len = 0;
+  f->fill_got = 0;
+
+  return (1);
+}
+
+
+//
+// 'ir_frame_create()' - Allocate and initialize a parse frame.
+//
+
+static _ipp_rframe_t *			// O - New frame or NULL
+ir_frame_create(_ipp_rctx_t *rc,	// I - Reader context
+                ipp_t       *msg,	// I - Message for this frame
+                _ipp_rframe_t *parent,	// I - Parent frame or NULL
+                int         depth)	// I - Nesting depth
+{
+  _ipp_rframe_t	*f;			// New frame
+
+
+  (void)rc;
+
+  if ((f = calloc(1, sizeof(_ipp_rframe_t))) == NULL)
+    return (NULL);
+
+  if ((f->buf = malloc(IPP_BUF_SIZE)) == NULL)
+  {
+    free(f);
+    return (NULL);
+  }
+
+  f->msg    = msg;
+  f->parent = parent;
+  f->depth  = depth;
+  f->pc     = IR_PC_TAG;
+
+  if (!msg->def_language)
+  {
+    if (parent && parent->msg->def_language)
+      msg->def_language = _cupsStrAlloc(parent->msg->def_language);
+    else
+      msg->def_language = _cupsStrAlloc("en-us");
+  }
+
+  return (f);
+}
+
+
+//
+// 'ipp_read_rctx_free()' - Free a reader context and all of its frames.
+//
+// This never touches the IPP attribute tree: the messages are owned by the
+// `ipp_t` tree (the top message by the caller, collection messages by their
+// collection values).  It is called from ippDelete() as well as from the
+// terminal paths of ipp_read_resumable().
+//
+
+static void
+ipp_read_rctx_free(void *rctx)		// I - Reader context
+{
+  _ipp_rctx_t	*rc = (_ipp_rctx_t *)rctx;
+  _ipp_rframe_t	*f, *next;		// Current/next frame
+
+
+  if (!rc)
+    return;
+
+  for (f = rc->frame; f != NULL; f = next)
+  {
+    next = f->parent;
+    free(f->buf);
+    free(f);
+  }
+
+  free(rc);
+}
+
+
+//
+// 'ir_frame_run()' - Run one parse frame until it waits, errors, or finishes.
+//
+// The state machine is a direct transcription of the record loop in the
+// blocking `ipp_read_io()` reader; the only difference is that a short field
+// read suspends the frame instead of rolling the record back and re-parsing
+// it from the start on the next call.
+//
+
+#define IR_FILL(dst, len) \
+  do { \
+    int	ir_rc = ir_fill(rc, f, (unsigned char *)(dst), (size_t)(len)); \
+    if (ir_rc < 0) \
+      return (IR_ERROR); \
+    if (ir_rc == 0) \
+      return (IR_WAIT); \
+  } while (0)
+
+static ir_result_t
+ir_frame_run(_ipp_rctx_t *rc, _ipp_rframe_t *f)
+{
+  int		n;			// Length/decoded value
+  ipp_tag_t	tag;			// Current tag
+  _ipp_value_t	*value;			// Current value
+
+
+  for (;;)
+  {
+    switch (f->pc)
+    {
+      case IR_PC_HEADER :
+          // Get the 8-byte request/header...
+          IR_FILL(f->buf, 8);
+
+          f->msg->request.version[0] = f->buf[0];
+          f->msg->request.version[1] = f->buf[1];
+          f->msg->request.op_status   = (short)((f->buf[2] << 8) | f->buf[3]);
+          f->msg->request.request_id  = (f->buf[4] << 24) | (f->buf[5] << 16) |
+                                        (f->buf[6] << 8) | f->buf[7];
+
+          DEBUG_printf("2ir_read: version=%d.%d op_status=%04x request_id=%d",
+                       f->buf[0], f->buf[1], (int)f->msg->request.op_status,
+                       f->msg->request.request_id);
+
+          f->msg->state   = IPP_STATE_ATTRIBUTE;
+          f->msg->current = NULL;
+          f->msg->curtag  = IPP_TAG_ZERO;
+          f->msg->prev    = f->msg->last;
+
+          f->pc = IR_PC_TAG;
+          continue;
+
+      case IR_PC_TAG :
+          IR_FILL(f->buf, 1);
+
+          tag = (ipp_tag_t)f->buf[0];
+          f->tag = tag;
+
+          if (tag == IPP_TAG_END)
+          {
+            // No more attributes left...
+            DEBUG_puts("2ir_read: IPP_TAG_END.");
+
+            f->msg->state = IPP_STATE_DATA;
+
+            return (f->depth == 0 ? IR_ROOT_DONE : IR_FRAME_DONE);
+          }
+          else if (tag == IPP_TAG_ZERO ||
+                   (tag == IPP_TAG_OPERATION && f->msg->curtag != IPP_TAG_ZERO))
+          {
+            _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("Invalid group tag."), true);
+            DEBUG_printf("1ir_read: bad tag 0x%02x.", tag);
+            return (IR_ERROR);
+          }
+          else if (tag < IPP_TAG_UNSUPPORTED_VALUE)
+          {
+            // Group tag...  Set the current group and continue...
+            if (f->depth > 0)
+            {
+              _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("Invalid group tag."), true);
+              DEBUG_printf("1ir_read: bad tag 0x%02x in collection.", tag);
+              return (IR_ERROR);
+            }
+            else if (f->msg->curtag == tag)
+            {
+              f->msg->prev = ippAddSeparator(f->msg);
+            }
+            else if (f->msg->current)
+            {
+              f->msg->prev = f->msg->current;
+            }
+
+            f->msg->curtag  = tag;
+            f->msg->current = NULL;
+            f->attr         = NULL;
+
+            DEBUG_printf("2ir_read: group tag=%x(%s), prev=%p", tag,
+                         ippTagString(tag), (void *)f->msg->prev);
+            f->pc = IR_PC_TAG;
+            continue;
+          }
+
+          DEBUG_printf("2ir_read: value tag=%x(%s)", tag, ippTagString(tag));
+          f->pc = IR_PC_NAMELEN;
+          continue;
+
+      case IR_PC_NAMELEN :
+          IR_FILL(f->buf, 2);
+
+          n = (f->buf[0] << 8) | f->buf[1];
+          f->n = n;
+
+          if (n >= IPP_BUF_SIZE)
+          {
+            _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("IPP name larger than 32767 bytes."), true);
+            DEBUG_printf("1ir_read: bad name length %d.", n);
+            return (IR_ERROR);
+          }
+
+          DEBUG_printf("2ir_read: name length=%d", n);
+
+          if (n && f->depth > 0)
+          {
+            _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("Invalid named IPP attribute in collection."), true);
+            DEBUG_puts("1ir_read: bad attribute name in collection.");
+            return (IR_ERROR);
+          }
+          else if (n == 0 && f->tag != IPP_TAG_MEMBERNAME && f->tag != IPP_TAG_END_COLLECTION)
+          {
+            // More values for current attribute...
+            if (f->msg->current == NULL)
+            {
+              _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("IPP attribute has no name."), true);
+              DEBUG_puts("1ir_read: Attribute without name and no current.");
+              return (IR_ERROR);
+            }
+
+            f->attr      = f->msg->current;
+            f->value_tag = (ipp_tag_t)(f->attr->value_tag & IPP_TAG_CUPS_MASK);
+
+            // Make sure we aren't adding a new value of a different type...
+            if (f->value_tag == IPP_TAG_ZERO)
+            {
+              // Setting the value of a collection member...
+              f->attr->value_tag = f->tag;
+            }
+            else if (f->value_tag == IPP_TAG_TEXTLANG || f->value_tag == IPP_TAG_NAMELANG ||
+                     (f->value_tag >= IPP_TAG_TEXT && f->value_tag <= IPP_TAG_MIMETYPE))
+            {
+              // String values can sometimes come across in different forms;
+              // accept sets of differing values...
+              if (f->tag != IPP_TAG_TEXTLANG && f->tag != IPP_TAG_NAMELANG &&
+                  (f->tag < IPP_TAG_TEXT || f->tag > IPP_TAG_MIMETYPE) && f->tag != IPP_TAG_NOVALUE)
+              {
+                _cupsSetError(IPP_STATUS_ERROR_INTERNAL,
+                              _("IPP 1setOf attribute with incompatible value tags."), true);
+                DEBUG_printf("1ir_read: 1setOf value tag %x(%s) != %x(%s)",
+                             f->value_tag, ippTagString(f->value_tag), f->tag, ippTagString(f->tag));
+                return (IR_ERROR);
+              }
+
+              if (f->value_tag != f->tag && f->value_tag != IPP_TAG_TEXTLANG &&
+                  f->value_tag != IPP_TAG_NAMELANG)
+              {
+                DEBUG_printf("1ir_read: Converting %s attribute from %s to %s.",
+                             f->attr->name, ippTagString(f->value_tag), ippTagString(f->tag));
+                if (!ippSetValueTag(f->msg, &f->attr, f->tag))
+                  return (IR_ERROR);
+              }
+            }
+            else if (f->value_tag == IPP_TAG_INTEGER || f->value_tag == IPP_TAG_RANGE)
+            {
+              // Integer and rangeOfInteger values can sometimes be mixed;
+              // accept sets of differing values...
+              if (f->tag != IPP_TAG_INTEGER && f->tag != IPP_TAG_RANGE)
+              {
+                _cupsSetError(IPP_STATUS_ERROR_INTERNAL,
+                              _("IPP 1setOf attribute with incompatible value tags."), true);
+                DEBUG_printf("1ir_read: 1setOf value tag %x(%s) != %x(%s)",
+                             f->value_tag, ippTagString(f->value_tag), f->tag, ippTagString(f->tag));
+                return (IR_ERROR);
+              }
+
+              if (f->value_tag == IPP_TAG_INTEGER && f->tag == IPP_TAG_RANGE)
+              {
+                // Convert integer values to rangeOfInteger values...
+                DEBUG_printf("1ir_read: Converting %s attribute to rangeOfInteger.", f->attr->name);
+                ippSetValueTag(f->msg, &f->attr, IPP_TAG_RANGE);
+              }
+            }
+            else if (f->value_tag != f->tag)
+            {
+              _cupsSetError(IPP_STATUS_ERROR_INTERNAL,
+                            _("IPP 1setOf attribute with incompatible value tags."), true);
+              DEBUG_printf("1ir_read: value tag %x(%s) != %x(%s)",
+                           f->value_tag, ippTagString(f->value_tag), f->tag, ippTagString(f->tag));
+              return (IR_ERROR);
+            }
+
+            // Reallocate the attribute array as needed...
+            if ((f->value = ipp_set_value(f->msg, &f->attr, f->attr->num_values)) == NULL)
+              return (IR_ERROR);
+          }
+          else if (f->tag == IPP_TAG_MEMBERNAME)
+          {
+            // Name must be length 0!
+            if (n)
+            {
+              _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("IPP member name is not empty."), true);
+              DEBUG_puts("1ir_read: member name not empty.");
+              return (IR_ERROR);
+            }
+            else if (f->depth == 0)
+            {
+              _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("IPP member attribute outside of collection."), true);
+              DEBUG_puts("1ir_read: member attribute outside of collection.");
+              return (IR_ERROR);
+            }
+
+            if (f->msg->current)
+              f->msg->prev = f->msg->current;
+
+            f->attr = f->msg->current = ipp_add_attr(f->msg, NULL, f->msg->curtag, IPP_TAG_ZERO, 1);
+            if (!f->attr)
+            {
+              _cupsSetError(IPP_STATUS_ERROR_INTERNAL, strerror(errno), false);
+              DEBUG_puts("1ir_read: unable to allocate attribute.");
+              return (IR_ERROR);
+            }
+
+            DEBUG_printf("2ir_read: membername, current=%p, prev=%p",
+                         (void *)f->msg->current, (void *)f->msg->prev);
+
+            f->value = f->attr->values;
+          }
+          else if (f->tag != IPP_TAG_END_COLLECTION)
+          {
+            // New attribute; read the name next...
+            f->pc = IR_PC_NAME;
+            continue;
+          }
+          else
+          {
+            // endCollection marker...
+            f->attr  = NULL;
+            f->value = NULL;
+          }
+
+          f->pc = IR_PC_VALLEN;
+          continue;
+
+      case IR_PC_NAME :
+          IR_FILL(f->buf, (size_t)f->n);
+
+          f->buf[f->n] = '\0';
+
+          if (!ipp_is_valid_keyword(/*name*/NULL, (char *)f->buf))
+            return (IR_ERROR);
+
+          if (f->msg->current)
+            f->msg->prev = f->msg->current;
+
+          if ((f->attr = f->msg->current = ipp_add_attr(f->msg, (char *)f->buf,
+                                                         f->msg->curtag, tag, 1)) == NULL)
+          {
+            _cupsSetError(IPP_STATUS_ERROR_INTERNAL, strerror(errno), false);
+            DEBUG_puts("1ir_read: unable to allocate attribute.");
+            return (IR_ERROR);
+          }
+
+          DEBUG_printf("2ir_read: name=\"%s\", current=%p, prev=%p", f->buf,
+                       (void *)f->msg->current, (void *)f->msg->prev);
+
+          f->value = f->attr->values;
+
+          f->pc = IR_PC_VALLEN;
+          continue;
+
+      case IR_PC_VALLEN :
+          IR_FILL(f->buf, 2);
+
+          n = (f->buf[0] << 8) | f->buf[1];
+          f->n = n;
+
+          DEBUG_printf("2ir_read: value length=%d", n);
+
+          if (n >= IPP_BUF_SIZE)
+          {
+            _cupsSetError(IPP_STATUS_ERROR_INTERNAL,
+                          _("IPP value larger than 32767 bytes."), true);
+            DEBUG_printf("1ir_read: bad value length %d.", n);
+            return (IR_ERROR);
+          }
+
+          f->vpc = 0;
+          f->pc  = IR_PC_VALUE;
+          continue;
+
+      case IR_PC_VALUE :
+          tag   = f->tag;
+          n     = f->n;
+          value = f->value;
+
+          switch (tag)
+          {
+            case IPP_TAG_INTEGER :
+            case IPP_TAG_ENUM :
+                if (f->vpc == 0)
+                {
+                  if (n != 4)
+                  {
+                    if (tag == IPP_TAG_INTEGER)
+                      _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("IPP integer value not 4 bytes."), true);
+                    else
+                      _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("IPP enum value not 4 bytes."), true);
+                    DEBUG_printf("1ir_read: bad integer value length %d.", n);
+                    return (IR_ERROR);
+                  }
+                  f->vpc = 1;
+                }
+
+                IR_FILL(f->buf, 4);
+
+                n = (f->buf[0] << 24) | (f->buf[1] << 16) | (f->buf[2] << 8) | f->buf[3];
+
+                if (f->attr->value_tag == IPP_TAG_RANGE)
+                  value->range.lower = value->range.upper = n;
+                else
+                  value->integer = n;
+                break;
+
+            case IPP_TAG_BOOLEAN :
+                if (f->vpc == 0)
+                {
+                  if (n != 1)
+                  {
+                    _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("IPP boolean value not 1 byte."), 1);
+                    DEBUG_printf("1ir_read: bad boolean value length %d.", n);
+                    return (IR_ERROR);
+                  }
+                  f->vpc = 1;
+                }
+
+                IR_FILL(f->buf, 1);
+
+                value->boolean = (char)f->buf[0];
+                break;
+
+            case IPP_TAG_UNSUPPORTED_VALUE :
+            case IPP_TAG_DEFAULT :
+            case IPP_TAG_UNKNOWN :
+            case IPP_TAG_NOVALUE :
+            case IPP_TAG_NOTSETTABLE :
+            case IPP_TAG_DELETEATTR :
+            case IPP_TAG_ADMINDEFINE :
+                // These value types are not supposed to have values, however
+                // some vendors (Brother) do not implement IPP correctly and so
+                // we need to discard them...
+                if (n > 0)
+                {
+                  DEBUG_printf("1ir_read: Invalid out-of-band value of length %d, discarding.", n);
+                  IR_FILL(f->buf, (size_t)n);
+                }
+                break;
+
+            case IPP_TAG_TEXT :
+            case IPP_TAG_NAME :
+            case IPP_TAG_RESERVED_STRING :
+            case IPP_TAG_KEYWORD :
+            case IPP_TAG_URI :
+            case IPP_TAG_URISCHEME :
+            case IPP_TAG_CHARSET :
+            case IPP_TAG_LANGUAGE :
+            case IPP_TAG_MIMETYPE :
+                if (n > 0)
+                  IR_FILL(f->buf, (size_t)n);
+
+                f->buf[n] = '\0';
+                value->string.text = _cupsStrAlloc((char *)f->buf);
+                DEBUG_printf("2ir_read: value=\"%s\"(%p)", value->string.text,
+                             (void *)value->string.text);
+
+                if (tag == IPP_TAG_LANGUAGE && !strcmp(f->attr->name, "attributes-natural-language"))
+                {
+                  _cupsStrFree(f->msg->def_language);
+                  f->msg->def_language = _cupsStrAlloc(value->string.text);
+                }
+
+                f->value_tag = (ipp_tag_t)(f->attr->value_tag & IPP_TAG_CUPS_MASK);
+
+                if (f->value_tag == IPP_TAG_TEXTLANG || f->value_tag == IPP_TAG_NAMELANG)
+                {
+                  // name/text values use the default language while
+                  // keyword/uri/uriScheme/charset/naturalLanguage/mimeMediaType
+                  // values are US English per RFC 8011...
+                  if (tag == IPP_TAG_NAME || tag == IPP_TAG_TEXT)
+                    value->string.language = _cupsStrAlloc(f->msg->def_language);
+                  else
+                    value->string.language = _cupsStrAlloc("en-us");
+                }
+                break;
+
+            case IPP_TAG_DATE :
+                if (f->vpc == 0)
+                {
+                  if (n != 11)
+                  {
+                    _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("IPP date value not 11 bytes."), true);
+                    DEBUG_printf("1ir_read: bad date value length %d.", n);
+                    return (IR_ERROR);
+                  }
+                  f->vpc = 1;
+                }
+
+                IR_FILL(value->date, 11);
+                break;
+
+            case IPP_TAG_RESOLUTION :
+                if (f->vpc == 0)
+                {
+                  if (n != 9)
+                  {
+                    _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("IPP resolution value not 9 bytes."), true);
+                    DEBUG_printf("1ir_read: bad resolution value length %d.", n);
+                    return (IR_ERROR);
+                  }
+                  f->vpc = 1;
+                }
+
+                IR_FILL(f->buf, 9);
+
+                value->resolution.xres  = (f->buf[0] << 24) | (f->buf[1] << 16) |
+                                         (f->buf[2] << 8) | f->buf[3];
+                value->resolution.yres  = (f->buf[4] << 24) | (f->buf[5] << 16) |
+                                          (f->buf[6] << 8) | f->buf[7];
+                value->resolution.units = (ipp_res_t)f->buf[8];
+                break;
+
+            case IPP_TAG_RANGE :
+                if (f->vpc == 0)
+                {
+                  if (n != 8)
+                  {
+                    _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("IPP rangeOfInteger value not 8 bytes."), true);
+                    DEBUG_printf("1ir_read: bad range value length %d.", n);
+                    return (IR_ERROR);
+                  }
+                  f->vpc = 1;
+                }
+
+                IR_FILL(f->buf, 8);
+
+                value->range.lower = (f->buf[0] << 24) | (f->buf[1] << 16) |
+                                     (f->buf[2] << 8) | f->buf[3];
+                value->range.upper = (f->buf[4] << 24) | (f->buf[5] << 16) |
+                                     (f->buf[6] << 8) | f->buf[7];
+                break;
+
+            case IPP_TAG_TEXTLANG :
+            case IPP_TAG_NAMELANG :
+                if (n < 4)
+                {
+                  if (tag == IPP_TAG_TEXTLANG)
+                    _cupsSetError(IPP_STATUS_ERROR_INTERNAL,
+                                  _("IPP textWithLanguage value less than minimum 4 bytes."), true);
+                  else
+                    _cupsSetError(IPP_STATUS_ERROR_INTERNAL,
+                                  _("IPP nameWithLanguage value less than minimum 4 bytes."), true);
+                  DEBUG_printf("1ir_read: bad stringWithLanguage value length %d.", n);
+                  return (IR_ERROR);
+                }
+
+                IR_FILL(f->buf, (size_t)n);
+
+                f->bufptr = f->buf;
+                f->bufend = f->buf + n;
+
+                // textWithLanguage and nameWithLanguage are composite values:
+                //
+                //   language-length
+                //   language
+                //   text-length
+                //   text
+                n = (f->bufptr[0] << 8) | f->bufptr[1];
+
+                if ((f->bufptr + 2 + n + 2) > f->bufend || n >= (int)sizeof(f->string))
+                {
+                  _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("IPP language length overflows value."), true);
+                  DEBUG_printf("1ir_read: bad language value length %d.", n);
+                  return (IR_ERROR);
+                }
+                else if (n >= IPP_MAX_LANGUAGE)
+                {
+                  _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("IPP language length too large."), true);
+                  DEBUG_printf("1ir_read: bad language value length %d.", n);
+                  return (IR_ERROR);
+                }
+
+                memcpy(f->string, f->bufptr + 2, (size_t)n);
+                f->string[n] = '\0';
+
+                value->string.language = _cupsStrAlloc((char *)f->string);
+
+                f->bufptr += 2 + n;
+                n = (f->bufptr[0] << 8) | f->bufptr[1];
+
+                if ((f->bufptr + 2 + n) > f->bufend)
+                {
+                  _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("IPP string length overflows value."), true);
+                  DEBUG_printf("1ir_read: bad string value length %d.", n);
+                  return (IR_ERROR);
+                }
+
+                f->bufptr[2 + n] = '\0';
+                value->string.text = _cupsStrAlloc((char *)(f->bufptr + 2));
+                break;
+
+            case IPP_TAG_BEGIN_COLLECTION :
+                // Oh boy, here comes a collection value, so read it...
+                value->collection = ippNew();
+
+                if (n > 0)
+                {
+                  _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("IPP begCollection value not 0 bytes."), true);
+                  DEBUG_puts("1ir_read: begCollection tag with value length > 0.");
+                  return (IR_ERROR);
+                }
+
+                if (f->depth + 1 > _IPP_MAX_DEPTH)
+                {
+                  _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("IPP message nested too deeply."), true);
+                  return (IR_ERROR);
+                }
+
+                {
+                  _ipp_rframe_t	*child;		// Collection frame
+
+
+                  if ((child = ir_frame_create(rc, value->collection, f, f->depth + 1)) == NULL)
+                  {
+                    _cupsSetError(IPP_STATUS_ERROR_INTERNAL, strerror(errno), false);
+                    return (IR_ERROR);
+                  }
+
+                  // Park the parent at the common record tail and hand the new
+                  // frame to the stack scheduler.  The scheduler runs the child
+                  // (and any frames it pushes); when the child finishes it is
+                  // popped and the parent resumes at IR_PC_AFTER_VALUE.  This
+                  // stays correct even when the child suspends across several
+                  // public ippReadIO() calls.
+                  f->pc       = IR_PC_AFTER_VALUE;
+                  f->vpc      = 0;
+                  rc->frame   = child;
+
+                  return (IR_PUSH_CHILD);
+                }
+                break;
+
+            case IPP_TAG_END_COLLECTION :
+                if (n > 0)
+                {
+                  _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("IPP endCollection value not 0 bytes."), true);
+                  DEBUG_puts("1ir_read: endCollection tag with value length > 0.");
+                  return (IR_ERROR);
+                }
+
+                DEBUG_puts("1ir_read: endCollection tag...");
+                f->msg->state = IPP_STATE_DATA;
+
+                return (f->depth == 0 ? IR_ROOT_DONE : IR_FRAME_DONE);
+
+            case IPP_TAG_MEMBERNAME :
+                // The value is the name of the member in the collection, which
+                // we need to carry over...
+                if (n == 0)
+                {
+                  _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("IPP memberName value is empty."), true);
+                  DEBUG_puts("1ir_read: Empty member name value.");
+                  return (IR_ERROR);
+                }
+
+                IR_FILL(f->buf, (size_t)n);
+
+                f->buf[n] = '\0';
+
+                if (!ipp_is_valid_keyword(/*name*/NULL, (char *)f->buf))
+                  return (IR_ERROR);
+
+                f->attr->name = _cupsStrAlloc((char *)f->buf);
+
+                // Since collection members are encoded differently than
+                // regular attributes, make sure we don't start with an empty
+                // value...
+                f->attr->num_values --;
+
+                DEBUG_printf("2ir_read: member name=\"%s\"", f->attr->name);
+                break;
+
+            case IPP_TAG_STRING :
+            default : // Other unsupported values
+                if (tag == IPP_TAG_STRING && n > IPP_MAX_LENGTH)
+                {
+                  _cupsSetError(IPP_STATUS_ERROR_INTERNAL, _("IPP octetString length too large."), true);
+                  DEBUG_printf("1ir_read: bad octetString value length %d.", n);
+                  return (IR_ERROR);
+                }
+
+                value->unknown.length = (size_t)n;
+
+                if (n > 0)
+                {
+                  if (f->vpc == 0)
+                  {
+                    if ((value->unknown.data = malloc((size_t)n)) == NULL)
+                    {
+                      _cupsSetError(IPP_STATUS_ERROR_INTERNAL, strerror(errno), false);
+                      DEBUG_puts("1ir_read: Unable to allocate value");
+                      return (IR_ERROR);
+                    }
+                    f->vpc = 1;
+                  }
+
+                  IR_FILL(value->unknown.data, (size_t)n);
+                }
+                else
+                {
+                  value->unknown.data = NULL;
+                }
+                break;
+          }
+
+          // This value is complete; reset the sub-phase and finish the record...
+          f->vpc = 0;
+          f->pc  = IR_PC_AFTER_VALUE;
+          continue;
+
+      case IR_PC_AFTER_VALUE :
+          // The record (and any nested collection it contained) is complete.
+          // There is no replay buffer to commit in the parse-once reader; the
+          // next iteration reads the following wire record.
+          f->pc = IR_PC_TAG;
+          continue;
+    }
+  }
+
+#undef IR_FILL
+}
+
+
+//
+// 'ipp_read_resumable()' - Non-blocking ippReadIO implementation.
+//
+
+static ipp_state_t			// O - Current state
+ipp_read_resumable(void        *src,	// I - Data source
+                   ipp_io_cb_t cb,	// I - Read callback
+                   ipp_t       *ipp)	// I - IPP message
+{
+  _ipp_rctx_t	*rc = (_ipp_rctx_t *)ipp->rctx;
+					// Persistent reader context
+  ir_result_t	result;			// Frame run result
+
+
+  DEBUG_printf("ipp_read_resumable(src=%p, cb=%p, ipp=%p, rctx=%p)",
+               (void *)src, (void *)cb, (void *)ipp, (void *)rc);
+
+  if (!rc)
+  {
+    _ipp_rframe_t	*root;		// Root parse frame
+
+
+    if (ipp->state == IPP_STATE_DATA)
+      return (IPP_STATE_DATA);
+    if (ipp->state == IPP_STATE_ERROR)
+      return (IPP_STATE_ERROR);
+
+    if ((rc = calloc(1, sizeof(_ipp_rctx_t))) == NULL)
+    {
+      _cupsSetError(IPP_STATUS_ERROR_INTERNAL, strerror(errno), false);
+      return (IPP_STATE_ERROR);
+    }
+
+    rc->src = src;
+    rc->cb  = cb;
+    rc->top = ipp;
+
+    if ((root = ir_frame_create(rc, ipp, /*parent*/NULL, /*depth*/0)) == NULL)
+    {
+      free(rc);
+      _cupsSetError(IPP_STATUS_ERROR_INTERNAL, strerror(errno), false);
+      return (IPP_STATE_ERROR);
+    }
+
+    rc->frame   = root;
+    ipp->rctx   = rc;
+
+    if (ipp->state == IPP_STATE_IDLE)
+      ipp->state = IPP_STATE_HEADER;
+
+    root->pc = (ipp->state == IPP_STATE_HEADER) ? IR_PC_HEADER : IR_PC_TAG;
+  }
+  else
+  {
+    // The source/callback are normally the same across calls; refresh them
+    // in case the caller drives the same message from an equivalent source.
+    rc->src = src;
+    rc->cb  = cb;
+  }
+
+  // Stack scheduler: run the deepest frame until it waits, errors, finishes
+  // a collection (pop it and resume its parent), or the root message ends.
+  for (;;)
+  {
+    _ipp_rframe_t	*f = rc->frame;	// Frame to run
+
+
+    result = ir_frame_run(rc, f);
+
+    if (result == IR_WAIT)
+    {
+      // Not all of the current record is here yet; all parser progress is
+      // kept in `rc`/the frames and the message state tells the caller which
+      // phase the reader is in.
+      DEBUG_printf("1ipp_read_resumable: waiting for more data (ipp->state=%d).", ipp->state);
+      return (ipp->state);
+    }
+
+    if (result == IR_PUSH_CHILD)
+    {
+      // ir_frame_run() just created rc->frame (a collection child); run it.
+      continue;
+    }
+
+    if (result == IR_FRAME_DONE)
+    {
+      // A collection frame reached its endCollection.  Pop it and resume the
+      // parent frame at the saved record-tail phase, all within this call if
+      // more bytes are already available.
+      _ipp_rframe_t	*child = rc->frame;
+      _ipp_rframe_t	*parent = child->parent;
+
+
+      free(child->buf);
+      free(child);
+
+      if (parent == NULL)
+      {
+        // Defensive: a root frame never returns IR_FRAME_DONE.
+        ipp->state = IPP_STATE_DATA;
+        ipp_read_rctx_free(rc);
+        ipp->rctx = NULL;
+        return (IPP_STATE_DATA);
+      }
+
+      rc->frame = parent;
+      continue;
+    }
+
+    if (result == IR_ROOT_DONE)
+    {
+      ipp->state = IPP_STATE_DATA;
+      ipp_read_rctx_free(rc);
+      ipp->rctx = NULL;
+
+      DEBUG_puts("1ipp_read_resumable: message complete.");
+      return (IPP_STATE_DATA);
+    }
+
+    // Hard error: reproduce the blocking reader's rollback for every frame on
+    // the parse stack (each frame deletes the attribute it was building), then
+    // tear the persistent context down.  The attributes completed before the
+    // failing record remain in the message exactly as in a one-shot read.
+    DEBUG_puts("1ipp_read_resumable: <<rollback>>");
+
+    for (_ipp_rframe_t *ef = rc->frame; ef != NULL; ef = ef->parent)
+    {
+      if (ef->attr)
+        ippDeleteAttribute(ef->msg, ef->attr);
+    }
+
+    ipp_read_rctx_free(rc);
+    ipp->rctx = NULL;
+
+    return (IPP_STATE_ERROR);
+  }
 }
 
 

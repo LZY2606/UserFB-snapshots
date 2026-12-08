@@ -109,6 +109,7 @@ struct _ipp_s				// IPP Request/Response/Notification
   size_t		rsize,		// Allocated size of read buffer
 			rused,		// Bytes in read buffer
 			rpos;		// Current position in read buffer
+  void			*rctx;		// Persistent frame state for the resumable reader
 };
 
 typedef struct _ipp_option_s		// Attribute mapping data
