@@ -576,83 +576,66 @@ func (c *Client) createChat(ctx context.Context, payload *ChatRequest) (*ChatCom
 
 func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *ChatRequest) (*ChatCompletionResponse,
 	error,
-) { //nolint:cyclop,lll
-	responseChan := make(chan StreamedChatResponsePayload)
+) {
+	responseChan := make(chan streamEvent)
 
-	// Create a context that can be cancelled to stop the goroutine
+	// Create a context that can be cancelled to stop the reader goroutine.
 	readerCtx, cancelReader := context.WithCancel(ctx)
 	defer cancelReader()
 
 	go func() {
 		defer close(responseChan)
 
-		// send decodes one SSE event and forwards it. It reports false when the
-		// reader should stop (context cancelled or [DONE] received).
-		send := func(data string) bool {
-			data = strings.TrimSpace(data)
-			if data == "" {
+		framer := newSSEFramer()
+		readBuf := make([]byte, sseReadBufSize)
+
+		// emitData decodes one complete data value and forwards it. It reports
+		// false when the reader should stop (context cancelled or [DONE]).
+		emitData := func(data []byte) bool {
+			data = bytes.TrimSpace(data)
+			if len(data) == 0 {
 				return true
 			}
-			if data == "[DONE]" {
+			if bytes.Equal(data, []byte("[DONE]")) {
 				return false
 			}
-			var streamPayload StreamedChatResponsePayload
-			err := json.NewDecoder(bytes.NewReader([]byte(data))).Decode(&streamPayload)
-			if err != nil {
-				// Skip non-JSON data values that some providers might send
-				// This could happen if the data field contains non-JSON content
+			var chunk streamChunk
+			if err := json.Unmarshal(data, &chunk); err != nil {
+				// Skip non-JSON data values that some providers might send.
 				return true
 			}
 			select {
 			case <-readerCtx.Done():
 				return false
-			case responseChan <- streamPayload:
+			case responseChan <- streamEvent{chunk: &chunk}:
 				return true
 			}
 		}
 
-		// dispatch handles one complete SSE event block (the lines before a
-		// blank line). Per the SSE spec the data: lines of an event are joined
-		// with "\n". Older gateways put one JSON object per data: line and never
-		// send blank lines, so when the joined data is not a JSON document every
-		// data: line is treated as its own event.
-		dispatch := func(block string) bool {
-			var dataLines []string
-			for _, line := range strings.Split(block, "\n") {
-				line = strings.TrimSuffix(line, "\r")
-				// Skip SSE comment lines (any line starting with ':')
-				// According to SSE spec: https://www.w3.org/TR/eventsource/
-				// "Lines that start with a U+003A COLON character (:) are comments"
-				if line == "" || strings.HasPrefix(line, ":") {
-					continue
-				}
-				// Only process lines that start with "data:"
-				if !strings.HasPrefix(line, "data:") {
-					// Skip any other non-data lines (like event:, id:, retry:, etc.)
-					continue
-				}
-				data := strings.TrimPrefix(line, "data:") // here use `data:` instead of `data: ` for compatibility
-				dataLines = append(dataLines, strings.TrimPrefix(data, " "))
+		// dispatchBlock handles one complete SSE event block (the lines before
+		// a blank line). Per the SSE spec the data: lines of an event are
+		// joined with "\n"; the joined bytes are the chunk JSON (newlines are
+		// insignificant JSON whitespace, so a gateway that splits one JSON
+		// object across several data: lines is reassembled). Older gateways
+		// never send blank lines and put one complete JSON object on each
+		// data: line; when the joined value is not a single JSON document
+		// every data: line is then treated as its own event.
+		dispatchBlock := func(joined []byte, spans []sseLineSpan) bool {
+			if len(spans) == 1 {
+				s := spans[0]
+				return emitData(joined[s.start:s.end])
 			}
-			if len(dataLines) == 0 {
-				return true
+			if json.Valid(joined) {
+				return emitData(joined)
 			}
-			if joined := strings.Join(dataLines, "\n"); len(dataLines) == 1 || json.Valid([]byte(joined)) {
-				return send(joined)
-			}
-			for _, data := range dataLines {
-				if !send(data) {
+			for _, sp := range spans {
+				if !emitData(joined[sp.start:sp.end]) {
 					return false
 				}
 			}
 			return true
 		}
 
-		// Events are read without bufio.Scanner so that very large tool call
-		// arguments are not rejected with "token too long". Bytes are buffered
-		// until a blank line ends the event.
-		buf := make([]byte, 4096)
-		var pending []byte
 		for {
 			select {
 			case <-readerCtx.Done():
@@ -660,64 +643,38 @@ func parseStreamingChatResponse(ctx context.Context, r *http.Response, payload *
 			default:
 			}
 
-			n, readErr := r.Body.Read(buf)
+			n, readErr := r.Body.Read(readBuf)
 			if n > 0 {
-				scanFrom := len(pending)
-				pending = append(pending, buf[:n]...)
-				for {
-					start, end := eventBoundary(pending[scanFrom:])
-					if start < 0 {
-						break
-					}
-					block := string(pending[:scanFrom+start])
-					pending = append(pending[:0], pending[scanFrom+end:]...)
-					scanFrom = 0
-					if !dispatch(block) {
-						return
-					}
+				// The framer keeps partial lines across reads, so the emitted
+				// event sequence is independent of how the stream is chunked.
+				if !framer.feed(readBuf[:n], dispatchBlock) {
+					return
 				}
 			}
 			if readErr != nil {
 				if !errors.Is(readErr, io.EOF) {
 					select {
 					case <-readerCtx.Done():
-					case responseChan <- StreamedChatResponsePayload{Error: fmt.Errorf("error reading streaming response: %w", readErr)}:
+					case responseChan <- streamEvent{err: fmt.Errorf("error reading streaming response: %w", readErr)}:
 					}
 					return
 				}
-				if len(pending) > 0 {
-					dispatch(string(pending))
-				}
+				// EOF: flush a final line without a trailing break and any
+				// pending block (legacy streams may omit the final blank line).
+				framer.finish(dispatchBlock)
 				return
 			}
 		}
 	}()
-	// Combine response
-	return combineStreamingChatResponse(readerCtx, payload, responseChan)
-}
 
-// eventBoundary finds the first blank line in b. It returns the offset where the
-// event ends and the offset right after the blank line, or -1, -1.
-func eventBoundary(b []byte) (int, int) {
-	for i := 0; i < len(b); i++ {
-		if b[i] != '\n' {
-			continue
-		}
-		j := i + 1
-		if j < len(b) && b[j] == '\r' {
-			j++
-		}
-		if j < len(b) && b[j] == '\n' {
-			return i, j + 1
-		}
-	}
-	return -1, -1
+	// Combine response
+	return combineStreamingChatResponse(ctx, payload, responseChan)
 }
 
 func combineStreamingChatResponse(
 	ctx context.Context,
 	payload *ChatRequest,
-	responseChan chan StreamedChatResponsePayload,
+	responseChan chan streamEvent,
 ) (*ChatCompletionResponse, error) {
 	response := ChatCompletionResponse{
 		Choices: []*ChatCompletionChoice{
@@ -725,40 +682,50 @@ func combineStreamingChatResponse(
 		},
 	}
 
-	for streamResponse := range responseChan {
-		if streamResponse.Error != nil {
-			return nil, streamResponse.Error
+	var content, reasoning strings.Builder
+	tools := newToolCallAccumulator()
+
+	for event := range responseChan {
+		if event.err != nil {
+			return nil, event.err
+		}
+		streamResponse := event.chunk
+		if streamResponse == nil {
+			continue
 		}
 
 		if streamResponse.Usage != nil {
-			response.Usage.CompletionTokens = streamResponse.Usage.CompletionTokens
-			response.Usage.PromptTokens = streamResponse.Usage.PromptTokens
-			response.Usage.TotalTokens = streamResponse.Usage.TotalTokens
-			response.Usage.PromptTokensDetails.AudioTokens = streamResponse.Usage.PromptTokensDetails.AudioTokens
-			response.Usage.PromptTokensDetails.CachedTokens = streamResponse.Usage.PromptTokensDetails.CachedTokens
-			response.Usage.CompletionTokensDetails.AudioTokens = streamResponse.Usage.CompletionTokensDetails.AudioTokens
-			response.Usage.CompletionTokensDetails.AcceptedPredictionTokens = streamResponse.Usage.CompletionTokensDetails.AcceptedPredictionTokens
-			response.Usage.CompletionTokensDetails.RejectedPredictionTokens = streamResponse.Usage.CompletionTokensDetails.RejectedPredictionTokens
-			response.Usage.CompletionTokensDetails.ReasoningTokens = streamResponse.Usage.CompletionTokensDetails.ReasoningTokens
+			usage := streamResponse.Usage
+			response.Usage.CompletionTokens = usage.CompletionTokens
+			response.Usage.PromptTokens = usage.PromptTokens
+			response.Usage.TotalTokens = usage.TotalTokens
+			response.Usage.PromptTokensDetails.AudioTokens = usage.PromptTokensDetails.AudioTokens
+			response.Usage.PromptTokensDetails.CachedTokens = usage.PromptTokensDetails.CachedTokens
+			response.Usage.CompletionTokensDetails.AudioTokens = usage.CompletionTokensDetails.AudioTokens
+			response.Usage.CompletionTokensDetails.AcceptedPredictionTokens = usage.CompletionTokensDetails.AcceptedPredictionTokens
+			response.Usage.CompletionTokensDetails.RejectedPredictionTokens = usage.CompletionTokensDetails.RejectedPredictionTokens
+			response.Usage.CompletionTokensDetails.ReasoningTokens = usage.CompletionTokensDetails.ReasoningTokens
 		}
 
 		if len(streamResponse.Choices) == 0 {
 			continue
 		}
 		choice := streamResponse.Choices[0]
-		chunk := []byte(choice.Delta.Content)
-		reasoningChunk := []byte(choice.Delta.ReasoningContent) // TODO: not sure if there will be any reasoning related to function call later, so just pass it here
-		response.Choices[0].Message.Content += choice.Delta.Content
+		content.WriteString(choice.Delta.Content)
+		reasoning.WriteString(choice.Delta.ReasoningContent) // TODO: not sure if there will be any reasoning related to function call later, so just pass it here
 		response.Choices[0].FinishReason = choice.FinishReason
-		response.Choices[0].Message.ReasoningContent += choice.Delta.ReasoningContent
+
+		chunk := []byte(choice.Delta.Content)
+		reasoningChunk := []byte(choice.Delta.ReasoningContent)
 
 		if choice.Delta.FunctionCall != nil {
 			chunk = updateFunctionCall(response.Choices[0].Message, choice.Delta.FunctionCall)
 		}
 
 		if len(choice.Delta.ToolCalls) > 0 {
-			chunk, response.Choices[0].Message.ToolCalls = updateToolCalls(response.Choices[0].Message.ToolCalls,
-				choice.Delta.ToolCalls)
+			// Route fragments by the wire "index"; repeated id/type/name on
+			// later fragments of the same call do not create new tool calls.
+			chunk = tools.apply(choice.Delta.ToolCalls)
 		}
 
 		if payload.StreamingFunc != nil {
@@ -774,6 +741,10 @@ func combineStreamingChatResponse(
 			}
 		}
 	}
+
+	response.Choices[0].Message.Content = content.String()
+	response.Choices[0].Message.ReasoningContent = reasoning.String()
+	response.Choices[0].Message.ToolCalls = tools.ordered()
 	return &response, nil
 }
 
@@ -787,7 +758,8 @@ func updateFunctionCall(message ChatMessage, functionCall *FunctionCall) []byte 
 	return chunk
 }
 
-func updateToolCalls(tools []ToolCall, delta []*ToolCall) ([]byte, []ToolCall) {
+// StreamingChatResponseTools is a helper function to append tool calls to the stack.
+func StreamingChatResponseTools(tools []ToolCall, delta []*ToolCall) ([]byte, []ToolCall) {
 	if len(delta) == 0 {
 		return []byte{}, tools
 	}
@@ -812,8 +784,32 @@ func updateToolCalls(tools []ToolCall, delta []*ToolCall) ([]byte, []ToolCall) {
 	return chunk, tools
 }
 
-// StreamingChatResponseTools is a helper function to append tool calls to the stack.
-func StreamingChatResponseTools(tools []ToolCall, delta []*ToolCall) ([]byte, []ToolCall) {
+// eventBoundary finds the first blank line in b. It returns the offset where the
+// event ends and the offset right after the blank line, or -1, -1.
+//
+// Deprecated: streaming now uses sseFramer, which is correct across arbitrary
+// read boundaries. Kept as a package helper for compatibility.
+func eventBoundary(b []byte) (int, int) {
+	for i := 0; i < len(b); i++ {
+		if b[i] != '\n' {
+			continue
+		}
+		j := i + 1
+		if j < len(b) && b[j] == '\r' {
+			j++
+		}
+		if j < len(b) && b[j] == '\n' {
+			return i, j + 1
+		}
+	}
+	return -1, -1
+}
+
+// updateToolCalls is the legacy index-less tool-call merge (append argument
+// fragments to the last call). The streaming pipeline routes fragments by the
+// wire "index" via toolCallAccumulator instead; this helper is retained for
+// compatibility with existing callers/tests.
+func updateToolCalls(tools []ToolCall, delta []*ToolCall) ([]byte, []ToolCall) {
 	if len(delta) == 0 {
 		return []byte{}, tools
 	}
