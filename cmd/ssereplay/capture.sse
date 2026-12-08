@@ -1,0 +1,146 @@
+event: ping
+id: 100
+data: {"id": "chatcmpl-1000", "choices": [{"index": 0, "delta": {"content": "sound no come some has"}}]}
+
+event: done
+id: 101
+data: {"id": "chatcmpl-1004", "choices": [{"index": 0, "delta": {"content": "about"}}]}
+
+: keepalive 29
+event: message
+data: {"id": "chatcmpl-1008", "choices": [{"index": 0, "delta": {"content": "what but the we"}}]}
+
+event: ping
+data: {"id": "chatcmpl-1012", "choices": [{"index": 0, "delta": {"content": "or that first"}}]}
+
+id: 104
+data: {"id": "chatcmpl-1016", "choices": [{"index": 0, "delta": {"content": "know more so may"}}]}
+
+event: done
+data:{"id": "chatcmpl-1020", "choices": [{"index": 0, "delta": {"content": "was the"}}]}
+
+
+id: 106
+data:{"id": "chatcmpl-1024", "choices": [{"index": 0, "delta": {"content": "are have"}}]}
+data: {"id": "chatcmpl-1025", "choices": [{"index": 0, "delta": {"content": "then"}}]}
+
+data: {"id": "chatcmpl-1028", "choices": [{"index": 0, "delta": {"content": "people way we word these"}}]}
+
+: keepalive 554
+event: delta
+id: 108
+data: {"id": "chatcmpl-1032", "choices": [{"index": 0, "delta": {"content": "his an"}}]}
+
+data: {"id": "chatcmpl-1036", "choices": [{"index": 0, "delta": {"content": "if this have there way"}}]}
+
+event: message
+id: 110
+data: {"id": "chatcmpl-1040", "choices": [{"index": 0, "delta": {"content": "at can see the these people"}}]}
+
+event: content_block_delta
+data: {"id": "chatcmpl-1044", "choices": [{"index": 0, "delta": {"content": "at was have été 你好"}}]}
+
+: keepalive 786
+event: done
+id: 112
+data: {"id": "chatcmpl-1048", "choices": [{"index": 0, "delta": {"content": "more"}}]}
+
+id: 113
+data: {"id": "chatcmpl-1052", "choices": [{"index": 0, "delta": {"content": "see of long will then été 你好"}}]}
+
+event: done
+data: {"id": "chatcmpl-1056", "choices": [{"index": 0, "delta": {"content": "have there which"}}]}
+
+event: delta
+data:{"id": "chatcmpl-1060", "choices": [{"index": 0, "delta": {"content": "it but water in a time"}}]}
+
+: keepalive 130
+data: {"id": "chatcmpl-1064", "choices": [{"index": 0, "delta": {"content": "that"}}]}
+
+data: {"id": "chatcmpl-1068", "choices": [{"index": 0, "delta": {"content": "with down their said"}}]}
+
+event: delta
+id: 200
+data: {"id": "chatcmpl-0900", "choices": [{"index": 0, "delta": {"content": "see"}}]}
+event: delta
+id: 201
+data: {"id": "chatcmpl-0901", "choices": [{"index": 0, "delta": {"content": "if go be on the"}}]}
+event: delta
+id: 202
+data: {"id": "chatcmpl-0902", "choices": [{"index": 0, "delta": {"content": "long way up see two"}}]}
+event: done
+id: 300
+data:{"id": "chatcmpl-3000", "choices": [{"index": 0, "delta": {"content": "come"}}]}
+
+event: message
+id: 301
+data: {"id": "chatcmpl-3004", "choices": [{"index": 0, "delta": {"content": "call people come the that that"}}]}
+
+event: ping
+id: 302
+data: {"id": "chatcmpl-3008", "choices": [{"index": 0, "delta": {"content": "were she"}}]}
+data:{"id": "chatcmpl-3009", "choices": [{"index": 0, "delta": {"content": "do them thing for see"}}]}
+data: {"id": "chatcmpl-3010", "choices": [{"index": 0, "delta": {"content": "look"}}]}
+data: {"id": "chatcmpl-3011", "choices": [{"index": 0, "delta": {"content": "was who about she"}}]}
+
+event: done
+data:{"id": "chatcmpl-3012", "choices": [{"index": 0, "delta": {"content": "them some them use may with été 你好"}}]}
+data: {"id": "chatcmpl-3013", "choices": [{"index": 0, "delta": {"content": "each on for about are was"}}]}
+data: {"id": "chatcmpl-3014", "choices": [{"index": 0, "delta": {"content": "up this up it go été 你好"}}]}
+data: {"id": "chatcmpl-3015", "choices": [{"index": 0, "delta": {"content": "on see water many find we"}}]}
+
+event: delta
+id: 304
+data: {"id": "chatcmpl-3016", "choices": [{"index": 0, "delta": {"content": "know in we use if were"}}]}
+
+: keepalive 935
+data: {"id": "chatcmpl-3020", "choices": [{"index": 0, "delta": {"content": "hot when he if come them été 你好"}}]}
+data:{"id": "chatcmpl-3021", "choices": [{"index": 0, "delta": {"content": "sound été 你好"}}]}
+
+event: content_block_delta
+id: 306
+data: {"id": "chatcmpl-3024", "choices": [{"index": 0, "delta": {"content": "may for two"}}]}
+
+event: delta
+id: 307
+data: {"id": "chatcmpl-3028", "choices": [{"index": 0, "delta": {"content": "call about way"}}]}
+data: {"id": "chatcmpl-3029", "choices": [{"index": 0, "delta": {"content": "how most été 你好"}}]}
+data: {"id": "chatcmpl-3030", "choices": [{"index": 0, "delta": {"content": "is see would but long"}}]}
+
+event: message
+data: {"id": "chatcmpl-3032", "choices": [{"index": 0, "delta": {"content": "he"}}]}
+
+data: {"id": "chatcmpl-3036", "choices": [{"index": 0, "delta": {"content": "other your about"}}]}
+data: {"id": "chatcmpl-3037", "choices": [{"index": 0, "delta": {"content": "each"}}]}
+
+retry: 825
+data: {"id": "chatcmpl-3040", "choices": [{"index": 0, "delta": {"content": "at I was in and it"}}]}
+
+event: message
+data: {"id": "chatcmpl-3044", "choices": [{"index": 0, "delta": {"content": "do long and"}}]}
+
+event: content_block_delta
+data: {"id": "chatcmpl-3048", "choices": [{"index": 0, "delta": {"content": "find time when you"}}]}
+
+event: message
+id: 313
+data: {"id": "chatcmpl-3052", "choices": [{"index": 0, "delta": {"content": "to so that with about first"}}]}
+data:{"id": "chatcmpl-3053", "choices": [{"index": 0, "delta": {"content": "we we is number would this"}}]}
+
+event: message
+data: {"id": "chatcmpl-3056", "choices": [{"index": 0, "delta": {"content": "long do which use"}}]}
+
+id: 315
+data: {"id": "chatcmpl-3060", "choices": [{"index": 0, "delta": {"content": "hot first could your"}}]}
+data: {"id": "chatcmpl-3061", "choices": [{"index": 0, "delta": {"content": "will an"}}]}
+
+
+: keepalive 91
+event: message
+data: {"id": "chatcmpl-3064", "choices": [{"index": 0, "delta": {"content": "which were who out thing"}}]}
+
+id: 317
+data: {"id": "chatcmpl-3068", "choices": [{"index": 0, "delta": {"content": "it été 你好"}}]}
+data: {"id": "chatcmpl-3069", "choices": [{"index": 0, "delta": {"content": "write call first him than"}}]}
+data: {"id": "chatcmpl-3070", "choices": [{"index": 0, "delta": {"content": "are she then two she over"}}]}
+
