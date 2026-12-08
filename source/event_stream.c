@@ -1234,7 +1234,10 @@ static int s_read_header_value_len(
         size_t max_to_read =
             len > sizeof(uint16_t) - length_portion_read ? sizeof(uint16_t) - length_portion_read : len;
         memcpy(decoder->working_buffer + length_portion_read, data, max_to_read);
-        decoder->running_crc = aws_checksums_crc32(decoder->working_buffer, (int)max_to_read, decoder->running_crc);
+        /* CRC the actual wire bytes just read; hashing working_buffer here would
+         * re-hash the first length byte when the two length bytes arrive in
+         * separate chunks and corrupt the running checksum. */
+        decoder->running_crc = aws_checksums_crc32(data, (int)max_to_read, decoder->running_crc);
 
         *processed += max_to_read;
         decoder->message_pos += max_to_read;
@@ -1494,6 +1497,12 @@ static int s_verify_prelude_state(
     decoder->prelude.prelude_crc = aws_read_u32(decoder->working_buffer + PRELUDE_CRC_OFFSET);
     decoder->prelude.total_len = aws_read_u32(decoder->working_buffer + TOTAL_LEN_OFFSET);
 
+    /* The whole 12-byte prelude has been reassembled in working_buffer regardless
+     * of how the incoming bytes were chunked, so compute the prelude checksum
+     * from the assembled bytes instead of accumulating it per chunk (a per-chunk
+     * accumulation must only hash the portion of each chunk inside bytes 0..7). */
+    decoder->running_crc = aws_checksums_crc32(decoder->working_buffer, PRELUDE_CRC_OFFSET, 0);
+
     if (AWS_LIKELY(decoder->running_crc == decoder->prelude.prelude_crc)) {
 
         if (AWS_UNLIKELY(
@@ -1572,7 +1581,10 @@ static int s_verify_prelude_state(
     return AWS_OP_SUCCESS;
 }
 
-/* initial state handles up to the reading of the prelude */
+/* initial state handles up to the reading of the prelude. It only reassembles the
+ * fixed-size prelude in working_buffer; the prelude CRC is verified from the
+ * assembled bytes in s_verify_prelude_state, which makes decoding independent of
+ * how the byte stream was split into pump calls. */
 static int s_start_state(
     struct aws_event_stream_streaming_decoder *decoder,
     const uint8_t *data,
@@ -1585,12 +1597,6 @@ static int s_start_state(
                              ? AWS_EVENT_STREAM_PRELUDE_LENGTH - decoder->message_pos
                              : len;
         memcpy(decoder->working_buffer + decoder->message_pos, data, to_copy);
-
-        if (decoder->message_pos < PRELUDE_CRC_OFFSET) {
-            size_t crc_len = to_copy < PRELUDE_CRC_OFFSET ? to_copy : PRELUDE_CRC_OFFSET;
-            decoder->running_crc = aws_checksums_crc32(data, (int)crc_len, decoder->running_crc);
-        }
-
         decoder->message_pos += to_copy;
         *processed += decoder->message_pos - previous_position;
     }

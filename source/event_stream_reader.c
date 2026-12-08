@@ -4,9 +4,6 @@
  */
 #include <aws/event-stream/event_stream_reader.h>
 
-#include <aws/checksums/crc.h>
-#include <aws/common/encoding.h>
-
 #include <errno.h>
 #include <unistd.h>
 
@@ -33,6 +30,10 @@ int aws_event_stream_reader_init(
     };
     aws_event_stream_streaming_decoder_init_from_options(&reader->decoder, alloc, &decoder_options);
 
+    /* message_buf is retained in the public struct layout for compatibility but
+     * is no longer used to accumulate whole messages: bytes are pumped straight
+     * into the streaming decoder, which only keeps the fixed-size prelude /
+     * header-length / trailer scratch buffers and one header at a time. */
     return aws_byte_buf_init(&reader->message_buf, alloc, AWS_EVENT_STREAM_PRELUDE_LENGTH);
 }
 
@@ -54,58 +55,27 @@ static int s_report(struct aws_event_stream_reader *reader, int error_code, cons
 int aws_event_stream_reader_feed(struct aws_event_stream_reader *reader, struct aws_byte_cursor data) {
     reader->bytes_consumed += data.len;
 
-    while (data.len) {
-        /* read the prelude first so the message length can be validated before buffering the body. */
-        if (reader->message_buf.len < AWS_EVENT_STREAM_PRELUDE_LENGTH) {
-            size_t to_copy = aws_min_size(data.len, AWS_EVENT_STREAM_PRELUDE_LENGTH - reader->message_buf.len);
-            struct aws_byte_cursor prelude_part = aws_byte_cursor_advance(&data, to_copy);
-            if (aws_byte_buf_append_dynamic(&reader->message_buf, &prelude_part)) {
-                return AWS_OP_ERR;
-            }
-
-            if (reader->message_buf.len < AWS_EVENT_STREAM_PRELUDE_LENGTH) {
-                return AWS_OP_SUCCESS;
-            }
-
-            const uint8_t *prelude = reader->message_buf.buffer;
-            uint32_t computed_crc = aws_checksums_crc32(prelude, 8, 0);
-            if (computed_crc != aws_read_u32(prelude + 8)) {
-                return s_report(reader, AWS_ERROR_EVENT_STREAM_PRELUDE_CHECKSUM_FAILURE, "prelude CRC mismatch");
-            }
-
-            reader->current_message_len = aws_read_u32(prelude);
-            if (reader->current_message_len > AWS_EVENT_STREAM_MAX_MESSAGE_SIZE) {
-                return s_report(
-                    reader, AWS_ERROR_EVENT_STREAM_MESSAGE_FIELD_SIZE_EXCEEDED, "Maximum message field size exceeded");
-            }
-            if (reader->current_message_len < AWS_EVENT_STREAM_PRELUDE_LENGTH + AWS_EVENT_STREAM_TRAILER_LENGTH) {
-                return s_report(reader, AWS_ERROR_EVENT_STREAM_BUFFER_LENGTH_MISMATCH, "Message length too short");
-            }
-        }
-
-        if (reader->message_buf.len < reader->current_message_len) {
-            size_t to_copy = aws_min_size(data.len, reader->current_message_len - reader->message_buf.len);
-            struct aws_byte_cursor body_part = aws_byte_cursor_advance(&data, to_copy);
-            if (aws_byte_buf_append_dynamic(&reader->message_buf, &body_part)) {
-                return AWS_OP_ERR;
-            }
-        }
-
-        if (reader->message_buf.len == reader->current_message_len) {
-            int err = aws_event_stream_streaming_decoder_pump(&reader->decoder, &reader->message_buf);
-            aws_byte_buf_reset(&reader->message_buf, false);
-            reader->current_message_len = 0;
-            if (err) {
-                return AWS_OP_ERR;
-            }
-        }
+    /* The streaming decoder is designed to be fed arbitrary byte ranges: it
+     * reassembles the fixed-width fields internally and reports payload data
+     * through segment callbacks as it is parsed. Forward the caller's bytes
+     * directly so memory use stays independent of message size and so that
+     * chunk boundaries cannot affect decoding (the decoder's checksums are
+     * computed over the wire bytes as they pass through its states). */
+    struct aws_byte_buf input = aws_byte_buf_from_array(data.ptr, data.len);
+    if (aws_event_stream_streaming_decoder_pump(&reader->decoder, &input)) {
+        /* The decoder has already raised the matching error and invoked the
+         * options->on_error callback with the real prelude. */
+        return AWS_OP_ERR;
     }
 
     return AWS_OP_SUCCESS;
 }
 
 int aws_event_stream_reader_finish(struct aws_event_stream_reader *reader) {
-    if (reader->message_buf.len != 0) {
+    /* The decoder clears message_pos (and returns to s_start_state) only after
+     * a complete message has passed its CRC and the on_complete callback ran.
+     * A non-zero position therefore means the stream ended inside a message. */
+    if (reader->decoder.message_pos != 0) {
         return s_report(reader, AWS_ERROR_EVENT_STREAM_BUFFER_LENGTH_MISMATCH, "stream ended inside a message");
     }
     return AWS_OP_SUCCESS;
