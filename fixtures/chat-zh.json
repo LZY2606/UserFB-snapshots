@@ -1,0 +1,36 @@
+{
+  "id": "chatcmpl-7f3a",
+  "model": "gw-zh-1",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "您好！下面是本周的发布说明：\n1. 修复了订单导出时的时区问题（UTC+8）；\n2. 搜索支持拼音首字母，例如「bj」能匹配「北京」🎉\n3. 移动端首页加载从 1.8s 降到 0.9s 🚀\n如有问题请联系 @运维值班 —— 谢谢！",
+        "tool_calls": [
+          {
+            "type": "function",
+            "function": {
+              "name": "create_ticket",
+              "arguments": "{\"title\": \"退款失败：卡在「处理中」\", \"priority\": \"高\", \"tags\": [\"支付\", \"退款\", \"😡\"], \"note\": \"用户说：“已经等了三天了”\"}"
+            }
+          }
+        ]
+      },
+      "finish_reason": "tool_calls"
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 312,
+    "completion_tokens": 128
+  },
+  "meta": {
+    "locale": "zh-CN",
+    "names": [
+      "Zoë",
+      "Ångström",
+      "Ñandú"
+    ],
+    "escaped": "\u00e9\u4e2d\ud83d\ude00"
+  }
+}

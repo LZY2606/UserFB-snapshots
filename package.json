@@ -1,0 +1,17 @@
+{
+  "name": "@streamparser/json",
+  "description": "Streaming JSON parser in Javascript for Node.js, Deno and the browser",
+  "version": "0.0.26",
+  "type": "module",
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*"
+  },
+  "license": "MIT",
+  "engines": { "node": ">=23.6" },
+  "scripts": {
+    "replay": "node scripts/replay.ts",
+    "replay:mem": "node scripts/replay.ts --mem 16"
+  }
+}
