@@ -176,6 +176,7 @@ export class ReadableStreamMessageReader extends AbstractMessageReader {
 	private messageToken: number;
 	private buffer: RAL.MessageBuffer;
 	private partialMessageTimer: Disposable | undefined;
+	private lastDataTime: number;
 	private _partialMessageTimeout: number;
 	private readSemaphore: Semaphore<void>;
 
@@ -187,6 +188,7 @@ export class ReadableStreamMessageReader extends AbstractMessageReader {
 		this._partialMessageTimeout = 10000;
 		this.nextMessageLength = -1;
 		this.messageToken = 0;
+		this.lastDataTime = 0;
 		this.readSemaphore = new Semaphore(1);
 	}
 
@@ -201,6 +203,7 @@ export class ReadableStreamMessageReader extends AbstractMessageReader {
 	public listen(callback: DataCallback): Disposable {
 		this.nextMessageLength = -1;
 		this.messageToken = 0;
+		this.lastDataTime = 0;
 		this.partialMessageTimer = undefined;
 		this.callback = callback;
 		const result = this.readable.onData((data: Uint8Array) => {
@@ -214,6 +217,7 @@ export class ReadableStreamMessageReader extends AbstractMessageReader {
 	private onData(data: Uint8Array): void {
 		try {
 
+			this.lastDataTime = Date.now();
 			this.buffer.append(data);
 			while (true) {
 				if (this.nextMessageLength === -1) {
@@ -243,7 +247,9 @@ export class ReadableStreamMessageReader extends AbstractMessageReader {
 					this.setPartialMessageTimer();
 					return;
 				}
-				this.clearPartialMessageTimer();
+				if (this.partialMessageTimer !== undefined) {
+					this.clearPartialMessageTimer();
+				}
 				this.nextMessageLength = -1;
 				// Make sure that we convert one received message after the
 				// other. Otherwise it could happen that a decoding of a second
@@ -272,16 +278,38 @@ export class ReadableStreamMessageReader extends AbstractMessageReader {
 	}
 
 	private setPartialMessageTimer(): void {
-		this.clearPartialMessageTimer();
 		if (this._partialMessageTimeout <= 0) {
+			this.clearPartialMessageTimer();
 			return;
+		}
+		if (this.partialMessageTimer !== undefined) {
+			// A timer is already armed. It fires once no data arrived for the
+			// configured amount of time, so receiving another chunk doesn't
+			// require re-arming it.
+			return;
+		}
+		this.armPartialMessageTimer(this.lastDataTime === 0 ? this._partialMessageTimeout : this._partialMessageTimeout - (Date.now() - this.lastDataTime));
+	}
+
+	private armPartialMessageTimer(delay: number): void {
+		if (delay < 1) {
+			delay = 1;
 		}
 		this.partialMessageTimer = RAL().timer.setTimeout((token, timeout) => {
 			this.partialMessageTimer = undefined;
-			if (token === this.messageToken) {
-				this.firePartialMessage({ messageToken: token, waitingTime: timeout });
-				this.setPartialMessageTimer();
+			if (token !== this.messageToken) {
+				return;
 			}
-		}, this._partialMessageTimeout, this.messageToken, this._partialMessageTimeout);
+			const idle = this.lastDataTime === 0 ? timeout : Date.now() - this.lastDataTime;
+			if (idle >= timeout) {
+				this.firePartialMessage({ messageToken: token, waitingTime: timeout });
+			}
+			// Re-arm only while partial message reporting is still enabled. If
+			// data arrived in the meantime, this waits out the remaining idle
+			// time; otherwise the next report comes after a full timeout.
+			if (this._partialMessageTimeout > 0) {
+				this.armPartialMessageTimer(idle >= timeout ? this._partialMessageTimeout : timeout - idle);
+			}
+		}, delay, this.messageToken, this._partialMessageTimeout);
 	}
 }
