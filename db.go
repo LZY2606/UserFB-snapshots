@@ -53,6 +53,23 @@ type DB struct {
 	notify   chan struct{} // closes on WAL change
 	chkMu    sync.Mutex    // checkpoint lock
 
+	// pageHashes tracks a checksum of every database page at the end of the
+	// shadow WAL. It is used to bridge an externally restarted WAL inside the
+	// same generation instead of starting a new one. It is nil when no
+	// generation exists or when it cannot be determined locally.
+	pageHashes *pageHashManifest
+
+	// pageHashesDirty marks pageHashes as changed during a Sync so it is
+	// persisted once at the end instead of fsyncing on every frame copy.
+	pageHashesDirty bool
+
+	// lastDBModTime/lastDBSize record the database file state observed by the
+	// most recent sync. A change between syncs means pages were checkpointed
+	// into the database file, which is used to refresh the page hash
+	// manifest's database fingerprint.
+	lastDBModTime time.Time
+	lastDBSize    int64
+
 	fileInfo os.FileInfo // db info cached during init
 	dirInfo  os.FileInfo // parent dir info cached during init
 
@@ -470,11 +487,38 @@ func (db *DB) init() (err error) {
 		return err
 	}
 
-	// If we have an existing shadow WAL, ensure the headers match.
-	if err := db.verifyHeadersMatch(); err != nil {
-		db.Logger.Warn("init: cannot determine last wal position, clearing generation", "error", err)
-		if err := os.Remove(db.GenerationNamePath()); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove generation name: %w", err)
+	// If we have an existing shadow WAL, ensure the headers match. A mismatch
+	// does not necessarily invalidate the generation: another process may
+	// have checkpointed the WAL while litestream was shut down. In that case
+	// leave the generation in place and let verify() during Sync() prove
+	// whether the new WAL is a continuous continuation or whether a new
+	// generation is required. Any other failure (missing primary WAL, etc.)
+	// means the previous position cannot be reconciled, so clear the
+	// generation as before and re-snapshot.
+	headerMismatch, err := db.verifyHeadersMatch()
+	if err != nil {
+		if headerMismatch {
+			db.Logger.Warn("init: wal header mismatch, deferring to sync verification", "error", err)
+		} else {
+			db.Logger.Warn("init: cannot determine last wal position, clearing generation", "error", err)
+			if err := os.Remove(db.GenerationNamePath()); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("remove generation name: %w", err)
+			}
+			db.pageHashes = nil
+		}
+	}
+
+	// Load the page hash manifest, if one exists for the current generation.
+	// It is only used to optimize WAL restart recovery; without it, Sync()
+	// conservatively starts a new generation.
+	if generation, err := db.CurrentGeneration(); err != nil {
+		return err
+	} else if generation != "" {
+		if manifest, err := loadPageHashManifest(db, generation); err != nil {
+			db.Logger.Debug("init: page hash manifest unavailable", "error", err)
+			db.pageHashes = nil
+		} else {
+			db.pageHashes = manifest
 		}
 	}
 
@@ -491,40 +535,43 @@ func (db *DB) init() (err error) {
 	return nil
 }
 
-// verifyHeadersMatch returns true if the primary WAL and last shadow WAL header match.
-func (db *DB) verifyHeadersMatch() error {
+// verifyHeadersMatch returns headerMismatch=true when the primary and shadow
+// WAL headers differ. A missing/unreadable WAL returns headerMismatch=false
+// with an error because the previous WAL position cannot be reconciled at all
+// in that case.
+func (db *DB) verifyHeadersMatch() (headerMismatch bool, err error) {
 	// Determine current generation.
 	generation, err := db.CurrentGeneration()
 	if err != nil {
-		return err
+		return false, err
 	} else if generation == "" {
-		return nil
+		return false, nil
 	}
 
 	// Find current generation & latest shadow WAL.
 	shadowWALPath, err := db.CurrentShadowWALPath(generation)
 	if err != nil {
-		return fmt.Errorf("cannot determine current shadow wal path: %w", err)
+		return false, fmt.Errorf("cannot determine current shadow wal path: %w", err)
 	}
 
 	hdr0, err := readWALHeader(db.WALPath())
 	if os.IsNotExist(err) {
-		return fmt.Errorf("no primary wal: %w", err)
+		return false, fmt.Errorf("no primary wal: %w", err)
 	} else if err != nil {
-		return fmt.Errorf("primary wal header: %w", err)
+		return false, fmt.Errorf("primary wal header: %w", err)
 	}
 
 	hdr1, err := readWALHeader(shadowWALPath)
 	if os.IsNotExist(err) {
-		return fmt.Errorf("no shadow wal")
+		return false, fmt.Errorf("no shadow wal")
 	} else if err != nil {
-		return fmt.Errorf("shadow wal header: %w", err)
+		return false, fmt.Errorf("shadow wal header: %w", err)
 	}
 
 	if !bytes.Equal(hdr0, hdr1) {
-		return fmt.Errorf("wal header mismatch %x <> %x on %s", hdr0, hdr1, shadowWALPath)
+		return true, fmt.Errorf("wal header mismatch %x <> %x on %s", hdr0, hdr1, shadowWALPath)
 	}
-	return nil
+	return false, nil
 }
 
 // clean removes old generations & WAL files.
@@ -677,6 +724,21 @@ func (db *DB) createGeneration() (string, error) {
 		return "", err
 	}
 
+	// Establish a page-level checksum baseline for the new generation before
+	// any WAL frames are copied into its shadow WAL, so an externally
+	// restarted WAL can later be bridged without a full snapshot. A failure
+	// here is not fatal: resume will simply fall back to another new
+	// generation.
+	if manifest, err := buildPageHashManifest(db, generation); err != nil {
+		db.Logger.Warn("cannot build page hash manifest", "error", err)
+		db.pageHashes = nil
+	} else {
+		db.pageHashes = manifest
+		if fi, err := os.Stat(db.Path()); err == nil {
+			db.lastDBModTime, db.lastDBSize = fi.ModTime(), fi.Size()
+		}
+	}
+
 	// Initialize shadow WAL with copy of header.
 	if _, err := db.initShadowWALFile(db.ShadowWALPath(generation, 0)); err != nil {
 		return "", fmt.Errorf("initialize shadow wal: %w", err)
@@ -695,6 +757,13 @@ func (db *DB) createGeneration() (string, error) {
 	_ = os.Chown(generationNamePath+".tmp", uid, gid)
 	if err := os.Rename(generationNamePath+".tmp", generationNamePath); err != nil {
 		return "", fmt.Errorf("rename generation file: %w", err)
+	}
+
+	// Persist the baseline manifest now that the generation name is in place.
+	if db.pageHashes != nil {
+		if err := db.pageHashes.persist(db); err != nil {
+			db.Logger.Warn("cannot persist page hash manifest", "error", err)
+		}
 	}
 
 	// Remove old generations.
@@ -747,18 +816,25 @@ func (db *DB) Sync(ctx context.Context) (err error) {
 
 	// If we are unable to verify the WAL state then we start a new generation.
 	if info.reason != "" {
-		// Start new generation & notify user via log message.
-		if info.generation, err = db.createGeneration(); err != nil {
-			return fmt.Errorf("create generation: %w", err)
+		if err := db.startNewGeneration(&info, info.reason); err != nil {
+			return err
 		}
-		db.Logger.Info("sync: new generation", "generation", info.generation, "reason", info.reason)
+	}
 
-		// Clear shadow wal info.
-		info.shadowWALPath = db.ShadowWALPath(info.generation, 0)
-		info.shadowWALSize = WALHeaderSize
-		info.restart = false
-		info.reason = ""
-
+	// If the primary WAL was restarted by another process (e.g. the
+	// application checkpointed while litestream was shut down) then attempt to
+	// bridge the restart inside the same generation. If continuity cannot be
+	// proven, fall back to a full snapshot via a new generation.
+	if info.restart {
+		bridged, err := db.resumeGeneration(&info)
+		if err != nil {
+			return fmt.Errorf("resume generation: %w", err)
+		}
+		if !bridged {
+			if err := db.startNewGeneration(&info, "wal restarted by another process"); err != nil {
+				return err
+			}
+		}
 	}
 
 	// Synchronize real WAL with current shadow WAL.
@@ -793,6 +869,20 @@ func (db *DB) Sync(ctx context.Context) (err error) {
 	// Clean up any old files.
 	if err := db.clean(); err != nil {
 		return fmt.Errorf("cannot clean: %w", err)
+	}
+
+	// Keep the database file fingerprint current so a later external WAL
+	// restart can be distinguished from a recreated WAL that lost frames.
+	if err := db.syncDBFingerprint(); err != nil {
+		db.Logger.Warn("cannot refresh page hash manifest fingerprint", "error", err)
+	}
+
+	// Flush the manifest at most once per Sync.
+	if db.pageHashesDirty {
+		db.pageHashesDirty = false
+		if err := db.pageHashes.persist(db); err != nil {
+			db.Logger.Warn("cannot persist page hash manifest", "error", err)
+		}
 	}
 
 	// Compute current index and total shadow WAL size.
@@ -881,13 +971,6 @@ func (db *DB) verify() (info syncInfo, err error) {
 		return info, nil
 	}
 
-	// If shadow WAL is larger than real WAL then the WAL has been truncated
-	// so we cannot determine our last state.
-	if info.shadowWALSize > info.walSize {
-		info.reason = "wal truncated by another process"
-		return info, nil
-	}
-
 	// Compare WAL headers. Start a new shadow WAL if they are mismatched.
 	if hdr0, err := readWALHeader(db.WALPath()); err != nil {
 		return info, fmt.Errorf("cannot read wal header: %w", err)
@@ -901,6 +984,26 @@ func (db *DB) verify() (info syncInfo, err error) {
 	// Otherwise we need to start a new generation.
 	if info.shadowWALSize == WALHeaderSize && info.restart {
 		info.reason = "wal header only, mismatched"
+		return info, nil
+	}
+
+	// If the shadow WAL is larger than the real WAL then the WAL was
+	// truncated. With a mismatched header this is an external checkpoint
+	// (PASSIVE/RESTART/TRUNCATE by another process) that resumeGeneration()
+	// may bridge inside the same generation. With matching headers the
+	// truncation cannot be reconciled, so start a new generation instead.
+	if info.shadowWALSize > info.walSize && !info.restart {
+		info.reason = "wal truncated by another process"
+		return info, nil
+	}
+
+	// A header mismatch on a shadow WAL that contains frames means another
+	// process checkpointed and restarted the WAL since the last sync. We may
+	// be able to bridge the restart without starting a new generation; the
+	// continuity proof is performed by resumeGeneration() during Sync().
+	// Until then, skip the last-frame comparison as the shadow WAL end no
+	// longer exists at the same offset in the real WAL.
+	if info.restart {
 		return info, nil
 	}
 
@@ -1066,6 +1169,13 @@ func (db *DB) copyToShadowWAL(filename string) (origWalSize int64, newSize int64
 	frame := make([]byte, db.pageSize+WALFrameHeaderSize)
 	offset := origSize
 	lastCommitSize := origSize
+	type pendingFrame struct {
+		pageNo       uint32
+		commitDBSize uint32
+		page         []byte
+		endOffset    int64
+	}
+	var pending []pendingFrame
 	for {
 		// Read next page from WAL file.
 		if _, err := io.ReadFull(r, frame); err == io.EOF || err == io.ErrUnexpectedEOF {
@@ -1106,11 +1216,35 @@ func (db *DB) copyToShadowWAL(filename string) (origWalSize int64, newSize int64
 		if newDBSize != 0 {
 			lastCommitSize = offset
 		}
+
+		// Remember the frame so the page hash manifest can be advanced once
+		// the committed portion of the WAL is known.
+		pending = append(pending, pendingFrame{
+			pageNo:       binary.BigEndian.Uint32(frame[0:]),
+			commitDBSize: newDBSize,
+			page:         append([]byte(nil), frame[24:]...),
+			endOffset:    offset,
+		})
 	}
 
 	// If no WAL writes found, exit.
 	if origSize == lastCommitSize {
 		return origSize, lastCommitSize, nil
+	}
+
+	// Advance the page hash manifest through the frames that were committed
+	// and therefore persisted to the shadow WAL. Frames beyond the last commit
+	// are not part of the shadow WAL and must not update the manifest. The
+	// manifest is flushed to disk once at the end of Sync() rather than on
+	// every frame copy to avoid extra fsyncs.
+	if db.pageHashes != nil {
+		for _, pf := range pending {
+			if pf.endOffset > lastCommitSize {
+				break
+			}
+			db.pageHashes.apply(pf.pageNo, pf.page, pf.commitDBSize)
+			db.pageHashesDirty = true
+		}
 	}
 
 	walByteN := lastCommitSize - origSize

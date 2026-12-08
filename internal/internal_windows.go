@@ -12,6 +12,12 @@ func Fileinfo(fi os.FileInfo) (uid, gid int) {
 	return -1, -1
 }
 
+// FileIdentity is not available on Windows; callers must rely on other
+// continuity checks.
+func FileIdentity(fi os.FileInfo) (id uint64, ok bool) {
+	return 0, false
+}
+
 // fixRootDirectory is copied from the standard library for use with mkdirAll()
 func fixRootDirectory(p string) string {
 	if len(p) == len(`\\?\c:`) {
