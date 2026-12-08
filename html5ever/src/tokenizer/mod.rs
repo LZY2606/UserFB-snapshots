@@ -236,30 +236,12 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
             }
         };
 
-        let mut result = self.run(input);
-        while matches!(result, TokenizerResult::Done) && self.settle_char_ref(input) {
-            result = self.run(input);
-        }
-        result
-    }
-
-    /// Deliver a pending character reference once the input has drained, so
-    /// that consumers of a slow stream see the text without waiting for the
-    /// next chunk.  Returns whether anything was delivered.
-    fn settle_char_ref(&self, input: &BufferQueue) -> bool {
-        let mut char_ref_tokenizer = self.char_ref_tokenizer.borrow_mut();
-        let settled = match char_ref_tokenizer.as_mut() {
-            Some(tok) => tok.settle(self, input),
-            None => None,
-        };
-        match settled {
-            Some(char_ref) => {
-                self.process_char_ref(char_ref);
-                *char_ref_tokenizer = None;
-                true
-            },
-            None => false,
-        }
+        // A character reference (or any other state) that is waiting for
+        // lookahead suspends until more input arrives or `end()` is called.
+        // Finishing it merely because the queue happened to drain at a chunk
+        // boundary would make the token stream depend on how the caller split
+        // the input into feeds.
+        self.run(input)
     }
 
     pub fn set_plaintext_state(&self) {
@@ -2685,18 +2667,22 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
 
     fn step_char_ref_tokenizer(&self, input: &BufferQueue) -> ProcessResult<Sink::Handle> {
         let mut char_ref_tokenizer = self.char_ref_tokenizer.borrow_mut();
-        let progress = match char_ref_tokenizer.as_mut().unwrap().step(self, input) {
+        match char_ref_tokenizer.as_mut().unwrap().step(self, input) {
             char_ref::Status::Done(char_ref) => {
                 self.process_char_ref(char_ref);
                 *char_ref_tokenizer = None;
-                return ProcessResult::Continue;
+                ProcessResult::Continue
+            },
+
+            // Everything has already been emitted to the sink.
+            char_ref::Status::Finished => {
+                *char_ref_tokenizer = None;
+                ProcessResult::Continue
             },
 
             char_ref::Status::Stuck => ProcessResult::Suspend,
             char_ref::Status::Progress => ProcessResult::Continue,
-        };
-
-        progress
+        }
     }
 
     fn process_char_ref(&self, char_ref: CharRef) {
@@ -2711,17 +2697,37 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
         }
 
         for i in 0..num_chars {
-            let c = chars[i as usize];
-            match self.state.get() {
-                states::Data | states::RawData(states::Rcdata) => self.emit_char(c),
+            self.emit_char_ref_char(chars[i as usize]);
+        }
+    }
 
-                states::AttributeValue(_) => go!(self: push_value c),
+    /// Emit one decoded character reference character into the right sink
+    /// target for the current state: text in data/RCDATA, the attribute value
+    /// inside an attribute.
+    fn emit_char_ref_char(&self, c: char) {
+        match self.state.get() {
+            states::Data | states::RawData(states::Rcdata) => self.emit_char(c),
+            states::AttributeValue(_) => {
+                self.current_attr_value.borrow_mut().push_char(c);
+            },
+            _ => panic!(
+                "state {:?} should not be reachable in process_char_ref",
+                self.state.get()
+            ),
+        }
+    }
 
-                _ => panic!(
-                    "state {:?} should not be reachable in process_char_ref",
-                    self.state.get()
-                ),
-            }
+    /// Tendril variant of [`Self::emit_char_ref_char`].
+    fn emit_char_ref_tendril(&self, b: StrTendril) {
+        match self.state.get() {
+            states::Data | states::RawData(states::Rcdata) => self.emit_chars(b),
+            states::AttributeValue(_) => {
+                self.current_attr_value.borrow_mut().push_tendril(&b);
+            },
+            _ => panic!(
+                "state {:?} should not be reachable in process_char_ref",
+                self.state.get()
+            ),
         }
     }
 
@@ -2730,11 +2736,10 @@ impl<Sink: TokenSink> Tokenizer<Sink> {
         // Handle EOF in the char ref sub-tokenizer, if there is one.
         // Do this first because it might un-consume stuff.
         let input = BufferQueue::default();
-        match self.char_ref_tokenizer.take() {
-            None => (),
-            Some(mut tokenizer) => {
-                self.process_char_ref(tokenizer.end_of_file(self, &input));
-            },
+        if let Some(mut tokenizer) = self.char_ref_tokenizer.take() {
+            if let Some(char_ref) = tokenizer.end_of_file(self, &input) {
+                self.process_char_ref(char_ref);
+            }
         }
 
         // Process all remaining buffered input.
@@ -3344,5 +3349,244 @@ mod test {
             run(vec!["", "\u{feff}a", "\u{feff}b"]),
             vec![CharacterTokens(StrTendril::from("a\u{feff}b"))]
         );
+    }
+
+    // A TokenSink that merges adjacent character tokens (their boundaries
+    // legitimately depend on how the input is split into feeds) and records
+    // every other token, including parse errors, in order as deterministic
+    // strings.  Used to prove that chunking never changes the token stream.
+    struct RecSink {
+        log: RefCell<Vec<String>>,
+        text: RefCell<StrTendril>,
+    }
+
+    impl RecSink {
+        fn new() -> RecSink {
+            RecSink {
+                log: RefCell::new(vec![]),
+                text: RefCell::new(StrTendril::new()),
+            }
+        }
+
+        fn flush(&self) {
+            if !self.text.borrow().is_empty() {
+                let t = self.text.take();
+                self.log.borrow_mut().push(format!("TEXT {t:?}"));
+            }
+        }
+
+        fn record(&self, s: String) {
+            self.flush();
+            self.log.borrow_mut().push(s);
+        }
+    }
+
+    impl TokenSink for RecSink {
+        type Handle = ();
+
+        fn process_token(&self, token: Token, _line_number: u64) -> TokenSinkResult<Self::Handle> {
+            use super::interface::{CommentToken, DoctypeToken};
+            match token {
+                CharacterTokens(t) => self.text.borrow_mut().push_tendril(&t),
+                NullCharacterToken => self.text.borrow_mut().push_char('\0'),
+                ParseError(e) => self.record(format!("ERROR {e}")),
+                TagToken(tag) => {
+                    self.record(format!("TAG {tag:?}"));
+                    if tag.kind == StartTag {
+                        return match &*tag.name {
+                            "title" | "textarea" => TokenSinkResult::RawData(super::states::RawKind::Rcdata),
+                            "style" | "xmp" | "iframe" | "noembed" | "noframes" => {
+                                TokenSinkResult::RawData(super::states::RawKind::Rawtext)
+                            },
+                            "script" => {
+                                TokenSinkResult::RawData(super::states::RawKind::ScriptData)
+                            },
+                            "plaintext" => TokenSinkResult::Plaintext,
+                            _ => TokenSinkResult::Continue,
+                        };
+                    }
+                },
+                CommentToken(c) => self.record(format!("COMMENT {c:?}")),
+                DoctypeToken(d) => self.record(format!("DOCTYPE {d:?}")),
+                EOFToken => self.record("EOF".to_string()),
+            }
+            TokenSinkResult::Continue
+        }
+    }
+
+    /// Tokenize `input`, feeding it in the pieces delimited by the char-boundary
+    /// byte indices in `splits` (empty `splits` means a single whole feed).
+    fn run_recorded(input: &str, splits: &[usize], exact_errors: bool) -> Vec<String> {
+        let sink = RecSink::new();
+        let opts = TokenizerOpts {
+            exact_errors,
+            ..TokenizerOpts::default()
+        };
+        let tok = Tokenizer::new(sink, opts);
+        let queue = BufferQueue::default();
+
+        let mut prev = 0;
+        let mut feed = |end: usize| {
+            if end > prev {
+                queue.push_back(StrTendril::from(&input[prev..end]));
+                let _ = tok.feed(&queue);
+                prev = end;
+            }
+        };
+        for &s in splits {
+            feed(s);
+        }
+        feed(input.len());
+        tok.end();
+
+        tok.sink.flush();
+        tok.sink.log.take()
+    }
+
+    /// Deterministic pseudo-random multi-way split points (char boundaries).
+    fn rand_splits(input: &str, seed: u64, max_step: usize) -> Vec<usize> {
+        let bounds: Vec<usize> = input.char_indices().map(|(i, _)| i).skip(1).collect();
+        let mut x = seed | 1;
+        let mut idx = 0usize;
+        let mut out = vec![];
+        while idx < bounds.len() {
+            x ^= x >> 12;
+            x ^= x << 25;
+            x ^= x >> 27;
+            let step = 1 + (x.wrapping_mul(0x2545F4914F6CDD1D) as usize % max_step);
+            idx = (idx + step).min(bounds.len());
+            if idx < bounds.len() {
+                out.push(bounds[idx]);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn chunking_does_not_change_token_stream() {
+        let long_name = "a".repeat(1100); // crosses BOGUS_NAME_CAP
+        let inputs: Vec<String> = vec![
+            "&".into(),
+            "&a".into(),
+            "&a;".into(),
+            "&amp".into(),
+            "&amp;".into(),
+            "&amp;&amp;".into(),
+            "x &notin; S &not; end".into(),
+            "&not".into(),
+            "&not;".into(),
+            "&notin".into(),
+            "&notin;".into(),
+            "&; &xx;".into(),
+            "<a href=\"/q?&copy=1&lang=en&notin=2\">".into(),
+            "&#65; &#x41; &#; &#x;".into(),
+            "&#".into(),
+            "&#x".into(),
+            "&#x41".into(),
+            "&#x41;".into(),
+            "&frac12; &pm; &copy".into(),
+            "<title>a &mdash; b &not &amp;</title>".into(),
+            "<textarea>&amp; x & y &ampq;</textarea>".into(),
+            "caf\u{e9} \u{2603} &eacute; &notin;".into(),
+            format!("&{long_name};"),
+            format!("&{long_name}"),
+            format!("&{long_name} tail"),
+            format!("<a href=\"&{}=1\">x</a>", "z".repeat(1100)),
+        ];
+
+        for input in &inputs {
+            for exact_errors in [false, true] {
+                let whole = run_recorded(input, &[], exact_errors);
+                // Every possible two-way split.
+                for (i, _) in input.char_indices().skip(1) {
+                    assert_eq!(
+                        run_recorded(input, &[i], exact_errors),
+                        whole,
+                        "split at {i} differs (exact_errors={exact_errors}); input={input:?}"
+                    );
+                }
+                // Several multi-way random splits.
+                for seed in 1..=6u64 {
+                    let splits = rand_splits(input, seed, 5);
+                    assert_eq!(
+                        run_recorded(input, &splits, exact_errors),
+                        whole,
+                        "random split {splits:?} differs (exact_errors={exact_errors}); input={input:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn truncated_documents_are_chunking_independent() {
+        // Documents may end at any position.  For every prefix of each input,
+        // a single whole feed must match feeds split at arbitrary boundaries.
+        let inputs = [
+            "&a &amp; &notin; &copy &not",
+            "<a href=\"/q?&copy=1&lang=en\">t &amp; x",
+            "<title>head &mdash; tail &not",
+            "<textarea>line &amp; more &y",
+            "&#x41 &#65 &amp &#x",
+            "caf\u{e9} \u{2603} &eacute; x",
+            "<script>var a = 1 && 2; if (x < y) {}</script>",
+        ];
+
+        for input in inputs {
+            for (end, _) in input.char_indices().skip(1) {
+                let prefix = &input[..end];
+                for exact_errors in [false, true] {
+                    let whole = run_recorded(prefix, &[], exact_errors);
+                    // Split the prefix into two pieces at its midpoint.
+                    let mid = prefix.char_indices().nth(prefix.chars().count() / 2);
+                    if let Some((m, _)) = mid {
+                        assert_eq!(
+                            run_recorded(prefix, &[m], exact_errors),
+                            whole,
+                            "truncated prefix {prefix:?} split at {m} differs \
+                             (exact_errors={exact_errors})"
+                        );
+                    }
+                    // A random multi-way split of the same prefix.
+                    let splits = rand_splits(prefix, end as u64 | 1, 4);
+                    assert_eq!(
+                        run_recorded(prefix, &splits, exact_errors),
+                        whole,
+                        "truncated prefix {prefix:?} random split differs \
+                         (exact_errors={exact_errors})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn long_bogus_named_reference_uses_bounded_memory() {
+        // Hundreds of KiB of bogus name, both in data and in an attribute.
+        // The data case ends in ';' and yields one parse error; the attribute
+        // case ends in '=' (not a semicolon) and yields none, matching the
+        // behavior of the ordinary (non-streaming) bogus-name path.
+        let cases = [
+            (format!("&{};", "a".repeat(1 << 18)), 'a', 1),
+            (format!("<a href=\"&{}=1\">x</a>", "z".repeat(1 << 17)), 'z', 0),
+            // RCDATA (title) parses character references too.
+            (format!("<title>&{};</title>", "q".repeat(1 << 17)), 'q', 1),
+        ];
+
+        for (input, run_char, want_errors) in cases {
+            let whole = run_recorded(&input, &[], false);
+            let splits = rand_splits(&input, 99, 4096);
+            let chunked = run_recorded(&input, &splits, false);
+            assert_eq!(chunked, whole, "chunking differs for long bogus reference");
+
+            // The raw text survives verbatim, with the expected parse errors.
+            let errors = whole.iter().filter(|l| l.starts_with("ERROR ")).count();
+            assert_eq!(errors, want_errors, "unexpected errors: {whole:?}");
+            let long_run = run_char.to_string().repeat(1000);
+            assert!(
+                whole.join("\n").contains(&long_run),
+                "long bogus-name text was truncated"
+            );
+        }
     }
 }

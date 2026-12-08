@@ -1,0 +1,10 @@
+/Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/target/release/deps/log-1f5d28e3d3c45f7f.d: /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/lib.rs /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/macros.rs /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/serde.rs /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/__private_api.rs
+
+/Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/target/release/deps/liblog-1f5d28e3d3c45f7f.rlib: /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/lib.rs /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/macros.rs /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/serde.rs /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/__private_api.rs
+
+/Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/target/release/deps/liblog-1f5d28e3d3c45f7f.rmeta: /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/lib.rs /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/macros.rs /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/serde.rs /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/__private_api.rs
+
+/Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/lib.rs:
+/Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/macros.rs:
+/Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/serde.rs:
+/Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/__private_api.rs:

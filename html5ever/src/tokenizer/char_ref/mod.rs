@@ -29,6 +29,9 @@ pub(super) enum Status {
     Stuck,
     Progress,
     Done(CharRef),
+    /// The reference, including its leading `&`, has already been emitted to
+    /// the sink directly; the tokenizer has nothing more to emit.
+    Finished,
 }
 
 #[derive(Debug)]
@@ -39,7 +42,22 @@ enum State {
     NumericSemicolon,
     Named,
     BogusName,
+    /// A bogus named reference whose name grew past [`BOGUS_NAME_CAP`] while
+    /// `exact_errors` was off.  Its text is streamed straight to the sink in
+    /// small runs instead of buffering the whole (possibly multi-megabyte)
+    /// name.
+    BogusNameDrain,
 }
+
+/// How many characters of a bogus named reference are retained in
+/// `name_buf` before switching to the streaming [`State::BogusNameDrain`].
+/// Named entities are only a few dozen characters long, so this is far beyond
+/// any real entity name while keeping the buffered prefix small.
+const BOGUS_NAME_CAP: usize = 1024;
+
+/// How many streamed bogus-name characters are accumulated before being
+/// flushed to the sink, so peak memory stays independent of stream length.
+const BOGUS_DRAIN_FLUSH: usize = 256;
 
 pub(super) struct CharRefTokenizer {
     state: State,
@@ -53,6 +71,10 @@ pub(super) struct CharRefTokenizer {
     name_buf_opt: Option<StrTendril>,
     name_match: Option<(u32, u32)>,
     name_len: usize,
+
+    /// Small run buffer used while in [`State::BogusNameDrain`] to flush
+    /// streamed name characters to the sink without growing without bound.
+    bogus_drain_buf: Option<StrTendril>,
 }
 
 impl CharRef {
@@ -74,6 +96,7 @@ impl CharRefTokenizer {
             name_buf_opt: None,
             name_match: None,
             name_len: 0,
+            bogus_drain_buf: None,
         }
     }
 
@@ -111,6 +134,7 @@ impl CharRefTokenizer {
             State::NumericSemicolon => self.do_numeric_semicolon(tokenizer, input),
             State::Named => self.do_named(tokenizer, input),
             State::BogusName => self.do_bogus_name(tokenizer, input),
+            State::BogusNameDrain => self.do_bogus_name_drain(tokenizer, input),
         }
     }
 
@@ -378,24 +402,6 @@ impl CharRefTokenizer {
         }
     }
 
-    /// Called when the input has drained.  A named reference that already has
-    /// a match is finished here; anything else keeps waiting for input.
-    pub(super) fn settle<Sink: TokenSink>(
-        &mut self,
-        tokenizer: &Tokenizer<Sink>,
-        input: &BufferQueue,
-    ) -> Option<CharRef> {
-        match self.state {
-            State::Named if self.name_match.is_some() => {
-                match self.finish_named(tokenizer, input, None) {
-                    Status::Done(char_ref) => Some(char_ref),
-                    _ => None,
-                }
-            },
-            _ => None,
-        }
-    }
-
     fn do_bogus_name<Sink: TokenSink>(
         &mut self,
         tokenizer: &Tokenizer<Sink>,
@@ -409,19 +415,106 @@ impl CharRefTokenizer {
         tokenizer.discard_char(input);
         self.name_buf_mut().push_char(c);
         match c {
-            _ if c.is_ascii_alphanumeric() => return Status::Progress,
-            ';' => self.emit_name_error(tokenizer),
-            _ => (),
+            _ if c.is_ascii_alphanumeric() => {
+                // A bogus name can run to the end of an arbitrarily long
+                // stream.  With `exact_errors` the name is part of the error
+                // message, so it has to be retained in full; otherwise stop
+                // buffering once it is plainly longer than any real entity.
+                if tokenizer.opts.exact_errors || self.name_buf().len() < BOGUS_NAME_CAP {
+                    Status::Progress
+                } else {
+                    self.start_bogus_name_drain(tokenizer)
+                }
+            },
+            ';' => {
+                self.emit_name_error(tokenizer);
+                self.unconsume_name(input);
+                Status::Done(CharRef::EMPTY)
+            },
+            _ => {
+                self.unconsume_name(input);
+                Status::Done(CharRef::EMPTY)
+            },
         }
-        self.unconsume_name(input);
-        Status::Done(CharRef::EMPTY)
+    }
+
+    /// Switch from buffering a bogus named reference to streaming it.  The
+    /// `&` and the retained prefix are emitted to the sink immediately, and
+    /// the rest of the name is handled by [`Self::do_bogus_name_drain`]
+    /// without retaining it.
+    fn start_bogus_name_drain<Sink: TokenSink>(
+        &mut self,
+        tokenizer: &Tokenizer<Sink>,
+    ) -> Status {
+        let prefix = self.name_buf_opt.take().unwrap();
+        tokenizer.emit_char_ref_char('&');
+        if !prefix.is_empty() {
+            tokenizer.emit_char_ref_tendril(prefix);
+        }
+        self.bogus_drain_buf = Some(StrTendril::new());
+        self.state = State::BogusNameDrain;
+        Status::Progress
+    }
+
+    /// Flush any accumulated drain characters to the sink.
+    fn flush_bogus_drain<Sink: TokenSink>(&mut self, tokenizer: &Tokenizer<Sink>) {
+        if let Some(buf) = self.bogus_drain_buf.as_mut() {
+            if !buf.is_empty() {
+                tokenizer.emit_char_ref_tendril(std::mem::take(buf));
+            }
+        }
+    }
+
+    /// Streaming counterpart of [`Self::do_bogus_name`].  The character
+    /// reference is known to be bogus, so name characters are forwarded to the
+    /// sink in bounded runs; the terminating character (if any) is handled
+    /// exactly as the buffering path would, including the parse error.
+    fn do_bogus_name_drain<Sink: TokenSink>(
+        &mut self,
+        tokenizer: &Tokenizer<Sink>,
+        input: &BufferQueue,
+    ) -> Status {
+        loop {
+            let Some(c) = tokenizer.peek(input) else {
+                self.flush_bogus_drain(tokenizer);
+                return Status::Stuck;
+            };
+            tokenizer.discard_char(input);
+            match c {
+                _ if c.is_ascii_alphanumeric() => {
+                    let buf = self.bogus_drain_buf.as_mut().unwrap();
+                    buf.push_char(c);
+                    if buf.len() >= BOGUS_DRAIN_FLUSH {
+                        self.flush_bogus_drain(tokenizer);
+                    }
+                },
+
+                ';' => {
+                    self.flush_bogus_drain(tokenizer);
+                    // Same error the buffering path emits for a bogus name
+                    // terminated by a semicolon.
+                    tokenizer.emit_error(Borrowed("Invalid character reference"));
+                    tokenizer.emit_char_ref_char(';');
+                    self.bogus_drain_buf = None;
+                    return Status::Finished;
+                },
+
+                _ => {
+                    self.flush_bogus_drain(tokenizer);
+                    self.bogus_drain_buf = None;
+                    // Re-process this character in the tokenizer's return state.
+                    input.push_front(StrTendril::from_char(c));
+                    return Status::Finished;
+                },
+            }
+        }
     }
 
     pub(super) fn end_of_file<Sink: TokenSink>(
         &mut self,
         tokenizer: &Tokenizer<Sink>,
         input: &BufferQueue,
-    ) -> CharRef {
+    ) -> Option<CharRef> {
         loop {
             let status = match self.state {
                 State::Begin => Status::Done(CharRef::EMPTY),
@@ -435,6 +528,13 @@ impl CharRefTokenizer {
                     self.unconsume_name(input);
                     Status::Done(CharRef::EMPTY)
                 },
+                State::BogusNameDrain => {
+                    // Stream ended without a terminator, so there is no parse
+                    // error; just flush the last buffered run.
+                    self.flush_bogus_drain(tokenizer);
+                    self.bogus_drain_buf = None;
+                    Status::Finished
+                },
                 State::Octothorpe => {
                     input.push_front(StrTendril::from_slice("#"));
                     tokenizer.emit_error(Borrowed("EOF after '#' in character reference"));
@@ -444,10 +544,14 @@ impl CharRefTokenizer {
 
             match status {
                 Status::Done(char_ref) => {
-                    return char_ref;
+                    return Some(char_ref);
+                },
+                // The drain path has already emitted everything.
+                Status::Finished => {
+                    return None;
                 },
                 Status::Stuck => {
-                    return CharRef::EMPTY;
+                    return Some(CharRef::EMPTY);
                 },
                 Status::Progress => {},
             }

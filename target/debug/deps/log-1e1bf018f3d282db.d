@@ -1,0 +1,10 @@
+/Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/target/debug/deps/log-1e1bf018f3d282db.d: /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/lib.rs /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/macros.rs /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/serde.rs /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/__private_api.rs
+
+/Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/target/debug/deps/liblog-1e1bf018f3d282db.rlib: /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/lib.rs /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/macros.rs /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/serde.rs /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/__private_api.rs
+
+/Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/target/debug/deps/liblog-1e1bf018f3d282db.rmeta: /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/lib.rs /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/macros.rs /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/serde.rs /Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/__private_api.rs
+
+/Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/lib.rs:
+/Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/macros.rs:
+/Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/serde.rs:
+/Users/lzy/pro/UserFB/workspace/B01602/attempts/20261208T173832613792Z/repo/vendor/log-0.4.35/src/__private_api.rs:
