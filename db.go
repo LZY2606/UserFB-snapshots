@@ -1216,6 +1216,11 @@ func (db *DB) allocate(txid common.Txid, count int) (*common.Page, error) {
 	curPgid := db.rwtx.meta.Pgid()
 	db.rwtx.meta.SetPgid(curPgid + common.Pgid(count))
 
+	// Track the allocating transaction for high water mark pages too, so
+	// they carry an allocation txid (see RecordAllocation) and can be
+	// reclaimed once no open reader can still reference them.
+	db.freelist.RecordAllocation(txid, p.Id(), count)
+
 	return p, nil
 }
 

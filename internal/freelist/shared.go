@@ -2,7 +2,6 @@ package freelist
 
 import (
 	"fmt"
-	"math"
 	"sort"
 	"unsafe"
 
@@ -10,9 +9,8 @@ import (
 )
 
 type txPending struct {
-	ids              []common.Pgid
-	alloctx          []common.Txid // txids allocating the ids
-	lastReleaseBegin common.Txid   // beginning txid of last matching releaseRange
+	ids     []common.Pgid
+	alloctx []common.Txid // txids allocating the ids
 }
 
 type shared struct {
@@ -51,6 +49,22 @@ func (t *shared) Count() int {
 func (t *shared) Freed(pgId common.Pgid) bool {
 	_, ok := t.cache[pgId]
 	return ok
+}
+
+// RecordAllocation records the transaction that allocated a block handed out
+// by the high water mark. High water mark ids are always fresh (they start at
+// the previous high water mark), so they can never already be free; only the
+// starting page id is tracked, matching Allocate.
+func (t *shared) RecordAllocation(txid common.Txid, startPgid common.Pgid, numPages int) {
+	if numPages <= 0 {
+		return
+	}
+	common.Verify(func() {
+		if _, ok := t.cache[startPgid]; ok {
+			panic(fmt.Sprintf("record allocation: page %d is already free/pending", startPgid))
+		}
+	})
+	t.allocs[startPgid] = txid
 }
 
 func (t *shared) Free(txid common.Txid, p *common.Page) {
@@ -117,89 +131,88 @@ func (t *shared) Rollback(txid common.Txid) {
 	}
 }
 
+// AddReadonlyTXID records a read-only transaction id. The slice is kept
+// sorted but duplicates are intentionally preserved: several readers may
+// share the same id when no write commits between them, and each open
+// reader counts as one pin (see RemoveReadonlyTXID).
 func (t *shared) AddReadonlyTXID(tid common.Txid) {
-	t.readonlyTXIDs = append(t.readonlyTXIDs, tid)
-}
-
-func (t *shared) RemoveReadonlyTXID(tid common.Txid) {
-	for i := range t.readonlyTXIDs {
-		if t.readonlyTXIDs[i] == tid {
-			last := len(t.readonlyTXIDs) - 1
-			t.readonlyTXIDs[i] = t.readonlyTXIDs[last]
-			t.readonlyTXIDs = t.readonlyTXIDs[:last]
-			break
-		}
-	}
-}
-
-type txIDx []common.Txid
-
-func (t txIDx) Len() int           { return len(t) }
-func (t txIDx) Swap(i, j int)      { t[i], t[j] = t[j], t[i] }
-func (t txIDx) Less(i, j int) bool { return t[i] < t[j] }
-
-func (t *shared) ReleasePendingPages() {
-	// Free all pending pages prior to the earliest open transaction.
-	sort.Sort(txIDx(t.readonlyTXIDs))
-	minid := common.Txid(math.MaxUint64)
-	if len(t.readonlyTXIDs) > 0 {
-		minid = t.readonlyTXIDs[0]
-	}
-	if minid > 0 {
-		t.release(minid - 1)
-	}
-	// Release unused txid extents.
-	for _, tid := range t.readonlyTXIDs {
-		t.releaseRange(minid, tid-1)
-		minid = tid + 1
-	}
-	t.releaseRange(minid, common.Txid(math.MaxUint64))
-	// Any page both allocated and freed in an extent is safe to release.
-}
-
-func (t *shared) release(txid common.Txid) {
-	m := make(common.Pgids, 0)
-	for tid, txp := range t.pending {
-		if tid <= txid {
-			// Move transaction's pending pages to the available freelist.
-			// Don't remove from the cache since the page is still free.
-			m = append(m, txp.ids...)
-			delete(t.pending, tid)
-		}
-	}
-	t.mergeSpans(m)
-}
-
-func (t *shared) releaseRange(begin, end common.Txid) {
-	if begin > end {
+	// Readers start from a committed meta, so new ids normally arrive in
+	// ascending order; handle the general (insertion) case as well.
+	n := len(t.readonlyTXIDs)
+	if n == 0 || tid >= t.readonlyTXIDs[n-1] {
+		t.readonlyTXIDs = append(t.readonlyTXIDs, tid)
 		return
 	}
-	m := common.Pgids{}
-	for tid, txp := range t.pending {
-		if tid < begin || tid > end {
-			continue
-		}
-		// Don't recompute freed pages if ranges haven't updated.
-		if txp.lastReleaseBegin == begin {
-			continue
-		}
-		for i := 0; i < len(txp.ids); i++ {
-			if atx := txp.alloctx[i]; atx < begin || atx > end {
+	i := sort.Search(n, func(i int) bool { return t.readonlyTXIDs[i] >= tid })
+	t.readonlyTXIDs = append(t.readonlyTXIDs, 0)
+	copy(t.readonlyTXIDs[i+1:], t.readonlyTXIDs[i:])
+	t.readonlyTXIDs[i] = tid
+}
+
+// RemoveReadonlyTXID releases a single read-only transaction id. When
+// several readers share the same id, only one occurrence is removed so the
+// remaining readers keep pinning their snapshot.
+func (t *shared) RemoveReadonlyTXID(tid common.Txid) {
+	i := sort.Search(len(t.readonlyTXIDs), func(i int) bool { return t.readonlyTXIDs[i] >= tid })
+	if i == len(t.readonlyTXIDs) || t.readonlyTXIDs[i] != tid {
+		return
+	}
+	t.readonlyTXIDs = append(t.readonlyTXIDs[:i], t.readonlyTXIDs[i+1:]...)
+}
+
+// ReleasePendingPages moves pending pages which no open read-only
+// transaction can still reference onto the available free list.
+//
+// A page whose current on-disk incarnation was allocated by transaction
+// allocTid and is freed (overwritten) by transaction freeTid belongs to the
+// snapshot of a reader r exactly when allocTid <= r < freeTid: at r the
+// incarnation already existed (it was allocated at or before r) and had not
+// yet been overwritten (the free happens at freeTid, later than r). A page
+// reused after release is first written by a transaction newer than every
+// remaining reader, so no remaining reader's snapshot contains that page id
+// and the reuse cannot change anything they can read.
+//
+// Consequently a pending page is reclaimable while an older long-lived
+// reader (for example an online backup transaction) stays open, as long as
+// the reader's id is below allocTid: its snapshot predates this incarnation
+// and never references it.
+func (t *shared) ReleasePendingPages() {
+	if len(t.pending) == 0 {
+		return
+	}
+
+	releasable := make(common.Pgids, 0)
+	for freeTid, txp := range t.pending {
+		kept := txp.ids[:0]
+		keptAlloc := txp.alloctx[:0]
+		for i, id := range txp.ids {
+			allocTid := txp.alloctx[i]
+			if t.isPinned(allocTid, freeTid) {
+				kept = append(kept, id)
+				keptAlloc = append(keptAlloc, allocTid)
 				continue
 			}
-			m = append(m, txp.ids[i])
-			txp.ids[i] = txp.ids[len(txp.ids)-1]
-			txp.ids = txp.ids[:len(txp.ids)-1]
-			txp.alloctx[i] = txp.alloctx[len(txp.alloctx)-1]
-			txp.alloctx = txp.alloctx[:len(txp.alloctx)-1]
-			i--
+			releasable = append(releasable, id)
 		}
-		txp.lastReleaseBegin = begin
-		if len(txp.ids) == 0 {
-			delete(t.pending, tid)
+		if len(kept) == 0 {
+			delete(t.pending, freeTid)
+		} else {
+			txp.ids = kept
+			txp.alloctx = keptAlloc
 		}
 	}
-	t.mergeSpans(m)
+	t.mergeSpans(releasable)
+}
+
+// isPinned reports whether an open read-only transaction may reference a
+// page allocated by allocTid and freed (overwritten) by freeTid.
+func (t *shared) isPinned(allocTid, freeTid common.Txid) bool {
+	// With readonlyTXIDs sorted, the first open reader whose id is >=
+	// allocTid pins the page if that reader is also strictly older than the
+	// freeing transaction. Any later reader has an even larger id and cannot
+	// change the result.
+	i := sort.Search(len(t.readonlyTXIDs), func(i int) bool { return t.readonlyTXIDs[i] >= allocTid })
+	return i < len(t.readonlyTXIDs) && t.readonlyTXIDs[i] < freeTid
 }
 
 // Copyall copies a list of all free ids and all pending ids in one sorted list.

@@ -27,6 +27,13 @@ type Interface interface {
 	// available; otherwise, it returns 0.
 	Allocate(txid common.Txid, numPages int) common.Pgid
 
+	// RecordAllocation tracks the transaction that allocated a contiguous
+	// block of pages handed out by the high water mark (pages that never
+	// came from the free list). Without this, such pages carry no
+	// allocation txid and can never be reclaimed while an older reader is
+	// open, even after every reader that could actually see them closes.
+	RecordAllocation(txid common.Txid, startPgid common.Pgid, numPages int)
+
 	// Count returns the number of free and pending pages.
 	Count() int
 
@@ -70,12 +77,6 @@ type Interface interface {
 
 	// pendingPageIds returns all pending pages by transaction id.
 	pendingPageIds() map[common.Txid]*txPending
-
-	// release moves all page ids for a transaction id (or older) to the freelist.
-	release(txId common.Txid)
-
-	// releaseRange moves pending pages allocated within an extent [begin,end] to the free list.
-	releaseRange(begin, end common.Txid)
 
 	// mergeSpans is merging the given pages into the freelist
 	mergeSpans(ids common.Pgids)
