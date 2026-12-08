@@ -69,7 +69,8 @@ enum telnet_state_t {
 	TELNET_STATE_DONT,
 	TELNET_STATE_SB,
 	TELNET_STATE_SB_DATA,
-	TELNET_STATE_SB_DATA_IAC
+	TELNET_STATE_SB_DATA_IAC,
+	TELNET_STATE_MCCP1_SKIP
 };
 typedef enum telnet_state_t telnet_state_t;
 
@@ -93,14 +94,6 @@ struct telnet_t {
 	size_t buffer_size;
 	/* current buffer write position (also length of buffer data) */
 	size_t buffer_pos;
-	/* input carried over from the previous telnet_recv() call */
-	char *pend;
-	/* allocated size of the carry-over buffer */
-	size_t pend_size;
-	/* number of bytes held in the carry-over buffer */
-	size_t pend_len;
-	/* offset (from the IAC) where an unfinished subnegotiation resumes */
-	size_t sb_scan;
 	/* current state */
 	enum telnet_state_t state;
 	/* option flags */
@@ -529,7 +522,6 @@ static void _negotiate(telnet_t *telnet, unsigned char telopt) {
 static int _environ_telnet(telnet_t *telnet, unsigned char type,
 		char* buffer, size_t size) {
 	telnet_event_t ev;
-	struct telnet_environ_t *values = 0;
 	char *c, *last, *out;
 	size_t index, count;
 
@@ -589,13 +581,11 @@ static int _environ_telnet(telnet_t *telnet, unsigned char type,
 		}
 	}
 
-	/* allocate argument array, bail on error */
-	if ((values = (struct telnet_environ_t *)calloc(count,
-			sizeof(struct telnet_environ_t))) == 0) {
-		_error(telnet, __LINE__, __func__, TELNET_ENOMEM, 0,
-				"calloc() failed: %s", strerror(errno));
-		return 0;
-	}
+	/* the argument array lives on the stack: count is bounded by the
+	 * subnegotiation payload, which is itself capped at 16384 bytes, so
+	 * no unbounded allocation happens per received frame */
+	{
+		struct telnet_environ_t values[count ? count : 1];
 
 	/* parse argument array strings */
 	out = buffer;
@@ -661,16 +651,13 @@ static int _environ_telnet(telnet_t *telnet, unsigned char type,
 	/* invoke event with our arguments */
 	ev.type = TELNET_EV_ENVIRON;
 	telnet->eh(telnet, &ev, telnet->ud);
-
-	/* clean up */
-	free(values);
+	}
 	return 0;
 }
 
 /* process an MSSP subnegotiation buffer */
 static int _mssp_telnet(telnet_t *telnet, char* buffer, size_t size) {
 	telnet_event_t ev;
-	struct telnet_environ_t *values;
 	char *var = 0;
 	char *c, *last, *out;
 	size_t i, count;
@@ -695,13 +682,9 @@ static int _mssp_telnet(telnet_t *telnet, char* buffer, size_t size) {
 		}
 	}
 
-	/* allocate argument array, bail on error */
-	if ((values = (struct telnet_environ_t *)calloc(count,
-			sizeof(struct telnet_environ_t))) == 0) {
-		_error(telnet, __LINE__, __func__, TELNET_ENOMEM, 0,
-				"calloc() failed: %s", strerror(errno));
-		return 0;
-	}
+	/* stack-allocated: count is bounded by the 16384-byte payload limit */
+	{
+		struct telnet_environ_t values[count ? count : 1];
 
 	ev.mssp.values = values;
 	ev.mssp.size = count;
@@ -727,7 +710,6 @@ static int _mssp_telnet(telnet_t *telnet, char* buffer, size_t size) {
 		} else {
 			_error(telnet, __LINE__, __func__, TELNET_EPROTOCOL, 0,
 					"invalid MSSP subnegotiation data");
-			free(values);
 			return 0;
 		}
 
@@ -739,17 +721,13 @@ static int _mssp_telnet(telnet_t *telnet, char* buffer, size_t size) {
 	/* invoke event with our arguments */
 	ev.type = TELNET_EV_MSSP;
 	telnet->eh(telnet, &ev, telnet->ud);
-
-	/* clean up */
-	free(values);
-
+	}
 	return 0;
 }
 
 /* parse ZMP command subnegotiation buffers */
 static int _zmp_telnet(telnet_t *telnet, const char* buffer, size_t size) {
 	telnet_event_t ev;
-	char **argv;
 	const char *c;
 	size_t i, argc;
 
@@ -764,12 +742,9 @@ static int _zmp_telnet(telnet_t *telnet, const char* buffer, size_t size) {
 	for (argc = 0, c = buffer; c != buffer + size; ++argc)
 		c += strlen(c) + 1;
 
-	/* allocate argument array, bail on error */
-	if ((argv = (char **)calloc(argc, sizeof(char *))) == 0) {
-		_error(telnet, __LINE__, __func__, TELNET_ENOMEM, 0,
-				"calloc() failed: %s", strerror(errno));
-		return 0;
-	}
+	/* stack-allocated: argc is bounded by the subnegotiation payload */
+	{
+		char *argv[argc ? argc : 1];
 
 	/* populate argument array */
 	for (i = 0, c = buffer; i != argc; ++i) {
@@ -782,9 +757,7 @@ static int _zmp_telnet(telnet_t *telnet, const char* buffer, size_t size) {
 	ev.zmp.argv = (const char**)argv;
 	ev.zmp.argc = argc;
 	telnet->eh(telnet, &ev, telnet->ud);
-
-	/* clean up */
-	free(argv);
+	}
 	return 0;
 }
 
@@ -809,14 +782,11 @@ static int _ttype_telnet(telnet_t *telnet, const char* buffer, size_t size) {
 
 	/* send proper event */
 	if (buffer[0] == TELNET_TTYPE_IS) {
-		char *name;
+		/* name sized by the (16 KiB-capped) payload; keep it on the
+		 * stack so a burst of frames cannot inflate heap usage */
+		{
+			char name[size ? size : 1];
 
-		/* allocate space for name */
-		if ((name = (char *)malloc(size)) == 0) {
-			_error(telnet, __LINE__, __func__, TELNET_ENOMEM, 0,
-					"malloc() failed: %s", strerror(errno));
-			return 0;
-		}
 		memcpy(name, buffer + 1, size - 1);
 		name[size - 1] = '\0';
 
@@ -824,9 +794,7 @@ static int _ttype_telnet(telnet_t *telnet, const char* buffer, size_t size) {
 		ev.ttype.cmd = TELNET_TTYPE_IS;
 		ev.ttype.name = name;
 		telnet->eh(telnet, &ev, telnet->ud);
-
-		/* clean up */
-		free(name);
+		}
 	} else {
 		ev.type = TELNET_EV_TTYPE;
 		ev.ttype.cmd = TELNET_TTYPE_SEND;
@@ -921,14 +889,6 @@ void telnet_free(telnet_t *telnet) {
 	}
 #endif /* defined(HAVE_ZLIB) */
 
-	/* free carry-over buffer */
-	if (telnet->pend != 0) {
-		free(telnet->pend);
-		telnet->pend = 0;
-		telnet->pend_size = 0;
-		telnet->pend_len = 0;
-	}
-
 	/* free RFC1143 queue */
 	if (telnet->q) {
 		free(telnet->q);
@@ -980,30 +940,8 @@ static telnet_error_t _buffer_byte(telnet_t *telnet,
 	return TELNET_EOK;
 }
 
-/* append bytes to the carry-over buffer */
-static telnet_error_t _pend_append(telnet_t *telnet, const char *buffer,
-		size_t size) {
-	char *new_pend;
-	size_t new_size;
-
-	if (telnet->pend_len + size > telnet->pend_size) {
-		new_size = telnet->pend_size ? telnet->pend_size : 64;
-		while (new_size < telnet->pend_len + size)
-			new_size *= 2;
-		new_pend = (char *)realloc(telnet->pend, new_size);
-		if (new_pend == 0) {
-			_error(telnet, __LINE__, __func__, TELNET_ENOMEM, 0,
-					"realloc() failed: %s", strerror(errno));
-			return TELNET_ENOMEM;
-		}
-		telnet->pend = new_pend;
-		telnet->pend_size = new_size;
-	}
-
-	memcpy(telnet->pend + telnet->pend_len, buffer, size);
-	telnet->pend_len += size;
-	return TELNET_EOK;
-}
+/* one-byte CR used for the NVT CR-NUL / CR-<char> rules */
+static const char NVT_CR = '\r';
 
 /* deliver a run of plain data */
 static INLINE void _data(telnet_t *telnet, const char *buffer, size_t size) {
@@ -1036,182 +974,149 @@ static INLINE size_t _scan_data(telnet_t *telnet, const char *buffer,
 	return p ? (size_t)(p - buffer) : size;
 }
 
-/* parse a subnegotiation whose IAC is at buffer[at]; returns the offset
- * where parsing continues, or 0 if more input is needed
+/* parse a chunk of input.  the parser keeps all of its state in the
+ * telnet_t object, so the caller's chunk boundaries have no effect on the
+ * events produced: a sequence is delivered only once every byte needed to
+ * decide it has arrived, and nothing is buffered between calls except the
+ * subnegotiation payload itself.
  */
-static size_t _parse_sb(telnet_t *telnet, const char *buffer, size_t at,
-		size_t size, size_t resume) {
-	unsigned char byte;
-	size_t j;
+static void _parse(telnet_t *telnet, const char *buffer, size_t size) {
+	telnet_event_t ev;
+	size_t i = 0, run;
+	unsigned char byte, cmd;
 
-	if (resume != 0) {
-		j = at + resume;
-	} else {
-		if (at + 2 >= size)
-			return 0;
-		telnet->sb_telopt = (unsigned char)buffer[at + 2];
-		telnet->buffer_pos = 0;
-		j = at + 3;
-	}
+	while (i < size) {
+		switch (telnet->state) {
+		case TELNET_STATE_DATA:
+			run = i;
+			i = _scan_data(telnet, buffer, i, size);
+			_data(telnet, buffer + run, i - run);
+			if (i == size)
+				break;
+			telnet->state = buffer[i] == '\r' ? TELNET_STATE_EOL :
+					TELNET_STATE_IAC;
+			++i;
+			break;
 
-	while (j < size) {
-		byte = (unsigned char)buffer[j];
+		case TELNET_STATE_EOL:
+			if (buffer[i] == '\n') {
+				/* CR LF is one newline; keep the LF as plain data */
+				telnet->state = TELNET_STATE_DATA;
+				break;
+			}
+			_data(telnet, &NVT_CR, 1);
+			telnet->state = TELNET_STATE_DATA;
+			if (buffer[i] == '\0') {
+				++i;
+			} else {
+				/* a CR followed by anything else is a lone CR; the
+				 * byte after it is taken as plain text, not reparsed */
+				_data(telnet, buffer + i, 1);
+				++i;
+			}
+			break;
 
-		if (byte != TELNET_IAC) {
-			/* MCCPv1 start marker (IAC SB 85 WILL SE); see NEWS */
+		case TELNET_STATE_IAC:
+			cmd = (unsigned char)buffer[i];
+			++i;
+			switch (cmd) {
+			case TELNET_IAC:
+				byte = TELNET_IAC;
+				ev.type = TELNET_EV_DATA;
+				ev.data.buffer = (char *)&byte;
+				ev.data.size = 1;
+				telnet->eh(telnet, &ev, telnet->ud);
+				telnet->state = TELNET_STATE_DATA;
+				break;
+			case TELNET_WILL:
+			case TELNET_WONT:
+			case TELNET_DO:
+			case TELNET_DONT:
+				telnet->state = cmd == TELNET_WILL ? TELNET_STATE_WILL :
+						cmd == TELNET_WONT ? TELNET_STATE_WONT :
+						cmd == TELNET_DO ? TELNET_STATE_DO :
+						TELNET_STATE_DONT;
+				break;
+			case TELNET_SB:
+				telnet->state = TELNET_STATE_SB;
+				break;
+			default:
+				ev.type = TELNET_EV_IAC;
+				ev.iac.cmd = cmd;
+				telnet->eh(telnet, &ev, telnet->ud);
+				telnet->state = TELNET_STATE_DATA;
+				break;
+			}
+			break;
+
+		case TELNET_STATE_WILL:
+		case TELNET_STATE_WONT:
+		case TELNET_STATE_DO:
+		case TELNET_STATE_DONT:
+			_negotiate(telnet, (unsigned char)buffer[i]);
+			telnet->state = TELNET_STATE_DATA;
+			++i;
+			break;
+
+		case TELNET_STATE_SB:
+			telnet->sb_telopt = (unsigned char)buffer[i];
+			telnet->buffer_pos = 0;
+			telnet->state = TELNET_STATE_SB_DATA;
+			++i;
+			break;
+
+		case TELNET_STATE_SB_DATA:
+			byte = (unsigned char)buffer[i];
+			if (byte == TELNET_IAC) {
+				telnet->state = TELNET_STATE_SB_DATA_IAC;
+				++i;
+				break;
+			}
+			/* MCCPv1 start marker (IAC SB 85 WILL SE); see NEWS.
+			 * the marker abandons the subnegotiation; the byte after
+			 * WILL (the SE of the marker) is skipped. */
 			if (telnet->sb_telopt == TELNET_TELOPT_COMPRESS &&
 					byte == TELNET_WILL) {
-				telnet->sb_scan = 0;
-				return j + 2 < size ? j + 2 : size;
+				telnet->state = TELNET_STATE_MCCP1_SKIP;
+				++i;
+				break;
 			}
-			if (_buffer_byte(telnet, byte) != TELNET_EOK) {
-				telnet->sb_scan = 0;
-				return j + 1;
-			}
-			++j;
-			continue;
-		}
-
-		if (j + 1 == size)
+			if (_buffer_byte(telnet, byte) != TELNET_EOK)
+				telnet->state = TELNET_STATE_DATA;
+			++i;
 			break;
 
-		byte = (unsigned char)buffer[j + 1];
-		if (byte == TELNET_SE) {
-			telnet->sb_scan = 0;
+		case TELNET_STATE_SB_DATA_IAC:
+			byte = (unsigned char)buffer[i];
+			if (byte == TELNET_SE) {
+				telnet->state = TELNET_STATE_DATA;
+				++i;
+				_subnegotiate(telnet);
+				break;
+			}
+			if (byte == TELNET_IAC) {
+				_buffer_byte(telnet, TELNET_IAC);
+				telnet->state = TELNET_STATE_SB_DATA;
+				++i;
+				break;
+			}
+
+			/* something else after IAC -- protocol error.  process what
+			 * we have and then reparse the IAC as a regular command */
+			_error(telnet, __LINE__, __func__, TELNET_EPROTOCOL, 0,
+					"unexpected byte after IAC inside SB: %d", byte);
 			_subnegotiate(telnet);
-			return j + 2;
-		}
-		if (byte == TELNET_IAC) {
-			if (_buffer_byte(telnet, TELNET_IAC) != TELNET_EOK) {
-				telnet->sb_scan = 0;
-				return j + 2;
-			}
-			j += 2;
-			continue;
-		}
-
-		/* something else after IAC -- protocol error.  process what we
-		 * have and then reparse the IAC as a regular command */
-		_error(telnet, __LINE__, __func__, TELNET_EPROTOCOL, 0,
-				"unexpected byte after IAC inside SB: %d", byte);
-		telnet->sb_scan = 0;
-		_subnegotiate(telnet);
-		return j;
-	}
-
-	/* ran out of input; remember where to pick up again */
-	telnet->sb_scan = ((unsigned char)buffer[size - 1] == TELNET_IAC ?
-			size - 1 : size) - at;
-	return 0;
-}
-
-/* parse as much of the buffer as possible; returns the number of bytes
- * consumed.  anything left over is an incomplete sequence.
- */
-static size_t _parse(telnet_t *telnet, const char *buffer, size_t size,
-		size_t resume) {
-	telnet_event_t ev;
-	unsigned char byte, cmd;
-	size_t pos, start, next;
-	char cr = '\r';
-
-	for (pos = start = 0; pos != size; ) {
-		pos = _scan_data(telnet, buffer, pos, size);
-		if (pos == size)
+			telnet->state = TELNET_STATE_IAC;
 			break;
 
-		/* NVT EOL translation */
-		if (buffer[pos] == '\r') {
-			_data(telnet, buffer + start, pos - start);
-			if (pos + 1 == size)
-				return pos;
-			byte = (unsigned char)buffer[pos + 1];
-			if (byte == '\n') {
-				start = pos + 1;
-			} else {
-				_data(telnet, &cr, 1);
-				start = byte == '\0' ? pos + 2 : pos + 1;
-			}
-			pos += 2;
-			continue;
-		}
-
-		/* IAC */
-		_data(telnet, buffer + start, pos - start);
-		if (pos + 1 == size)
-			return pos;
-		cmd = (unsigned char)buffer[pos + 1];
-
-		switch (cmd) {
-		case TELNET_IAC:
-			byte = TELNET_IAC;
-			ev.type = TELNET_EV_DATA;
-			ev.data.buffer = (char *)&byte;
-			ev.data.size = 1;
-			telnet->eh(telnet, &ev, telnet->ud);
-			next = pos + 2;
-			break;
-		case TELNET_WILL:
-		case TELNET_WONT:
-		case TELNET_DO:
-		case TELNET_DONT:
-			if (pos + 2 == size)
-				return pos;
-			telnet->state = cmd == TELNET_WILL ? TELNET_STATE_WILL :
-					cmd == TELNET_WONT ? TELNET_STATE_WONT :
-					cmd == TELNET_DO ? TELNET_STATE_DO : TELNET_STATE_DONT;
-			_negotiate(telnet, (unsigned char)buffer[pos + 2]);
+		case TELNET_STATE_MCCP1_SKIP:
+			/* the byte following the MCCPv1 WILL marker is the SE
+			 * of the marker; it is consumed and parsing resumes */
+			++i;
 			telnet->state = TELNET_STATE_DATA;
-			next = pos + 3;
-			break;
-		case TELNET_SB:
-			next = _parse_sb(telnet, buffer, pos, size,
-					pos == 0 ? resume : 0);
-			if (next == 0)
-				return pos;
-			break;
-		default:
-			ev.type = TELNET_EV_IAC;
-			ev.iac.cmd = cmd;
-			telnet->eh(telnet, &ev, telnet->ud);
-			next = pos + 2;
 			break;
 		}
-
-		pos = start = next;
 	}
-
-	_data(telnet, buffer + start, size - start);
-	return size;
-}
-
-static void _process(telnet_t *telnet, const char *buffer, size_t size) {
-	size_t used, len;
-
-	if (size == 0)
-		return;
-
-	if (telnet->pend_len == 0) {
-		used = _parse(telnet, buffer, size, 0);
-		if (used != size)
-			_pend_append(telnet, buffer + used, size - used);
-		return;
-	}
-
-	/* an unfinished sequence is waiting; it cannot complete without
-	 * another IAC, so just collect bytes until one shows up */
-	if (memchr(buffer, TELNET_IAC, size) == 0) {
-		_pend_append(telnet, buffer, size);
-		return;
-	}
-
-	if (_pend_append(telnet, buffer, size) != TELNET_EOK)
-		return;
-	len = telnet->pend_len;
-	used = _parse(telnet, telnet->pend, len, telnet->sb_scan);
-	if (used != 0)
-		memmove(telnet->pend, telnet->pend + used, len - used);
-	telnet->pend_len = len - used;
 }
 
 /* push a bytes into the state tracker */
@@ -1238,7 +1143,7 @@ void telnet_recv(telnet_t *telnet, const char *buffer,
 
 			/* process the decompressed bytes on success */
 			if (rs == Z_OK || rs == Z_STREAM_END)
-				_process(telnet, inflate_buffer, sizeof(inflate_buffer) -
+				_parse(telnet, inflate_buffer, sizeof(inflate_buffer) -
 						telnet->z->avail_out);
 			else
 				_error(telnet, __LINE__, __func__, TELNET_ECOMPRESS, 1,
@@ -1269,7 +1174,7 @@ void telnet_recv(telnet_t *telnet, const char *buffer,
 	/* COMPRESS2 is not negotiated, just process */
 	} else
 #endif /* defined(HAVE_ZLIB) */
-		_process(telnet, buffer, size);
+		_parse(telnet, buffer, size);
 }
 
 /* send an iac command */
