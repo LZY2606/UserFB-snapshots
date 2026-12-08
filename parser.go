@@ -170,32 +170,38 @@ func (nc *Conn) parse(buf []byte) error {
 				// A split frame is kept together with its trailing CRLF so
 				// that the terminator can be checked before delivery.
 				frameLen := nc.ps.ma.size + len(_CRLF_)
-				if len(nc.ps.msgBuf) >= frameLen {
-					if string(nc.ps.msgBuf[nc.ps.ma.size:frameLen]) != _CRLF_ {
+				need := frameLen - len(nc.ps.msgBuf)
+				if need <= 0 {
+					// Defensive: the buffer is already complete. Deliver it
+					// without consuming the current byte, which belongs to
+					// the next operation.
+					if nc.ps.msgBuf[nc.ps.ma.size] != '\r' || nc.ps.msgBuf[nc.ps.ma.size+1] != '\n' {
 						goto parseErr
 					}
-					nc.processMsg(nc.ps.msgBuf[:nc.ps.ma.size])
-					nc.ps.argBuf, nc.ps.msgBuf, nc.ps.msgCopied, nc.ps.state = nil, nil, false, OP_START
-					// b already belongs to the next operation.
+					nc.deliverSplitMsg()
 					i--
-				} else {
-					// copy as much as we can to the buffer and skip ahead.
-					toCopy := frameLen - len(nc.ps.msgBuf)
-					avail := len(buf) - i
-
-					if avail < toCopy {
-						toCopy = avail
+				} else if avail := len(buf) - i; avail >= need {
+					// The rest of the frame, including the terminating CRLF,
+					// is in this read. Deliver it right here instead of
+					// waiting for another read to notice that it is complete.
+					nc.growMsgBuf(len(nc.ps.msgBuf) + need)
+					nc.ps.msgBuf = append(nc.ps.msgBuf, buf[i:i+need]...)
+					if nc.ps.msgBuf[nc.ps.ma.size] != '\r' || nc.ps.msgBuf[nc.ps.ma.size+1] != '\n' {
+						goto parseErr
 					}
-
-					// Never let the frame share backing memory with the
-					// read buffer or the scratch area.
-					n := len(nc.ps.msgBuf)
-					nc.ps.msgBuf = append(nc.ps.msgBuf[:n:n], buf[i:i+toCopy]...)
-					// Update our index
-					i = (i + toCopy) - 1
+					nc.deliverSplitMsg()
+					// Continue with the byte that follows the frame.
+					i = (i + need) - 1
+				} else {
+					// Copy what is available and resume next read. The
+					// buffer grows geometrically, so this is amortized O(1)
+					// and does not reallocate on every small read.
+					nc.growMsgBuf(len(nc.ps.msgBuf) + len(buf) - i)
+					nc.ps.msgBuf = append(nc.ps.msgBuf, buf[i:]...)
+					i = len(buf) - 1
 				}
 			} else if i-nc.ps.as >= nc.ps.ma.size {
-				nc.processMsg(buf[nc.ps.as:i])
+				nc.processMsg(buf[nc.ps.as : nc.ps.as+nc.ps.ma.size])
 				nc.ps.argBuf, nc.ps.msgBuf, nc.ps.msgCopied, nc.ps.state = nil, nil, false, MSG_END
 			}
 		case MSG_END:
@@ -403,8 +409,19 @@ func (nc *Conn) parse(buf []byte) error {
 		}
 
 		// The read buffer is reused by the next read, so the partial
-		// frame gets its own copy. processMsg can then hand it out as is.
-		nc.ps.msgBuf = make([]byte, len(buf)-nc.ps.as)
+		// frame gets its own copy. Reserve room for the whole declared
+		// frame, capped so that an untrusted size cannot cause a huge
+		// allocation; anything past the cap grows geometrically as it
+		// actually arrives.
+		arrived := len(buf) - nc.ps.as
+		reserve := nc.ps.ma.size + len(_CRLF_)
+		if reserve > msgBufPrealloc {
+			reserve = msgBufPrealloc
+		}
+		if reserve < arrived {
+			reserve = arrived
+		}
+		nc.ps.msgBuf = make([]byte, arrived, reserve)
 		copy(nc.ps.msgBuf, buf[nc.ps.as:])
 		nc.ps.msgCopied = true
 	}
@@ -413,6 +430,45 @@ func (nc *Conn) parse(buf []byte) error {
 
 parseErr:
 	return fmt.Errorf("nats: Parse Error [%d]: '%s'", nc.ps.state, buf[i:])
+}
+
+// msgBufPrealloc bounds how much capacity a split message frame reserves up
+// front from the server's declared size. Larger frames grow on demand so a
+// bogus size cannot cause an oversized allocation.
+const msgBufPrealloc = 64 * 1024
+
+// msgBufFloor is the minimum capacity reserved for a split message frame.
+// Frames that arrive in one read never use it, so a tiny initial capacity
+// keeps one-byte reads of small frames from reallocating several times while
+// still not trusting the server's declared size up front.
+const msgBufFloor = 1024
+
+// growMsgBuf reserves capacity for n bytes of the split message frame. It
+// doubles the existing capacity (with a small floor) rather than letting
+// append grow it a little at a time, which keeps allocations per input byte
+// low when a frame arrives in many tiny reads.
+func (nc *Conn) growMsgBuf(n int) {
+	if cap(nc.ps.msgBuf) >= n {
+		return
+	}
+	newCap := 2 * cap(nc.ps.msgBuf)
+	if newCap < msgBufFloor {
+		newCap = msgBufFloor
+	}
+	if newCap < n {
+		newCap = n
+	}
+	buf := make([]byte, len(nc.ps.msgBuf), newCap)
+	copy(buf, nc.ps.msgBuf)
+	nc.ps.msgBuf = buf
+}
+
+// deliverSplitMsg hands a fully assembled split frame to processMsg and
+// resets the parser for the next operation. The trailing CRLF has already
+// been verified by the caller.
+func (nc *Conn) deliverSplitMsg() {
+	nc.processMsg(nc.ps.msgBuf[:nc.ps.ma.size])
+	nc.ps.argBuf, nc.ps.msgBuf, nc.ps.msgCopied, nc.ps.state = nil, nil, false, OP_START
 }
 
 // cloneMsgArg is used when the split buffer scenario has the pubArg in the existing read buffer, but
