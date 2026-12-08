@@ -151,6 +151,30 @@ const MODE_DONE: i8 = 1;
 const MODE_KEY: i8 = 2;
 const MODE_OBJECT: i8 = 3;
 
+/// Return the length of the run of ASCII digits at the start of `buf`,
+/// checking eight bytes at a time.
+fn digit_run(buf: &[u8]) -> usize {
+    const HI: u64 = 0x8080_8080_8080_8080;
+    let mut len = 0;
+    while let Some(chunk) = buf.get(len..len + 8) {
+        let word = u64::from_le_bytes(chunk.try_into().unwrap());
+        // Per byte, `x` is the distance from b'0'; a byte is not a digit iff
+        // `x >= 10`. Because every byte of `x | HI` is >= 0x80, subtracting
+        // 10 per byte never borrows across byte boundaries, so the high bit
+        // of each result byte is set exactly for non-digits.
+        let x = word ^ 0x3030_3030_3030_3030;
+        let non_digits = (x | HI).wrapping_sub(0x0A0A_0A0A_0A0A_0A0A) & HI;
+        if non_digits != 0 {
+            return len + (non_digits.trailing_zeros() >> 3) as usize;
+        }
+        len += 8;
+    }
+    while len < buf.len() && buf[len].is_ascii_digit() {
+        len += 1;
+    }
+    len
+}
+
 /// An error that can happen when reading the current value as a string
 #[derive(Debug)]
 pub struct InvalidStringValueError(Utf8Error);
@@ -396,7 +420,10 @@ where
     pub fn next_event(&mut self) -> Result<Option<JsonEvent>, ParserError> {
         while self.event1 == JsonEvent::NeedMoreInput {
             if self.putback_character.is_none()
-                && (self.state == GO || self.state == VA || self.state == AR)
+                && (self.state == GO
+                    || self.state == VA
+                    || self.state == AR
+                    || (MI..=E3).contains(&self.state))
                 && self.scan_number()?
             {
                 continue;
@@ -435,60 +462,65 @@ where
         Ok(Some(r))
     }
 
-    /// Fast path for numbers: take the whole number token from the feeder's
-    /// buffer at once instead of running [`Self::parse()`] for every digit.
-    /// Returns `false` if the buffered input does not start with a number.
+    /// Fast path for numbers: run the state transition table over the feeder's
+    /// buffered input and consume the whole number token (or as much of it as
+    /// is currently buffered) at once instead of calling [`Self::parse()`] for
+    /// every digit. Returns `false` if the buffered input does not start with
+    /// a number.
+    ///
+    /// Bytes are consumed only while the parser stays in one of the number
+    /// states (`MI..=E3`). The first byte that ends the number (a delimiter,
+    /// an illegal byte or a byte that makes the number invalid) is left to
+    /// [`Self::parse()`], so events, errors and `parsed_bytes` behave exactly
+    /// as if every byte had been parsed individually.
     fn scan_number(&mut self) -> Result<bool, ParserError> {
         let buf = self.feeder.peek();
-        if !matches!(buf.first(), Some(b'-' | b'0'..=b'9')) {
+        let mut state = self.state;
+        let mut len = 0;
+        while len < buf.len() {
+            // In these states a digit keeps the parser in the same state, so
+            // whole runs of digits can be skipped without consulting the
+            // transition table.
+            if matches!(state, IN | FR | E3) {
+                len += digit_run(&buf[len..]);
+                if len == buf.len() {
+                    break;
+                }
+            }
+            let b = buf[len];
+            if b >= 128 {
+                // Multi-byte character: let `parse()` handle it.
+                break;
+            }
+            let class = ASCII_CLASS[b as usize];
+            if class < 0 {
+                // Illegal byte: let `parse()` report `IllegalInput`.
+                break;
+            }
+            let next_state =
+                STATE_TRANSITION_TABLE[((state as usize) << 5) + class as usize];
+            if !(MI..=E3).contains(&next_state) {
+                // The number ends here (or is invalid): let `parse()` handle
+                // this byte.
+                break;
+            }
+            state = next_state;
+            len += 1;
+        }
+        if len == 0 {
             return Ok(false);
         }
-        let len = buf
-            .iter()
-            .position(|b| !matches!(b, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E'))
-            .unwrap_or(buf.len());
-        let token = &buf[..len];
 
-        if len < buf.len() {
-            // The delimiter is already buffered: validate the complete token.
-            let mut state = self.state;
-            for &b in token {
-                state = STATE_TRANSITION_TABLE[((state as usize) << 5) + ASCII_CLASS[b as usize] as usize];
-                if state < MI {
-                    return Err(ParserError::SyntaxError);
-                }
-            }
-            self.state = state;
-        } else {
-            // The number continues in the next chunk. Keep collecting it byte
-            // by byte once more input has arrived.
-            self.state = Self::partial_number_state(token);
+        if !(MI..=E3).contains(&self.state) {
+            // First byte(s) of a new number: `parse()` would have cleared the
+            // buffer of the previous token.
+            self.current_buffer.clear();
         }
-
-        self.current_buffer.clear();
-        self.current_buffer.extend_from_slice(token);
+        self.current_buffer.extend_from_slice(&buf[..len]);
         self.parsed_bytes += len;
+        self.state = state;
         self.feeder.consume(len);
         Ok(true)
-    }
-
-    /// Determine the state the parser is in after it has read the given
-    /// incomplete number token
-    fn partial_number_state(token: &[u8]) -> i8 {
-        match token[token.len() - 1] {
-            b'-' | b'+' => E2,
-            b'.' => F0,
-            b'e' | b'E' => E1,
-            _ => {
-                if token.contains(&b'e') || token.contains(&b'E') {
-                    E3
-                } else if token.contains(&b'.') {
-                    FR
-                } else {
-                    IN
-                }
-            }
-        }
     }
 
     /// This function is called for each character (or partial character) in the

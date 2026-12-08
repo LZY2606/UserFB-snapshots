@@ -1,5 +1,4 @@
 use std::cmp::min;
-use std::collections::VecDeque;
 
 use std::fmt;
 
@@ -32,7 +31,8 @@ impl std::error::Error for PushError {}
 /// Repeat pushing and parsing until all input data has been consumed. Finally,
 /// call [`done()`](Self::done()) to indicate the end of the JSON text.
 pub struct PushJsonFeeder {
-    input: VecDeque<u8>,
+    input: Vec<u8>,
+    start: usize,
     done: bool,
 }
 
@@ -40,7 +40,8 @@ impl PushJsonFeeder {
     /// Create a new push-based feeder
     pub fn new() -> Self {
         PushJsonFeeder {
-            input: VecDeque::with_capacity(1024),
+            input: Vec::with_capacity(1024),
+            start: 0,
             done: false,
         }
     }
@@ -51,7 +52,8 @@ impl PushJsonFeeder {
         if self.is_full() {
             return Err(PushError::Full);
         }
-        self.input.push_back(b);
+        self.make_room(1);
+        self.input.push(b);
         Ok(())
     }
 
@@ -62,8 +64,9 @@ impl PushJsonFeeder {
     /// of bytes consumed (which can be 0 if the parser does not accept more
     /// input at the moment).
     pub fn push_bytes(&mut self, buf: &[u8]) -> usize {
-        let n = min(buf.len(), self.input.capacity() - self.input.len());
-        self.input.extend(buf.iter().take(n));
+        let n = min(buf.len(), self.input.capacity() - self.buffered());
+        self.make_room(n);
+        self.input.extend_from_slice(&buf[..n]);
         n
     }
 
@@ -72,13 +75,36 @@ impl PushJsonFeeder {
     /// until it returns [`JsonEvent::NeedMoreInput`](crate::JsonEvent::NeedMoreInput).
     /// Only then, new input can be provided to the parser.
     pub fn is_full(&self) -> bool {
-        self.input.len() == self.input.capacity()
+        self.buffered() == self.input.capacity()
     }
 
     /// Call this method to indicate that the end of the JSON text has been
     /// reached and that there is no more input to parse.
     pub fn done(&mut self) {
         self.done = true;
+    }
+
+    /// The number of buffered bytes that have not been consumed yet
+    fn buffered(&self) -> usize {
+        self.input.len() - self.start
+    }
+
+    /// Move the buffered bytes to the front of the buffer if that is needed
+    /// to push `n` more bytes without growing the buffer
+    fn make_room(&mut self, n: usize) {
+        if self.start > 0 && self.input.len() + n > self.input.capacity() {
+            self.input.drain(..self.start);
+            self.start = 0;
+        }
+    }
+
+    /// Mark the first `n` buffered bytes as consumed
+    fn consume_bytes(&mut self, n: usize) {
+        self.start += n;
+        if self.start == self.input.len() {
+            self.input.clear();
+            self.start = 0;
+        }
     }
 }
 
@@ -90,7 +116,7 @@ impl Default for PushJsonFeeder {
 
 impl JsonFeeder for PushJsonFeeder {
     fn has_input(&self) -> bool {
-        !self.input.is_empty()
+        self.start < self.input.len()
     }
 
     fn is_done(&self) -> bool {
@@ -98,15 +124,21 @@ impl JsonFeeder for PushJsonFeeder {
     }
 
     fn next_input(&mut self) -> Option<u8> {
-        self.input.pop_front()
+        if !self.has_input() {
+            None
+        } else {
+            let r = Some(self.input[self.start]);
+            self.consume_bytes(1);
+            r
+        }
     }
 
     fn peek(&self) -> &[u8] {
-        self.input.as_slices().0
+        &self.input[self.start..]
     }
 
     fn consume(&mut self, n: usize) {
-        self.input.drain(..n);
+        self.consume_bytes(n);
     }
 }
 
@@ -114,14 +146,13 @@ impl Reset for PushJsonFeeder {
     /// Reset the feeder to the state it was in when it was constructed
     fn reset(&mut self) {
         self.input.clear();
+        self.start = 0;
         self.done = false;
     }
 }
 
 #[cfg(test)]
 mod test {
-    use std::collections::VecDeque;
-
     use crate::feeder::{JsonFeeder, PushError, PushJsonFeeder};
 
     /// Test if the feeder is empty at the beginning
@@ -146,7 +177,8 @@ mod test {
     #[test]
     fn is_full() {
         let mut feeder = PushJsonFeeder {
-            input: VecDeque::with_capacity(16),
+            input: Vec::with_capacity(16),
+            start: 0,
             done: false,
         };
         for i in 0..16 {
@@ -160,7 +192,8 @@ mod test {
     #[test]
     fn feed_buf() {
         let mut feeder = PushJsonFeeder {
-            input: VecDeque::with_capacity(16),
+            input: Vec::with_capacity(16),
+            start: 0,
             done: false,
         };
         let buf = "abcd".as_bytes();
@@ -208,7 +241,8 @@ mod test {
     #[test]
     fn too_full() {
         let mut feeder = PushJsonFeeder {
-            input: VecDeque::with_capacity(16),
+            input: Vec::with_capacity(16),
+            start: 0,
             done: false,
         };
         for i in 0..16 {
@@ -241,7 +275,8 @@ mod test {
     #[test]
     fn short_string() {
         let mut feeder = PushJsonFeeder {
-            input: VecDeque::with_capacity(16),
+            input: Vec::with_capacity(16),
+            start: 0,
             done: false,
         };
         assert_buf_eq(b"abcdef", &mut feeder);
@@ -252,7 +287,8 @@ mod test {
     #[test]
     fn long_string() {
         let mut feeder = PushJsonFeeder {
-            input: VecDeque::with_capacity(16),
+            input: Vec::with_capacity(16),
+            start: 0,
             done: false,
         };
         assert_buf_eq(b"abcdefghijklmnopqrstuvwxyz", &mut feeder);
@@ -263,7 +299,8 @@ mod test {
     #[test]
     fn very_long_string() {
         let mut feeder = PushJsonFeeder {
-            input: VecDeque::with_capacity(16),
+            input: Vec::with_capacity(16),
+            start: 0,
             done: false,
         };
         assert_buf_eq(
