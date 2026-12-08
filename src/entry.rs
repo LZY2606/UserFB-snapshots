@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::fs;
 use std::fs::OpenOptions;
 use std::io::prelude::*;
@@ -13,6 +14,43 @@ use crate::error::TarError;
 use crate::header::bytes2path;
 use crate::other;
 use crate::{Archive, Header, PaxExtensions};
+
+/// A read bounded to a fixed number of bytes of the shared archive reader.
+///
+/// Unlike [`io::Take`], reaching the underlying reader's EOF before the bound
+/// is exhausted is reported as an `UnexpectedEof` error instead of a clean
+/// end-of-entry: an entry whose body is cut off mid-archive must not be read
+/// as a (silently) shorter entry.
+pub struct BoundedRead<'a> {
+    inner: &'a ArchiveInner<dyn Read + 'a>,
+    remaining: u64,
+}
+
+impl<'a> BoundedRead<'a> {
+    pub fn new(inner: &'a ArchiveInner<dyn Read + 'a>, remaining: u64) -> Self {
+        BoundedRead { inner, remaining }
+    }
+
+    /// Number of bytes still expected from this chunk.
+    pub fn remaining(&self) -> u64 {
+        self.remaining
+    }
+}
+
+impl<'a> Read for BoundedRead<'a> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        if into.is_empty() || self.remaining == 0 {
+            return Ok(0);
+        }
+        let wanted = std::cmp::min(into.len() as u64, self.remaining) as usize;
+        let n = self.inner.read(&mut into[..wanted])?;
+        if n == 0 {
+            return Err(other("unexpected EOF while reading entry body"));
+        }
+        self.remaining -= n as u64;
+        Ok(n)
+    }
+}
 
 /// A read-only view into an entry of an archive.
 ///
@@ -35,7 +73,11 @@ pub struct EntryFields<'a> {
     pub size: u64,
     pub header_pos: u64,
     pub file_pos: u64,
-    pub data: Vec<EntryIo<'a>>,
+    /// Ordered chunks that make up the entry body. The front is consumed as
+    /// the entry is read; a `VecDeque` gives O(1) removal of exhausted chunks
+    /// (removing from the front of a `Vec` was O(n) per chunk and made
+    /// large sparse maps quadratic).
+    pub data: VecDeque<EntryIo<'a>>,
     pub unpack_xattrs: bool,
     pub preserve_permissions: bool,
     pub preserve_ownerships: bool,
@@ -45,7 +87,7 @@ pub struct EntryFields<'a> {
 
 pub enum EntryIo<'a> {
     Pad(io::Take<io::Repeat>),
-    Data(io::Take<&'a ArchiveInner<dyn Read + 'a>>),
+    Data(BoundedRead<'a>),
 }
 
 /// When unpacking items the unpacked thing is returned to allow custom
@@ -294,8 +336,20 @@ impl<'a> EntryFields<'a> {
     }
 
     pub fn read_all(&mut self) -> io::Result<Vec<u8>> {
-        // Extension members (long names, pax records) are read in one go, so
-        // size the buffer from the header up front instead of growing it.
+        // Extension members (GNU long names/links and PAX headers) are read
+        // into a single owned buffer. Never size that buffer from a
+        // header-declared length without a bound: a malicious field can claim
+        // gigabytes while the archive itself is a few hundred bytes, and the
+        // upload service aborts on any single allocation above 64 MiB.
+        if self.size > crate::MAX_EXTENSION_BYTES {
+            return Err(other(&format!(
+                "extension header declares {} bytes, which exceeds the \
+                 {} byte allocation limit",
+                self.size, crate::MAX_EXTENSION_BYTES
+            )));
+        }
+        // Size the buffer from the header up front instead of growing it, now
+        // that the declared size is known to fit the allocation cap.
         let mut v = Vec::with_capacity(self.size as usize);
         self.read_to_end(&mut v).map(|_| v)
     }
@@ -665,7 +719,7 @@ impl<'a> EntryFields<'a> {
             for io in self.data.drain(..) {
                 match io {
                     EntryIo::Data(mut d) => {
-                        let expected = d.limit();
+                        let expected = d.remaining();
                         if io::copy(&mut d, &mut f)? != expected {
                             return Err(other("failed to write entire file"));
                         }
@@ -957,15 +1011,29 @@ impl<'a> EntryFields<'a> {
 
 impl<'a> Read for EntryFields<'a> {
     fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
-        loop {
-            match self.data.get_mut(0).map(|io| io.read(into)) {
-                Some(Ok(0)) => {
-                    self.data.remove(0);
+        if into.is_empty() {
+            return Ok(0);
+        }
+        // Pull as many bytes as the caller's buffer can hold from the front
+        // chunks. Exhausted chunks are popped in O(1); data chunks already
+        // turn an early underlying EOF into an error, and pad chunks always
+        // yield exactly their bounded length, so reaching the end of the
+        // queue means the entry's full declared body was delivered.
+        let mut filled = 0;
+        while filled < into.len() {
+            let io = match self.data.front_mut() {
+                Some(io) => io,
+                None => break,
+            };
+            match io.read(&mut into[filled..]) {
+                Ok(0) => {
+                    self.data.pop_front();
                 }
-                Some(r) => return r,
-                None => return Ok(0),
+                Ok(n) => filled += n,
+                Err(e) => return Err(e),
             }
         }
+        Ok(filled)
     }
 }
 

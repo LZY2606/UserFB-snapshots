@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::cmp;
+use std::collections::VecDeque;
 use std::convert::TryFrom;
 use std::fs;
 use std::io::prelude::*;
@@ -7,12 +8,14 @@ use std::io::{self, SeekFrom};
 use std::marker;
 use std::path::Path;
 
-use crate::entry::{EntryFields, EntryIo};
+use crate::entry::{BoundedRead, EntryFields, EntryIo};
 use crate::error::TarError;
-use crate::header::BLOCK_SIZE;
+use crate::header::{BLOCK_SIZE, GNU_EXT_SPARSE_HEADERS_COUNT};
 use crate::other;
 use crate::pax::*;
-use crate::{Entry, GnuExtSparseHeader, GnuSparseHeader, Header};
+use crate::{
+    Entry, GnuExtSparseHeader, GnuSparseHeader, Header, MAX_SPARSE_DESCRIPTORS,
+};
 
 /// A top-level representation of an archive file.
 ///
@@ -289,8 +292,11 @@ impl<'a> EntriesFields<'a> {
         let mut header = Header::new_old();
         let mut header_pos = self.next;
         loop {
-            // Seek to the start of the next header in the archive
-            let delta = self.next - self.archive.inner.pos.get();
+            // Seek to the start of the next header in the archive. Use
+            // saturating subtraction: accounting is always consistent for
+            // well-formed maps, but a malformed one must produce an I/O error
+            // rather than an overflow panic in debug builds.
+            let delta = self.next.saturating_sub(self.archive.inner.pos.get());
             self.skip(delta)?;
 
             // EOF is an indicator that we are at the end of the archive.
@@ -357,7 +363,10 @@ impl<'a> EntriesFields<'a> {
             size,
             header_pos,
             file_pos,
-            data: vec![EntryIo::Data((&self.archive.inner).take(size))],
+            data: VecDeque::from([EntryIo::Data(BoundedRead::new(
+                &self.archive.inner,
+                size,
+            ))]),
             header,
             long_pathname: None,
             long_linkname: None,
@@ -473,91 +482,140 @@ impl<'a> EntriesFields<'a> {
             None => return Err(other("sparse entry type listed but not GNU header")),
         };
 
-        // Sparse files are represented internally as a list of blocks that are
-        // read. Blocks are either a bunch of 0's or they're data from the
-        // underlying archive.
+        // Sparse files are represented internally as a list of blocks that
+        // are read. Blocks are either a bunch of 0's or they're data from
+        // the underlying archive.
         //
         // Blocks of a sparse file are described by the `GnuSparseHeader`
         // structure, some of which are contained in `GnuHeader` but some of
         // which may also be contained after the first header in further
         // headers.
         //
-        // We read off all the blocks here and use the `add_block` function to
-        // incrementally add them to the list of I/O block (in `entry.data`).
-        // The `add_block` function also validates that each chunk comes after
-        // the previous, we don't overrun the end of the file, and each block is
-        // aligned to a 512-byte boundary in the archive itself.
-        //
-        // At the end we verify that the sparse file size (`Header::size`) is
-        // the same as the current offset (described by the list of blocks) as
-        // well as the amount of data read equals the size of the entry
-        // (`Header::entry_size`).
-        entry.data.truncate(0);
+        // We read off all the blocks here, validate the map strictly and
+        // turn it into an ordered queue of `EntryIo` chunks. The validation
+        // guarantees that:
+        //   * every numeric field parses and every offset+length sum is
+        //     representable;
+        //   * extents are ordered and do not overlap;
+        //   * every extent stays within `real_size`;
+        //   * the data lengths sum to the header's entry size (the bytes
+        //     actually stored in the archive);
+        //   * the map ends exactly at `real_size`.
+        // A map violating any of these is a malformed archive and yields an
+        // error instead of being reinterpreted into a giant hole or a
+        // mismatched body.
+        let real_size = gnu.real_size()?;
+        let archive_data_size = entry.size;
 
-        let mut cur = 0;
-        let mut remaining = entry.size;
-        {
-            let data = &mut entry.data;
-            let reader = &self.archive.inner;
-            let size = entry.size;
-            let mut add_block = |block: &GnuSparseHeader| -> io::Result<_> {
-                if block.is_empty() {
-                    return Ok(());
-                }
-                let off = block.offset()?;
-                let len = block.length()?;
-                if len != 0 && (size - remaining) % BLOCK_SIZE != 0 {
+        entry.data.clear();
+
+        // `logical_end` is the offset immediately after the last processed
+        // extent; `data_consumed` is the total length of data extents (the
+        // bytes that will be read from the archive stream).
+        let mut logical_end = 0u64;
+        let mut data_consumed = 0u64;
+        let mut slots_seen = 0usize;
+
+        let chunks = &mut entry.data;
+        let reader = &self.archive.inner;
+
+        let mut add_block = |block: &GnuSparseHeader| -> io::Result<()> {
+            // All-zero slots are unused padding. `is_empty` inspects the raw
+            // field bytes (a NUL first byte) and must run before numeric
+            // parsing, since an all-zero octal field would otherwise fail
+            // to parse as a number.
+            if block.is_empty() {
+                return Ok(());
+            }
+            let off = block.offset()?;
+            let len = block.length()?;
+            let end = off
+                .checked_add(len)
+                .ok_or_else(|| other("more bytes listed in sparse file than u64 can hold"))?;
+
+            if len == 0 {
+                // Explicit end-of-map marker; canonical GNU maps carry
+                // `(real_size, 0)`. Fill any trailing hole up to it.
+                if off > real_size {
                     return Err(other(
-                        "previous block in sparse file was not \
-                         aligned to 512-byte boundary",
+                        "sparse block offset exceeds the file's real size",
                     ));
-                } else if cur < off {
-                    let block = io::repeat(0).take(off - cur);
-                    data.push(EntryIo::Pad(block));
                 }
-                cur = off
-                    .checked_add(len)
-                    .ok_or_else(|| other("more bytes listed in sparse file than u64 can hold"))?;
-                remaining = remaining.checked_sub(len).ok_or_else(|| {
-                    other(
-                        "sparse file consumed more data than the header \
-                         listed",
-                    )
-                })?;
-                data.push(EntryIo::Data(reader.take(len)));
-                Ok(())
-            };
-            for block in gnu.sparse.iter() {
-                add_block(block)?
+                if off > logical_end {
+                    chunks.push_back(EntryIo::Pad(io::repeat(0).take(off - logical_end)));
+                }
+                logical_end = off;
+                return Ok(());
             }
-            if gnu.is_extended() {
-                let mut ext = GnuExtSparseHeader::new();
-                ext.isextended[0] = 1;
-                while ext.is_extended() {
-                    if !try_read_all(&mut &self.archive.inner, ext.as_mut_bytes())? {
-                        return Err(other("failed to read extension"));
-                    }
 
-                    self.next += BLOCK_SIZE;
-                    for block in ext.sparse.iter() {
-                        add_block(block)?;
+            // A data extent must follow the previous one and stay inside the
+            // declared file. This is what rejects maps that jump backwards
+            // or claim an extent far beyond `real_size` (which would otherwise
+            // make the reader emit gigabytes of zeros).
+            if off < logical_end {
+                return Err(other(
+                    "sparse block offsets are not ordered and non-overlapping",
+                ));
+            }
+            if end > real_size {
+                return Err(other("sparse block extends past the file's real size"));
+            }
+            if off > logical_end {
+                chunks.push_back(EntryIo::Pad(io::repeat(0).take(off - logical_end)));
+            }
+            data_consumed = data_consumed
+                .checked_add(len)
+                .ok_or_else(|| other("sparse data length overflow"))?;
+            if data_consumed > archive_data_size {
+                return Err(other(
+                    "sparse file consumed more data than the header listed",
+                ));
+            }
+            chunks.push_back(EntryIo::Data(BoundedRead::new(reader, len)));
+            logical_end = end;
+            Ok(())
+        };
+
+        for block in gnu.sparse.iter() {
+            slots_seen += 1;
+            add_block(block)?;
+        }
+
+        if gnu.is_extended() {
+            let mut ext = GnuExtSparseHeader::new();
+            ext.isextended[0] = 1;
+            let mut ext_headers = 0usize;
+            while ext.is_extended() {
+                ext_headers += 1;
+                if ext_headers > MAX_SPARSE_DESCRIPTORS / GNU_EXT_SPARSE_HEADERS_COUNT {
+                    return Err(other("sparse map has too many extension headers"));
+                }
+                if !try_read_all(&mut &self.archive.inner, ext.as_mut_bytes())? {
+                    return Err(other("failed to read extension"));
+                }
+
+                self.next += BLOCK_SIZE;
+                for block in ext.sparse.iter() {
+                    slots_seen += 1;
+                    if slots_seen > MAX_SPARSE_DESCRIPTORS {
+                        return Err(other("sparse map contains too many blocks"));
                     }
+                    add_block(block)?;
                 }
             }
         }
-        if cur != gnu.real_size()? {
+
+        if logical_end != real_size {
             return Err(other(
-                "mismatch in sparse file chunks and \
-                 size in header",
+                "mismatch in sparse file chunks and size in header",
             ));
         }
-        entry.size = cur;
-        if remaining > 0 {
+        if data_consumed != archive_data_size {
             return Err(other(
-                "mismatch in sparse file chunks and \
-                 entry size in header",
+                "mismatch in sparse file chunks and entry size in header",
             ));
         }
+        entry.size = real_size;
         Ok(())
     }
 

@@ -1,0 +1,10 @@
+/Users/lzy/pro/UserFB/workspace/B01927/attempts/20261208T183549978551Z/repo/replay/target/release/deps/filetime-644152a31d83d09f.d: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/filetime-0.2.30/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/filetime-0.2.30/src/unix/mod.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/filetime-0.2.30/src/unix/utimes.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/filetime-0.2.30/src/unix/macos.rs
+
+/Users/lzy/pro/UserFB/workspace/B01927/attempts/20261208T183549978551Z/repo/replay/target/release/deps/libfiletime-644152a31d83d09f.rlib: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/filetime-0.2.30/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/filetime-0.2.30/src/unix/mod.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/filetime-0.2.30/src/unix/utimes.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/filetime-0.2.30/src/unix/macos.rs
+
+/Users/lzy/pro/UserFB/workspace/B01927/attempts/20261208T183549978551Z/repo/replay/target/release/deps/libfiletime-644152a31d83d09f.rmeta: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/filetime-0.2.30/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/filetime-0.2.30/src/unix/mod.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/filetime-0.2.30/src/unix/utimes.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/filetime-0.2.30/src/unix/macos.rs
+
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/filetime-0.2.30/src/lib.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/filetime-0.2.30/src/unix/mod.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/filetime-0.2.30/src/unix/utimes.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/filetime-0.2.30/src/unix/macos.rs:

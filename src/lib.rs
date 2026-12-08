@@ -62,3 +62,17 @@ mod pax;
 fn other(msg: &str) -> Error {
     Error::new(ErrorKind::Other, msg)
 }
+
+/// Maximum size, in bytes, of an extension member (GNU long name/link or PAX
+/// header) that this crate will buffer in memory.
+///
+/// The upload service that consumes this crate runs with a 64 MiB cap on every
+/// single allocation; extension headers declaring more than this are
+/// rejected as malformed/oversized archives instead of being allocated.
+pub(crate) const MAX_EXTENSION_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Maximum number of sparse-map descriptors accepted for one entry (the four
+/// in the GNU header plus the 21 per extended sparse header). This keeps the
+/// per-entry chunk queue and its backing allocation well under the service's
+/// single-allocation cap even for a pathological chain of extension headers.
+pub(crate) const MAX_SPARSE_DESCRIPTORS: usize = 200_000;

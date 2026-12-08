@@ -91,26 +91,52 @@ impl<'entry> Iterator for PaxExtensions<'entry> {
         // the trailing newline. Values may contain arbitrary bytes (binary
         // xattrs in particular), including newlines, so records have to be
         // delimited by their length rather than by searching for '\n'.
+        //
+        // Every failure path below either skips the bad record (advancing by
+        // its declared length) or terminates the iterator, so a malformed
+        // record can never make iteration panic, spin or re-yield the same
+        // error forever.
         let space = match self.data.iter().position(|b| *b == b' ') {
             Some(i) => i,
-            None => return Some(Err(other("malformed pax extension"))),
+            None => {
+                self.data = &[];
+                return Some(Err(other("malformed pax extension")));
+            }
         };
         let len = match str::from_utf8(&self.data[..space])
             .ok()
             .and_then(|len| len.parse::<usize>().ok())
         {
             Some(len) => len,
-            None => return Some(Err(other("malformed pax extension"))),
+            None => {
+                self.data = &[];
+                return Some(Err(other("malformed pax extension")));
+            }
         };
-        let record = &self.data[space + 1..len - 1];
-        if self.data[len - 1] != b'\n' {
+
+        // The frame must fit inside the bytes we actually have and contain at
+        // least the length digits, the separating space, a "key=value" body
+        // and the trailing newline. Checking before any slicing keeps this
+        // panic-free even when the declared length is absurd (e.g. a header
+        // claiming a multi-gigabyte record in a tiny archive).
+        if len < space + 3 || len > self.data.len() {
+            self.data = &[];
             return Some(Err(other("malformed pax extension")));
         }
+        if self.data[len - 1] != b'\n' {
+            self.data = &[];
+            return Some(Err(other("malformed pax extension")));
+        }
+
+        let record = &self.data[space + 1..len - 1];
+        // Consume the whole frame now, before validating the key/value split,
+        // so callers that keep iterating after an `Err` make progress.
+        self.data = &self.data[len..];
+
         let equals = match record.iter().position(|b| *b == b'=') {
             Some(i) => i,
             None => return Some(Err(other("malformed pax extension"))),
         };
-        self.data = &self.data[len..];
 
         Some(Ok(PaxExtension {
             key: &record[..equals],
