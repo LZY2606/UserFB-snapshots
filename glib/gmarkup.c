@@ -90,6 +90,16 @@ struct _GMarkupParseContext
   MarkupLocation tag_start;
   MarkupLocation attr_start;
 
+  /* Sorted global byte offsets of every '\n' in the stream fed so far.
+   * Used to resolve line/column coordinates from byte offsets in a way
+   * that is independent of how the stream was split into chunks. */
+  gsize *newline_offsets;
+  gsize n_newlines;
+  gsize alloc_newlines;
+
+  /* Number of non-empty g_markup_parse_context_parse() calls seen. */
+  gsize parse_call_count;
+
   GMarkupParseState state;
 
   gpointer user_data;
@@ -201,6 +211,11 @@ g_markup_parse_context_new (const GMarkupParser *parser,
   context->tag_start.chars = 1;
   context->tag_start.offset = 0;
 
+  context->newline_offsets = NULL;
+  context->n_newlines = 0;
+  context->alloc_newlines = 0;
+  context->parse_call_count = 0;
+
   context->partial_chunk = NULL;
   context->spare_chunks = NULL;
   context->spare_list_nodes = NULL;
@@ -310,6 +325,7 @@ g_markup_parse_context_free (GMarkupParseContext *context)
   g_free (context->attr_values);
   g_free (context->attr_pos);
   g_free (context->attr_end);
+  g_free (context->newline_offsets);
 
   g_slist_free_full (context->tag_stack_gstr, string_full_free);
   g_slist_free (context->tag_stack);
@@ -788,6 +804,104 @@ xml_isspace (char c)
   return c == ' ' || c == '\t' || c == '\n' || c == '\r';
 }
 
+/* Record the global byte offsets of every '\n' byte in a chunk that is
+ * about to be parsed.  The resulting sorted index lets line/column
+ * coordinates be derived from a byte offset without depending on how the
+ * document was split into g_markup_parse_context_parse() calls.
+ *
+ * A newline at global offset 0 is deliberately not recorded: the parser
+ * starts with pos = (line 1, char 1, offset 0) and never advances onto
+ * that first byte, so the incremental tracker never applies a line break
+ * for it.  resolve_location() must reproduce that exact behaviour.
+ */
+static void
+record_newlines (GMarkupParseContext *context,
+                 const gchar         *text,
+                 gsize                text_len,
+                 gsize                base_offset)
+{
+  gsize i;
+
+  for (i = 0; i < text_len; i++)
+    {
+      gsize offset;
+
+      if (text[i] != '\n')
+        continue;
+
+      offset = base_offset + i;
+      if (offset == 0)
+        continue;
+
+      if (context->n_newlines == context->alloc_newlines)
+        {
+          gsize new_alloc = context->alloc_newlines
+                            ? context->alloc_newlines + context->alloc_newlines / 4 + 16
+                            : 64;
+          context->newline_offsets =
+            g_realloc_n (context->newline_offsets, new_alloc, sizeof (gsize));
+          context->alloc_newlines = new_alloc;
+        }
+
+      context->newline_offsets[context->n_newlines++] = offset;
+    }
+}
+
+/* Resolve the 1-based line and character coordinates that the incremental
+ * byte tracker assigns to the given global byte @offset.  This is the same
+ * mapping the parser produces for a single whole-buffer parse: landing on
+ * a '\n' starts a new line at character 1, while every other byte is one
+ * column past the previous one.
+ */
+static MarkupLocation
+resolve_location (GMarkupParseContext *context,
+                  gsize                offset)
+{
+  MarkupLocation loc;
+  gsize lo = 0;
+  gsize hi = context->n_newlines;
+  gsize k; /* number of recorded newlines with offset <= @offset */
+
+  while (lo < hi)
+    {
+      gsize mid = lo + (hi - lo) / 2;
+
+      if (context->newline_offsets[mid] <= offset)
+        lo = mid + 1;
+      else
+        hi = mid;
+    }
+  k = lo;
+
+  loc.offset = offset;
+
+  if (offset == 0)
+    {
+      loc.lines = 1;
+      loc.chars = 1;
+      return loc;
+    }
+
+  /* The offset itself is a newline: the tracker reset to line k+1, char 1. */
+  if (k > 0 && context->newline_offsets[k - 1] == offset)
+    {
+      loc.lines = 1 + k;
+      loc.chars = 1;
+      return loc;
+    }
+
+  /* For a non-newline offset the line count is the number of newlines
+   * before it plus one; the column is counted from the most recent
+   * newline (or from the start of the document). */
+  loc.lines = 1 + k;
+  if (k == 0)
+    loc.chars = offset + 1;
+  else
+    loc.chars = 1 + (offset - context->newline_offsets[k - 1]);
+
+  return loc;
+}
+
 static void
 skip_spaces (GMarkupParseContext *context)
 {
@@ -835,7 +949,15 @@ add_to_partial (GMarkupParseContext *context,
 {
   if (context->partial_chunk == NULL)
     { /* allocate a new chunk to parse into */
-      context->partial_chunk = g_string_sized_new (MAX (28, text_end - text_start));
+      if (context->spare_chunks != NULL)
+        {
+          GSList *node = context->spare_chunks;
+          context->spare_chunks = g_slist_remove_link (context->spare_chunks, node);
+          context->partial_chunk = node->data;
+          free_list_node (context, node);
+        }
+      else
+        context->partial_chunk = g_string_sized_new (MAX (28, text_end - text_start));
     }
 
   if (text_start != text_end)
@@ -1125,6 +1247,23 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
   context->current_text_end = context->current_text + text_len;
   context->iter = context->current_text;
   context->start = context->iter;
+
+  /* Build the global newline index for this chunk.  context->pos.offset
+   * already holds the global byte offset of the first byte of this chunk,
+   * because advance_char() maintains it across calls. */
+  record_newlines (context, text, (gsize) text_len, context->pos.offset);
+  context->parse_call_count++;
+
+  if (context->parse_call_count > 1 && text[0] == '\n')
+    {
+      /* The last advance of the previous call moved the cursor onto this
+       * newline exactly at the previous chunk's end; advance_char() skips
+       * its line accounting when the cursor reaches current_text_end.
+       * Replay the missing newline transition here so that line/column
+       * state evolves exactly as it would for one whole-buffer parse. */
+      context->pos.lines++;
+      context->pos.chars = 1;
+    }
 
   while (context->iter != context->current_text_end)
     {
@@ -2098,19 +2237,30 @@ g_markup_parse_context_get_attribute_position (GMarkupParseContext *context,
                                                size_t              *end_chars,
                                                size_t              *end_offset)
 {
+  MarkupLocation start_loc;
+  MarkupLocation end_loc;
+
   g_return_if_fail (context != NULL);
   g_return_if_fail (context->cur_attr >= 0 && attr <= (unsigned int) context->cur_attr);
 
+  /* Resolve line/column from the stored global byte offsets using the
+   * newline index.  The stored coordinates were captured while parsing and
+   * can straddle a chunk boundary; deriving them from the offsets makes
+   * the result identical for every possible chunking of the document.
+   * The offsets themselves are always global and chunk-independent. */
+  start_loc = resolve_location (context, context->attr_pos[attr].offset);
+  end_loc = resolve_location (context, context->attr_end[attr].offset);
+
   if (start_lines)
-    *start_lines = context->attr_pos[attr].lines;
+    *start_lines = start_loc.lines;
   if (start_chars)
-    *start_chars = context->attr_pos[attr].chars;
+    *start_chars = start_loc.chars;
   if (start_offset)
     *start_offset = context->attr_pos[attr].offset;
   if (end_lines)
-    *end_lines = context->attr_end[attr].lines;
+    *end_lines = end_loc.lines;
   if (end_chars)
-    *end_chars = context->attr_end[attr].chars;
+    *end_chars = end_loc.chars;
   if (end_offset)
     *end_offset = context->attr_end[attr].offset;
 }
