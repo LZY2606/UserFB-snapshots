@@ -273,6 +273,15 @@ type Reader struct {
 	// encountered during WAL replay was the logical EOF or confirmed corruption.
 	invalidOffset uint64
 
+	// recyclableSeen is set once a chunk using the recyclable (or WAL sync)
+	// wire format has been encountered in the stream. A log written by
+	// LogWriter in the recyclable format tags every chunk with the WAL file
+	// number, so after the first such chunk any untagged legacy chunk can only
+	// be leftover data from a previous incarnation of a recycled file (or
+	// corruption). A stream whose first chunks use the legacy format is an
+	// old-format log written by Writer and is read in legacy mode.
+	recyclableSeen bool
+
 	// loggerForTesting is a logging helper used by the Reader to accumulate log messages.
 	loggerForTesting loggerForTesting
 }
@@ -355,7 +364,19 @@ func (r *Reader) nextChunk(wantFirst bool) error {
 				r.invalidOffset = uint64(r.blockNum)*blockSize + uint64(r.begin)
 				return ErrInvalidChunk
 			}
+			if wireFormat == legacyWireFormat && r.recyclableSeen {
+				// The stream already contains a recyclable-format chunk of the
+				// current incarnation. The LogWriter tags every chunk of such a
+				// log with its file number, so an untagged legacy chunk here is
+				// leftover data from an older incarnation of a recycled file
+				// (or corruption). Reject it instead of reassembling it into
+				// the current record. A stream that starts with legacy chunks
+				// is an old-format log written by Writer and is read normally.
+				r.invalidOffset = uint64(r.blockNum)*blockSize + uint64(r.begin)
+				return ErrInvalidChunk
+			}
 			if wireFormat == recyclableWireFormat || wireFormat == walSyncWireFormat {
+				r.recyclableSeen = true
 				if r.end+headerSize > r.n {
 					r.invalidOffset = uint64(r.blockNum)*blockSize + uint64(r.begin)
 					return ErrInvalidChunk
@@ -627,6 +648,7 @@ func (r *Reader) seekRecord(offset int64) error {
 	// Clear the state of the internal reader.
 	r.begin, r.end, r.n = 0, 0, 0
 	r.blockNum, r.last = -1, false
+	r.recyclableSeen = false
 	if r.err = r.nextChunk(false); r.err != nil {
 		return r.err
 	}

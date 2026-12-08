@@ -1071,29 +1071,32 @@ func (w *LogWriter) emitFragmentRecyclable(n int, p []byte) (remainingP []byte) 
 	b := w.block
 	i := b.written.Load()
 	first := n == 0
+	// Every chunk of a record written in the recyclable format carries the
+	// WAL file's log number, including continuation chunks that cross a block
+	// boundary. Tagging continuations is what allows the reader to distinguish
+	// chunks of the current incarnation from bytes left behind in a recycled
+	// file when a crash truncates the new log's writes. Continuation chunks
+	// must not fall back to the untagged legacy header: otherwise a new first
+	// chunk could be reassembled with a valid continuation chunk from the
+	// file's previous incarnation.
 	headerSize := int32(recyclableHeaderSize)
-	if !first {
-		headerSize = legacyHeaderSize
-	}
 	last := blockSize-i-headerSize >= int32(len(p))
 
 	if last {
 		if first {
 			b.buf[i+6] = recyclableFullChunkEncoding
 		} else {
-			b.buf[i+6] = lastChunkEncoding
+			b.buf[i+6] = recyclableLastChunkEncoding
 		}
 	} else {
 		if first {
 			b.buf[i+6] = recyclableFirstChunkEncoding
 		} else {
-			b.buf[i+6] = middleChunkEncoding
+			b.buf[i+6] = recyclableMiddleChunkEncoding
 		}
 	}
 
-	if first {
-		binary.LittleEndian.PutUint32(b.buf[i+7:i+11], w.logNum)
-	}
+	binary.LittleEndian.PutUint32(b.buf[i+7:i+11], w.logNum)
 
 	r := copy(b.buf[i+headerSize:], p)
 	j := i + headerSize + int32(r)

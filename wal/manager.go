@@ -238,7 +238,6 @@ func (m *StandaloneManager) Create(wn NumWAL) (*Writer, error) {
 		finfo, err := newLogFile.Stat()
 		if err == nil {
 			newLogSize = uint64(finfo.Size())
-			err = scrubRecycledLog(newLogFile, int64(newLogSize))
 		}
 		err = firstError(err, m.recycler.Pop(recycleLog.FileNum))
 		if err != nil {
@@ -254,19 +253,6 @@ func (m *StandaloneManager) Create(wn NumWAL) (*Writer, error) {
 		WALMinSyncInterval: m.o.MinSyncInterval,
 	})
 	return &Writer{LogWriter: w, m: m, num: wn, file: newLogFile}, nil
-}
-
-// scrubRecycledLog overwrites the previous contents of a recycled log so that
-// replay never observes data from the file's previous incarnation.
-func scrubRecycledLog(f File, size int64) error {
-	var zeros [64 << 10]byte
-	for off := int64(0); off < size; off += int64(len(zeros)) {
-		n := min(int64(len(zeros)), size-off)
-		if _, err := f.WriteAt(zeros[:n], off); err != nil {
-			return err
-		}
-	}
-	return f.Sync()
 }
 
 // Close is a no-op; writers are closed individually.
