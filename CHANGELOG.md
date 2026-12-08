@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Decode long quoted values in linear time. The previous quoted-value scan
+  restarted its search for the closing quote at every backslash, which made
+  records dense with escapes quadratic, and the decoder relied on
+  `bufio.Scanner`, whose buffer growth repeatedly moved an entire long line
+  when the underlying reader delivered small reads. The decoder now uses a
+  purpose-built line reader that never moves the line being assembled and
+  only searches newly read bytes, together with a single-pass quoted-value
+  parser. Decoded records, errors, line length limits and allocation
+  behavior are unchanged.
+
 ## [0.6.1] - 2025-10-05
 
 ### Fixed

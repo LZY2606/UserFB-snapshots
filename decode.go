@@ -8,13 +8,143 @@ import (
 	"unicode/utf8"
 )
 
+// initialBufferSize matches the starting buffer bufio.NewScanner used to
+// give a Decoder created with NewDecoder.
+const initialBufferSize = 4096
+
+// lineReader reads newline-delimited lines from an io.Reader.
+//
+// It is a purpose-built replacement for the bufio.Scanner/ScanLines pair the
+// Decoder used previously. It keeps the same observable behavior:
+//   - lines are split on '\n', and a single trailing '\r' is stripped from
+//     every returned line, including a final line that has no trailing
+//     '\n' (matching bufio.ScanLines);
+//   - a line longer than maxSize causes bufio.ErrTooLong;
+//   - a non-empty remainder after the final '\n' is delivered as one last
+//     line before any read error (including io.EOF) is reported.
+//
+// Unlike bufio.Scanner, buffered bytes that belong to the line currently
+// being assembled are never moved: the buffer grows instead, and the newline
+// search only ever inspects bytes that arrived since the previous search, so
+// feeding very long lines through arbitrarily small Read calls stays linear
+// in the number of bytes read.
+type lineReader struct {
+	r          io.Reader
+	buf        []byte // len(buf) == cap(buf); valid bytes are buf[:end]
+	start      int    // index of the first byte not yet returned as a line
+	end        int    // one past the last byte currently buffered
+	scanTo     int    // indices below scanTo are known not to hold a '\n'
+	emptyReads int    // consecutive Read calls that returned (0, nil)
+	maxSize    int
+	err        error
+}
+
+func newLineReader(r io.Reader, initialSize, maxSize int) *lineReader {
+	return &lineReader{
+		r:       r,
+		buf:     make([]byte, initialSize),
+		maxSize: maxSize,
+	}
+}
+
+// nextLine returns the next line without its terminating '\n' (and without a
+// preceding '\r'). It returns io.EOF once the input is fully consumed.
+func (l *lineReader) nextLine() ([]byte, error) {
+	if l.scanTo < l.start {
+		l.scanTo = l.start
+	}
+	for {
+		if i := bytes.IndexByte(l.buf[l.scanTo:l.end], '\n'); i >= 0 {
+			nl := l.scanTo + i
+			line := l.buf[l.start:nl]
+			l.start = nl + 1
+			l.scanTo = l.start
+			if len(line) > 0 && line[len(line)-1] == '\r' {
+				line = line[:len(line)-1]
+			}
+			return line, nil
+		}
+		l.scanTo = l.end
+		if l.err != nil {
+			// Mirror bufio.Scanner: hand over whatever remains before
+			// surfacing the error that produced it.
+			if l.end > l.start {
+				line := l.buf[l.start:l.end]
+				l.start = l.end
+				if len(line) > 0 && line[len(line)-1] == '\r' {
+					line = line[:len(line)-1]
+				}
+				return line, nil
+			}
+			return nil, l.err
+		}
+		if err := l.fill(); err != nil {
+			return nil, err
+		}
+	}
+}
+
+// maxConsecutiveEmptyReads matches the guard in bufio.Scanner: a Reader that
+// keeps returning zero bytes without an error makes no progress.
+const maxConsecutiveEmptyReads = 100
+
+// fill makes room and reads at least one more byte into the buffer.
+func (l *lineReader) fill() error {
+	// Reclaim space occupied by lines already returned, but only once the
+	// buffer is actually full, matching bufio.Scanner: a line handed out by
+	// nextLine keeps its bytes until the storage is needed again. The line
+	// currently being assembled always starts at index 0, so its bytes are
+	// never moved.
+	if l.end == len(l.buf) && l.start > 0 {
+		copy(l.buf, l.buf[l.start:l.end])
+		l.scanTo -= l.start
+		l.end -= l.start
+		l.start = 0
+		if l.scanTo < 0 {
+			l.scanTo = 0
+		}
+	}
+	if l.end == len(l.buf) {
+		if len(l.buf) >= l.maxSize {
+			return bufio.ErrTooLong
+		}
+		newCap := len(l.buf) * 2
+		if newCap > l.maxSize || newCap < 0 {
+			newCap = l.maxSize
+		}
+		grown := make([]byte, newCap)
+		copy(grown, l.buf[:l.end])
+		l.buf = grown
+	}
+	// io.Reader permits Read to return (0, nil); retry, then give up exactly
+	// where bufio.Scanner would: the counter persists across fill calls and
+	// resets as soon as a read delivers data or an error.
+	for {
+		n, err := l.r.Read(l.buf[l.end:])
+		l.end += n
+		if n > 0 || err != nil {
+			l.emptyReads = 0
+			if err != nil {
+				l.err = err
+			}
+			return nil
+		}
+		l.emptyReads++
+		if l.emptyReads > maxConsecutiveEmptyReads {
+			l.err = io.ErrNoProgress
+			return l.err
+		}
+	}
+}
+
 // A Decoder reads and decodes logfmt records from an input stream.
 type Decoder struct {
 	pos     int
 	key     []byte
 	value   []byte
 	lineNum int
-	s       *bufio.Scanner
+	r       *lineReader
+	line    []byte
 	err     error
 }
 
@@ -23,10 +153,9 @@ type Decoder struct {
 // The decoder introduces its own buffering and may read data from r beyond
 // the logfmt records requested.
 func NewDecoder(r io.Reader) *Decoder {
-	dec := &Decoder{
-		s: bufio.NewScanner(r),
+	return &Decoder{
+		r: newLineReader(r, initialBufferSize, bufio.MaxScanTokenSize),
 	}
-	return dec
 }
 
 // NewDecoderSize returns a new decoder that reads from r.
@@ -38,12 +167,9 @@ func NewDecoder(r io.Reader) *Decoder {
 // If a log line is longer than the size argument, the Decoder will return
 // a bufio.ErrTooLong error.
 func NewDecoderSize(r io.Reader, size int) *Decoder {
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 0, size), size)
-	dec := &Decoder{
-		s: scanner,
+	return &Decoder{
+		r: newLineReader(r, size, size),
 	}
-	return dec
 }
 
 // ScanRecord advances the Decoder to the next record, which can then be
@@ -55,10 +181,14 @@ func (dec *Decoder) ScanRecord() bool {
 	if dec.err != nil {
 		return false
 	}
-	if !dec.s.Scan() {
-		dec.err = dec.s.Err()
+	line, err := dec.r.nextLine()
+	if err != nil {
+		if err != io.EOF {
+			dec.err = err
+		}
 		return false
 	}
+	dec.line = line
 	dec.lineNum++
 	dec.pos = 0
 	return true
@@ -74,7 +204,7 @@ func (dec *Decoder) ScanKeyval() bool {
 		return false
 	}
 
-	line := dec.s.Bytes()
+	line := dec.line
 
 	// garbage
 	for p, c := range line[dec.pos:] {
@@ -174,18 +304,31 @@ qvalue:
 		invalidQuote = "invalid quoted value"
 	)
 
-	hasEsc := false
 	start = dec.pos
-	p := dec.pos + 1
-	for {
-		q := bytes.IndexByte(line[p:], '"')
-		if q < 0 {
-			break
-		}
+	// Fast path: the first quote is the closing one and no backslash
+	// precedes it. Both scans are single linear SIMD sweeps.
+	p := start + 1
+	if q := bytes.IndexByte(line[p:], '"'); q >= 0 {
 		q += p
-		b := bytes.IndexByte(line[p:q], '\\')
-		if b < 0 {
+		if bytes.IndexByte(line[p:q], '\\') < 0 {
 			dec.pos = q + 1
+			if q > start+1 {
+				dec.value = line[start+1 : q]
+			}
+			return true
+		}
+	}
+	// Slow path: the value contains backslashes. Walk the quoted value once,
+	// treating a backslash as quoting the byte that follows it.
+	hasEsc := false
+	i := p
+	for i < len(line) {
+		switch line[i] {
+		case '\\':
+			hasEsc = true
+			i += 2
+		case '"':
+			dec.pos = i + 1
 			if hasEsc {
 				v, ok := unquoteBytes(line[start:dec.pos])
 				if !ok {
@@ -193,19 +336,12 @@ qvalue:
 					return false
 				}
 				dec.value = v
-			} else {
-				start++
-				end := dec.pos - 1
-				if end > start {
-					dec.value = line[start:end]
-				}
+			} else if i > start+1 {
+				dec.value = line[start+1 : i]
 			}
 			return true
-		}
-		hasEsc = true
-		p += b + 2
-		if p >= len(line) {
-			break
+		default:
+			i++
 		}
 	}
 	dec.pos = len(line)
