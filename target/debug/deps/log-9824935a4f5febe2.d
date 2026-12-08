@@ -1,0 +1,10 @@
+/Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/target/debug/deps/log-9824935a4f5febe2.d: /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/log/src/lib.rs /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/log/src/macros.rs /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/log/src/serde.rs /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/log/src/__private_api.rs
+
+/Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/target/debug/deps/liblog-9824935a4f5febe2.rlib: /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/log/src/lib.rs /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/log/src/macros.rs /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/log/src/serde.rs /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/log/src/__private_api.rs
+
+/Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/target/debug/deps/liblog-9824935a4f5febe2.rmeta: /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/log/src/lib.rs /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/log/src/macros.rs /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/log/src/serde.rs /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/log/src/__private_api.rs
+
+/Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/log/src/lib.rs:
+/Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/log/src/macros.rs:
+/Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/log/src/serde.rs:
+/Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/log/src/__private_api.rs:

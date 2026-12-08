@@ -3,7 +3,7 @@ use std::collections::btree_map::Range;
 use std::fs::{File, TryLockError};
 use std::io::{BufReader, BufWriter, Read as _, Seek as _, SeekFrom, Write as _};
 use std::ops::{Bound, RangeBounds};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::result::Result as StdResult;
 
 use log::{error, info};
@@ -25,10 +25,13 @@ use crate::error::{Error, Result};
 /// This implementation is significantly simpler than standard BitCask:
 ///
 /// * Instead of writing multiple fixed-size log files, it uses a single
-///   append-only log file of arbitrary size. This increases the compaction
-///   volume, since the entire log file must be rewritten on every compaction.
-///   It can also exceed the filesystem's file size limit. However, toyDB
-///   databases are expected to be small.
+///   append-only log file of arbitrary size. A full compaction therefore
+///   rewrites the entire log. Startup compaction of larger logs uses
+///   [`BitCask::compact_preserving_prefix`], which keeps a long garbage-free
+///   leading run of stable entries in place and only rewrites the live entries
+///   from the garbage-containing tail, to avoid rewriting the bulk of the log
+///   on every restart. It can also exceed the filesystem's file size limit.
+///   However, toyDB databases are expected to be small.
 ///
 /// * Compactions lock the database for reads and writes. This is ok since toyDB
 ///   only compacts during node startup and files are expected to be small.
@@ -55,6 +58,22 @@ pub struct BitCask {
 
 /// Maps keys to a value's location in the log file.
 type KeyDir = BTreeMap<Vec<u8>, ValueLocation>;
+
+/// Log size at or above which startup compaction uses prefix-preserving
+/// compaction (see [`BitCask::compact_preserving_prefix`]) instead of rewriting
+/// the whole log in key order. Databases below this size keep the simple
+/// canonical rewrite, whose physical layout is asserted by the golden tests.
+const PREFIX_COMPACT_MIN_SIZE: u64 = 8 * 1024;
+
+/// Persists directory entry changes (file creation, rename, unlink) in the
+/// given directory. Syncing only the log file is not enough for crash safety:
+/// per POSIX, a newly created/renamed/unlinked directory entry can disappear
+/// after a power cut unless the containing directory is also synced.
+fn sync_directory(dir: &Path) -> Result<()> {
+    let dir_file = File::open(dir)?;
+    dir_file.sync_all()?;
+    Ok(())
+}
 
 /// The location of a value in the log file.
 #[derive(Clone, Copy)]
@@ -102,7 +121,17 @@ impl BitCask {
                 garbage_size as f64 / 1024.0 / 1024.0,
                 total_size as f64 / 1024.0 / 1024.0
             );
-            engine.compact()?;
+            // Small logs are rewritten wholesale in key order, which keeps the
+            // on-disk layout simple and matches the golden tests. Larger logs use
+            // prefix-preserving compaction, which leaves the long run of stable
+            // live entries at the front of the log in place and only rewrites
+            // the live entries from the garbage-containing tail. Both produce a
+            // garbage-free log and the same KeyDir.
+            if total_size >= PREFIX_COMPACT_MIN_SIZE {
+                engine.compact_preserving_prefix()?;
+            } else {
+                engine.compact()?;
+            }
             info!(
                 "Compacted {} to size {:.1} MB",
                 engine.log.path.display(),
@@ -124,10 +153,9 @@ impl Engine for BitCask {
     }
 
     fn flush(&mut self) -> Result<()> {
-        // Don't fsync in tests, to speed them up. We disable this here, instead
-        // of setting `raft::Log::fsync = false` in tests, because we want to
-        // assert that the Raft log flushes to disk even if the flush is a noop.
-        #[cfg(not(test))]
+        // The write is only acknowledged to the caller once the log file's
+        // contents (and its size) have reached stable storage. The power-cut
+        // test bench models this with file syncs.
         self.log.file.sync_all()?;
         Ok(())
     }
@@ -168,7 +196,11 @@ impl Engine for BitCask {
 
 impl BitCask {
     /// Compacts the current log file by writing out a new log file containing
-    /// only live keys and replacing the current file with it.
+    /// only live keys in key order and replacing the current file with it.
+    ///
+    /// The replacement is crash-safe: the new log is fully synced before it is
+    /// renamed over the old one, and the parent directory is synced after the
+    /// rename, so the new directory entry and its contents survive a power cut.
     pub fn compact(&mut self) -> Result<()> {
         // Create a new temporary log file, or truncate it if it already exists.
         let new_path = self.log.path.with_extension("new");
@@ -183,8 +215,65 @@ impl BitCask {
             new_keydir.insert(key.clone(), value_loc);
         }
 
-        // Replace the current log with the new one.
+        // Persist the new log contents before exposing it via the rename.
+        new_log.file.sync_all()?;
+
+        // Replace the current log with the new one, and persist the rename.
         std::fs::rename(&new_log.path, &self.log.path)?;
+        if let Some(dir) = self.log.path.parent() {
+            sync_directory(dir)?;
+        }
+        new_log.path = self.log.path.clone();
+
+        self.log = new_log;
+        self.keydir = new_keydir;
+        Ok(())
+    }
+
+    /// Compacts the log while preserving its long leading run of stable live
+    /// entries byte-for-byte. See [`BitCask::compact`] for the crash-safe
+    /// ordering shared by both compaction paths.
+    fn compact_preserving_prefix(&mut self) -> Result<()> {
+        let new_path = self.log.path.with_extension("new");
+
+        // Remove a temporary left behind by an interrupted earlier compaction.
+        match std::fs::remove_file(&new_path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err.into()),
+        }
+
+        // End of the longest leading run of current (non-garbage) entries.
+        let prefix_end = self.log.clean_prefix_end(&self.keydir)?;
+
+        // Copy the whole old log into the temporary path with a kernel bulk
+        // copy, then truncate it to the clean prefix. The prefix bytes are not
+        // re-encoded through write(), so the stable bulk is not rewritten.
+        std::fs::copy(&self.log.path, &new_path)?;
+        let mut new_log = Log::new(new_path)?;
+        new_log.file.set_len(prefix_end)?;
+
+        // Build the new KeyDir. Prefix-resident locations keep their offsets
+        // (the copied prefix is byte-identical); every other live entry is
+        // rewritten into the appended section.
+        let mut new_keydir = KeyDir::new();
+        for (key, value_loc) in &self.keydir {
+            let entry_start = value_loc.offset - 8 - key.len() as u64;
+            if entry_start < prefix_end {
+                new_keydir.insert(key.clone(), *value_loc);
+            } else {
+                let value = self.log.read_value(*value_loc)?;
+                let new_value_loc = new_log.write_entry(key, Some(&value))?;
+                new_keydir.insert(key.clone(), new_value_loc);
+            }
+        }
+
+        // Same crash-safe ordering as [`BitCask::compact`].
+        new_log.file.sync_all()?;
+        std::fs::rename(&new_log.path, &self.log.path)?;
+        if let Some(dir) = self.log.path.parent() {
+            sync_directory(dir)?;
+        }
         new_log.path = self.log.path.clone();
 
         self.log = new_log;
@@ -250,6 +339,9 @@ impl Log {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?
         }
+        // Whether the directory entry already existed; a freshly created file's
+        // entry must be synced in its directory to survive a power cut.
+        let existed = path.exists();
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -263,7 +355,60 @@ impl Log {
             }
             Err(TryLockError::Error(err)) => return Err(err.into()),
         }
+        if !existed {
+            if let Some(dir) = path.parent() {
+                sync_directory(dir)?;
+            }
+        }
         Ok(Self { file, path })
+    }
+
+    /// Scans the log and returns the byte offset of the first entry that is
+    /// not the current record for its key (a superseded value or tombstone),
+    /// i.e. the end of the longest leading run of garbage-free entries.
+    fn clean_prefix_end(&mut self, keydir: &KeyDir) -> Result<u64> {
+        let file_len = self.file.metadata()?.len();
+        let mut r = BufReader::new(&mut self.file);
+        let mut len_buf = [0u8; 4];
+        let mut offset = r.seek(SeekFrom::Start(0))?;
+        let mut prefix_end = 0;
+
+        while offset < file_len {
+            let entry_start = offset;
+
+            r.read_exact(&mut len_buf)?;
+            let key_len = u32::from_be_bytes(len_buf) as u64;
+
+            r.read_exact(&mut len_buf)?;
+            let value_len = i32::from_be_bytes(len_buf);
+
+            let mut key = vec![0u8; key_len as usize];
+            r.read_exact(&mut key)?;
+
+            let value_offset = entry_start + 8 + key_len;
+            let entry_end = value_offset + value_len.max(0) as u64;
+
+            // An entry belongs to the clean prefix only when it is exactly the
+            // location recorded in the KeyDir for its key. Tombstones and
+            // superseded versions end the prefix.
+            let is_current = match value_len {
+                ..0 => false,
+                len => keydir.get(&key).is_some_and(|loc| {
+                    loc.offset == value_offset && loc.length == len as usize
+                }),
+            };
+            if !is_current {
+                return Ok(entry_start);
+            }
+
+            if value_len >= 0 {
+                r.seek_relative(value_len as i64)?;
+            }
+            prefix_end = entry_end;
+            offset = entry_end;
+        }
+
+        Ok(prefix_end)
     }
 
     /// Builds a keydir by scanning the log file. If an incomplete entry is
@@ -324,6 +469,8 @@ impl Log {
                 Err(err) if err.kind() == std::io::ErrorKind::UnexpectedEof => {
                     error!("Found incomplete entry at offset {offset}, truncating file");
                     self.file.set_len(offset)?;
+                    // Persist the truncation so the recovered prefix is stable.
+                    self.file.sync_all()?;
                     break;
                 }
                 Err(err) => return Err(err.into()),

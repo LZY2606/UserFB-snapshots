@@ -1,0 +1,10 @@
+/Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/target/debug/deps/goldenscript-a714cf74ab154b09.d: /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/goldenscript/src/lib.rs /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/goldenscript/src/command.rs /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/goldenscript/src/parser.rs /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/goldenscript/src/runner.rs
+
+/Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/target/debug/deps/libgoldenscript-a714cf74ab154b09.rlib: /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/goldenscript/src/lib.rs /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/goldenscript/src/command.rs /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/goldenscript/src/parser.rs /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/goldenscript/src/runner.rs
+
+/Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/target/debug/deps/libgoldenscript-a714cf74ab154b09.rmeta: /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/goldenscript/src/lib.rs /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/goldenscript/src/command.rs /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/goldenscript/src/parser.rs /Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/goldenscript/src/runner.rs
+
+/Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/goldenscript/src/lib.rs:
+/Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/goldenscript/src/command.rs:
+/Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/goldenscript/src/parser.rs:
+/Users/lzy/pro/UserFB/workspace/B02042/attempts/20261208T184002100081Z/repo/vendor/goldenscript/src/runner.rs:
