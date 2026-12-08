@@ -1,0 +1,25 @@
+[package]
+name = "quick-xml"
+version = "0.42.0"
+description = "High performance xml reader and writer"
+edition = "2024"
+repository = "https://github.com/tafia/quick-xml"
+license = "MIT"
+rust-version = "1.86"
+
+[dependencies]
+memchr = "2.1"
+
+[dev-dependencies]
+pretty_assertions = "1.4"
+
+[lib]
+bench = false
+
+[features]
+default = []
+escape-html = []
+overlapped-lists = []
+
+[lints.rust]
+unexpected_cfgs = { level = "allow" }
