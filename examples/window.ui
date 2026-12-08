@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <template class="ExampleWindow" parent="GtkApplicationWindow">
+    <property name="title">Example</property>
+    <property name="default-width">640</property>
+    <child>
+      <object class="GtkBox" id="box"
+              orientation="vertical"
+              spacing="6">
+        <child>
+          <object class="GtkLabel" id="label">
+            <property name="label" translatable="yes">Hello &amp; welcome</property>
+          </object>
+        </child>
+        <!-- buttons -->
+        <child>
+          <object class="GtkButton" id="ok"
+                  label="OK"/>
+        </child>
+      </object>
+    </child>
+  </template>
+</interface>
