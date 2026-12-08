@@ -58,18 +58,25 @@ typedef struct {
     uint16_t input_buffer_size; /* input buffer size */
 #endif
 
-    /* Decoded history, used to resolve back-references and to reject
-     * ones that point before the start of the stream. */
-    uint8_t *hist;
-    size_t hist_len;
-    size_t hist_cap;
-    const uint8_t *br_src;      /* source of the pending back-reference */
+    /* Fixed-size sliding window of decoded bytes, used to resolve
+     * back-references and to reject ones that point before the start of
+     * the stream. A back-reference can never reach farther back than the
+     * window (2^window_sz2 bytes), so the ring never grows with input or
+     * output length. */
+    uint8_t *window;           /* ring buffer holding recent output */
+    uint8_t *input_buf;        /* start of the input buffer */
+    size_t hist_len;           /* total decoded bytes (capped for indexing) */
+    size_t window_mask;        /* ring size - 1; ring size is a power of 2 */
+    size_t write_pos;          /* ring index where the next byte is stored */
+    uint16_t br_offset;        /* negative offset of the pending back-ref */
+    uint16_t br_src_pos;       /* ring index of its next source byte */
 
 #if HEATSHRINK_DYNAMIC_ALLOC
-    /* Input buffer */
+    /* Window and input buffers follow the struct. */
     uint8_t buffers[];
 #else
-    /* Input buffer */
+    /* Window and input buffers are embedded for static allocation. */
+    uint8_t window_buf[1 << HEATSHRINK_STATIC_WINDOW_BITS];
     uint8_t buffers[HEATSHRINK_DECODER_INPUT_BUFFER_SIZE(_)];
 #endif
 } heatshrink_decoder;
