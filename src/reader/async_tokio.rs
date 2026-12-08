@@ -569,6 +569,7 @@ impl<R: AsyncBufRead + Unpin> NsReader<R> {
 #[cfg(test)]
 mod test {
     use super::TokioAdapter;
+    use crate::reader::EventBuf;
     use crate::reader::test::check;
 
     check!(

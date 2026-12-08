@@ -357,13 +357,29 @@ impl ReaderState {
         }
     }
 
+    /// Returns the name of the self-closing element for which a synthetic
+    /// [`Event::End`] must be emitted (see [`ParseState::InsideEmpty`]).
+    /// The name stays in the opened-elements stack until
+    /// [`pop_expanded_empty`](Self::pop_expanded_empty) is called.
     #[inline]
-    pub fn close_expanded_empty(&mut self) -> BytesEnd<'static> {
+    pub fn expanded_empty_name(&self) -> &str {
+        let start = *self
+            .opened_starts
+            .last()
+            .expect("InsideEmpty state must have an opened element");
+        &self.opened_buffer[start..]
+    }
+
+    /// Pops the name returned by [`expanded_empty_name`](Self::expanded_empty_name)
+    /// and moves the parser back to text parsing.
+    #[inline]
+    pub fn pop_expanded_empty(&mut self) {
         self.state = ParseState::InsideText;
-        let name = self
-            .opened_buffer
-            .split_off(self.opened_starts.pop().unwrap());
-        BytesEnd::wrap(Cow::Owned(name))
+        let start = self
+            .opened_starts
+            .pop()
+            .expect("InsideEmpty state must have an opened element");
+        self.opened_buffer.truncate(start);
     }
 }
 

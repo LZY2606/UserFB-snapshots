@@ -2,6 +2,7 @@
 //! underlying byte stream. This implementation supports not using an
 //! intermediate buffer as the byte slice itself can be used to borrow from.
 
+use std::borrow::Cow;
 use std::io;
 
 #[cfg(feature = "encoding")]
@@ -12,10 +13,10 @@ use crate::reader::EncodingRef;
 use encoding_rs;
 
 use crate::errors::{Error, Result};
-use crate::events::{BytesText, Event};
+use crate::events::{BytesEnd, BytesText, Event};
 use crate::name::QName;
 use crate::parser::Parser;
-use crate::reader::{BangType, ReadRefResult, ReadTextResult, Reader, Span, XmlSource};
+use crate::reader::{BangType, EventBuf, ReadRefResult, ReadTextResult, Reader, Span, XmlSource};
 use crate::utils::is_whitespace;
 
 /// This is an implementation for reading from a `&[u8]` as underlying byte stream.
@@ -250,7 +251,7 @@ impl<'a> Reader<&'a [u8]> {
 impl<'a> XmlSource<'a, ()> for &'a [u8] {
     #[cfg(not(feature = "encoding"))]
     #[inline]
-    fn remove_utf8_bom(&mut self) -> io::Result<()> {
+    fn remove_utf8_bom(&mut self, _store: &mut EventBuf) -> io::Result<()> {
         if self.starts_with(crate::encoding::UTF8_BOM) {
             *self = &self[crate::encoding::UTF8_BOM.len()..];
         }
@@ -259,7 +260,7 @@ impl<'a> XmlSource<'a, ()> for &'a [u8] {
 
     #[cfg(feature = "encoding")]
     #[inline]
-    fn detect_encoding(&mut self) -> io::Result<Option<DetectedEncoding>> {
+    fn detect_encoding(&mut self, _store: &mut EventBuf) -> io::Result<Option<DetectedEncoding>> {
         if let Some(detected) = crate::encoding::detect_encoding(self) {
             *self = &self[detected.bom_len() as usize..];
             return Ok(Some(detected));
@@ -268,7 +269,12 @@ impl<'a> XmlSource<'a, ()> for &'a [u8] {
     }
 
     #[inline]
-    fn read_text(&mut self, _buf: (), position: &mut u64) -> ReadTextResult<'a, ()> {
+    fn read_text(
+        &mut self,
+        _buf: (),
+        _store: &mut EventBuf,
+        position: &mut u64,
+    ) -> ReadTextResult<'a, ()> {
         // Search for start of markup or an entity or character reference
         match memchr::memchr2(b'<', b'&', self) {
             Some(0) if self[0] == b'<' => ReadTextResult::Markup(()),
@@ -307,7 +313,12 @@ impl<'a> XmlSource<'a, ()> for &'a [u8] {
     }
 
     #[inline]
-    fn read_ref(&mut self, _buf: (), position: &mut u64) -> ReadRefResult<'a> {
+    fn read_ref(
+        &mut self,
+        _buf: (),
+        _store: &mut EventBuf,
+        position: &mut u64,
+    ) -> ReadRefResult<'a> {
         debug_assert!(
             self.starts_with(b"&"),
             "`read_ref` must be called at `&`:\n{:?}",
@@ -361,7 +372,13 @@ impl<'a> XmlSource<'a, ()> for &'a [u8] {
     }
 
     #[inline]
-    fn read_with<P>(&mut self, mut parser: P, _buf: (), position: &mut u64) -> Result<&'a str>
+    fn read_with<P>(
+        &mut self,
+        mut parser: P,
+        _buf: (),
+        _store: &mut EventBuf,
+        position: &mut u64,
+    ) -> Result<&'a str>
     where
         P: Parser + Copy,
     {
@@ -378,7 +395,12 @@ impl<'a> XmlSource<'a, ()> for &'a [u8] {
     }
 
     #[inline]
-    fn read_bang_element(&mut self, _buf: (), position: &mut u64) -> Result<(BangType, &'a str)> {
+    fn read_bang_element(
+        &mut self,
+        _buf: (),
+        _store: &mut EventBuf,
+        position: &mut u64,
+    ) -> Result<(BangType, &'a str)> {
         // Peeked one bang ('!') before being called, so it's guaranteed to
         // start with it.
         debug_assert!(
@@ -421,10 +443,17 @@ impl<'a> XmlSource<'a, ()> for &'a [u8] {
         );
         Ok(self.get(1).copied())
     }
+
+    #[inline]
+    fn make_empty_end(&mut self, name: &str, _buf: ()) -> Event<'a> {
+        // Owned, exactly as the former `ReaderState::close_expanded_empty` did.
+        Event::End(BytesEnd::wrap(Cow::Owned(name.to_owned())))
+    }
 }
 
 #[cfg(test)]
 mod test {
+    use crate::reader::EventBuf;
     use crate::reader::XmlSource;
     use crate::reader::test::check;
 

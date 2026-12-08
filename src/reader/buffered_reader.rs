@@ -7,15 +7,15 @@ use std::path::Path;
 
 use crate::encoding;
 use crate::errors::{Error, Result};
-use crate::events::{BytesText, Event};
+use crate::events::{BytesEnd, BytesText, Event};
 use crate::name::QName;
 use crate::parser::Parser;
-use crate::reader::{BangType, ReadRefResult, ReadTextResult, Reader, Span, XmlSource};
+use crate::reader::{BangType, EventBuf, ReadRefResult, ReadTextResult, Reader, Span, XmlSource};
 use crate::utils::is_whitespace;
 
 /// Returns the position of the byte that closes the markup in `window`, if any.
 #[inline]
-fn markup_end<P: Parser>(mut parser: P, window: &[u8]) -> Option<usize> {
+fn markup_end<P: Parser>(parser: &mut P, window: &[u8]) -> Option<usize> {
     parser.feed(window)
 }
 
@@ -23,15 +23,49 @@ macro_rules! impl_buffered_source {
     ($($lf:lifetime, $reader:tt, $async:ident, $await:ident)?) => {
         #[cfg(not(feature = "encoding"))]
         #[inline]
-        $($async)? fn remove_utf8_bom(&mut self) -> io::Result<()> {
+        $($async)? fn remove_utf8_bom(&mut self, store: &mut EventBuf) -> io::Result<()> {
+            // The BOM can be split across several short reads, so it cannot be
+            // detected with a single `starts_with` check. Matched prefix bytes are
+            // consumed immediately; if the sequence turns out not to be a BOM, they
+            // are moved to the staging buffer and become part of the first text event.
+            let mut matched = 0;
             loop {
                 break match self $(.$reader)? .fill_buf() $(.$await)? {
-                    Ok(n) => {
-                        if n.starts_with(encoding::UTF8_BOM) {
-                            self $(.$reader)? .consume(encoding::UTF8_BOM.len());
+                    Ok(n) if n.is_empty() => {
+                        // A lone BOM prefix at EOF is invalid UTF-8; keep the bytes
+                        // so the subsequent text read reports the same decoding error
+                        // as a slice reader would.
+                        if matched > 0 {
+                            store.push(&encoding::UTF8_BOM[..matched]);
                         }
                         Ok(())
-                    },
+                    }
+                    Ok(n) => {
+                        let mut k = 0;
+                        while matched + k < encoding::UTF8_BOM.len()
+                            && k < n.len()
+                            && n[k] == encoding::UTF8_BOM[matched + k]
+                        {
+                            k += 1;
+                        }
+                        if matched + k == encoding::UTF8_BOM.len() {
+                            // Complete BOM, strip it (previous windows plus this one)
+                            self $(.$reader)? .consume(k);
+                            Ok(())
+                        } else if k == n.len() {
+                            // The whole window is a partial BOM prefix, read on
+                            self $(.$reader)? .consume(k);
+                            matched += k;
+                            continue;
+                        } else {
+                            // Mismatch before the BOM completed: restore all bytes that
+                            // were equal to the BOM prefix, including the still-buffered
+                            // `k` bytes that are consumed now.
+                            store.push(&encoding::UTF8_BOM[..matched + k]);
+                            self $(.$reader)? .consume(k);
+                            Ok(())
+                        }
+                    }
                     Err(ref e) if e.kind() == io::ErrorKind::Interrupted => continue,
                     Err(e) => Err(e),
                 };
@@ -40,7 +74,14 @@ macro_rules! impl_buffered_source {
 
         #[cfg(feature = "encoding")]
         #[inline]
-        $($async)? fn detect_encoding(&mut self) -> io::Result<Option<encoding::DetectedEncoding>> {
+        $($async)? fn detect_encoding(
+            &mut self,
+            _store: &mut EventBuf,
+        ) -> io::Result<Option<encoding::DetectedEncoding>> {
+            // NOTE: like the original implementation this inspects a single window.
+            // Encoding detection assumes the first window holds at least the BOM or
+            // the `<?xm` prefix; the non-encoding `remove_utf8_bom` path is fully
+            // incremental and does not have this limitation.
             loop {
                 break match self $(.$reader)? .fill_buf() $(.$await)? {
                     Ok(n) => if let Some(detected) = encoding::detect_encoding(n) {
@@ -59,12 +100,11 @@ macro_rules! impl_buffered_source {
         $($async)? fn read_text $(<$lf>)? (
             &mut self,
             buf: &'b mut Vec<u8>,
+            store: &mut EventBuf,
             position: &mut u64,
         ) -> ReadTextResult<'b, &'b mut Vec<u8>> {
             let mut read = 0;
             let start = buf.len();
-            // Text that did not fit into the current window of the reader
-            let mut pending = Vec::new();
             loop {
                 let available = match self $(.$reader)? .fill_buf() $(.$await)? {
                     Ok(n) if n.is_empty() => break,
@@ -78,13 +118,31 @@ macro_rules! impl_buffered_source {
 
                 // Search for start of markup or an entity or character reference
                 match memchr::memchr2(b'<', b'&', available) {
-                    Some(0) if available[0] == b'<' => return ReadTextResult::Markup(buf),
-                    // Do not consume `&` because it may be lone and we would be need to
-                    // return it as part of Text event
-                    Some(0) => return ReadTextResult::Ref(buf),
+                    // The delimiter opens the next window. If previous windows were
+                    // staged, they form the text returned now; otherwise nothing was
+                    // read yet and the next parsing step should handle the delimiter.
+                    Some(0) => {
+                        if store.pending().is_empty() {
+                            return if available[0] == b'<' {
+                                ReadTextResult::Markup(buf)
+                            } else {
+                                // Do not consume `&` because it may be lone and we
+                                // would need to return it as part of a Text event
+                                ReadTextResult::Ref(buf)
+                            };
+                        }
+                        store.drain_into(buf);
+                        *position += read;
+                        return match std::str::from_utf8(&buf[start..]) {
+                            Ok(s) if available[0] == b'<' => ReadTextResult::UpToMarkup(s),
+                            Ok(s) => ReadTextResult::UpToRef(s),
+                            Err(e) => ReadTextResult::Err(e.into()),
+                        };
+                    }
                     Some(i) => {
                         let is_markup = available[i] == b'<';
-                        buf.extend_from_slice(&pending);
+                        // Bytes staged from previous windows belong to the same text run
+                        store.drain_into(buf);
                         buf.extend_from_slice(&available[..i]);
 
                         self $(.$reader)? .consume(i);
@@ -98,7 +156,9 @@ macro_rules! impl_buffered_source {
                         };
                     }
                     None => {
-                        pending.extend_from_slice(available);
+                        // The whole window belongs to the current text run. Stage it in
+                        // the reader-owned buffer whose allocation is reused for every event.
+                        store.push(available);
 
                         let used = available.len();
                         self $(.$reader)? .consume(used);
@@ -107,7 +167,7 @@ macro_rules! impl_buffered_source {
                 }
             }
 
-            buf.extend_from_slice(&pending);
+            store.drain_into(buf);
             *position += read;
             match std::str::from_utf8(&buf[start..]) {
                 Ok(s) => ReadTextResult::UpToEof(s),
@@ -119,11 +179,11 @@ macro_rules! impl_buffered_source {
         $($async)? fn read_ref $(<$lf>)? (
             &mut self,
             buf: &'b mut Vec<u8>,
+            store: &mut EventBuf,
             position: &mut u64,
         ) -> ReadRefResult<'b> {
             let mut read = 0;
             let start = buf.len();
-            let mut pending = Vec::new();
             loop {
                 let available = match self $(.$reader)? .fill_buf() $(.$await)? {
                     Ok(n) if n.is_empty() => break,
@@ -156,7 +216,7 @@ macro_rules! impl_buffered_source {
                         // +1 -- skip the end `;`
                         let used = i + 1;
 
-                        buf.extend_from_slice(&pending);
+                        store.drain_into(buf);
                         buf.extend_from_slice(&available[..used]);
                         self $(.$reader)? .consume(used);
                         read += used as u64;
@@ -172,7 +232,7 @@ macro_rules! impl_buffered_source {
                     // return it as part of Text event
                     Some(i) => {
                         let is_amp = available[i] == b'&';
-                        buf.extend_from_slice(&pending);
+                        store.drain_into(buf);
                         buf.extend_from_slice(&available[..i]);
 
                         self $(.$reader)? .consume(i);
@@ -192,7 +252,7 @@ macro_rules! impl_buffered_source {
                         };
                     }
                     None => {
-                        pending.extend_from_slice(available);
+                        store.push(available);
 
                         let used = available.len();
                         self $(.$reader)? .consume(used);
@@ -201,7 +261,7 @@ macro_rules! impl_buffered_source {
                 }
             }
 
-            buf.extend_from_slice(&pending);
+            store.drain_into(buf);
             *position += read;
             match std::str::from_utf8(&buf[start..]) {
                 Ok(s) => ReadRefResult::UpToEof(s),
@@ -212,15 +272,15 @@ macro_rules! impl_buffered_source {
         #[inline]
         $($async)? fn read_with<$($lf,)? P: Parser + Copy>(
             &mut self,
-            parser: P,
+            mut parser: P,
             buf: &'b mut Vec<u8>,
+            store: &mut EventBuf,
             position: &mut u64,
         ) -> Result<&'b str> {
             let mut read = 1;
             let start = buf.len();
             // '<' was consumed in peek_one(), but not placed in buf
             buf.push(b'<');
-            let mut pending = Vec::new();
             loop {
                 let available = match self $(.$reader)? .fill_buf() $(.$await)? {
                     Ok(n) if n.is_empty() => break,
@@ -232,9 +292,11 @@ macro_rules! impl_buffered_source {
                     }
                 };
 
-                if let Some(i) = markup_end(parser, available) {
+                // The same parser is fed every window, so its state (for example the
+                // quoted-region state of `ElementParser`) survives window boundaries.
+                if let Some(i) = markup_end(&mut parser, available) {
                     let used = i + 1; // +1 for `>`
-                    buf.extend_from_slice(&pending);
+                    store.drain_into(buf);
                     buf.extend_from_slice(&available[..used]);
 
                     self $(.$reader)? .consume(used);
@@ -244,15 +306,15 @@ macro_rules! impl_buffered_source {
                     return Ok(std::str::from_utf8(&buf[start..])?);
                 }
 
-                // The `>` symbol not yet found, continue reading
-                pending.extend_from_slice(available);
+                // The `>` symbol not yet found, stage the whole window and keep parsing
+                store.push(available);
 
                 let used = available.len();
                 self $(.$reader)? .consume(used);
                 read += used as u64;
             }
 
-            buf.extend_from_slice(&pending);
+            store.drain_into(buf);
             *position += read;
             Err(Error::Syntax(parser.eof_error(&buf[start..])))
         }
@@ -261,14 +323,17 @@ macro_rules! impl_buffered_source {
         $($async)? fn read_bang_element $(<$lf>)? (
             &mut self,
             buf: &'b mut Vec<u8>,
+            store: &mut EventBuf,
             position: &mut u64,
         ) -> Result<(BangType, &'b str)> {
             // Peeked '<!' before being called, so it's guaranteed to start with it.
             let start = buf.len();
             let mut read = 2;
-            // '<' was consumed in peek_one(), but not placed in buf
-            buf.push(b'<');
-            buf.push(b'!');
+            // The staging buffer holds the whole history of this element, starting
+            // with `<!`. `BangType::feed` relies on the history length (for example,
+            // a comment must be at least 7 bytes long), so it cannot start after `<!`.
+            store.push(b"<!");
+            // '<' was consumed in peek_one(), consume the '!' now
             self $(.$reader)? .consume(1);
 
             let mut bang_type = loop {
@@ -289,10 +354,11 @@ macro_rules! impl_buffered_source {
                         return Err(Error::from(e));
                     }
                 };
-                // We only parse from start because we don't want to consider
-                // whatever is in the buffer before the bang element
-                if let Some(i) = bang_type.feed(&buf[start..], available) {
+                // The staging buffer holds exactly the bytes of this element seen
+                // so far, so the parser gets the real history across window boundaries.
+                if let Some(i) = bang_type.feed(store.pending(), available) {
                     let consumed = i + 1; // +1 for `>`
+                    store.drain_into(buf);
                     buf.extend_from_slice(&available[..consumed]);
 
                     self $(.$reader)? .consume(consumed);
@@ -303,13 +369,14 @@ macro_rules! impl_buffered_source {
                 }
 
                 // The `>` symbol not yet found, continue reading
-                buf.extend_from_slice(available);
+                store.push(available);
 
                 let used = available.len();
                 self $(.$reader)? .consume(used);
                 read += used as u64;
             }
 
+            store.drain_into(buf);
             *position += read;
             Err(Error::Syntax(bang_type.to_err()))
         }
@@ -347,6 +414,17 @@ macro_rules! impl_buffered_source {
                 };
             };
             Ok(available.first().cloned())
+        }
+
+        #[inline]
+        fn make_empty_end(&mut self, name: &str, buf: &'b mut Vec<u8>) -> Event<'b> {
+            // Reuse the caller-provided event buffer. After the first elements of a
+            // document this only writes into an already allocated buffer.
+            let start = buf.len();
+            buf.extend_from_slice(name.as_bytes());
+            // The name comes from the reader state and is guaranteed to be valid UTF-8
+            let name = std::str::from_utf8(&buf[start..]).expect("XML name is valid UTF-8");
+            Event::End(BytesEnd::wrap(std::borrow::Cow::Borrowed(name)))
         }
     };
 }
@@ -462,9 +540,6 @@ impl<R: BufRead> Reader<R> {
     ///
     /// # Examples
     ///
-    /// This example shows, how you can skip XML content after you read the
-    /// start event.
-    ///
     /// ```
     /// # use pretty_assertions::assert_eq;
     /// use quick_xml::events::{BytesStart, Event};
@@ -529,8 +604,6 @@ impl<R: BufRead> Reader<R> {
     ///
     /// # Examples
     ///
-    /// This example shows, how you can read a HTML content from your XML document.
-    ///
     /// ```
     /// # use pretty_assertions::assert_eq;
     /// # use std::borrow::Cow;
@@ -575,7 +648,6 @@ impl<R: BufRead> Reader<R> {
     /// ```
     ///
     /// [`Start`]: Event::Start
-    /// [`read_text()`]: Self::read_text()
     pub fn read_text_into<'b>(
         &mut self,
         end: QName,
@@ -606,6 +678,7 @@ impl Reader<BufReader<File>> {
 
 #[cfg(test)]
 mod test {
+    use crate::reader::EventBuf;
     use crate::reader::XmlSource;
     use crate::reader::test::check;
 
