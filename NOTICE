@@ -1,0 +1,5 @@
+This module is a trimmed, dependency-free copy of the write-ahead log of etcd
+(https://github.com/etcd-io/etcd, commit 93bdce2f78cfa2925ea55d46f1b3de11ec123b24,
+server/storage/wal, client/pkg/fileutil, pkg/crc, pkg/ioutil, pkg/pbutil).
+The protobuf and zap dependencies are replaced by small local packages that keep
+the same on-disk encoding. Licensed under the Apache License 2.0, see LICENSE.
