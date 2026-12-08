@@ -255,8 +255,10 @@ impl<F: FileSystem> SinglePipe<F> {
         let new_seq = writable_file.seq + 1;
         debug_assert!(new_seq > DEFAULT_FIRST_FILE_SEQ);
 
-        // Drop the preallocated tail of the sealed file.
-        writable_file.writer.truncate()?;
+        // Drop the preallocated tail of the sealed file and sync it: the group
+        // commit sync below only touches the active file, so the sealed file
+        // must be durable on its own before rotation proceeds.
+        writable_file.writer.close()?;
 
         let (path_id, handle) = self
             .recycle_file(new_seq)

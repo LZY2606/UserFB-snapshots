@@ -144,7 +144,7 @@ where
     /// An empty `log_batch` short-circuits the write machinery; if `sync` is
     /// also requested in that case, [`Engine::sync`] is invoked so the caller
     /// still gets the durability guarantee they asked for.
-    pub fn write(&self, log_batch: &mut LogBatch, sync: bool) -> Result<usize> {
+    pub fn write(&self, log_batch: &mut LogBatch, mut sync: bool) -> Result<usize> {
         if log_batch.is_empty() {
             if sync {
                 // Honour the explicit sync request. Without this, callers
@@ -178,17 +178,20 @@ where
                 let _t = StopWatch::new_with(&*ENGINE_WRITE_LEADER_DURATION_HISTOGRAM, now);
                 for writer in group.iter_mut() {
                     writer.entered_time = Some(now);
+                    // Group commit: a single fsync after the whole group is
+                    // appended covers every writer that asked for durability,
+                    // instead of issuing one sync per synced write.
+                    sync |= writer.sync;
                     let log_batch = writer.mut_payload();
                     let res = self.pipe_log.append(LogQueue::Append, log_batch);
-                    let need_sync = writer.sync && res.is_ok();
                     writer.set_output(res);
-                    if need_sync {
-                        // As per trait protocol, sync error should be retriable. But we panic
-                        // anyway to save the trouble of propagating it to other group members.
-                        self.pipe_log.sync(LogQueue::Append).expect("pipe::sync()");
-                    }
                 }
                 perf_context!(log_write_duration).observe_since(now);
+                if sync {
+                    // As per trait protocol, sync error should be retriable. But we panic anyway to
+                    // save the trouble of propagating it to other group members.
+                    self.pipe_log.sync(LogQueue::Append).expect("pipe::sync()");
+                }
                 // Pass the perf context diff to all the writers.
                 let diff = get_perf_context();
                 for writer in group.iter_mut() {
