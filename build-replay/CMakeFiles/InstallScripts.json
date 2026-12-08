@@ -1,0 +1,9 @@
+{
+	"InstallScripts" : 
+	[
+		"/Users/lzy/pro/UserFB/workspace/B01801/attempts/20261208T173749895425Z/repo/build-replay/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/B01801/attempts/20261208T173749895425Z/repo/build-replay/doc/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/B01801/attempts/20261208T173749895425Z/repo/build-replay/apps/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

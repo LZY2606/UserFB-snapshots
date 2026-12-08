@@ -36,6 +36,7 @@ set(ALL_TEST_NAMES
     test_set_value
     test_self_alias
     test_strerror
+    test_tokener_split
     test_util_file
     test_visit
     test_object_iterator)

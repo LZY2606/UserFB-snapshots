@@ -158,151 +158,6 @@ enum json_tokener_error json_tokener_get_error(struct json_tokener *tok)
 #define DECODE_SURROGATE_PAIR(hi, lo) ((((hi)&0x3FF) << 10) + ((lo)&0x3FF) + 0x10000)
 static unsigned char utf8_replacement_char[3] = {0xEF, 0xBF, 0xBD};
 
-static int json_tokener_unescape(struct json_tokener *tok, int is_key)
-{
-	char *buf = tok->pb->buf;
-	int len = tok->pb->bpos;
-	int r = 0, w = 0, bad = -1;
-	unsigned int high = 0;
-
-	while (r < len)
-	{
-		unsigned int ucs;
-		int k;
-
-		if (buf[r] != '\\')
-		{
-			if (high)
-			{
-				memcpy(buf + w, utf8_replacement_char, 3);
-				w += 3;
-				high = 0;
-			}
-			buf[w++] = buf[r++];
-			continue;
-		}
-		if (r + 1 >= len)
-		{
-			bad = len;
-			break;
-		}
-		if (high && buf[r + 1] != 'u')
-		{
-			memcpy(buf + w, utf8_replacement_char, 3);
-			w += 3;
-			high = 0;
-		}
-		switch (buf[r + 1])
-		{
-		case '"':
-		case '\\':
-		case '/': buf[w++] = buf[r + 1]; r += 2; continue;
-		case 'b': buf[w++] = '\b'; r += 2; continue;
-		case 'n': buf[w++] = '\n'; r += 2; continue;
-		case 'r': buf[w++] = '\r'; r += 2; continue;
-		case 't': buf[w++] = '\t'; r += 2; continue;
-		case 'f': buf[w++] = '\f'; r += 2; continue;
-		case 'u': break;
-		default: bad = r + 1; break;
-		}
-		if (bad >= 0)
-			break;
-
-		ucs = 0;
-		for (k = 0; k < 4; k++)
-		{
-			if (r + 2 + k >= len || !is_hex_char(buf[r + 2 + k]))
-			{
-				bad = r + 2 + k;
-				break;
-			}
-			ucs |= ((unsigned int)jt_hexdigit(buf[r + 2 + k]) << ((3 - k) * 4));
-		}
-		if (bad >= 0)
-			break;
-		r += 6;
-
-		if (high)
-		{
-			if (IS_LOW_SURROGATE(ucs))
-				ucs = DECODE_SURROGATE_PAIR(high, ucs);
-			else
-			{
-				memcpy(buf + w, utf8_replacement_char, 3);
-				w += 3;
-			}
-			high = 0;
-		}
-
-		/* Object keys are nul terminated C strings, so a key
-		 * containing \u0000 can't be stored as-is.  Copying it
-		 * with strdup() would silently truncate it and could
-		 * merge it with a different key, e.g. "a\u0000b" and
-		 * "a", so reject it instead.
-		 */
-		if (ucs == 0 && is_key)
-		{
-			bad = r - 1;
-			break;
-		}
-
-		if (ucs < 0x80)
-		{
-			buf[w++] = (char)ucs;
-		}
-		else if (ucs < 0x800)
-		{
-			buf[w++] = (char)(0xc0 | (ucs >> 6));
-			buf[w++] = (char)(0x80 | (ucs & 0x3f));
-		}
-		else if (IS_HIGH_SURROGATE(ucs))
-		{
-			high = ucs;
-		}
-		else if (IS_LOW_SURROGATE(ucs))
-		{
-			memcpy(buf + w, utf8_replacement_char, 3);
-			w += 3;
-		}
-		else if (ucs < 0x10000)
-		{
-			buf[w++] = (char)(0xe0 | (ucs >> 12));
-			buf[w++] = (char)(0x80 | ((ucs >> 6) & 0x3f));
-			buf[w++] = (char)(0x80 | (ucs & 0x3f));
-		}
-		else if (ucs < 0x110000)
-		{
-			buf[w++] = (char)(0xf0 | ((ucs >> 18) & 0x07));
-			buf[w++] = (char)(0x80 | ((ucs >> 12) & 0x3f));
-			buf[w++] = (char)(0x80 | ((ucs >> 6) & 0x3f));
-			buf[w++] = (char)(0x80 | (ucs & 0x3f));
-		}
-		else
-		{
-			memcpy(buf + w, utf8_replacement_char, 3);
-			w += 3;
-		}
-	}
-
-	if (bad >= 0)
-	{
-		int back = len - bad;
-		if (back > tok->char_offset)
-			back = tok->char_offset;
-		tok->char_offset -= back;
-		tok->err = json_tokener_error_parse_string;
-		return -1;
-	}
-	if (high)
-	{
-		memcpy(buf + w, utf8_replacement_char, 3);
-		w += 3;
-	}
-	tok->pb->bpos = w;
-	buf[w] = '\0';
-	return 0;
-}
-
 struct json_tokener *json_tokener_new_ex(int depth)
 {
 	struct json_tokener *tok;
@@ -829,15 +684,12 @@ struct json_object *json_tokener_parse_ex(struct json_tokener *tok, const char *
 		{
 			/* Advance until we change state */
 			const char *case_start = str;
-			int escaped = 0;
 			while (1)
 			{
-				if (c == tok->quote_char && !escaped)
+				if (c == tok->quote_char)
 				{
 					printbuf_memappend_checked(tok->pb, case_start,
 					                           str - case_start);
-					if (json_tokener_unescape(tok, 0) != 0)
-						goto out;
 					current =
 					    json_object_new_string_len(tok->pb->buf, tok->pb->bpos);
 					if (current == NULL)
@@ -849,13 +701,20 @@ struct json_object *json_tokener_parse_ex(struct json_tokener *tok, const char *
 					state = json_tokener_state_eatws;
 					break;
 				}
+				else if (c == '\\')
+				{
+					printbuf_memappend_checked(tok->pb, case_start,
+					                           str - case_start);
+					saved_state = json_tokener_state_string;
+					state = json_tokener_state_string_escape;
+					break;
+				}
 				else if ((tok->flags & JSON_TOKENER_STRICT) && (unsigned char)c <= 0x1f)
 				{
 					// Disallow control characters in strict mode
 					tok->err = json_tokener_error_parse_string;
 					goto out;
 				}
-				escaped = (c == '\\' && !escaped);
 				if (!ADVANCE_CHAR(str, tok) || !PEEK_CHAR(c, tok))
 				{
 					printbuf_memappend_checked(tok->pb, case_start,
@@ -867,11 +726,210 @@ struct json_object *json_tokener_parse_ex(struct json_tokener *tok, const char *
 		break;
 
 		case json_tokener_state_string_escape:
+			switch (c)
+			{
+			case '"':
+			case '\\':
+			case '/':
+				printbuf_memappend_checked(tok->pb, &c, 1);
+				state = saved_state;
+				break;
+			case 'b':
+			case 'n':
+			case 'r':
+			case 't':
+			case 'f':
+				if (c == 'b')
+					printbuf_memappend_checked(tok->pb, "\b", 1);
+				else if (c == 'n')
+					printbuf_memappend_checked(tok->pb, "\n", 1);
+				else if (c == 'r')
+					printbuf_memappend_checked(tok->pb, "\r", 1);
+				else if (c == 't')
+					printbuf_memappend_checked(tok->pb, "\t", 1);
+				else if (c == 'f')
+					printbuf_memappend_checked(tok->pb, "\f", 1);
+				state = saved_state;
+				break;
+			case 'u':
+				tok->ucs_char = 0;
+				tok->st_pos = 0;
+				state = json_tokener_state_escape_unicode;
+				break;
+			default: tok->err = json_tokener_error_parse_string; goto out;
+			}
+			break;
+
+			// ===================================================
+
 		case json_tokener_state_escape_unicode:
+		{
+			/* Handle a 4-byte \uNNNN sequence, or two sequences if a surrogate pair */
+			while (1)
+			{
+				if (!c || !is_hex_char(c))
+				{
+					tok->err = json_tokener_error_parse_string;
+					goto out;
+				}
+				tok->ucs_char |=
+				    ((unsigned int)jt_hexdigit(c) << ((3 - tok->st_pos) * 4));
+				tok->st_pos++;
+				if (tok->st_pos >= 4)
+					break;
+
+				(void)ADVANCE_CHAR(str, tok);
+				if (!PEEK_CHAR(c, tok))
+				{
+					/*
+					 * We're out of characters in the current call to
+					 * json_tokener_parse(), but a subsequent call might
+					 * provide us with more, so leave our current state
+					 * as-is (including tok->high_surrogate) and return.
+					 */
+					goto out;
+				}
+			}
+			tok->st_pos = 0;
+
+			/* Now, we have a full \uNNNN sequence in tok->ucs_char */
+
+			/* If the *previous* sequence was a high surrogate ... */
+			if (tok->high_surrogate)
+			{
+				if (IS_LOW_SURROGATE(tok->ucs_char))
+				{
+					/* Recalculate the ucs_char, then fall thru to process normally */
+					tok->ucs_char = DECODE_SURROGATE_PAIR(tok->high_surrogate,
+					                                      tok->ucs_char);
+				}
+				else
+				{
+					/* High surrogate was not followed by a low surrogate
+					 * Replace the high and process the rest normally
+					 */
+					printbuf_memappend_checked(tok->pb,
+					                           (char *)utf8_replacement_char, 3);
+				}
+				tok->high_surrogate = 0;
+			}
+
+			/* Object keys are nul terminated C strings, so a key
+			 * containing \u0000 can't be stored as-is.  Copying it
+			 * with strdup() would silently truncate it and could
+			 * merge it with a different key, e.g. "a\u0000b" and
+			 * "a", so reject it instead.
+			 */
+			if (tok->ucs_char == 0 && saved_state == json_tokener_state_object_field)
+			{
+				tok->err = json_tokener_error_parse_string;
+				goto out;
+			}
+
+			if (tok->ucs_char < 0x80)
+			{
+				unsigned char unescaped_utf[1];
+				unescaped_utf[0] = tok->ucs_char;
+				printbuf_memappend_checked(tok->pb, (char *)unescaped_utf, 1);
+			}
+			else if (tok->ucs_char < 0x800)
+			{
+				unsigned char unescaped_utf[2];
+				unescaped_utf[0] = 0xc0 | (tok->ucs_char >> 6);
+				unescaped_utf[1] = 0x80 | (tok->ucs_char & 0x3f);
+				printbuf_memappend_checked(tok->pb, (char *)unescaped_utf, 2);
+			}
+			else if (IS_HIGH_SURROGATE(tok->ucs_char))
+			{
+				/*
+				 * The next two characters should be \u, HOWEVER,
+				 * we can't simply peek ahead here, because the
+				 * characters we need might not be passed to us
+				 * until a subsequent call to json_tokener_parse.
+				 * Instead, transition through a couple of states.
+				 * (now):
+				 *   _escape_unicode => _unicode_need_escape
+				 * (see a '\\' char):
+				 *   _unicode_need_escape => _unicode_need_u
+				 * (see a 'u' char):
+				 *   _unicode_need_u => _escape_unicode
+				 *      ...and we'll end up back around here.
+				 */
+				tok->high_surrogate = tok->ucs_char;
+				tok->ucs_char = 0;
+				state = json_tokener_state_escape_unicode_need_escape;
+				break;
+			}
+			else if (IS_LOW_SURROGATE(tok->ucs_char))
+			{
+				/* Got a low surrogate not preceded by a high */
+				printbuf_memappend_checked(tok->pb, (char *)utf8_replacement_char, 3);
+			}
+			else if (tok->ucs_char < 0x10000)
+			{
+				unsigned char unescaped_utf[3];
+				unescaped_utf[0] = 0xe0 | (tok->ucs_char >> 12);
+				unescaped_utf[1] = 0x80 | ((tok->ucs_char >> 6) & 0x3f);
+				unescaped_utf[2] = 0x80 | (tok->ucs_char & 0x3f);
+				printbuf_memappend_checked(tok->pb, (char *)unescaped_utf, 3);
+			}
+			else if (tok->ucs_char < 0x110000)
+			{
+				unsigned char unescaped_utf[4];
+				unescaped_utf[0] = 0xf0 | ((tok->ucs_char >> 18) & 0x07);
+				unescaped_utf[1] = 0x80 | ((tok->ucs_char >> 12) & 0x3f);
+				unescaped_utf[2] = 0x80 | ((tok->ucs_char >> 6) & 0x3f);
+				unescaped_utf[3] = 0x80 | (tok->ucs_char & 0x3f);
+				printbuf_memappend_checked(tok->pb, (char *)unescaped_utf, 4);
+			}
+			else
+			{
+				/* Don't know what we got--insert the replacement char */
+				printbuf_memappend_checked(tok->pb, (char *)utf8_replacement_char, 3);
+			}
+			state = saved_state; // i.e. _state_string or _state_object_field
+		}
+		break;
+
 		case json_tokener_state_escape_unicode_need_escape:
+			// We get here after processing a high_surrogate
+			// require a '\\' char
+			if (!c || c != '\\')
+			{
+				/* Got a high surrogate without another sequence following
+				 * it.  Put a replacement char in for the high surrogate
+				 * and pop back up to _state_string or _state_object_field.
+				 */
+				printbuf_memappend_checked(tok->pb, (char *)utf8_replacement_char, 3);
+				tok->high_surrogate = 0;
+				tok->ucs_char = 0;
+				tok->st_pos = 0;
+				state = saved_state;
+				goto redo_char;
+			}
+			state = json_tokener_state_escape_unicode_need_u;
+			break;
+
 		case json_tokener_state_escape_unicode_need_u:
-			tok->err = json_tokener_error_parse_unexpected;
-			goto out;
+			/* We already had a \ char, check that it's \u */
+			if (!c || c != 'u')
+			{
+				/* Got a high surrogate with some non-unicode escape
+				 * sequence following it.
+				 * Put a replacement char in for the high surrogate
+				 * and handle the escape sequence normally.
+				 */
+				printbuf_memappend_checked(tok->pb, (char *)utf8_replacement_char, 3);
+				tok->high_surrogate = 0;
+				tok->ucs_char = 0;
+				tok->st_pos = 0;
+				state = json_tokener_state_string_escape;
+				goto redo_char;
+			}
+			state = json_tokener_state_escape_unicode;
+			break;
+
+			// ===================================================
 
 		case json_tokener_state_boolean:
 		{
@@ -1266,15 +1324,12 @@ struct json_object *json_tokener_parse_ex(struct json_tokener *tok, const char *
 		{
 			/* Advance until we change state */
 			const char *case_start = str;
-			int escaped = 0;
 			while (1)
 			{
-				if (c == tok->quote_char && !escaped)
+				if (c == tok->quote_char)
 				{
 					printbuf_memappend_checked(tok->pb, case_start,
 					                           str - case_start);
-					if (json_tokener_unescape(tok, 1) != 0)
-						goto out;
 					obj_field_name = strdup(tok->pb->buf);
 					if (obj_field_name == NULL)
 					{
@@ -1285,13 +1340,20 @@ struct json_object *json_tokener_parse_ex(struct json_tokener *tok, const char *
 					state = json_tokener_state_eatws;
 					break;
 				}
+				else if (c == '\\')
+				{
+					printbuf_memappend_checked(tok->pb, case_start,
+					                           str - case_start);
+					saved_state = json_tokener_state_object_field;
+					state = json_tokener_state_string_escape;
+					break;
+				}
 				else if ((tok->flags & JSON_TOKENER_STRICT) && (unsigned char)c <= 0x1f)
 				{
 					// Disallow control characters in strict mode
 					tok->err = json_tokener_error_parse_string;
 					goto out;
 				}
-				escaped = (c == '\\' && !escaped);
 				if (!ADVANCE_CHAR(str, tok) || !PEEK_CHAR(c, tok))
 				{
 					printbuf_memappend_checked(tok->pb, case_start,
