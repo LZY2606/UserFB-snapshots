@@ -1,0 +1,21 @@
+[workspace.package]
+rust-version = "1.87.0"
+
+[workspace]
+
+resolver = "2"
+
+members = [
+    "capnp",
+]
+exclude = [
+    "tools",
+]
+
+[workspace.lints.rust]
+unreachable_pub = "deny"
+unexpected_cfgs = "allow"
+
+[workspace.lints.clippy]
+type_complexity = "allow"
+missing_safety_doc = "allow"
