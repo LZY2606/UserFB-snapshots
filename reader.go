@@ -40,38 +40,49 @@ type byteReader struct {
 	r      io.Reader
 	err    error
 
-	// position of data[0] in the input stream. It is advanced whenever
+	// base is the stream byte offset of data[0]. It is advanced whenever
 	// consumed bytes are dropped from the front of the buffer.
-	base int64 // byte offset
-	line int   // 0-based line
-	col  int   // 0-based column (bytes since the last '\n')
+	base int64
+	// line and col are the 0-based line and byte column of the parse
+	// cursor, which sits at data[offset] and points just past the end of
+	// the most recently returned event. Lines are counted on '\n' and
+	// columns are counted in bytes.
+	line int
+	col  int
 }
 
 var newline = []byte{'\n'}
 
-// drop discards the first n bytes of data and folds them into the
-// position of data[0].
-func (b *byteReader) drop(n int) {
-	if n == 0 {
+// advance moves the parse cursor forward by n bytes that make up the
+// event just returned and folds their newline/column information into
+// the cursor position. Every input byte passes through advance exactly
+// once, so the total work is linear in the document size and the
+// position queries stay O(1) regardless of how the underlying reader
+// splits the input.
+func (b *byteReader) advance(n int) {
+	if n <= 0 {
 		return
 	}
-	p := b.data[:n]
+	p := b.data[b.offset : b.offset+n]
 	if i := bytes.LastIndexByte(p, '\n'); i >= 0 {
 		b.line += bytes.Count(p, newline)
 		b.col = n - i - 1
 	} else {
-		b.col = n
+		b.col += n
 	}
-	b.base += int64(n)
-}
-
-// release discards n bytes from the front of the window.
-func (b *byteReader) release(n int) {
 	b.offset += n
 }
 
+// drop discards the first n bytes of data. It is always called with the
+// current parse offset, so the discarded prefix ends at the cursor and
+// the new data[0] is that same cursor position whose line/column are
+// already tracked in b.line/b.col. Only the stream base needs to move.
+func (b *byteReader) drop(n int) {
+	b.base += int64(n)
+}
+
 // window returns the current window.
-// The window is invalidated by calls to release or extend.
+// The window is invalidated by calls to advance or extend.
 func (b *byteReader) window() []byte {
 	return b.data[b.offset:]
 }

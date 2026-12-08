@@ -64,7 +64,9 @@ type Reader struct {
 	state  func(*Reader) (Event, error)
 
 	EmitSelfClosingTag bool
-	selfClosingEnd     int
+	// selfClosing holds the bytes of a self-closing tag whose synthetic
+	// EventEnd is returned by the next Event call.
+	selfClosing []byte
 }
 
 func NewReader(r io.Reader) *Reader {
@@ -103,18 +105,9 @@ func (r *Reader) InputOffset() int64 {
 // input position of the line. The position gives the location of the end of the
 // most recently returned event. Lines are terminated by '\n' and columns are
 // counted in bytes, so the result does not depend on how the underlying
-// io.Reader splits the input.
+// io.Reader splits the input or how large the read buffer is.
 func (r *Reader) InputPos() (line, column int) {
-	rr := &r.reader
-	p := rr.data[:rr.offset]
-	line, column = rr.line, rr.col
-	if i := bytes.LastIndexByte(p, '\n'); i >= 0 {
-		line += bytes.Count(p, newline)
-		column = len(p) - i - 1
-	} else {
-		column += len(p)
-	}
-	return line + 1, column + 1
+	return r.reader.line + 1, r.reader.col + 1
 }
 
 func (r *Reader) Reset(reader io.Reader) {
@@ -128,6 +121,7 @@ func (r *Reader) Reset(reader io.Reader) {
 	}
 	r.state = (*Reader).stateInit
 	r.EmitSelfClosingTag = false
+	r.selfClosing = nil
 }
 
 func (r *Reader) stateInit() (Event, error) {
@@ -145,7 +139,7 @@ func (r *Reader) stateInsideText() (Event, error) {
 			}, nil
 		} else {
 			w := r.reader.window()
-			r.reader.offset += len(w)
+			r.reader.advance(len(w))
 			return Event{
 				Bytes: w,
 				value: EventText,
@@ -160,7 +154,7 @@ func (r *Reader) stateInsideText() (Event, error) {
 	} else {
 		r.state = (*Reader).stateInsideMarkup
 		w := r.reader.window()[:end]
-		r.reader.offset += len(w)
+		r.reader.advance(len(w))
 		return Event{
 			Bytes: w,
 			value: EventText,
@@ -195,7 +189,7 @@ func (r *Reader) stateInsideMarkup() (Event, error) {
 			offset := 3
 			for {
 				if i := bytes.Index(w[offset:], []byte("]]>")); i >= 0 {
-					r.reader.offset += offset + i + 3
+					r.reader.advance(offset + i + 3)
 					return Event{
 						Bytes: w[:offset+i+3],
 						value: EventCData,
@@ -211,7 +205,7 @@ func (r *Reader) stateInsideMarkup() (Event, error) {
 			offset := 3
 			for {
 				if i := bytes.Index(w[offset:], []byte("-->")); i >= 0 {
-					r.reader.offset += offset + i + 3
+					r.reader.advance(offset + i + 3)
 					return Event{
 						Bytes: w[:offset+i+3],
 						value: EventComment,
@@ -224,37 +218,32 @@ func (r *Reader) stateInsideMarkup() (Event, error) {
 				w = rr.window()
 			}
 		case 'D', 'd': // DocType
-			offset := 2
+			dt := doctypeScanner{}
 			for {
-				lv := 1
-				for i, c := range w[offset:] {
-					if c == '>' {
-						lv--
-						if lv == 0 {
-							r.reader.offset += offset + i + 1
-							return Event{
-								Bytes: w[:offset+i+1],
-								value: EventDocType,
-							}, nil
-						}
-					} else if c == '<' {
-						lv++
+				w := rr.window()
+				for dt.fed < len(w) {
+					if dt.feed(w[dt.fed]) {
+						end := dt.fed + 1
+						r.reader.advance(end)
+						return Event{
+							Bytes: w[:end],
+							value: EventDocType,
+						}, nil
 					}
+					dt.fed++
 				}
-				offset = len(w)
 				if rr.extend() == 0 {
 					return Event{}, rr.err
 				}
-				w = rr.window()
 			}
 		default:
-			return Event{}, fmt.Errorf("unknown bang type: %c", w[1])
+			return Event{}, fmt.Errorf("unknown bang type: %c", w[2])
 		}
 	case '/': // close tag
 		offset := 2
 		for {
 			if i := bytes.IndexByte(w[offset:], '>'); i >= 0 {
-				r.reader.offset += offset + i + 1
+				r.reader.advance(offset + i + 1)
 				return Event{
 					Bytes: w[:offset+i+1],
 					value: EventEnd,
@@ -270,7 +259,7 @@ func (r *Reader) stateInsideMarkup() (Event, error) {
 		offset := 2
 		for {
 			if i := bytes.Index(w[offset:], []byte("?>")); i >= 0 {
-				r.reader.offset += offset + i + 2
+				r.reader.advance(offset + i + 2)
 				return Event{
 					Bytes: w[:offset+i+2],
 					value: EventProcessingInstruction,
@@ -312,10 +301,12 @@ func (r *Reader) stateInsideMarkup() (Event, error) {
 					if p >= 0 {
 						if ch == '>' {
 							if r.EmitSelfClosingTag && w[offset+p-1] == '/' {
-								r.selfClosingEnd = offset + p
+								tag := w[:offset+p+1]
+								r.selfClosing = tag
+								r.reader.advance(len(tag))
 								r.state = (*Reader).stateSelfClosingTag
 							} else {
-								r.reader.offset += offset + p + 1
+								r.reader.advance(offset + p + 1)
 							}
 							return Event{
 								Bytes: w[:offset+p+1],
@@ -348,10 +339,10 @@ func (r *Reader) stateInsideMarkup() (Event, error) {
 
 func (r *Reader) stateSelfClosingTag() (Event, error) {
 	r.state = (*Reader).stateInsideText
-	w := r.reader.window()
-	r.reader.offset += r.selfClosingEnd + 1
+	b := r.selfClosing
+	r.selfClosing = nil
 	return Event{
-		Bytes: w[:r.selfClosingEnd+1],
+		Bytes: b,
 		value: EventEnd,
 	}, nil
 }
@@ -368,6 +359,122 @@ func hasZeroByte(x uint64) bool {
 		hi uint64 = 0x8080808080808080
 	)
 	return (x-lo) & ^x & hi != 0
+}
+
+var doctypeCommentPrefix = []byte("<!--")
+
+// doctypeScanner locates the closing '>' of a <!DOCTYPE ...> declaration
+// incrementally. It is fed the declaration bytes in order and keeps its
+// nesting/quote/comment state across reads, so feeding it one byte at a
+// time or in arbitrary chunks yields exactly the same end offset as a
+// single whole-buffer scan.
+//
+// The declaration is a stack of markup constructs: the opening '<' of the
+// DOCTYPE contributes one level, and every nested construct inside an
+// optional internal subset (<!ELEMENT ...>, <!-- ... -->, ...) contributes
+// its own '<' and closing '>'. Bytes inside quoted strings and comments
+// are ignored for nesting purposes.
+type doctypeScanner struct {
+	// fed is the number of window bytes already fed to feed.
+	fed int
+	// depth is the number of currently open markup constructs.
+	depth int
+	// quote is the active quote byte ('"' or '\'') inside a quoted string.
+	quote byte
+	// inComment reports that the scanner is inside a <!-- ... --> comment.
+	inComment bool
+	// dashes counts consecutive '-' bytes at the end of comment text.
+	dashes int
+	// commentOpen is the matched prefix length of "<!--" in normal state.
+	commentOpen int
+	// afterLt reports that the previous byte in normal state was '<', so a
+	// following '?' opens a processing instruction.
+	afterLt bool
+	// inPI reports that the scanner is inside a <? ... ?> processing
+	// instruction.
+	inPI bool
+	// piQuestion reports that a '?' was seen at the end of PI text.
+	piQuestion bool
+}
+
+// feed processes one byte of the DOCTYPE declaration. It returns true when
+// c is the final '>' that closes the whole declaration.
+func (s *doctypeScanner) feed(c byte) bool {
+	if s.inComment {
+		if c == '-' {
+			s.dashes++
+			return false
+		}
+		if c == '>' && s.dashes >= 2 {
+			// The closing '>' of the comment closes the markup construct
+			// opened by its '<'.
+			s.inComment = false
+			s.dashes = 0
+			s.depth--
+			return s.depth == 0
+		}
+		s.dashes = 0
+		return false
+	}
+	if s.inPI {
+		if c == '?' {
+			s.piQuestion = true
+			return false
+		}
+		if c == '>' && s.piQuestion {
+			// The closing '>' of the PI closes the construct opened by '<'.
+			s.inPI = false
+			s.piQuestion = false
+			s.depth--
+			return s.depth == 0
+		}
+		s.piQuestion = false
+		return false
+	}
+	if s.quote != 0 {
+		if c == s.quote {
+			s.quote = 0
+		}
+		return false
+	}
+
+	if s.afterLt {
+		s.afterLt = false
+		if c == '?' {
+			s.inPI = true
+			s.commentOpen = 0
+			return false
+		}
+	}
+
+	// Match the "<!--" opener so '>' bytes inside comment bodies do not
+	// affect the nesting depth.
+	if c == doctypeCommentPrefix[s.commentOpen] {
+		s.commentOpen++
+		if s.commentOpen == len(doctypeCommentPrefix) {
+			s.inComment = true
+			s.dashes = 0
+			s.commentOpen = 0
+			// The opener's '<' was already counted as a markup '<' below.
+		}
+	} else {
+		s.commentOpen = 0
+		if c == doctypeCommentPrefix[0] {
+			s.commentOpen = 1
+		}
+	}
+
+	switch c {
+	case '"', '\'':
+		s.quote = c
+	case '<':
+		s.depth++
+		s.afterLt = true
+	case '>':
+		s.depth--
+		return s.depth == 0
+	}
+	return false
 }
 
 func readText(r *byteReader) (int, error) {

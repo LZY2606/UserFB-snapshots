@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE catalog PUBLIC "-//Example//DTD Catalog 1.0//EN" "https://example.invalid/dtd/catalog.dtd" [
+  <!-- Inline DTD subset: supplier catalog exports carry their schema here. -->
+  <!ELEMENT catalog (item+)>
+  <!ELEMENT item (name, price, tag*, stock?)>
+  <!ELEMENT name (#PCDATA)>
+  <!ELEMENT price (#PCDATA)>
+  <!ELEMENT tag EMPTY>
+  <!ELEMENT stock EMPTY>
+  <!ATTLIST item id ID #REQUIRED
+                 sku CDATA #REQUIRED
+                 status (ok|held) "ok">
+  <!ATTLIST tag k CDATA #REQUIRED>
+  <!ENTITY legacy "legacy row">
+]>
+<catalog>
+  <item id="d0" sku="DTD-0001" status="ok">
+    <name>DTD Widget 0</name>
+    <price cur="USD">12.50</price>
+    <tag k="sale"/>
+    <stock/>
+  </item>
+  <item id="d1" sku="DTD-0002" status="held">
+    <name>DTD Cable 1</name>
+    <price cur="USD">88.00</price>
+    <tag k="new"/>
+    <stock/>
+  </item>
+</catalog>
