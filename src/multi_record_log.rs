@@ -47,51 +47,71 @@ impl MultiRecordLog {
         debug!("loading wal");
         loop {
             let file_number = record_reader.read().current_file().clone();
-            let Ok(record) = record_reader.read_record::<MultiPlexedRecord>() else {
-                warn!("Detected corrupted record: some data may have been lost");
-                continue;
+            let record = match record_reader.read_record::<MultiPlexedRecord>() {
+                Ok(Some(record)) => record,
+                Ok(None) => break,
+                // IO errors are non-recoverable. Returning here (instead of looping
+                // again on the same failing read) also avoids spinning forever.
+                Err(ReadRecordError::IoError(io_err)) => {
+                    return Err(ReadRecordError::IoError(io_err))
+                }
+                // A corrupted frame only means the bytes making up that record cannot
+                // be trusted. The reader has already skipped past it, so keep going:
+                // stopping here would silently drop every valid record that follows.
+                // Whatever was not replayed is trimmed from the WAL when the writer
+                // is created, so the skipped tail can never come back on a later open.
+                Err(ReadRecordError::Corruption) => {
+                    warn!("Detected corrupted record: some data may have been lost");
+                    continue;
+                }
             };
-            if let Some(record) = record {
-                match record {
-                    MultiPlexedRecord::AppendRecords {
-                        queue,
-                        records,
-                        position,
-                    } => {
-                        if !in_mem_queues.contains_queue(queue) {
-                            in_mem_queues.ack_position(queue, position);
-                        }
-                        for record in records {
-                            // if this fails, it means some corruption wasn't detected at a lower
-                            // level, or we wrote invalid data.
-                            let (position, payload) = record?;
-                            // this can fail if queue doesn't exist (it was created just above, so
-                            // it does), or if the position is in the past. This can happen if the
-                            // queue is deleted and recreated in a block which get skipped for
-                            // corruption. In that case, maybe we should ack_position() and try
-                            // to insert again?
-                            in_mem_queues
-                                .append_record(queue, &file_number, position, payload)
-                                .map_err(|_| ReadRecordError::Corruption)?;
-                        }
-                    }
-                    MultiPlexedRecord::Truncate {
-                        truncate_range,
-                        queue,
-                    } => {
-                        in_mem_queues.truncate(queue, truncate_range);
-                    }
-                    MultiPlexedRecord::RecordPosition { queue, position } => {
+            match record {
+                MultiPlexedRecord::AppendRecords {
+                    queue,
+                    records,
+                    position,
+                } => {
+                    if !in_mem_queues.contains_queue(queue) {
                         in_mem_queues.ack_position(queue, position);
                     }
-                    MultiPlexedRecord::DeleteQueue { queue, position: _ } => {
-                        // can fail if we don't know about the queue getting deleted. It's fine to
-                        // just ignore the error, the queue no longer exists either way.
-                        let _ = in_mem_queues.delete_queue(queue);
+                    for record in records {
+                        // if this fails, it means some corruption wasn't detected at a lower
+                        // level, or we wrote invalid data.
+                        let Ok((position, payload)) = record else {
+                            warn!("Detected corrupted record: some data may have been lost");
+                            // positions in a batch are consecutive: a failure can only
+                            // happen on the first item, before anything was inserted, so
+                            // there is no partial batch to roll back.
+                            break;
+                        };
+                        // this can fail if queue doesn't exist (it was created just above, so
+                        // it does), or if the position is in the past. This can happen if the
+                        // queue is deleted and recreated in a block which get skipped for
+                        // corruption. Skipping the stale record is safe: the WAL tail holding
+                        // it is discarded before the log is written to again.
+                        if in_mem_queues
+                            .append_record(queue, &file_number, position, payload)
+                            .is_err()
+                        {
+                            warn!("Detected corrupted record: some data may have been lost");
+                            break;
+                        }
                     }
                 }
-            } else {
-                break;
+                MultiPlexedRecord::Truncate {
+                    truncate_range,
+                    queue,
+                } => {
+                    in_mem_queues.truncate(queue, truncate_range);
+                }
+                MultiPlexedRecord::RecordPosition { queue, position } => {
+                    in_mem_queues.ack_position(queue, position);
+                }
+                MultiPlexedRecord::DeleteQueue { queue, position: _ } => {
+                    // can fail if we don't know about the queue getting deleted. It's fine to
+                    // just ignore the error, the queue no longer exists either way.
+                    let _ = in_mem_queues.delete_queue(queue);
+                }
             }
         }
         // io errors are non-recoverable

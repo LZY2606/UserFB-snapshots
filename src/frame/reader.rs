@@ -106,7 +106,13 @@ impl<R: BlockRead + Unpin> FrameReader<R> {
 
 impl FrameReader<RollingReader> {
     pub fn into_writer(self) -> io::Result<FrameWriter<RollingWriter>> {
-        let mut rolling_writer: RollingWriter = self.reader.into_writer()?;
+        let mut rolling_reader = self.reader;
+        // Replay never reads past `cursor`: drop everything after it so that a hole
+        // (zeroed pages with stale valid pages behind them) or a corrupted tail
+        // cannot be replayed by a later reopen. On a healthy log this truncates the
+        // preallocated zero tail and re-extends it, leaving identical bytes.
+        rolling_reader.repair_to_recovery_cutoff(self.cursor)?;
+        let mut rolling_writer: RollingWriter = rolling_reader.into_writer()?;
         rolling_writer.forward(self.cursor)?;
         Ok(FrameWriter::create(rolling_writer))
     }

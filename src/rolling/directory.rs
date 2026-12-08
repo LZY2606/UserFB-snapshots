@@ -130,7 +130,7 @@ impl RollingReader {
         let first_file = directory.first_file_number().clone();
         let mut file = directory.open_file(&first_file)?;
         let mut block = Box::new([0u8; BLOCK_NUM_BYTES]);
-        file.read_exact(&mut *block)?;
+        read_first_block(&mut file, &mut block)?;
         Ok(RollingReader {
             file,
             directory,
@@ -142,6 +142,41 @@ impl RollingReader {
 
     pub fn current_file(&self) -> &FileNumber {
         &self.file_number
+    }
+
+    /// Drop every byte that recovery did not replay.
+    ///
+    /// Replay always stops at the first frame header that cannot be decoded
+    /// (an all-zero header in a never-written block, a half-written frame or a
+    /// corrupted one) and never reads anything past it. Everything at or after the
+    /// stop offset is therefore not part of the recovered state, even when the disk
+    /// still returns stale-but-valid pages there (this is what the power-cut lost
+    /// pages look like).
+    ///
+    /// This shrinks the current WAL file to the recovery cutoff and re-extends it
+    /// sparsely to its nominal size, so the tail reads back as zeros, and deletes
+    /// the WAL files coming after the one replay stopped in. After this call, no
+    /// stale byte can ever be replayed by a later reopen.
+    pub(crate) fn repair_to_recovery_cutoff(&mut self, cursor_in_block: usize) -> io::Result<()> {
+        let cutoff = self
+            .block_id
+            .saturating_mul(BLOCK_NUM_BYTES)
+            .saturating_add(cursor_in_block);
+
+        let stale_files = self.directory.files.remove_files_after(&self.file_number);
+        for stale_file in stale_files {
+            let stale_path = filepath(&self.directory.dir, &stale_file);
+            info!(file=%stale_path.display(), "recovery removes stale file");
+            std::fs::remove_file(stale_path)?;
+        }
+
+        // Shrinking keeps the replayed prefix, re-extending materializes a sparse
+        // zero tail so the preallocated, full-size file invariant is preserved.
+        self.file.set_len(cutoff as u64)?;
+        self.file.set_len(FILE_NUM_BYTES as u64)?;
+        self.file.sync_data()?;
+        self.directory.sync_directory()?;
+        Ok(())
     }
 
     /// Creates a write positioned at the beginning of the last read block.
@@ -165,6 +200,21 @@ fn read_block(file: &mut File, block: &mut [u8; BLOCK_NUM_BYTES]) -> io::Result<
         Err(io_err) if io_err.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
         Err(io_err) => Err(io_err),
     }
+}
+
+/// Reads the first block of a WAL file, tolerating a file that ends before a full
+/// block (a torn write, or a crash while recovery was re-extending it). The missing
+/// tail is left as zeros, which the frame reader treats as the end of the log.
+fn read_first_block(file: &mut File, block: &mut [u8; BLOCK_NUM_BYTES]) -> io::Result<()> {
+    let mut read = 0;
+    while read < BLOCK_NUM_BYTES {
+        let n = file.read(&mut block[read..])?;
+        if n == 0 {
+            break;
+        }
+        read += n;
+    }
+    Ok(())
 }
 
 impl BlockRead for RollingReader {

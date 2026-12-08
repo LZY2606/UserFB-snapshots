@@ -73,6 +73,16 @@ impl FileTracker {
         Some(FileTracker { files })
     }
 
+    /// Remove and return every tracked file number strictly greater than `curr`.
+    ///
+    /// Used during recovery: if replay stops inside file `curr` because of a hole
+    /// (pages read back as zeros) or corruption, the files coming after it were not
+    /// replayed and are therefore stale.
+    pub fn remove_files_after(&mut self, curr: &FileNumber) -> Vec<FileNumber> {
+        let cut = curr.file_number().saturating_add(1);
+        self.files.split_off(&cut).into_iter().collect()
+    }
+
     /// Return the number of file tracked.
     pub fn count(&self) -> usize {
         self.files.len()
