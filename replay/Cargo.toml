@@ -1,0 +1,10 @@
+[package]
+name = "tar-replay"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+tar = { path = "..", default-features = false }
+
+[workspace]
