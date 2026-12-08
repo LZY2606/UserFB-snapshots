@@ -1,6 +1,5 @@
 import { ParseError, ParseErrorCode } from './parse-error';
-import { parseTextStream } from './parse-text';
-import { TextLineTransformStream } from './text-transform';
+import { parseTextByteStream } from './parse-text';
 import type { CaptionsFileFormat, ParseByteStreamOptions, ParsedCaptionsResult } from './types';
 
 export async function parseResponse(
@@ -42,6 +41,5 @@ export async function parseByteStream(
   stream: ReadableStream<Uint8Array>,
   { encoding = 'utf-8', ...options }: ParseByteStreamOptions = {},
 ): Promise<ParsedCaptionsResult> {
-  const textStream = stream.pipeThrough(new TextLineTransformStream(encoding));
-  return parseTextStream(textStream, options);
+  return parseTextByteStream(stream, encoding, options);
 }
