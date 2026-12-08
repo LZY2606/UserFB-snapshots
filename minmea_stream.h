@@ -28,6 +28,14 @@ extern "C" {
 #define MINMEA_STREAM_BUFFER_SIZE 128
 #endif
 
+/* A full-length sentence needs room for the opening '$', the
+ * MINMEA_MAX_SENTENCE_LENGTH body bytes and the optional "\r\n" terminator.
+ * The line buffer is never made smaller than that, so an aggressively small
+ * MINMEA_STREAM_BUFFER_SIZE cannot cause a valid sentence to be truncated. */
+#define MINMEA_STREAM_LINE_CAP (MINMEA_STREAM_BUFFER_SIZE > (MINMEA_MAX_SENTENCE_LENGTH + 3) \
+                                ? MINMEA_STREAM_BUFFER_SIZE \
+                                : (MINMEA_MAX_SENTENCE_LENGTH + 3))
+
 /*
  * Framing rules (identical no matter how the input is split into feeds):
  *
@@ -77,10 +85,11 @@ struct minmea_stream {
     minmea_stream_callback callback;
     void *ctx;
     uint64_t offset;      /* stream offset of the next byte to be fed */
-    uint64_t base;        /* stream offset of pending[0] */
-    size_t pending_len;
-    bool discard;         /* dropping the rest of an over-long line */
-    char pending[MINMEA_STREAM_BUFFER_SIZE];
+    uint64_t line_start;  /* stream offset of the opening '$' of the open line */
+    size_t line_len;      /* bytes of the open line kept in line[] */
+    bool in_line;         /* a sentence is open: '$' seen, no terminator yet */
+    bool overlong;        /* body of the open line already exceeded the limit */
+    char line[MINMEA_STREAM_LINE_CAP];
 };
 
 void minmea_stream_init(struct minmea_stream *stream, bool strict,

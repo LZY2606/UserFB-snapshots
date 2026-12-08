@@ -31,15 +31,6 @@ static void emit(struct minmea_stream *stream, enum minmea_stream_event_kind kin
     stream->callback(stream->ctx, &event);
 }
 
-/* A sentence ended by '$' or by the end of input. */
-static void emit_cut(struct minmea_stream *stream, uint64_t start, uint64_t end)
-{
-    enum minmea_stream_event_kind kind = MINMEA_STREAM_TRUNCATED;
-    if (end - start > MINMEA_MAX_SENTENCE_LENGTH)
-        kind = MINMEA_STREAM_OVERLONG;
-    emit(stream, kind, start, end, NULL);
-}
-
 /* line[0] == '$', line[len - 1] == '\n'. */
 static void finish_sentence(struct minmea_stream *stream, const char *line, size_t len,
                             uint64_t start)
@@ -83,39 +74,43 @@ static void finish_sentence(struct minmea_stream *stream, const char *line, size
     emit(stream, MINMEA_STREAM_MALFORMED, start, end, NULL);
 }
 
-/*
- * Frame as many sentences as possible out of buf, whose first byte sits at
- * stream offset `at`.  Returns the number of bytes fully dealt with; anything
- * after that is the beginning of a sentence that is still open.
- */
-static size_t scan(struct minmea_stream *stream, const char *buf, size_t len, uint64_t at)
+/* Keep the first sizeof(line) bytes of the open line.  A line of acceptable
+ * length always fits in full; an over-long one only needs its stream offsets,
+ * so the surplus is counted instead of copied. */
+static void store_byte(struct minmea_stream *stream, char c)
 {
-    size_t i = 0;
-    size_t used = 0;
+    if (stream->line_len < sizeof(stream->line))
+        stream->line[stream->line_len++] = c;
+}
 
-    while (i < len) {
-        if (buf[i] != '$') {
-            used = ++i;
-            continue;
+/* A sentence ended by '\n' at stream offset end - 1. */
+static void close_line(struct minmea_stream *stream, uint64_t end)
+{
+    if (stream->overlong) {
+        /* The final '\r' belongs to the "\r\n" terminator, not the body, so
+         * stripping it can bring a body of MAX+1 raw bytes back down to the
+         * limit; this mirrors finish_sentence().  Such a line still fits in
+         * line[] in full, so fall through to the normal checks. */
+        size_t raw_body = (size_t) (end - stream->line_start) - 1;
+        bool final_cr = stream->line_len > 1 &&
+                        stream->line[stream->line_len - 1] == '\r';
+        if (!(final_cr && raw_body == MINMEA_MAX_SENTENCE_LENGTH + 1)) {
+            emit(stream, MINMEA_STREAM_OVERLONG, stream->line_start, end, NULL);
+            return;
         }
-
-        size_t start = i;
-        size_t j = i + 1;
-        while (j < len && buf[j] != '\n' && buf[j] != '$')
-            j++;
-        if (j == len)
-            break;
-
-        if (buf[j] == '$') {
-            emit_cut(stream, at + start, at + j);
-            used = i = j;
-            continue;
-        }
-
-        finish_sentence(stream, buf + start, j + 1 - start, at + start);
-        used = i = j + 1;
     }
-    return used;
+
+    /* Not over-long: the whole line, including this '\n', fits in line[]. */
+    store_byte(stream, '\n');
+    finish_sentence(stream, stream->line, stream->line_len, stream->line_start);
+}
+
+/* A sentence ended by '$' (or end of input) at stream offset end. */
+static void cut_line(struct minmea_stream *stream, uint64_t end)
+{
+    enum minmea_stream_event_kind kind =
+        stream->overlong ? MINMEA_STREAM_OVERLONG : MINMEA_STREAM_TRUNCATED;
+    emit(stream, kind, stream->line_start, end, NULL);
 }
 
 void minmea_stream_init(struct minmea_stream *stream, bool strict,
@@ -129,66 +124,54 @@ void minmea_stream_init(struct minmea_stream *stream, bool strict,
 
 void minmea_stream_feed(struct minmea_stream *stream, const void *data, size_t len)
 {
-    const char *p = data;
+    const unsigned char *p = data;
 
-    while (len > 0) {
-        if (stream->discard) {
-            const char *nl = memchr(p, '\n', len);
-            size_t n = nl ? (size_t) (nl - p) + 1 : len;
-            p += n;
-            len -= n;
-            stream->offset += n;
-            if (nl)
-                stream->discard = false;
-            continue;
-        }
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = p[i];
+        uint64_t at = stream->offset++;
 
-        if (stream->pending_len > 0) {
-            size_t room = sizeof(stream->pending) - stream->pending_len;
-            size_t take = len < room ? len : room;
-            memcpy(stream->pending + stream->pending_len, p, take);
-            stream->pending_len += take;
-            stream->offset += take;
-            p += take;
-            len -= take;
-
-            size_t used = scan(stream, stream->pending, stream->pending_len, stream->base);
-            if (used == 0 && stream->pending_len == sizeof(stream->pending)) {
-                /* A whole buffer without a line end: not NMEA, drop the line. */
-                emit(stream, MINMEA_STREAM_OVERLONG, stream->base,
-                     stream->base + stream->pending_len, NULL);
-                used = stream->pending_len;
-                stream->discard = true;
+        if (!stream->in_line) {
+            if (c == '$') {
+                stream->in_line = true;
+                stream->overlong = false;
+                stream->line_start = at;
+                stream->line_len = 0;
+                store_byte(stream, '$');
             }
-            memmove(stream->pending, stream->pending + used, stream->pending_len - used);
-            stream->pending_len -= used;
-            stream->base += used;
             continue;
         }
 
-        /* Nothing buffered: frame directly out of the caller's data. */
-        size_t used = scan(stream, p, len, stream->offset);
-        stream->offset += used;
-        p += used;
-        len -= used;
-        if (len > 0) {
-            size_t keep = len < sizeof(stream->pending) ? len : sizeof(stream->pending);
-            memcpy(stream->pending, p, keep);
-            stream->pending_len = keep;
-            stream->base = stream->offset;
-            stream->offset += len;
-            len = 0;
+        if (c == '\n') {
+            close_line(stream, at + 1);
+            stream->in_line = false;
+            continue;
         }
+
+        if (c == '$') {
+            cut_line(stream, at);
+            stream->overlong = false;
+            stream->line_start = at;
+            stream->line_len = 0;
+            store_byte(stream, '$');
+            continue;
+        }
+
+        /* Body byte of the open line.  The body counts the opening '$', so
+         * after this byte it is (at - line_start + 1) bytes long; longer than
+         * MINMEA_MAX_SENTENCE_LENGTH means over-long. */
+        if ((size_t) (at - stream->line_start) >= MINMEA_MAX_SENTENCE_LENGTH)
+            stream->overlong = true;
+        store_byte(stream, (char) c);
     }
 }
 
 void minmea_stream_finish(struct minmea_stream *stream)
 {
-    if (stream->pending_len > 0 && !stream->discard)
-        emit_cut(stream, stream->base, stream->offset);
-    stream->pending_len = 0;
-    stream->discard = false;
-    stream->base = stream->offset;
+    if (stream->in_line)
+        cut_line(stream, stream->offset);
+    stream->in_line = false;
+    stream->overlong = false;
+    stream->line_len = 0;
 }
 
 const char *minmea_stream_kind_name(enum minmea_stream_event_kind kind)
