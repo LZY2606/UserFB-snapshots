@@ -200,6 +200,13 @@ type Client struct {
 	maxConcurrentRequests int
 	nextid                uint32
 
+	// readBufPool reuses maxPacket-sized buffers for the data copied out of
+	// receive packets during concurrent WriteTo downloads.
+	readBufPool *bufPool
+
+	// readResPool reuses the buffered result channels of concurrent reads.
+	readResPool resChanPool
+
 	// write concurrency is… error prone.
 	// Default behavior should be to not use it.
 	useConcurrentWrites    bool
@@ -279,6 +286,21 @@ func newClientPipe(rd, stderr io.Reader, wr io.WriteCloser, wait func() error, o
 		}
 	}
 
+	// Frame pages only need to hold a reply for the configured packet size
+	// plus the SFTP packet headers; frames larger than that (a server may
+	// send up to maxMsgLength) fall back to one-off buffers.
+	rxPageSize := c.maxPacket + 16
+	if rxPageSize > maxMsgLength {
+		rxPageSize = maxMsgLength
+	}
+	c.rxPool = newRxPagePool(rxPageSize)
+
+	// Pool the per-chunk copy buffers and result channels used by concurrent
+	// reads so that a warm client reuses them across transfers instead of
+	// allocating a fresh set on every download.
+	c.readBufPool = newBufPool(c.maxConcurrentRequests, c.maxPacket)
+	c.readResPool = newResChanPool(c.maxConcurrentRequests)
+
 	if stderr != nil {
 		wr := io.Discard
 		if c.stderrTo != nil {
@@ -345,7 +367,7 @@ func (c *Client) nextID() uint32 {
 }
 
 func (c *Client) recvVersion() error {
-	typ, data, err := c.recvPacket(0)
+	typ, data, lease, err := recvPacketPooled(c.Reader, c.rxPool)
 	if err != nil {
 		if err == io.EOF {
 			return fmt.Errorf("server unexpectedly closed connection: %w", io.ErrUnexpectedEOF)
@@ -353,6 +375,7 @@ func (c *Client) recvVersion() error {
 
 		return err
 	}
+	defer c.rxPool.put(lease)
 
 	if typ != sshFxpVersion {
 		return &unexpectedPacketErr{sshFxpVersion, typ}
@@ -1443,7 +1466,7 @@ func (f *File) readAt(b []byte, off int64) (int, error) {
 		concurrency = f.c.maxConcurrentRequests
 	}
 
-	resPool := newResChanPool(concurrency)
+	resPool := f.c.readResPool
 
 	type work struct {
 		id  uint32
@@ -1532,6 +1555,10 @@ func (f *File) readAt(b []byte, off int64) (int, error) {
 						err = unimplementedPacketErr(s.typ)
 					}
 				}
+
+				// The payload has been decoded or copied into packet.b; the
+				// receive page is free to be reused.
+				f.c.rxPool.put(s.lease)
 
 				if err != nil {
 					// return the offset as the start + how much we read before the error.
@@ -1650,8 +1677,8 @@ func (f *File) WriteTo(w io.Writer) (written int64, err error) {
 	concurrency := int(concurrency64)
 
 	chunkSize := f.c.maxPacket
-	pool := newBufPool(concurrency, chunkSize)
-	resPool := newResChanPool(concurrency)
+	pool := f.c.readBufPool
+	resPool := f.c.readResPool
 
 	cancel := make(chan struct{})
 	var wg sync.WaitGroup
@@ -1671,7 +1698,28 @@ func (f *File) WriteTo(w io.Writer) (written int64, err error) {
 
 		next chan writeWork
 	}
-	writeCh := make(chan writeWork)
+
+	// chainPool recycles the one-shot channels that order the streamed
+	// chunks. Each chain link carries exactly one writeWork; once the
+	// reduce loop has received it the channel is empty and can be reused,
+	// so a long download allocates only the pipeline-depth worth of
+	// channels instead of one per chunk.
+	chainPool := make(chan chan writeWork, concurrency)
+	getChain := func() chan writeWork {
+		select {
+		case ch := <-chainPool:
+			return ch
+		default:
+			return make(chan writeWork)
+		}
+	}
+	putChain := func(ch chan writeWork) {
+		select {
+		case chainPool <- ch:
+		default:
+		}
+	}
+	writeCh := getChain()
 
 	type readWork struct {
 		id  uint32
@@ -1693,7 +1741,7 @@ func (f *File) WriteTo(w io.Writer) (written int64, err error) {
 			id := f.c.nextID()
 			res := resPool.Get()
 
-			next := make(chan writeWork)
+			next := getChain()
 			readWork := readWork{
 				id:  id,
 				res: res,
@@ -1758,6 +1806,10 @@ func (f *File) WriteTo(w io.Writer) (written int64, err error) {
 					}
 				}
 
+				// The payload has been decoded or copied into a pool buffer;
+				// the receive page is free to be reused.
+				f.c.rxPool.put(s.lease)
+
 				writeWork := writeWork{
 					b:   b,
 					off: readWork.off,
@@ -1784,6 +1836,7 @@ func (f *File) WriteTo(w io.Writer) (written int64, err error) {
 		if !ok {
 			return written, errors.New("sftp.File.WriteTo: unexpectedly closed channel")
 		}
+		consumed := cur
 
 		// Because writes are serialized, this will always be the last successfully read byte.
 		f.offset = packet.off + int64(len(packet.b))
@@ -1792,11 +1845,13 @@ func (f *File) WriteTo(w io.Writer) (written int64, err error) {
 			n, err := w.Write(packet.b)
 			written += int64(n)
 			if err != nil {
+				putChain(consumed)
 				return written, err
 			}
 		}
 
 		if packet.err != nil {
+			putChain(consumed)
 			if packet.err == io.EOF {
 				return written, nil
 			}
@@ -1805,6 +1860,7 @@ func (f *File) WriteTo(w io.Writer) (written int64, err error) {
 		}
 
 		pool.Put(packet.b)
+		putChain(consumed)
 		cur = packet.next
 	}
 }
@@ -1966,6 +2022,8 @@ func (f *File) writeAtConcurrent(b []byte, off int64) (int, error) {
 						err = unimplementedPacketErr(s.typ)
 					}
 				}
+
+				f.c.rxPool.put(s.lease)
 
 				if err != nil {
 					errCh <- wErr{work.off, err}
@@ -2162,6 +2220,8 @@ func (f *File) readFromWithConcurrency(r io.Reader, concurrency int) (read int64
 						err = unimplementedPacketErr(s.typ)
 					}
 				}
+
+				f.c.rxPool.put(s.lease)
 
 				if err != nil {
 					errCh <- rwErr{work.off, err}

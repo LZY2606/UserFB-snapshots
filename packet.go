@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"sync"
 )
 
 var (
@@ -360,122 +361,134 @@ func sendPacket(w io.Writer, m encoding.BinaryMarshaler) error {
 	return nil
 }
 
-// rxBufferSize is the size of the per-connection receive buffer.
-// It matches the default packet size, so that the common replies are framed
-// straight out of the buffer.
-const rxBufferSize = 1 << 15
-
-// rxBuffer frames uint32 length-prefixed packets out of a byte stream.
+// rxPagePool recycles the packet pages used to frame incoming packets on the
+// client receive path.
 //
-// Reading through one reusable buffer avoids two allocations per packet,
-// and lets several small packets be picked out of a single read.
-type rxBuffer struct {
-	buf  []byte
-	r, w int
+// Each framed packet checks out its own page, so the payload handed to a
+// request goroutine stays valid while that goroutine decodes or copies it;
+// the receive loop never reuses a page that is still in flight. Consumers
+// return a canonical page through rxPagePool.put once the payload has been
+// consumed. Pages that are never returned (for example the synchronous
+// request path, which decodes the payload before the result is handed back)
+// remain reachable only through their payload and are collected by the GC:
+// the pool keeps no registry of checked-out pages and therefore cannot leak
+// them.
+type rxPagePool struct {
+	// pageSize is the canonical recycled page size, chosen to hold a data
+	// reply for the client's configured maxPacket with its SFTP headers.
+	pageSize int
+
+	mu    sync.Mutex
+	pages [][]byte
 }
 
-// fill reads more data from rd into the buffer.
-func (rb *rxBuffer) fill(rd io.Reader) error {
-	if rb.buf == nil {
-		rb.buf = make([]byte, rxBufferSize)
+func newRxPagePool(pageSize int) *rxPagePool {
+	if pageSize < 1 {
+		pageSize = maxMsgLength
 	}
-
-	switch {
-	case rb.r == rb.w:
-		rb.r, rb.w = 0, 0
-	case rb.w == len(rb.buf):
-		// out of room: slide the unread tail to the front.
-		rb.w = copy(rb.buf, rb.buf[rb.r:rb.w])
-		rb.r = 0
-	}
-
-	n, err := rd.Read(rb.buf[rb.w:])
-	rb.w += n
-	if n > 0 && err == io.EOF {
-		err = nil
-	}
-	return err
+	return &rxPagePool{pageSize: pageSize}
 }
 
-// next returns the next packet in the stream.
-func (rb *rxBuffer) next(rd io.Reader) (fxp, []byte, error) {
-	for rb.w-rb.r < 4 {
-		if err := rb.fill(rd); err != nil {
-			if err == io.EOF && rb.w > rb.r {
-				err = io.ErrUnexpectedEOF
-			}
-			if err == io.EOF {
-				return 0, nil, err
-			}
-			return 0, nil, fmt.Errorf("error reading packet length: %d of 4: %w", rb.w-rb.r, err)
+// get returns a buffer whose length is at least need. Frames that fit the
+// canonical page size reuse a pooled page (returned with length pageSize);
+// a frame larger than the canonical size gets a one-off exact buffer that
+// put does not recycle.
+func (p *rxPagePool) get(need int) []byte {
+	p.mu.Lock()
+	if need <= p.pageSize && len(p.pages) > 0 {
+		page := p.pages[len(p.pages)-1]
+		p.pages[len(p.pages)-1] = nil
+		p.pages = p.pages[:len(p.pages)-1]
+		p.mu.Unlock()
+		return page[:p.pageSize]
+	}
+	p.mu.Unlock()
+
+	if need <= p.pageSize {
+		return make([]byte, p.pageSize)
+	}
+	return make([]byte, need)
+}
+
+// put returns a canonical page to the pool. Buffers of any other capacity
+// (one-off oversized frames or unrelated slices) are ignored.
+func (p *rxPagePool) put(page []byte) {
+	if p == nil || page == nil || cap(page) != p.pageSize {
+		return
+	}
+
+	p.mu.Lock()
+	p.pages = append(p.pages, page[:p.pageSize])
+	p.mu.Unlock()
+}
+
+// recvPacketPooled frames one uint32 length-prefixed packet out of r, using
+// a page checked out from pool as the packet buffer.
+//
+// io.ReadFull is used for both the length prefix and the body, so the result
+// is independent of how the byte stream is segmented by the transport:
+// one Read may return a single byte, an arbitrary fragment of a packet, or
+// several coalesced packets.
+//
+// On success the returned payload aliases the returned lease page; the
+// caller must call pool.put(lease) after the payload is no longer needed.
+// On error the page is released internally and lease is nil.
+func recvPacketPooled(r io.Reader, pool *rxPagePool) (typ fxp, payload []byte, lease []byte, err error) {
+	var hdr [4]byte
+	var n int
+	if n, err = io.ReadFull(r, hdr[:]); err != nil {
+		if err == io.EOF {
+			// ReadFull returns io.EOF only when no bytes were read.
+			return 0, nil, nil, err
 		}
+		return 0, nil, nil, fmt.Errorf("error reading packet length: %d of 4: %w", n, err)
 	}
 
-	length, _ := unmarshalUint32(rb.buf[rb.r:])
+	length, _ := unmarshalUint32(hdr[:])
 	if length > maxMsgLength {
 		debug("recv packet %d bytes too long", length)
-		return 0, nil, errLongPacket
+		return 0, nil, nil, errLongPacket
 	}
 	if length == 0 {
 		debug("recv packet of 0 bytes too short")
-		return 0, nil, errShortPacket
+		return 0, nil, nil, errShortPacket
 	}
 
-	start := rb.r + 4
-	end := start + int(length)
-
-	if end-rb.r > len(rb.buf) {
-		b, err := rb.readLarge(rd, int(length))
+	page := pool.get(int(length))
+	defer func() {
 		if err != nil {
-			return 0, nil, err
+			pool.put(page)
 		}
-		return fxp(b[0]), b[1:], nil
+	}()
+
+	n, err = io.ReadFull(r, page[:length])
+	if err != nil {
+		debug("recv packet error: %d of %d bytes: %x", n, length, page[:n])
+
+		// ReadFull only returns EOF if it has read no bytes; any other
+		// short read is a truncated packet.
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+
+		if n == 0 {
+			return 0, nil, nil, fmt.Errorf("error reading packet body: %d of %d: %w", n, length, err)
+		}
+
+		return 0, nil, nil, fmt.Errorf("error reading packet body: %d of %d: (%s) %w", n, length, fxp(page[0]), err)
 	}
 
-	for rb.w < end {
-		if err := rb.fill(rd); err != nil {
-			if err == io.EOF {
-				err = io.ErrUnexpectedEOF
-			}
-			return 0, nil, fmt.Errorf("error reading packet body: %d of %d: %w", rb.w-start, length, err)
-		}
-	}
-
-	b := rb.buf[start:end]
-	rb.r = end
+	typ = fxp(page[0])
+	payload = page[1:length]
+	lease = page
 
 	if debugDumpRxPacketBytes {
-		debug("recv packet: %s %d bytes %x", fxp(b[0]), length, b[1:])
+		debug("recv packet: %s %d bytes %x", typ, length, payload)
 	} else if debugDumpRxPacket {
-		debug("recv packet: %s %d bytes", fxp(b[0]), length)
+		debug("recv packet: %s %d bytes", typ, length)
 	}
 
-	return fxp(b[0]), b[1:], nil
-}
-
-// readLarge reads a packet that does not fit into the receive buffer.
-func (rb *rxBuffer) readLarge(rd io.Reader, length int) ([]byte, error) {
-	b := append([]byte(nil), rb.buf[rb.r+4:rb.w]...)
-	rb.r, rb.w = 0, 0
-
-	for len(b) < length {
-		n, err := rd.Read(rb.buf)
-		if rest := length - len(b); n > rest {
-			// the tail already belongs to the next packet.
-			rb.r, rb.w = rest, n
-			n = rest
-		}
-		b = append(b, rb.buf[:n]...)
-
-		if err != nil && len(b) < length {
-			if err == io.EOF {
-				err = io.ErrUnexpectedEOF
-			}
-			return nil, fmt.Errorf("error reading packet body: %d of %d: %w", len(b), length, err)
-		}
-	}
-
-	return b, nil
+	return typ, payload, lease, nil
 }
 
 func recvPacket(r io.Reader, alloc *allocator, orderID uint32) (fxp, []byte, error) {

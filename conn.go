@@ -17,9 +17,6 @@ type conn struct {
 	alloc      *allocator
 	sync.Mutex // used to serialise writes to sendPacket
 
-	// rx frames incoming packets when no allocator is in use.
-	rx rxBuffer
-
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -29,10 +26,7 @@ type conn struct {
 // It returns io.EOF if the connection is closed and
 // there are no more packets to read.
 func (c *conn) recvPacket(orderID uint32) (fxp, []byte, error) {
-	if c.alloc != nil {
-		return recvPacket(c, c.alloc, orderID)
-	}
-	return c.rx.next(c.Reader)
+	return recvPacket(c.Reader, c.alloc, orderID)
 }
 
 func (c *conn) sendPacket(m encoding.BinaryMarshaler) error {
@@ -59,6 +53,9 @@ type clientConn struct {
 
 	sync.Mutex                          // protects inflight
 	inflight   map[uint32]chan<- result // outstanding requests
+
+	// rxPool recycles the packet pages used by the client receive loop.
+	rxPool *rxPagePool
 
 	closed chan struct{}
 	err    error
@@ -105,12 +102,13 @@ func (c *clientConn) recv() error {
 	defer c.conn.Close()
 
 	for {
-		typ, data, err := c.recvPacket(0)
+		typ, data, lease, err := recvPacketPooled(c.Reader, c.rxPool)
 		if err != nil {
 			return err
 		}
 		sid, _, err := unmarshalUint32Safe(data)
 		if err != nil {
+			c.rxPool.put(lease)
 			return err
 		}
 
@@ -119,10 +117,13 @@ func (c *clientConn) recv() error {
 			// This is an unexpected occurrence. Send the error
 			// back to all listeners so that they terminate
 			// gracefully.
+			c.rxPool.put(lease)
 			return fmt.Errorf("sid not found: %d", sid)
 		}
 
-		ch <- result{typ: typ, data: data}
+		// Ownership of the receive page transfers to the result consumer;
+		// it is returned to rxPool after the payload has been decoded.
+		ch <- result{typ: typ, data: data, lease: lease}
 	}
 }
 
@@ -157,6 +158,12 @@ type result struct {
 	typ  fxp
 	data []byte
 	err  error
+
+	// lease is the pooled receive page backing data. The consumer must
+	// return it to clientConn.rxPool once data has been decoded or copied.
+	// It is nil for results synthesized locally (for example connection
+	// lost notifications).
+	lease []byte
 }
 
 type idmarshaler interface {
