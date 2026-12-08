@@ -1,0 +1,12 @@
+需要把配置写进文件。路径用 conf/app.yaml，内容是 a < b 的比较规则。
+<tool_call>
+<function=write_file>
+<parameter=path>
+conf/app.yaml
+</parameter>
+<parameter=content>
+rule: a < b
+limit: 10
+</parameter>
+</function>
+</tool_call>

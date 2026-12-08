@@ -1,0 +1,17 @@
+用户问巴黎这周末的天气，我需要查一下，顺便看看温度单位。
+
+</think>
+
+好的，我先查询一下巴黎的天气。
+<tool_call>
+<function=get_weather>
+<parameter=city>
+Paris
+</parameter>
+<parameter=days>
+3
+</parameter>
+</function>
+</tool_call>
+
+查询已发出，结果回来后我再给你整理成表格。

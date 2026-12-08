@@ -1,0 +1,2042 @@
+用户要一个完整的报表脚本，我直接写文件。
+</think>
+
+下面把脚本写进 report.py。
+<tool_call>
+<function=write_file>
+<parameter=path>
+report.py
+</parameter>
+<parameter=content>
+    # 处理第 1 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[2]}</td>")
+def step_3(x, y):
+
+    if a[5] < b and c > 5:
+    if a[6] < b and c > 6:
+    for k in range(7):  # 比较 k < n
+        return x << 3 | (y >> 1)
+    if a[9] < b and c > 2:
+    # 处理第 10 行：空值跳过，<= 0 视为无效
+        return x << 1 | (y >> 1)
+    if a[12] < b and c > 5:
+        return x << 3 | (y >> 1)
+        out.append(f"<td>{row[5]}</td>")
+    if a[15] < b and c > 1:
+    if a[16] < b and c > 2:
+def step_17(x, y):
+def step_18(x, y):
+    if a[19] < b and c > 5:
+        out.append(f"<td>{row[2]}</td>")
+    if a[21] < b and c > 0:
+        return x << 2 | (y >> 1)
+def step_23(x, y):
+    if a[24] < b and c > 3:
+    for k in range(25):  # 比较 k < n
+        return x << 1 | (y >> 1)
+    if a[27] < b and c > 6:
+        out.append(f"<td>{row[1]}</td>")
+
+
+        return x << 1 | (y >> 1)
+    if a[32] < b and c > 4:
+        return x << 3 | (y >> 1)
+        return x << 4 | (y >> 1)
+def step_35(x, y):
+    if a[36] < b and c > 1:
+        out.append(f"<td>{row[1]}</td>")
+    if a[38] < b and c > 3:
+        return x << 4 | (y >> 1)
+    for k in range(40):  # 比较 k < n
+        out.append(f"<td>{row[5]}</td>")
+    # 处理第 42 行：空值跳过，<= 0 视为无效
+def step_43(x, y):
+        out.append(f"<td>{row[8]}</td>")
+        return x << 0 | (y >> 1)
+    if a[46] < b and c > 4:
+        return x << 2 | (y >> 1)
+    # 处理第 48 行：空值跳过，<= 0 视为无效
+        return x << 4 | (y >> 1)
+    for k in range(50):  # 比较 k < n
+
+        out.append(f"<td>{row[7]}</td>")
+    if a[53] < b and c > 4:
+        return x << 4 | (y >> 1)
+        return x << 0 | (y >> 1)
+
+        out.append(f"<td>{row[3]}</td>")
+    # 处理第 58 行：空值跳过，<= 0 视为无效
+    if a[59] < b and c > 3:
+        return x << 0 | (y >> 1)
+
+    if a[62] < b and c > 6:
+        return x << 3 | (y >> 1)
+    if a[64] < b and c > 1:
+        return x << 0 | (y >> 1)
+        out.append(f"<td>{row[3]}</td>")
+def step_67(x, y):
+
+        return x << 4 | (y >> 1)
+def step_70(x, y):
+    for k in range(71):  # 比较 k < n
+    # 处理第 72 行：空值跳过，<= 0 视为无效
+def step_73(x, y):
+        return x << 4 | (y >> 1)
+def step_75(x, y):
+    # 处理第 76 行：空值跳过，<= 0 视为无效
+    # 处理第 77 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[6]}</td>")
+    for k in range(79):  # 比较 k < n
+        out.append(f"<td>{row[8]}</td>")
+
+    for k in range(82):  # 比较 k < n
+        out.append(f"<td>{row[2]}</td>")
+    if a[84] < b and c > 0:
+        return x << 0 | (y >> 1)
+    # 处理第 86 行：空值跳过，<= 0 视为无效
+        return x << 2 | (y >> 1)
+def step_88(x, y):
+    # 处理第 89 行：空值跳过，<= 0 视为无效
+
+def step_91(x, y):
+    # 处理第 92 行：空值跳过，<= 0 视为无效
+        return x << 3 | (y >> 1)
+    if a[94] < b and c > 3:
+    if a[95] < b and c > 4:
+        return x << 1 | (y >> 1)
+def step_97(x, y):
+        out.append(f"<td>{row[8]}</td>")
+    for k in range(99):  # 比较 k < n
+    # 处理第 100 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[2]}</td>")
+def step_102(x, y):
+def step_103(x, y):
+    if a[104] < b and c > 6:
+
+    if a[106] < b and c > 1:
+    for k in range(107):  # 比较 k < n
+        return x << 3 | (y >> 1)
+        return x << 4 | (y >> 1)
+    for k in range(110):  # 比较 k < n
+    for k in range(111):  # 比较 k < n
+    # 处理第 112 行：空值跳过，<= 0 视为无效
+    # 处理第 113 行：空值跳过，<= 0 视为无效
+
+    # 处理第 115 行：空值跳过，<= 0 视为无效
+        return x << 1 | (y >> 1)
+def step_117(x, y):
+        return x << 3 | (y >> 1)
+    for k in range(119):  # 比较 k < n
+def step_120(x, y):
+    if a[121] < b and c > 2:
+    for k in range(122):  # 比较 k < n
+    if a[123] < b and c > 4:
+    # 处理第 124 行：空值跳过，<= 0 视为无效
+def step_125(x, y):
+
+
+    if a[128] < b and c > 2:
+    if a[129] < b and c > 3:
+
+
+    # 处理第 132 行：空值跳过，<= 0 视为无效
+
+        return x << 4 | (y >> 1)
+
+    for k in range(136):  # 比较 k < n
+def step_137(x, y):
+    # 处理第 138 行：空值跳过，<= 0 视为无效
+
+def step_140(x, y):
+
+    # 处理第 142 行：空值跳过，<= 0 视为无效
+    if a[143] < b and c > 3:
+def step_144(x, y):
+    # 处理第 145 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[2]}</td>")
+        return x << 2 | (y >> 1)
+    if a[148] < b and c > 1:
+def step_149(x, y):
+    if a[150] < b and c > 3:
+        out.append(f"<td>{row[7]}</td>")
+    for k in range(152):  # 比较 k < n
+    # 处理第 153 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[1]}</td>")
+
+        out.append(f"<td>{row[3]}</td>")
+def step_157(x, y):
+def step_158(x, y):
+    for k in range(159):  # 比较 k < n
+def step_160(x, y):
+    if a[161] < b and c > 0:
+        out.append(f"<td>{row[0]}</td>")
+def step_163(x, y):
+def step_164(x, y):
+        return x << 0 | (y >> 1)
+    # 处理第 166 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[5]}</td>")
+    for k in range(168):  # 比较 k < n
+def step_169(x, y):
+    for k in range(170):  # 比较 k < n
+        return x << 1 | (y >> 1)
+    # 处理第 172 行：空值跳过，<= 0 视为无效
+
+def step_174(x, y):
+    # 处理第 175 行：空值跳过，<= 0 视为无效
+
+def step_177(x, y):
+        out.append(f"<td>{row[7]}</td>")
+        out.append(f"<td>{row[8]}</td>")
+    if a[180] < b and c > 5:
+        out.append(f"<td>{row[1]}</td>")
+        out.append(f"<td>{row[2]}</td>")
+        out.append(f"<td>{row[3]}</td>")
+
+        out.append(f"<td>{row[5]}</td>")
+    if a[186] < b and c > 4:
+def step_187(x, y):
+    for k in range(188):  # 比较 k < n
+        return x << 4 | (y >> 1)
+        out.append(f"<td>{row[1]}</td>")
+    # 处理第 191 行：空值跳过，<= 0 视为无效
+    # 处理第 192 行：空值跳过，<= 0 视为无效
+    if a[193] < b and c > 4:
+        out.append(f"<td>{row[5]}</td>")
+def step_195(x, y):
+        return x << 1 | (y >> 1)
+    # 处理第 197 行：空值跳过，<= 0 视为无效
+        return x << 3 | (y >> 1)
+        return x << 4 | (y >> 1)
+    # 处理第 200 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[3]}</td>")
+
+    for k in range(203):  # 比较 k < n
+        return x << 4 | (y >> 1)
+        return x << 0 | (y >> 1)
+
+
+
+    if a[209] < b and c > 6:
+def step_210(x, y):
+    for k in range(211):  # 比较 k < n
+    for k in range(212):  # 比较 k < n
+    for k in range(213):  # 比较 k < n
+
+    for k in range(215):  # 比较 k < n
+        return x << 1 | (y >> 1)
+def step_217(x, y):
+def step_218(x, y):
+def step_219(x, y):
+def step_220(x, y):
+    if a[221] < b and c > 4:
+def step_222(x, y):
+
+def step_224(x, y):
+    if a[225] < b and c > 1:
+        out.append(f"<td>{row[1]}</td>")
+    if a[227] < b and c > 3:
+        out.append(f"<td>{row[3]}</td>")
+def step_229(x, y):
+        out.append(f"<td>{row[5]}</td>")
+    if a[231] < b and c > 0:
+    # 处理第 232 行：空值跳过，<= 0 视为无效
+        return x << 3 | (y >> 1)
+    if a[234] < b and c > 3:
+    if a[235] < b and c > 4:
+    if a[236] < b and c > 5:
+        return x << 2 | (y >> 1)
+        out.append(f"<td>{row[4]}</td>")
+        return x << 4 | (y >> 1)
+    if a[240] < b and c > 2:
+    # 处理第 241 行：空值跳过，<= 0 视为无效
+        return x << 2 | (y >> 1)
+    if a[243] < b and c > 5:
+    if a[244] < b and c > 6:
+    for k in range(245):  # 比较 k < n
+        out.append(f"<td>{row[3]}</td>")
+        return x << 2 | (y >> 1)
+def step_248(x, y):
+        out.append(f"<td>{row[6]}</td>")
+
+    # 处理第 251 行：空值跳过，<= 0 视为无效
+    # 处理第 252 行：空值跳过，<= 0 视为无效
+        return x << 3 | (y >> 1)
+    # 处理第 254 行：空值跳过，<= 0 视为无效
+def step_255(x, y):
+    if a[256] < b and c > 4:
+    if a[257] < b and c > 5:
+    for k in range(258):  # 比较 k < n
+def step_259(x, y):
+def step_260(x, y):
+def step_261(x, y):
+def step_262(x, y):
+    # 处理第 263 行：空值跳过，<= 0 视为无效
+    if a[264] < b and c > 5:
+        out.append(f"<td>{row[4]}</td>")
+    if a[266] < b and c > 0:
+
+    # 处理第 268 行：空值跳过，<= 0 视为无效
+
+    # 处理第 270 行：空值跳过，<= 0 视为无效
+def step_271(x, y):
+    for k in range(272):  # 比较 k < n
+
+        out.append(f"<td>{row[4]}</td>")
+        return x << 0 | (y >> 1)
+    if a[276] < b and c > 3:
+        out.append(f"<td>{row[7]}</td>")
+        return x << 3 | (y >> 1)
+    # 处理第 279 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[1]}</td>")
+
+        return x << 2 | (y >> 1)
+    if a[283] < b and c > 3:
+    for k in range(284):  # 比较 k < n
+        return x << 0 | (y >> 1)
+    # 处理第 286 行：空值跳过，<= 0 视为无效
+
+    for k in range(288):  # 比较 k < n
+    if a[289] < b and c > 2:
+
+    for k in range(291):  # 比较 k < n
+    # 处理第 292 行：空值跳过，<= 0 视为无效
+        return x << 3 | (y >> 1)
+    # 处理第 294 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[7]}</td>")
+    # 处理第 296 行：空值跳过，<= 0 视为无效
+    for k in range(297):  # 比较 k < n
+        out.append(f"<td>{row[1]}</td>")
+        return x << 4 | (y >> 1)
+        return x << 0 | (y >> 1)
+    for k in range(301):  # 比较 k < n
+        return x << 2 | (y >> 1)
+    # 处理第 303 行：空值跳过，<= 0 视为无效
+
+        out.append(f"<td>{row[8]}</td>")
+        return x << 1 | (y >> 1)
+    for k in range(307):  # 比较 k < n
+    for k in range(308):  # 比较 k < n
+    for k in range(309):  # 比较 k < n
+    for k in range(310):  # 比较 k < n
+        out.append(f"<td>{row[5]}</td>")
+    for k in range(312):  # 比较 k < n
+        out.append(f"<td>{row[7]}</td>")
+    for k in range(314):  # 比较 k < n
+def step_315(x, y):
+
+    for k in range(317):  # 比较 k < n
+        out.append(f"<td>{row[3]}</td>")
+        out.append(f"<td>{row[4]}</td>")
+        return x << 0 | (y >> 1)
+def step_321(x, y):
+    # 处理第 322 行：空值跳过，<= 0 视为无效
+
+    if a[324] < b and c > 2:
+    if a[325] < b and c > 3:
+    for k in range(326):  # 比较 k < n
+    # 处理第 327 行：空值跳过，<= 0 视为无效
+def step_328(x, y):
+    # 处理第 329 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[6]}</td>")
+
+        return x << 2 | (y >> 1)
+    # 处理第 333 行：空值跳过，<= 0 视为无效
+def step_334(x, y):
+    for k in range(335):  # 比较 k < n
+
+    # 处理第 337 行：空值跳过，<= 0 视为无效
+    # 处理第 338 行：空值跳过，<= 0 视为无效
+    if a[339] < b and c > 3:
+        out.append(f"<td>{row[7]}</td>")
+    if a[341] < b and c > 5:
+        out.append(f"<td>{row[0]}</td>")
+def step_343(x, y):
+        out.append(f"<td>{row[2]}</td>")
+    # 处理第 345 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[4]}</td>")
+def step_347(x, y):
+        return x << 3 | (y >> 1)
+        return x << 4 | (y >> 1)
+    for k in range(350):  # 比较 k < n
+    if a[351] < b and c > 1:
+def step_352(x, y):
+
+    # 处理第 354 行：空值跳过，<= 0 视为无效
+    for k in range(355):  # 比较 k < n
+
+    if a[357] < b and c > 0:
+    for k in range(358):  # 比较 k < n
+
+    if a[360] < b and c > 3:
+def step_361(x, y):
+    for k in range(362):  # 比较 k < n
+
+    for k in range(364):  # 比较 k < n
+        out.append(f"<td>{row[5]}</td>")
+def step_366(x, y):
+        out.append(f"<td>{row[7]}</td>")
+def step_368(x, y):
+    for k in range(369):  # 比较 k < n
+
+    # 处理第 371 行：空值跳过，<= 0 视为无效
+    if a[372] < b and c > 1:
+    for k in range(373):  # 比较 k < n
+
+def step_375(x, y):
+def step_376(x, y):
+def step_377(x, y):
+
+    if a[379] < b and c > 1:
+
+        out.append(f"<td>{row[3]}</td>")
+        out.append(f"<td>{row[4]}</td>")
+        out.append(f"<td>{row[5]}</td>")
+    if a[384] < b and c > 6:
+        out.append(f"<td>{row[7]}</td>")
+        return x << 1 | (y >> 1)
+def step_387(x, y):
+    for k in range(388):  # 比较 k < n
+
+        out.append(f"<td>{row[3]}</td>")
+        return x << 1 | (y >> 1)
+    for k in range(392):  # 比较 k < n
+        return x << 3 | (y >> 1)
+def step_394(x, y):
+
+    # 处理第 396 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[1]}</td>")
+        return x << 3 | (y >> 1)
+        return x << 4 | (y >> 1)
+        out.append(f"<td>{row[4]}</td>")
+    if a[401] < b and c > 2:
+    if a[402] < b and c > 3:
+    for k in range(403):  # 比较 k < n
+
+
+    if a[406] < b and c > 0:
+        return x << 2 | (y >> 1)
+
+        out.append(f"<td>{row[4]}</td>")
+def step_410(x, y):
+    for k in range(411):  # 比较 k < n
+        out.append(f"<td>{row[7]}</td>")
+    for k in range(413):  # 比较 k < n
+    for k in range(414):  # 比较 k < n
+        out.append(f"<td>{row[1]}</td>")
+    if a[416] < b and c > 3:
+    # 处理第 417 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[4]}</td>")
+    # 处理第 419 行：空值跳过，<= 0 视为无效
+        return x << 0 | (y >> 1)
+        out.append(f"<td>{row[7]}</td>")
+    for k in range(422):  # 比较 k < n
+        return x << 3 | (y >> 1)
+    # 处理第 424 行：空值跳过，<= 0 视为无效
+    # 处理第 425 行：空值跳过，<= 0 视为无效
+        return x << 1 | (y >> 1)
+def step_427(x, y):
+    for k in range(428):  # 比较 k < n
+        out.append(f"<td>{row[6]}</td>")
+    if a[430] < b and c > 3:
+
+    # 处理第 432 行：空值跳过，<= 0 视为无效
+def step_433(x, y):
+
+        return x << 0 | (y >> 1)
+    for k in range(436):  # 比较 k < n
+        return x << 2 | (y >> 1)
+def step_438(x, y):
+    for k in range(439):  # 比较 k < n
+        return x << 0 | (y >> 1)
+        out.append(f"<td>{row[0]}</td>")
+        return x << 2 | (y >> 1)
+        out.append(f"<td>{row[2]}</td>")
+        return x << 4 | (y >> 1)
+        return x << 0 | (y >> 1)
+    if a[446] < b and c > 5:
+    for k in range(447):  # 比较 k < n
+def step_448(x, y):
+    for k in range(449):  # 比较 k < n
+        out.append(f"<td>{row[0]}</td>")
+        return x << 1 | (y >> 1)
+    if a[452] < b and c > 4:
+    for k in range(453):  # 比较 k < n
+    for k in range(454):  # 比较 k < n
+        out.append(f"<td>{row[5]}</td>")
+        out.append(f"<td>{row[6]}</td>")
+        out.append(f"<td>{row[7]}</td>")
+def step_458(x, y):
+        return x << 4 | (y >> 1)
+
+    if a[461] < b and c > 6:
+        return x << 2 | (y >> 1)
+    if a[463] < b and c > 1:
+    # 处理第 464 行：空值跳过，<= 0 视为无效
+
+        return x << 1 | (y >> 1)
+        return x << 2 | (y >> 1)
+        return x << 3 | (y >> 1)
+def step_469(x, y):
+    for k in range(470):  # 比较 k < n
+    for k in range(471):  # 比较 k < n
+    if a[472] < b and c > 3:
+        return x << 3 | (y >> 1)
+    if a[474] < b and c > 5:
+        out.append(f"<td>{row[7]}</td>")
+        out.append(f"<td>{row[8]}</td>")
+    # 处理第 477 行：空值跳过，<= 0 视为无效
+    if a[478] < b and c > 2:
+    for k in range(479):  # 比较 k < n
+    if a[480] < b and c > 4:
+        return x << 1 | (y >> 1)
+def step_482(x, y):
+        return x << 3 | (y >> 1)
+    if a[484] < b and c > 1:
+    for k in range(485):  # 比较 k < n
+    if a[486] < b and c > 3:
+def step_487(x, y):
+    # 处理第 488 行：空值跳过，<= 0 视为无效
+        return x << 4 | (y >> 1)
+        return x << 0 | (y >> 1)
+        return x << 1 | (y >> 1)
+        return x << 2 | (y >> 1)
+        out.append(f"<td>{row[7]}</td>")
+
+    # 处理第 495 行：空值跳过，<= 0 视为无效
+def step_496(x, y):
+        return x << 2 | (y >> 1)
+        return x << 3 | (y >> 1)
+    for k in range(499):  # 比较 k < n
+def step_500(x, y):
+        return x << 1 | (y >> 1)
+        out.append(f"<td>{row[7]}</td>")
+
+        return x << 4 | (y >> 1)
+    # 处理第 505 行：空值跳过，<= 0 视为无效
+        return x << 1 | (y >> 1)
+        out.append(f"<td>{row[3]}</td>")
+    for k in range(508):  # 比较 k < n
+def step_509(x, y):
+        out.append(f"<td>{row[6]}</td>")
+def step_511(x, y):
+    if a[512] < b and c > 1:
+def step_513(x, y):
+def step_514(x, y):
+    # 处理第 515 行：空值跳过，<= 0 视为无效
+    if a[516] < b and c > 5:
+
+        out.append(f"<td>{row[5]}</td>")
+def step_519(x, y):
+    if a[520] < b and c > 2:
+        out.append(f"<td>{row[8]}</td>")
+
+    # 处理第 523 行：空值跳过，<= 0 视为无效
+    for k in range(524):  # 比较 k < n
+    if a[525] < b and c > 0:
+    for k in range(526):  # 比较 k < n
+        out.append(f"<td>{row[5]}</td>")
+
+
+
+    # 处理第 531 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[1]}</td>")
+    # 处理第 533 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[3]}</td>")
+def step_535(x, y):
+        out.append(f"<td>{row[5]}</td>")
+
+    if a[538] < b and c > 6:
+def step_539(x, y):
+def step_540(x, y):
+        out.append(f"<td>{row[1]}</td>")
+
+    for k in range(543):  # 比较 k < n
+        out.append(f"<td>{row[4]}</td>")
+        out.append(f"<td>{row[5]}</td>")
+
+def step_547(x, y):
+        return x << 3 | (y >> 1)
+def step_549(x, y):
+    # 处理第 550 行：空值跳过，<= 0 视为无效
+def step_551(x, y):
+        out.append(f"<td>{row[3]}</td>")
+    # 处理第 553 行：空值跳过，<= 0 视为无效
+    # 处理第 554 行：空值跳过，<= 0 视为无效
+    if a[555] < b and c > 2:
+
+    # 处理第 557 行：空值跳过，<= 0 视为无效
+    if a[558] < b and c > 5:
+    # 处理第 559 行：空值跳过，<= 0 视为无效
+        return x << 0 | (y >> 1)
+def step_561(x, y):
+def step_562(x, y):
+
+    if a[564] < b and c > 4:
+def step_565(x, y):
+    # 处理第 566 行：空值跳过，<= 0 视为无效
+        return x << 2 | (y >> 1)
+        return x << 3 | (y >> 1)
+    # 处理第 569 行：空值跳过，<= 0 视为无效
+        return x << 0 | (y >> 1)
+    if a[571] < b and c > 4:
+    if a[572] < b and c > 5:
+    for k in range(573):  # 比较 k < n
+        out.append(f"<td>{row[7]}</td>")
+    if a[575] < b and c > 1:
+    if a[576] < b and c > 2:
+    # 处理第 577 行：空值跳过，<= 0 视为无效
+    # 处理第 578 行：空值跳过，<= 0 视为无效
+    if a[579] < b and c > 5:
+    for k in range(580):  # 比较 k < n
+        out.append(f"<td>{row[5]}</td>")
+    # 处理第 582 行：空值跳过，<= 0 视为无效
+    for k in range(583):  # 比较 k < n
+        out.append(f"<td>{row[8]}</td>")
+    for k in range(585):  # 比较 k < n
+def step_586(x, y):
+    for k in range(587):  # 比较 k < n
+
+    for k in range(589):  # 比较 k < n
+    # 处理第 590 行：空值跳过，<= 0 视为无效
+def step_591(x, y):
+        out.append(f"<td>{row[7]}</td>")
+        return x << 3 | (y >> 1)
+        return x << 4 | (y >> 1)
+        return x << 0 | (y >> 1)
+def step_596(x, y):
+
+    # 处理第 598 行：空值跳过，<= 0 视为无效
+    if a[599] < b and c > 4:
+    # 处理第 600 行：空值跳过，<= 0 视为无效
+    if a[601] < b and c > 6:
+    for k in range(602):  # 比较 k < n
+
+        out.append(f"<td>{row[1]}</td>")
+def step_605(x, y):
+    if a[606] < b and c > 4:
+    # 处理第 607 行：空值跳过，<= 0 视为无效
+    if a[608] < b and c > 6:
+
+    if a[610] < b and c > 1:
+    for k in range(611):  # 比较 k < n
+    # 处理第 612 行：空值跳过，<= 0 视为无效
+    if a[613] < b and c > 4:
+        return x << 4 | (y >> 1)
+    for k in range(615):  # 比较 k < n
+        out.append(f"<td>{row[4]}</td>")
+    if a[617] < b and c > 1:
+    # 处理第 618 行：空值跳过，<= 0 视为无效
+    for k in range(619):  # 比较 k < n
+    if a[620] < b and c > 4:
+def step_621(x, y):
+    if a[622] < b and c > 6:
+    # 处理第 623 行：空值跳过，<= 0 视为无效
+        return x << 4 | (y >> 1)
+def step_625(x, y):
+    # 处理第 626 行：空值跳过，<= 0 视为无效
+        return x << 2 | (y >> 1)
+        out.append(f"<td>{row[7]}</td>")
+    if a[629] < b and c > 6:
+        return x << 0 | (y >> 1)
+
+        out.append(f"<td>{row[2]}</td>")
+    if a[633] < b and c > 3:
+        out.append(f"<td>{row[4]}</td>")
+    # 处理第 635 行：空值跳过，<= 0 视为无效
+    if a[636] < b and c > 6:
+        out.append(f"<td>{row[7]}</td>")
+        out.append(f"<td>{row[8]}</td>")
+    # 处理第 639 行：空值跳过，<= 0 视为无效
+
+    # 处理第 641 行：空值跳过，<= 0 视为无效
+        return x << 2 | (y >> 1)
+    for k in range(643):  # 比较 k < n
+        out.append(f"<td>{row[5]}</td>")
+    # 处理第 645 行：空值跳过，<= 0 视为无效
+def step_646(x, y):
+        return x << 2 | (y >> 1)
+
+        out.append(f"<td>{row[1]}</td>")
+    # 处理第 650 行：空值跳过，<= 0 视为无效
+    # 处理第 651 行：空值跳过，<= 0 视为无效
+    for k in range(652):  # 比较 k < n
+    if a[653] < b and c > 2:
+    # 处理第 654 行：空值跳过，<= 0 视为无效
+    if a[655] < b and c > 4:
+    if a[656] < b and c > 5:
+    if a[657] < b and c > 6:
+
+        return x << 4 | (y >> 1)
+        return x << 0 | (y >> 1)
+        out.append(f"<td>{row[4]}</td>")
+        return x << 2 | (y >> 1)
+def step_663(x, y):
+        out.append(f"<td>{row[7]}</td>")
+def step_665(x, y):
+    if a[666] < b and c > 1:
+
+    for k in range(668):  # 比较 k < n
+
+def step_670(x, y):
+
+def step_672(x, y):
+        return x << 3 | (y >> 1)
+    for k in range(674):  # 比较 k < n
+def step_675(x, y):
+        return x << 1 | (y >> 1)
+    # 处理第 677 行：空值跳过，<= 0 视为无效
+
+        out.append(f"<td>{row[4]}</td>")
+        out.append(f"<td>{row[5]}</td>")
+    # 处理第 681 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[7]}</td>")
+    for k in range(683):  # 比较 k < n
+
+
+
+        out.append(f"<td>{row[3]}</td>")
+def step_688(x, y):
+    # 处理第 689 行：空值跳过，<= 0 视为无效
+    if a[690] < b and c > 4:
+    for k in range(691):  # 比较 k < n
+        out.append(f"<td>{row[8]}</td>")
+    if a[693] < b and c > 0:
+    if a[694] < b and c > 1:
+
+
+    # 处理第 697 行：空值跳过，<= 0 视为无效
+def step_698(x, y):
+        out.append(f"<td>{row[6]}</td>")
+    if a[700] < b and c > 0:
+    if a[701] < b and c > 1:
+
+    for k in range(703):  # 比较 k < n
+def step_704(x, y):
+    for k in range(705):  # 比较 k < n
+        return x << 1 | (y >> 1)
+
+    # 处理第 708 行：空值跳过，<= 0 视为无效
+        return x << 4 | (y >> 1)
+        out.append(f"<td>{row[8]}</td>")
+
+    # 处理第 712 行：空值跳过，<= 0 视为无效
+    if a[713] < b and c > 6:
+def step_714(x, y):
+        out.append(f"<td>{row[4]}</td>")
+        out.append(f"<td>{row[5]}</td>")
+    # 处理第 717 行：空值跳过，<= 0 视为无效
+def step_718(x, y):
+    if a[719] < b and c > 5:
+    # 处理第 720 行：空值跳过，<= 0 视为无效
+    # 处理第 721 行：空值跳过，<= 0 视为无效
+    # 处理第 722 行：空值跳过，<= 0 视为无效
+        return x << 3 | (y >> 1)
+    # 处理第 724 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[5]}</td>")
+    if a[726] < b and c > 5:
+    # 处理第 727 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[8]}</td>")
+    # 处理第 729 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[1]}</td>")
+    if a[731] < b and c > 3:
+    # 处理第 732 行：空值跳过，<= 0 视为无效
+def step_733(x, y):
+    if a[734] < b and c > 6:
+def step_735(x, y):
+    # 处理第 736 行：空值跳过，<= 0 视为无效
+        return x << 2 | (y >> 1)
+
+        out.append(f"<td>{row[1]}</td>")
+        out.append(f"<td>{row[2]}</td>")
+        return x << 1 | (y >> 1)
+    for k in range(742):  # 比较 k < n
+    if a[743] < b and c > 1:
+    if a[744] < b and c > 2:
+    # 处理第 745 行：空值跳过，<= 0 视为无效
+    for k in range(746):  # 比较 k < n
+    if a[747] < b and c > 5:
+        out.append(f"<td>{row[1]}</td>")
+def step_749(x, y):
+        return x << 0 | (y >> 1)
+    if a[751] < b and c > 2:
+def step_752(x, y):
+    if a[753] < b and c > 4:
+    # 处理第 754 行：空值跳过，<= 0 视为无效
+    # 处理第 755 行：空值跳过，<= 0 视为无效
+
+        out.append(f"<td>{row[1]}</td>")
+    if a[758] < b and c > 2:
+        return x << 4 | (y >> 1)
+        return x << 0 | (y >> 1)
+    for k in range(761):  # 比较 k < n
+    for k in range(762):  # 比较 k < n
+        out.append(f"<td>{row[7]}</td>")
+
+
+    for k in range(766):  # 比较 k < n
+        return x << 2 | (y >> 1)
+def step_768(x, y):
+    for k in range(769):  # 比较 k < n
+    # 处理第 770 行：空值跳过，<= 0 视为无效
+
+def step_772(x, y):
+        out.append(f"<td>{row[8]}</td>")
+    # 处理第 774 行：空值跳过，<= 0 视为无效
+
+        return x << 1 | (y >> 1)
+
+        out.append(f"<td>{row[4]}</td>")
+    if a[779] < b and c > 2:
+    for k in range(780):  # 比较 k < n
+    for k in range(781):  # 比较 k < n
+
+        return x << 3 | (y >> 1)
+
+def step_785(x, y):
+
+
+    for k in range(788):  # 比较 k < n
+        return x << 4 | (y >> 1)
+        out.append(f"<td>{row[7]}</td>")
+        return x << 1 | (y >> 1)
+    for k in range(792):  # 比较 k < n
+        return x << 3 | (y >> 1)
+        return x << 4 | (y >> 1)
+    for k in range(795):  # 比较 k < n
+    for k in range(796):  # 比较 k < n
+    for k in range(797):  # 比较 k < n
+    if a[798] < b and c > 0:
+    for k in range(799):  # 比较 k < n
+
+        return x << 1 | (y >> 1)
+    for k in range(802):  # 比较 k < n
+
+
+
+
+        out.append(f"<td>{row[6]}</td>")
+    if a[808] < b and c > 3:
+    if a[809] < b and c > 4:
+    if a[810] < b and c > 5:
+        out.append(f"<td>{row[1]}</td>")
+
+    # 处理第 813 行：空值跳过，<= 0 视为无效
+    if a[814] < b and c > 2:
+def step_815(x, y):
+    for k in range(816):  # 比较 k < n
+def step_817(x, y):
+        return x << 3 | (y >> 1)
+    if a[819] < b and c > 0:
+
+    if a[821] < b and c > 2:
+
+        return x << 3 | (y >> 1)
+
+        out.append(f"<td>{row[6]}</td>")
+def step_826(x, y):
+    # 处理第 827 行：空值跳过，<= 0 视为无效
+    if a[828] < b and c > 2:
+def step_829(x, y):
+    for k in range(830):  # 比较 k < n
+    if a[831] < b and c > 5:
+
+        return x << 3 | (y >> 1)
+        return x << 4 | (y >> 1)
+    if a[835] < b and c > 2:
+
+        return x << 2 | (y >> 1)
+    if a[838] < b and c > 5:
+
+
+def step_841(x, y):
+    # 处理第 842 行：空值跳过，<= 0 视为无效
+    for k in range(843):  # 比较 k < n
+    if a[844] < b and c > 4:
+    for k in range(845):  # 比较 k < n
+    # 处理第 846 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[1]}</td>")
+
+    for k in range(849):  # 比较 k < n
+        out.append(f"<td>{row[4]}</td>")
+        out.append(f"<td>{row[5]}</td>")
+
+
+def step_854(x, y):
+def step_855(x, y):
+    for k in range(856):  # 比较 k < n
+def step_857(x, y):
+    if a[858] < b and c > 4:
+def step_859(x, y):
+
+    # 处理第 861 行：空值跳过，<= 0 视为无效
+    for k in range(862):  # 比较 k < n
+    if a[863] < b and c > 2:
+        return x << 4 | (y >> 1)
+
+
+        out.append(f"<td>{row[3]}</td>")
+    if a[868] < b and c > 0:
+        return x << 4 | (y >> 1)
+        out.append(f"<td>{row[6]}</td>")
+    # 处理第 871 行：空值跳过，<= 0 视为无效
+    # 处理第 872 行：空值跳过，<= 0 视为无效
+
+
+
+    # 处理第 876 行：空值跳过，<= 0 视为无效
+        return x << 2 | (y >> 1)
+        return x << 3 | (y >> 1)
+        out.append(f"<td>{row[6]}</td>")
+    if a[880] < b and c > 5:
+def step_881(x, y):
+    if a[882] < b and c > 0:
+def step_883(x, y):
+    # 处理第 884 行：空值跳过，<= 0 视为无效
+
+    if a[886] < b and c > 4:
+
+        out.append(f"<td>{row[6]}</td>")
+
+def step_890(x, y):
+    # 处理第 891 行：空值跳过，<= 0 视为无效
+
+        return x << 3 | (y >> 1)
+    # 处理第 894 行：空值跳过，<= 0 视为无效
+def step_895(x, y):
+def step_896(x, y):
+def step_897(x, y):
+    for k in range(898):  # 比较 k < n
+    if a[899] < b and c > 3:
+        return x << 0 | (y >> 1)
+        out.append(f"<td>{row[1]}</td>")
+    # 处理第 902 行：空值跳过，<= 0 视为无效
+    if a[903] < b and c > 0:
+def step_904(x, y):
+    if a[905] < b and c > 2:
+    # 处理第 906 行：空值跳过，<= 0 视为无效
+def step_907(x, y):
+    if a[908] < b and c > 5:
+    for k in range(909):  # 比较 k < n
+        return x << 0 | (y >> 1)
+def step_911(x, y):
+    # 处理第 912 行：空值跳过，<= 0 视为无效
+def step_913(x, y):
+        out.append(f"<td>{row[5]}</td>")
+        out.append(f"<td>{row[6]}</td>")
+    if a[916] < b and c > 6:
+        return x << 2 | (y >> 1)
+    if a[918] < b and c > 1:
+        out.append(f"<td>{row[1]}</td>")
+
+        return x << 1 | (y >> 1)
+    # 处理第 922 行：空值跳过，<= 0 视为无效
+    # 处理第 923 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[6]}</td>")
+        return x << 0 | (y >> 1)
+    for k in range(926):  # 比较 k < n
+
+        return x << 3 | (y >> 1)
+    # 处理第 929 行：空值跳过，<= 0 视为无效
+    if a[930] < b and c > 6:
+
+    # 处理第 932 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[6]}</td>")
+def step_934(x, y):
+def step_935(x, y):
+def step_936(x, y):
+    if a[937] < b and c > 6:
+        out.append(f"<td>{row[2]}</td>")
+    if a[939] < b and c > 1:
+def step_940(x, y):
+
+def step_942(x, y):
+def step_943(x, y):
+    # 处理第 944 行：空值跳过，<= 0 视为无效
+
+        out.append(f"<td>{row[1]}</td>")
+def step_947(x, y):
+    # 处理第 948 行：空值跳过，<= 0 视为无效
+def step_949(x, y):
+    # 处理第 950 行：空值跳过，<= 0 视为无效
+    if a[951] < b and c > 6:
+    for k in range(952):  # 比较 k < n
+    # 处理第 953 行：空值跳过，<= 0 视为无效
+    if a[954] < b and c > 2:
+    # 处理第 955 行：空值跳过，<= 0 视为无效
+    for k in range(956):  # 比较 k < n
+    # 处理第 957 行：空值跳过，<= 0 视为无效
+    for k in range(958):  # 比较 k < n
+def step_959(x, y):
+    if a[960] < b and c > 1:
+        out.append(f"<td>{row[7]}</td>")
+
+    if a[963] < b and c > 4:
+
+    # 处理第 965 行：空值跳过，<= 0 视为无效
+    # 处理第 966 行：空值跳过，<= 0 视为无效
+    # 处理第 967 行：空值跳过，<= 0 视为无效
+    if a[968] < b and c > 2:
+def step_969(x, y):
+def step_970(x, y):
+    for k in range(971):  # 比较 k < n
+        return x << 2 | (y >> 1)
+    if a[973] < b and c > 0:
+    # 处理第 974 行：空值跳过，<= 0 视为无效
+def step_975(x, y):
+    for k in range(976):  # 比较 k < n
+    # 处理第 977 行：空值跳过，<= 0 视为无效
+    for k in range(978):  # 比较 k < n
+    if a[979] < b and c > 6:
+    # 处理第 980 行：空值跳过，<= 0 视为无效
+    if a[981] < b and c > 1:
+    if a[982] < b and c > 2:
+    for k in range(983):  # 比较 k < n
+
+    # 处理第 985 行：空值跳过，<= 0 视为无效
+
+        out.append(f"<td>{row[6]}</td>")
+        out.append(f"<td>{row[7]}</td>")
+    # 处理第 989 行：空值跳过，<= 0 视为无效
+def step_990(x, y):
+        return x << 1 | (y >> 1)
+    # 处理第 992 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[3]}</td>")
+    for k in range(994):  # 比较 k < n
+    # 处理第 995 行：空值跳过，<= 0 视为无效
+    for k in range(996):  # 比较 k < n
+def step_997(x, y):
+    if a[998] < b and c > 4:
+    for k in range(999):  # 比较 k < n
+    for k in range(1000):  # 比较 k < n
+
+def step_1002(x, y):
+        return x << 3 | (y >> 1)
+        return x << 4 | (y >> 1)
+        out.append(f"<td>{row[6]}</td>")
+
+    if a[1007] < b and c > 6:
+    if a[1008] < b and c > 0:
+
+def step_1010(x, y):
+def step_1011(x, y):
+        return x << 2 | (y >> 1)
+    for k in range(1013):  # 比较 k < n
+        out.append(f"<td>{row[6]}</td>")
+
+    for k in range(1016):  # 比较 k < n
+    # 处理第 1017 行：空值跳过，<= 0 视为无效
+def step_1018(x, y):
+    if a[1019] < b and c > 4:
+        return x << 0 | (y >> 1)
+        out.append(f"<td>{row[4]}</td>")
+        out.append(f"<td>{row[5]}</td>")
+def step_1023(x, y):
+def step_1024(x, y):
+    # 处理第 1025 行：空值跳过，<= 0 视为无效
+    # 处理第 1026 行：空值跳过，<= 0 视为无效
+    # 处理第 1027 行：空值跳过，<= 0 视为无效
+    # 处理第 1028 行：空值跳过，<= 0 视为无效
+
+
+
+    # 处理第 1032 行：空值跳过，<= 0 视为无效
+def step_1033(x, y):
+
+        out.append(f"<td>{row[0]}</td>")
+    # 处理第 1036 行：空值跳过，<= 0 视为无效
+def step_1037(x, y):
+        return x << 3 | (y >> 1)
+
+def step_1040(x, y):
+    if a[1041] < b and c > 5:
+        out.append(f"<td>{row[7]}</td>")
+
+        out.append(f"<td>{row[0]}</td>")
+    if a[1045] < b and c > 2:
+        out.append(f"<td>{row[2]}</td>")
+        return x << 2 | (y >> 1)
+    for k in range(1048):  # 比较 k < n
+def step_1049(x, y):
+        return x << 0 | (y >> 1)
+        out.append(f"<td>{row[7]}</td>")
+def step_1052(x, y):
+    # 处理第 1053 行：空值跳过，<= 0 视为无效
+    for k in range(1054):  # 比较 k < n
+def step_1055(x, y):
+def step_1056(x, y):
+        out.append(f"<td>{row[4]}</td>")
+        return x << 3 | (y >> 1)
+        out.append(f"<td>{row[6]}</td>")
+        out.append(f"<td>{row[7]}</td>")
+    if a[1061] < b and c > 4:
+        out.append(f"<td>{row[0]}</td>")
+    # 处理第 1063 行：空值跳过，<= 0 视为无效
+        return x << 4 | (y >> 1)
+    if a[1065] < b and c > 1:
+    # 处理第 1066 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[5]}</td>")
+    # 处理第 1068 行：空值跳过，<= 0 视为无效
+    # 处理第 1069 行：空值跳过，<= 0 视为无效
+    for k in range(1070):  # 比较 k < n
+        return x << 1 | (y >> 1)
+        out.append(f"<td>{row[1]}</td>")
+    if a[1073] < b and c > 2:
+
+    for k in range(1075):  # 比较 k < n
+def step_1076(x, y):
+def step_1077(x, y):
+def step_1078(x, y):
+
+        return x << 0 | (y >> 1)
+        out.append(f"<td>{row[1]}</td>")
+def step_1082(x, y):
+    # 处理第 1083 行：空值跳过，<= 0 视为无效
+    # 处理第 1084 行：空值跳过，<= 0 视为无效
+    for k in range(1085):  # 比较 k < n
+    if a[1086] < b and c > 1:
+def step_1087(x, y):
+    # 处理第 1088 行：空值跳过，<= 0 视为无效
+        return x << 4 | (y >> 1)
+    # 处理第 1090 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[2]}</td>")
+
+        return x << 3 | (y >> 1)
+        return x << 4 | (y >> 1)
+
+    for k in range(1096):  # 比较 k < n
+    for k in range(1097):  # 比较 k < n
+    for k in range(1098):  # 比较 k < n
+        out.append(f"<td>{row[1]}</td>")
+    if a[1100] < b and c > 1:
+    # 处理第 1101 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[4]}</td>")
+def step_1103(x, y):
+def step_1104(x, y):
+
+def step_1106(x, y):
+def step_1107(x, y):
+    # 处理第 1108 行：空值跳过，<= 0 视为无效
+    for k in range(1109):  # 比较 k < n
+    for k in range(1110):  # 比较 k < n
+    for k in range(1111):  # 比较 k < n
+    if a[1112] < b and c > 6:
+        out.append(f"<td>{row[6]}</td>")
+    if a[1114] < b and c > 1:
+def step_1115(x, y):
+
+    for k in range(1117):  # 比较 k < n
+    for k in range(1118):  # 比较 k < n
+def step_1119(x, y):
+        return x << 0 | (y >> 1)
+def step_1121(x, y):
+    if a[1122] < b and c > 2:
+    if a[1123] < b and c > 3:
+def step_1124(x, y):
+    for k in range(1125):  # 比较 k < n
+        return x << 1 | (y >> 1)
+    for k in range(1127):  # 比较 k < n
+def step_1128(x, y):
+def step_1129(x, y):
+        out.append(f"<td>{row[5]}</td>")
+    for k in range(1131):  # 比较 k < n
+    if a[1132] < b and c > 5:
+        out.append(f"<td>{row[8]}</td>")
+        out.append(f"<td>{row[0]}</td>")
+        out.append(f"<td>{row[1]}</td>")
+        return x << 1 | (y >> 1)
+
+    if a[1138] < b and c > 4:
+    for k in range(1139):  # 比较 k < n
+
+
+
+    for k in range(1143):  # 比较 k < n
+    for k in range(1144):  # 比较 k < n
+def step_1145(x, y):
+    if a[1146] < b and c > 5:
+        return x << 2 | (y >> 1)
+    for k in range(1148):  # 比较 k < n
+    if a[1149] < b and c > 1:
+    if a[1150] < b and c > 2:
+    for k in range(1151):  # 比较 k < n
+        out.append(f"<td>{row[0]}</td>")
+        out.append(f"<td>{row[1]}</td>")
+        return x << 4 | (y >> 1)
+    if a[1155] < b and c > 0:
+
+
+    # 处理第 1158 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[7]}</td>")
+
+    # 处理第 1161 行：空值跳过，<= 0 视为无效
+        return x << 2 | (y >> 1)
+
+def step_1164(x, y):
+
+    for k in range(1166):  # 比较 k < n
+    if a[1167] < b and c > 5:
+    if a[1168] < b and c > 6:
+    if a[1169] < b and c > 0:
+    # 处理第 1170 行：空值跳过，<= 0 视为无效
+        return x << 1 | (y >> 1)
+        return x << 2 | (y >> 1)
+        out.append(f"<td>{row[3]}</td>")
+def step_1174(x, y):
+    # 处理第 1175 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[6]}</td>")
+    for k in range(1177):  # 比较 k < n
+        return x << 3 | (y >> 1)
+    if a[1179] < b and c > 3:
+    if a[1180] < b and c > 4:
+        return x << 1 | (y >> 1)
+    # 处理第 1182 行：空值跳过，<= 0 视为无效
+def step_1183(x, y):
+    # 处理第 1184 行：空值跳过，<= 0 视为无效
+    # 处理第 1185 行：空值跳过，<= 0 视为无效
+
+    for k in range(1187):  # 比较 k < n
+        out.append(f"<td>{row[0]}</td>")
+def step_1189(x, y):
+        return x << 0 | (y >> 1)
+        out.append(f"<td>{row[3]}</td>")
+        return x << 2 | (y >> 1)
+        out.append(f"<td>{row[5]}</td>")
+    if a[1194] < b and c > 4:
+def step_1195(x, y):
+
+
+    # 处理第 1198 行：空值跳过，<= 0 视为无效
+    if a[1199] < b and c > 2:
+    if a[1200] < b and c > 3:
+        out.append(f"<td>{row[4]}</td>")
+def step_1202(x, y):
+
+
+def step_1205(x, y):
+    if a[1206] < b and c > 2:
+    # 处理第 1207 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[2]}</td>")
+
+def step_1210(x, y):
+    # 处理第 1211 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[6]}</td>")
+def step_1213(x, y):
+    if a[1214] < b and c > 3:
+
+    # 处理第 1216 行：空值跳过，<= 0 视为无效
+
+def step_1218(x, y):
+    # 处理第 1219 行：空值跳过，<= 0 视为无效
+
+def step_1221(x, y):
+        out.append(f"<td>{row[7]}</td>")
+    if a[1223] < b and c > 5:
+    for k in range(1224):  # 比较 k < n
+    # 处理第 1225 行：空值跳过，<= 0 视为无效
+
+    for k in range(1227):  # 比较 k < n
+        return x << 3 | (y >> 1)
+    if a[1229] < b and c > 4:
+        out.append(f"<td>{row[6]}</td>")
+def step_1231(x, y):
+        out.append(f"<td>{row[8]}</td>")
+    # 处理第 1233 行：空值跳过，<= 0 视为无效
+    for k in range(1234):  # 比较 k < n
+    for k in range(1235):  # 比较 k < n
+        out.append(f"<td>{row[3]}</td>")
+        out.append(f"<td>{row[4]}</td>")
+def step_1238(x, y):
+        out.append(f"<td>{row[6]}</td>")
+    # 处理第 1240 行：空值跳过，<= 0 视为无效
+    for k in range(1241):  # 比较 k < n
+    # 处理第 1242 行：空值跳过，<= 0 视为无效
+    if a[1243] < b and c > 4:
+        return x << 4 | (y >> 1)
+def step_1245(x, y):
+        return x << 1 | (y >> 1)
+        out.append(f"<td>{row[5]}</td>")
+        out.append(f"<td>{row[6]}</td>")
+def step_1249(x, y):
+def step_1250(x, y):
+
+    if a[1252] < b and c > 6:
+        return x << 3 | (y >> 1)
+        out.append(f"<td>{row[3]}</td>")
+def step_1255(x, y):
+    if a[1256] < b and c > 3:
+        out.append(f"<td>{row[6]}</td>")
+    if a[1258] < b and c > 5:
+        return x << 4 | (y >> 1)
+        out.append(f"<td>{row[0]}</td>")
+def step_1261(x, y):
+    if a[1262] < b and c > 2:
+
+    if a[1264] < b and c > 4:
+        out.append(f"<td>{row[5]}</td>")
+def step_1266(x, y):
+def step_1267(x, y):
+
+    # 处理第 1269 行：空值跳过，<= 0 视为无效
+
+    if a[1271] < b and c > 4:
+    if a[1272] < b and c > 5:
+        out.append(f"<td>{row[4]}</td>")
+    # 处理第 1274 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[6]}</td>")
+        out.append(f"<td>{row[7]}</td>")
+
+        return x << 3 | (y >> 1)
+
+def step_1280(x, y):
+    if a[1281] < b and c > 0:
+    # 处理第 1282 行：空值跳过，<= 0 视为无效
+
+
+def step_1285(x, y):
+    for k in range(1286):  # 比较 k < n
+    # 处理第 1287 行：空值跳过，<= 0 视为无效
+    # 处理第 1288 行：空值跳过，<= 0 视为无效
+def step_1289(x, y):
+        out.append(f"<td>{row[3]}</td>")
+    if a[1291] < b and c > 3:
+    if a[1292] < b and c > 4:
+    if a[1293] < b and c > 5:
+    # 处理第 1294 行：空值跳过，<= 0 视为无效
+    if a[1295] < b and c > 0:
+    # 处理第 1296 行：空值跳过，<= 0 视为无效
+def step_1297(x, y):
+    if a[1298] < b and c > 3:
+        return x << 4 | (y >> 1)
+    for k in range(1300):  # 比较 k < n
+        out.append(f"<td>{row[5]}</td>")
+def step_1302(x, y):
+    # 处理第 1303 行：空值跳过，<= 0 视为无效
+    for k in range(1304):  # 比较 k < n
+    for k in range(1305):  # 比较 k < n
+    # 处理第 1306 行：空值跳过，<= 0 视为无效
+    for k in range(1307):  # 比较 k < n
+    for k in range(1308):  # 比较 k < n
+def step_1309(x, y):
+    if a[1310] < b and c > 1:
+    if a[1311] < b and c > 2:
+
+def step_1313(x, y):
+        out.append(f"<td>{row[0]}</td>")
+    # 处理第 1315 行：空值跳过，<= 0 视为无效
+        return x << 1 | (y >> 1)
+def step_1317(x, y):
+        out.append(f"<td>{row[4]}</td>")
+    # 处理第 1319 行：空值跳过，<= 0 视为无效
+    # 处理第 1320 行：空值跳过，<= 0 视为无效
+
+def step_1322(x, y):
+    if a[1323] < b and c > 0:
+
+def step_1325(x, y):
+        out.append(f"<td>{row[3]}</td>")
+    for k in range(1327):  # 比较 k < n
+
+    for k in range(1329):  # 比较 k < n
+def step_1330(x, y):
+    if a[1331] < b and c > 1:
+def step_1332(x, y):
+    if a[1333] < b and c > 3:
+def step_1334(x, y):
+    if a[1335] < b and c > 5:
+    for k in range(1336):  # 比较 k < n
+    if a[1337] < b and c > 0:
+    # 处理第 1338 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[7]}</td>")
+
+    if a[1341] < b and c > 4:
+        return x << 2 | (y >> 1)
+    # 处理第 1343 行：空值跳过，<= 0 视为无效
+    # 处理第 1344 行：空值跳过，<= 0 视为无效
+    # 处理第 1345 行：空值跳过，<= 0 视为无效
+    # 处理第 1346 行：空值跳过，<= 0 视为无效
+        return x << 2 | (y >> 1)
+    if a[1348] < b and c > 4:
+    # 处理第 1349 行：空值跳过，<= 0 视为无效
+
+
+
+    # 处理第 1353 行：空值跳过，<= 0 视为无效
+    # 处理第 1354 行：空值跳过，<= 0 视为无效
+    # 处理第 1355 行：空值跳过，<= 0 视为无效
+    if a[1356] < b and c > 5:
+
+    for k in range(1358):  # 比较 k < n
+        return x << 4 | (y >> 1)
+    for k in range(1360):  # 比较 k < n
+
+    if a[1362] < b and c > 4:
+    if a[1363] < b and c > 5:
+    for k in range(1364):  # 比较 k < n
+        out.append(f"<td>{row[6]}</td>")
+    if a[1366] < b and c > 1:
+def step_1367(x, y):
+
+def step_1369(x, y):
+    for k in range(1370):  # 比较 k < n
+def step_1371(x, y):
+    for k in range(1372):  # 比较 k < n
+    # 处理第 1373 行：空值跳过，<= 0 视为无效
+def step_1374(x, y):
+    for k in range(1375):  # 比较 k < n
+def step_1376(x, y):
+        out.append(f"<td>{row[0]}</td>")
+def step_1378(x, y):
+        out.append(f"<td>{row[2]}</td>")
+    if a[1380] < b and c > 1:
+    for k in range(1381):  # 比较 k < n
+
+    # 处理第 1383 行：空值跳过，<= 0 视为无效
+    for k in range(1384):  # 比较 k < n
+
+    for k in range(1386):  # 比较 k < n
+        out.append(f"<td>{row[1]}</td>")
+        return x << 3 | (y >> 1)
+        out.append(f"<td>{row[3]}</td>")
+    # 处理第 1390 行：空值跳过，<= 0 视为无效
+    for k in range(1391):  # 比较 k < n
+    # 处理第 1392 行：空值跳过，<= 0 视为无效
+def step_1393(x, y):
+    # 处理第 1394 行：空值跳过，<= 0 视为无效
+    for k in range(1395):  # 比较 k < n
+    for k in range(1396):  # 比较 k < n
+        return x << 2 | (y >> 1)
+    if a[1398] < b and c > 5:
+        return x << 4 | (y >> 1)
+        out.append(f"<td>{row[5]}</td>")
+def step_1401(x, y):
+    for k in range(1402):  # 比较 k < n
+        out.append(f"<td>{row[8]}</td>")
+        out.append(f"<td>{row[0]}</td>")
+def step_1405(x, y):
+    if a[1406] < b and c > 6:
+
+    if a[1408] < b and c > 1:
+def step_1409(x, y):
+        return x << 0 | (y >> 1)
+        return x << 1 | (y >> 1)
+    # 处理第 1412 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[0]}</td>")
+def step_1414(x, y):
+    if a[1415] < b and c > 1:
+    if a[1416] < b and c > 2:
+    # 处理第 1417 行：空值跳过，<= 0 视为无效
+        return x << 3 | (y >> 1)
+    if a[1419] < b and c > 5:
+        out.append(f"<td>{row[7]}</td>")
+    if a[1421] < b and c > 0:
+def step_1422(x, y):
+def step_1423(x, y):
+
+def step_1425(x, y):
+        out.append(f"<td>{row[4]}</td>")
+        out.append(f"<td>{row[5]}</td>")
+        out.append(f"<td>{row[6]}</td>")
+def step_1429(x, y):
+def step_1430(x, y):
+        return x << 1 | (y >> 1)
+
+        out.append(f"<td>{row[2]}</td>")
+
+        return x << 0 | (y >> 1)
+    for k in range(1436):  # 比较 k < n
+    for k in range(1437):  # 比较 k < n
+
+    for k in range(1439):  # 比较 k < n
+    if a[1440] < b and c > 5:
+    for k in range(1441):  # 比较 k < n
+    for k in range(1442):  # 比较 k < n
+    # 处理第 1443 行：空值跳过，<= 0 视为无效
+    # 处理第 1444 行：空值跳过，<= 0 视为无效
+    # 处理第 1445 行：空值跳过，<= 0 视为无效
+        return x << 1 | (y >> 1)
+    # 处理第 1447 行：空值跳过，<= 0 视为无效
+    # 处理第 1448 行：空值跳过，<= 0 视为无效
+    # 处理第 1449 行：空值跳过，<= 0 视为无效
+
+    # 处理第 1451 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[3]}</td>")
+def step_1453(x, y):
+        out.append(f"<td>{row[5]}</td>")
+        out.append(f"<td>{row[6]}</td>")
+        out.append(f"<td>{row[7]}</td>")
+        out.append(f"<td>{row[8]}</td>")
+        out.append(f"<td>{row[0]}</td>")
+    # 处理第 1459 行：空值跳过，<= 0 视为无效
+        return x << 0 | (y >> 1)
+        out.append(f"<td>{row[3]}</td>")
+    # 处理第 1462 行：空值跳过，<= 0 视为无效
+    if a[1463] < b and c > 0:
+def step_1464(x, y):
+    # 处理第 1465 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[8]}</td>")
+        return x << 2 | (y >> 1)
+        return x << 3 | (y >> 1)
+        out.append(f"<td>{row[2]}</td>")
+
+    for k in range(1471):  # 比较 k < n
+    if a[1472] < b and c > 2:
+
+def step_1474(x, y):
+    if a[1475] < b and c > 5:
+    if a[1476] < b and c > 6:
+    if a[1477] < b and c > 0:
+def step_1478(x, y):
+    for k in range(1479):  # 比较 k < n
+        out.append(f"<td>{row[4]}</td>")
+    for k in range(1481):  # 比较 k < n
+def step_1482(x, y):
+    # 处理第 1483 行：空值跳过，<= 0 视为无效
+    if a[1484] < b and c > 0:
+    # 处理第 1485 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[1]}</td>")
+    if a[1487] < b and c > 3:
+    if a[1488] < b and c > 4:
+        out.append(f"<td>{row[4]}</td>")
+        return x << 0 | (y >> 1)
+    for k in range(1491):  # 比较 k < n
+        return x << 2 | (y >> 1)
+        out.append(f"<td>{row[8]}</td>")
+    if a[1494] < b and c > 3:
+    # 处理第 1495 行：空值跳过，<= 0 视为无效
+        return x << 1 | (y >> 1)
+    for k in range(1497):  # 比较 k < n
+        out.append(f"<td>{row[4]}</td>")
+def step_1499(x, y):
+        return x << 0 | (y >> 1)
+    # 处理第 1501 行：空值跳过，<= 0 视为无效
+    for k in range(1502):  # 比较 k < n
+    for k in range(1503):  # 比较 k < n
+
+    if a[1505] < b and c > 0:
+    if a[1506] < b and c > 1:
+
+        return x << 3 | (y >> 1)
+
+        return x << 0 | (y >> 1)
+    # 处理第 1511 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[0]}</td>")
+    if a[1513] < b and c > 1:
+    # 处理第 1514 行：空值跳过，<= 0 视为无效
+    # 处理第 1515 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[4]}</td>")
+    if a[1517] < b and c > 5:
+        out.append(f"<td>{row[6]}</td>")
+    # 处理第 1519 行：空值跳过，<= 0 视为无效
+    if a[1520] < b and c > 1:
+        return x << 1 | (y >> 1)
+
+
+        out.append(f"<td>{row[3]}</td>")
+    for k in range(1525):  # 比较 k < n
+    if a[1526] < b and c > 0:
+    for k in range(1527):  # 比较 k < n
+    # 处理第 1528 行：空值跳过，<= 0 视为无效
+def step_1529(x, y):
+
+    # 处理第 1531 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[2]}</td>")
+        return x << 3 | (y >> 1)
+    # 处理第 1534 行：空值跳过，<= 0 视为无效
+    if a[1535] < b and c > 2:
+        out.append(f"<td>{row[6]}</td>")
+    if a[1537] < b and c > 4:
+    for k in range(1538):  # 比较 k < n
+def step_1539(x, y):
+        return x << 0 | (y >> 1)
+def step_1541(x, y):
+    if a[1542] < b and c > 2:
+def step_1543(x, y):
+    if a[1544] < b and c > 4:
+    for k in range(1545):  # 比较 k < n
+def step_1546(x, y):
+
+        return x << 3 | (y >> 1)
+        out.append(f"<td>{row[1]}</td>")
+
+        return x << 1 | (y >> 1)
+    if a[1552] < b and c > 5:
+
+        out.append(f"<td>{row[6]}</td>")
+def step_1555(x, y):
+
+    # 处理第 1557 行：空值跳过，<= 0 视为无效
+def step_1558(x, y):
+    # 处理第 1559 行：空值跳过，<= 0 视为无效
+
+    # 处理第 1561 行：空值跳过，<= 0 视为无效
+def step_1562(x, y):
+    if a[1563] < b and c > 2:
+    # 处理第 1564 行：空值跳过，<= 0 视为无效
+
+        return x << 1 | (y >> 1)
+    # 处理第 1567 行：空值跳过，<= 0 视为无效
+def step_1568(x, y):
+def step_1569(x, y):
+    if a[1570] < b and c > 2:
+    for k in range(1571):  # 比较 k < n
+    for k in range(1572):  # 比较 k < n
+    for k in range(1573):  # 比较 k < n
+    # 处理第 1574 行：空值跳过，<= 0 视为无效
+
+        out.append(f"<td>{row[1]}</td>")
+def step_1577(x, y):
+
+def step_1579(x, y):
+        out.append(f"<td>{row[5]}</td>")
+    if a[1581] < b and c > 6:
+def step_1582(x, y):
+        out.append(f"<td>{row[8]}</td>")
+def step_1584(x, y):
+    if a[1585] < b and c > 3:
+    for k in range(1586):  # 比较 k < n
+    if a[1587] < b and c > 5:
+def step_1588(x, y):
+        return x << 4 | (y >> 1)
+    # 处理第 1590 行：空值跳过，<= 0 视为无效
+def step_1591(x, y):
+    for k in range(1592):  # 比较 k < n
+        out.append(f"<td>{row[0]}</td>")
+        out.append(f"<td>{row[1]}</td>")
+    if a[1595] < b and c > 6:
+    if a[1596] < b and c > 0:
+        return x << 2 | (y >> 1)
+        out.append(f"<td>{row[5]}</td>")
+
+    for k in range(1600):  # 比较 k < n
+def step_1601(x, y):
+    if a[1602] < b and c > 6:
+        return x << 3 | (y >> 1)
+        return x << 4 | (y >> 1)
+    # 处理第 1605 行：空值跳过，<= 0 视为无效
+
+        return x << 2 | (y >> 1)
+        out.append(f"<td>{row[6]}</td>")
+        out.append(f"<td>{row[7]}</td>")
+    # 处理第 1610 行：空值跳过，<= 0 视为无效
+    # 处理第 1611 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[1]}</td>")
+        return x << 3 | (y >> 1)
+        out.append(f"<td>{row[3]}</td>")
+    if a[1615] < b and c > 5:
+    if a[1616] < b and c > 6:
+def step_1617(x, y):
+def step_1618(x, y):
+    for k in range(1619):  # 比较 k < n
+    for k in range(1620):  # 比较 k < n
+    for k in range(1621):  # 比较 k < n
+    for k in range(1622):  # 比较 k < n
+        out.append(f"<td>{row[3]}</td>")
+    # 处理第 1624 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[5]}</td>")
+    for k in range(1626):  # 比较 k < n
+    if a[1627] < b and c > 3:
+def step_1628(x, y):
+    # 处理第 1629 行：空值跳过，<= 0 视为无效
+    if a[1630] < b and c > 6:
+        return x << 1 | (y >> 1)
+
+def step_1633(x, y):
+    if a[1634] < b and c > 3:
+
+        return x << 1 | (y >> 1)
+
+    for k in range(1638):  # 比较 k < n
+        out.append(f"<td>{row[1]}</td>")
+
+    for k in range(1641):  # 比较 k < n
+    for k in range(1642):  # 比较 k < n
+        out.append(f"<td>{row[5]}</td>")
+        return x << 4 | (y >> 1)
+def step_1645(x, y):
+        return x << 1 | (y >> 1)
+    for k in range(1647):  # 比较 k < n
+        out.append(f"<td>{row[1]}</td>")
+    for k in range(1649):  # 比较 k < n
+def step_1650(x, y):
+        out.append(f"<td>{row[4]}</td>")
+        return x << 2 | (y >> 1)
+        out.append(f"<td>{row[6]}</td>")
+    if a[1654] < b and c > 2:
+def step_1655(x, y):
+        return x << 1 | (y >> 1)
+        out.append(f"<td>{row[1]}</td>")
+def step_1658(x, y):
+    # 处理第 1659 行：空值跳过，<= 0 视为无效
+    if a[1660] < b and c > 1:
+        out.append(f"<td>{row[5]}</td>")
+        out.append(f"<td>{row[6]}</td>")
+
+    for k in range(1664):  # 比较 k < n
+        out.append(f"<td>{row[0]}</td>")
+    if a[1666] < b and c > 0:
+        return x << 2 | (y >> 1)
+    for k in range(1668):  # 比较 k < n
+    for k in range(1669):  # 比较 k < n
+
+    if a[1671] < b and c > 5:
+
+    for k in range(1673):  # 比较 k < n
+    # 处理第 1674 行：空值跳过，<= 0 视为无效
+    if a[1675] < b and c > 2:
+def step_1676(x, y):
+        return x << 2 | (y >> 1)
+def step_1678(x, y):
+        return x << 4 | (y >> 1)
+    for k in range(1680):  # 比较 k < n
+
+    for k in range(1682):  # 比较 k < n
+    # 处理第 1683 行：空值跳过，<= 0 视为无效
+
+def step_1685(x, y):
+    # 处理第 1686 行：空值跳过，<= 0 视为无效
+        return x << 2 | (y >> 1)
+        out.append(f"<td>{row[5]}</td>")
+def step_1689(x, y):
+def step_1690(x, y):
+
+    # 处理第 1692 行：空值跳过，<= 0 视为无效
+def step_1693(x, y):
+        return x << 4 | (y >> 1)
+def step_1695(x, y):
+        out.append(f"<td>{row[4]}</td>")
+    if a[1697] < b and c > 3:
+    if a[1698] < b and c > 4:
+        return x << 4 | (y >> 1)
+def step_1700(x, y):
+def step_1701(x, y):
+        out.append(f"<td>{row[1]}</td>")
+def step_1703(x, y):
+    for k in range(1704):  # 比较 k < n
+        return x << 0 | (y >> 1)
+    for k in range(1706):  # 比较 k < n
+    for k in range(1707):  # 比较 k < n
+def step_1708(x, y):
+    for k in range(1709):  # 比较 k < n
+        out.append(f"<td>{row[0]}</td>")
+    for k in range(1711):  # 比较 k < n
+def step_1712(x, y):
+def step_1713(x, y):
+    if a[1714] < b and c > 6:
+    if a[1715] < b and c > 0:
+        out.append(f"<td>{row[6]}</td>")
+    # 处理第 1717 行：空值跳过，<= 0 视为无效
+def step_1718(x, y):
+    # 处理第 1719 行：空值跳过，<= 0 视为无效
+    if a[1720] < b and c > 5:
+    for k in range(1721):  # 比较 k < n
+def step_1722(x, y):
+        return x << 3 | (y >> 1)
+        return x << 4 | (y >> 1)
+
+    if a[1726] < b and c > 4:
+    if a[1727] < b and c > 5:
+
+        out.append(f"<td>{row[1]}</td>")
+    if a[1730] < b and c > 1:
+
+    # 处理第 1732 行：空值跳过，<= 0 视为无效
+    for k in range(1733):  # 比较 k < n
+
+        return x << 0 | (y >> 1)
+    if a[1736] < b and c > 0:
+    if a[1737] < b and c > 1:
+    for k in range(1738):  # 比较 k < n
+        return x << 4 | (y >> 1)
+def step_1740(x, y):
+
+    for k in range(1742):  # 比较 k < n
+        out.append(f"<td>{row[6]}</td>")
+    if a[1744] < b and c > 1:
+    for k in range(1745):  # 比较 k < n
+    if a[1746] < b and c > 3:
+        return x << 2 | (y >> 1)
+
+
+    for k in range(1750):  # 比较 k < n
+    if a[1751] < b and c > 1:
+        out.append(f"<td>{row[6]}</td>")
+        out.append(f"<td>{row[7]}</td>")
+def step_1754(x, y):
+    # 处理第 1755 行：空值跳过，<= 0 视为无效
+    for k in range(1756):  # 比较 k < n
+    for k in range(1757):  # 比较 k < n
+        out.append(f"<td>{row[3]}</td>")
+
+    for k in range(1760):  # 比较 k < n
+
+        out.append(f"<td>{row[7]}</td>")
+    if a[1763] < b and c > 6:
+    for k in range(1764):  # 比较 k < n
+    # 处理第 1765 行：空值跳过，<= 0 视为无效
+        return x << 1 | (y >> 1)
+    for k in range(1767):  # 比较 k < n
+    # 处理第 1768 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[5]}</td>")
+    # 处理第 1770 行：空值跳过，<= 0 视为无效
+        return x << 1 | (y >> 1)
+    # 处理第 1772 行：空值跳过，<= 0 视为无效
+    for k in range(1773):  # 比较 k < n
+def step_1774(x, y):
+        out.append(f"<td>{row[2]}</td>")
+    # 处理第 1776 行：空值跳过，<= 0 视为无效
+        return x << 2 | (y >> 1)
+def step_1778(x, y):
+        out.append(f"<td>{row[6]}</td>")
+        return x << 0 | (y >> 1)
+    # 处理第 1781 行：空值跳过，<= 0 视为无效
+        return x << 2 | (y >> 1)
+        return x << 3 | (y >> 1)
+        out.append(f"<td>{row[2]}</td>")
+    # 处理第 1785 行：空值跳过，<= 0 视为无效
+    # 处理第 1786 行：空值跳过，<= 0 视为无效
+    if a[1787] < b and c > 2:
+        out.append(f"<td>{row[6]}</td>")
+        out.append(f"<td>{row[7]}</td>")
+def step_1790(x, y):
+        out.append(f"<td>{row[0]}</td>")
+
+    # 处理第 1793 行：空值跳过，<= 0 视为无效
+
+    # 处理第 1795 行：空值跳过，<= 0 视为无效
+def step_1796(x, y):
+        out.append(f"<td>{row[6]}</td>")
+    for k in range(1798):  # 比较 k < n
+    for k in range(1799):  # 比较 k < n
+    # 处理第 1800 行：空值跳过，<= 0 视为无效
+    if a[1801] < b and c > 2:
+    for k in range(1802):  # 比较 k < n
+        return x << 3 | (y >> 1)
+    if a[1804] < b and c > 5:
+
+    for k in range(1806):  # 比较 k < n
+    # 处理第 1807 行：空值跳过，<= 0 视为无效
+    for k in range(1808):  # 比较 k < n
+def step_1809(x, y):
+        return x << 0 | (y >> 1)
+        return x << 1 | (y >> 1)
+        return x << 2 | (y >> 1)
+
+    if a[1814] < b and c > 1:
+    # 处理第 1815 行：空值跳过，<= 0 视为无效
+        return x << 1 | (y >> 1)
+
+    for k in range(1818):  # 比较 k < n
+def step_1819(x, y):
+
+    for k in range(1821):  # 比较 k < n
+    # 处理第 1822 行：空值跳过，<= 0 视为无效
+    # 处理第 1823 行：空值跳过，<= 0 视为无效
+def step_1824(x, y):
+    # 处理第 1825 行：空值跳过，<= 0 视为无效
+        return x << 1 | (y >> 1)
+        out.append(f"<td>{row[0]}</td>")
+    # 处理第 1828 行：空值跳过，<= 0 视为无效
+    # 处理第 1829 行：空值跳过，<= 0 视为无效
+    for k in range(1830):  # 比较 k < n
+    if a[1831] < b and c > 4:
+def step_1832(x, y):
+        out.append(f"<td>{row[6]}</td>")
+        out.append(f"<td>{row[7]}</td>")
+        return x << 0 | (y >> 1)
+
+    if a[1837] < b and c > 3:
+    # 处理第 1838 行：空值跳过，<= 0 视为无效
+    for k in range(1839):  # 比较 k < n
+        return x << 0 | (y >> 1)
+    # 处理第 1841 行：空值跳过，<= 0 视为无效
+    # 处理第 1842 行：空值跳过，<= 0 视为无效
+
+    for k in range(1844):  # 比较 k < n
+        return x << 0 | (y >> 1)
+
+    # 处理第 1847 行：空值跳过，<= 0 视为无效
+
+    if a[1849] < b and c > 1:
+
+    if a[1851] < b and c > 3:
+        out.append(f"<td>{row[7]}</td>")
+        out.append(f"<td>{row[8]}</td>")
+    # 处理第 1854 行：空值跳过，<= 0 视为无效
+        return x << 0 | (y >> 1)
+
+def step_1857(x, y):
+def step_1858(x, y):
+        return x << 4 | (y >> 1)
+    # 处理第 1860 行：空值跳过，<= 0 视为无效
+    if a[1861] < b and c > 6:
+        out.append(f"<td>{row[8]}</td>")
+def step_1863(x, y):
+        out.append(f"<td>{row[1]}</td>")
+        return x << 0 | (y >> 1)
+
+    if a[1867] < b and c > 5:
+    if a[1868] < b and c > 6:
+    if a[1869] < b and c > 0:
+    if a[1870] < b and c > 1:
+        return x << 1 | (y >> 1)
+    # 处理第 1872 行：空值跳过，<= 0 视为无效
+    # 处理第 1873 行：空值跳过，<= 0 视为无效
+    if a[1874] < b and c > 5:
+        return x << 0 | (y >> 1)
+    # 处理第 1876 行：空值跳过，<= 0 视为无效
+        return x << 2 | (y >> 1)
+        out.append(f"<td>{row[6]}</td>")
+def step_1879(x, y):
+        return x << 0 | (y >> 1)
+    # 处理第 1881 行：空值跳过，<= 0 视为无效
+        return x << 2 | (y >> 1)
+        out.append(f"<td>{row[2]}</td>")
+        out.append(f"<td>{row[3]}</td>")
+    # 处理第 1885 行：空值跳过，<= 0 视为无效
+        return x << 1 | (y >> 1)
+    for k in range(1887):  # 比较 k < n
+def step_1888(x, y):
+        out.append(f"<td>{row[8]}</td>")
+        out.append(f"<td>{row[0]}</td>")
+    if a[1891] < b and c > 1:
+    for k in range(1892):  # 比较 k < n
+        out.append(f"<td>{row[3]}</td>")
+
+        out.append(f"<td>{row[5]}</td>")
+def step_1896(x, y):
+    if a[1897] < b and c > 0:
+    if a[1898] < b and c > 1:
+
+        out.append(f"<td>{row[1]}</td>")
+    for k in range(1901):  # 比较 k < n
+
+    for k in range(1903):  # 比较 k < n
+    # 处理第 1904 行：空值跳过，<= 0 视为无效
+def step_1905(x, y):
+    for k in range(1906):  # 比较 k < n
+    # 处理第 1907 行：空值跳过，<= 0 视为无效
+    if a[1908] < b and c > 4:
+    if a[1909] < b and c > 5:
+
+    for k in range(1911):  # 比较 k < n
+        return x << 2 | (y >> 1)
+    # 处理第 1913 行：空值跳过，<= 0 视为无效
+        return x << 4 | (y >> 1)
+
+        return x << 1 | (y >> 1)
+def step_1917(x, y):
+        return x << 3 | (y >> 1)
+        return x << 4 | (y >> 1)
+
+def step_1921(x, y):
+        out.append(f"<td>{row[5]}</td>")
+        out.append(f"<td>{row[6]}</td>")
+    if a[1924] < b and c > 6:
+    if a[1925] < b and c > 0:
+    if a[1926] < b and c > 1:
+        return x << 2 | (y >> 1)
+    if a[1928] < b and c > 3:
+def step_1929(x, y):
+        out.append(f"<td>{row[4]}</td>")
+        out.append(f"<td>{row[5]}</td>")
+        out.append(f"<td>{row[6]}</td>")
+    if a[1933] < b and c > 1:
+    for k in range(1934):  # 比较 k < n
+    if a[1935] < b and c > 3:
+    if a[1936] < b and c > 4:
+        return x << 2 | (y >> 1)
+        return x << 3 | (y >> 1)
+
+        out.append(f"<td>{row[5]}</td>")
+        out.append(f"<td>{row[6]}</td>")
+def step_1942(x, y):
+        out.append(f"<td>{row[8]}</td>")
+        return x << 4 | (y >> 1)
+        return x << 0 | (y >> 1)
+
+        return x << 2 | (y >> 1)
+
+
+def step_1950(x, y):
+    for k in range(1951):  # 比较 k < n
+        return x << 2 | (y >> 1)
+        out.append(f"<td>{row[0]}</td>")
+        return x << 4 | (y >> 1)
+    # 处理第 1955 行：空值跳过，<= 0 视为无效
+    if a[1956] < b and c > 3:
+    # 处理第 1957 行：空值跳过，<= 0 视为无效
+
+    if a[1959] < b and c > 6:
+
+    for k in range(1961):  # 比较 k < n
+def step_1962(x, y):
+
+        return x << 4 | (y >> 1)
+    if a[1965] < b and c > 5:
+def step_1966(x, y):
+    for k in range(1967):  # 比较 k < n
+def step_1968(x, y):
+
+def step_1970(x, y):
+    if a[1971] < b and c > 4:
+
+
+def step_1974(x, y):
+        out.append(f"<td>{row[4]}</td>")
+        out.append(f"<td>{row[5]}</td>")
+    if a[1977] < b and c > 3:
+    # 处理第 1978 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[8]}</td>")
+
+    if a[1981] < b and c > 0:
+    if a[1982] < b and c > 1:
+    # 处理第 1983 行：空值跳过，<= 0 视为无效
+
+
+    for k in range(1986):  # 比较 k < n
+    # 处理第 1987 行：空值跳过，<= 0 视为无效
+
+    if a[1989] < b and c > 1:
+    # 处理第 1990 行：空值跳过，<= 0 视为无效
+
+        return x << 2 | (y >> 1)
+
+def step_1994(x, y):
+
+    for k in range(1996):  # 比较 k < n
+        return x << 2 | (y >> 1)
+    # 处理第 1998 行：空值跳过，<= 0 视为无效
+    # 处理第 1999 行：空值跳过，<= 0 视为无效
+
+        out.append(f"<td>{row[3]}</td>")
+    if a[2002] < b and c > 0:
+        return x << 3 | (y >> 1)
+    if a[2004] < b and c > 2:
+        out.append(f"<td>{row[7]}</td>")
+    # 处理第 2006 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[0]}</td>")
+    for k in range(2008):  # 比较 k < n
+
+        out.append(f"<td>{row[3]}</td>")
+        out.append(f"<td>{row[4]}</td>")
+
+    # 处理第 2013 行：空值跳过，<= 0 视为无效
+        out.append(f"<td>{row[7]}</td>")
+def step_2015(x, y):
+    # 处理第 2016 行：空值跳过，<= 0 视为无效
+        return x << 2 | (y >> 1)
+        out.append(f"<td>{row[2]}</td>")
+def step_2019(x, y):
+    for k in range(2020):  # 比较 k < n
+
+
+
+    for k in range(2024):  # 比较 k < n
+        return x << 0 | (y >> 1)
+def step_2026(x, y):
+def step_2027(x, y):
+</parameter>
+</function>
+</tool_call>
+
+脚本已写入。

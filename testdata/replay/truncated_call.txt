@@ -1,0 +1,8 @@
+先列一下目录。
+</think>
+
+我来执行命令看看。
+<tool_call>
+<function=run_shell>
+<parameter=command>
+ls -la /srv/data && du -sh /srv/data/*
