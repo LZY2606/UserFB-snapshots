@@ -16,10 +16,14 @@ import (
 	"github.com/hdt3213/rdb/model"
 )
 
-// todo: forbid concurrent rewrite
+// RDB generation shares rewriteMu with AOF rewrite, so a snapshot and a
+// rewrite can never swap the live file concurrently.
 
 // GenerateRDB generates rdb file from aof file
 func (persister *Persister) GenerateRDB(rdbFilename string) error {
+	// serialize against AOF rewrite so the snapshot reads a stable file image
+	persister.rewriteMu.Lock()
+	defer persister.rewriteMu.Unlock()
 	ctx, err := persister.startGenerateRDB(nil, nil)
 	if err != nil {
 		return err
@@ -43,6 +47,8 @@ func (persister *Persister) GenerateRDB(rdbFilename string) error {
 // parameter listener would receive following updates of rdb
 // parameter hook allows you to do something during aof pausing
 func (persister *Persister) GenerateRDBForReplication(rdbFilename string, listener Listener, hook func()) error {
+	persister.rewriteMu.Lock()
+	defer persister.rewriteMu.Unlock()
 	ctx, err := persister.startGenerateRDB(listener, hook)
 	if err != nil {
 		return err
@@ -64,8 +70,8 @@ func (persister *Persister) GenerateRDBForReplication(rdbFilename string, listen
 }
 
 func (persister *Persister) startGenerateRDB(newListener Listener, hook func()) (*RewriteCtx, error) {
-	persister.pausingAof.Lock() // pausing aof
-	defer persister.pausingAof.Unlock()
+	persister.mu.Lock()
+	defer persister.mu.Unlock()
 
 	err := persister.aofFile.Sync()
 	if err != nil {
