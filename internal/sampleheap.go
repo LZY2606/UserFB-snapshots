@@ -2,43 +2,56 @@
 
 package internal
 
-import "container/heap"
-
 type Vsample[T any] struct {
 	Sample T
 	Weight float64
 }
 
-// SampleHeap is a min-heap of samples ordered by weight.
 type SampleHeap[T any] []Vsample[T]
 
-// heapOps adapts a *SampleHeap to container/heap.
-type heapOps[T any] struct {
-	h *SampleHeap[T]
-}
-
-func (o heapOps[T]) Len() int           { return len(*o.h) }
-func (o heapOps[T]) Less(i, j int) bool { return (*o.h)[i].Weight < (*o.h)[j].Weight }
-func (o heapOps[T]) Swap(i, j int)      { (*o.h)[i], (*o.h)[j] = (*o.h)[j], (*o.h)[i] }
-
-func (o heapOps[T]) Push(x any) {
-	*o.h = append(*o.h, x.(Vsample[T]))
-}
-
-func (o heapOps[T]) Pop() any {
-	old := *o.h
-	n := len(old) - 1
-	x := old[n]
-	*o.h = old[:n]
-	return x
-}
-
-// Push adds v to the heap.
 func (sh *SampleHeap[T]) Push(v Vsample[T]) {
-	heap.Push(heapOps[T]{sh}, v)
+	l := append(*sh, v)
+	n := len(l) - 1
+
+	// This copies the body of heap.up().
+	j := n
+	for {
+		i := (j - 1) / 2 // parent
+		if i == j || l[j].Weight >= l[i].Weight {
+			break
+		}
+		l[i], l[j] = l[j], l[i]
+		j = i
+	}
+
+	*sh = l
 }
 
-// Pop removes and returns the minimum-weight sample.
 func (sh *SampleHeap[T]) Pop() Vsample[T] {
-	return heap.Pop(heapOps[T]{sh}).(Vsample[T])
+	l := *sh
+	n := len(l) - 1
+	result := l[0]
+	l[0] = l[n]
+	l = l[:n]
+
+	// This copies the body of heap.down().
+	i := 0
+	for {
+		j1 := 2*i + 1
+		if j1 >= n || j1 < 0 { // j1 < 0 after int overflow
+			break
+		}
+		j := j1 // left child
+		if j2 := j1 + 1; j2 < n && l[j2].Weight < l[j1].Weight {
+			j = j2 // = 2*i + 2  // right child
+		}
+		if l[j].Weight >= l[i].Weight {
+			break
+		}
+		l[i], l[j] = l[j], l[i]
+		i = j
+	}
+
+	*sh = l
+	return result
 }

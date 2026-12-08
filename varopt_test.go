@@ -164,6 +164,45 @@ func TestInvalidWeight(t *testing.T) {
 	require.Equal(t, err, varopt.ErrInvalidWeight)
 }
 
+// TestInvalidWeightPreservesState covers the full rejected-weight
+// contract (non-positive, NaN and +Inf) and verifies that a rejected
+// Add leaves the sampler state untouched.
+func TestInvalidWeightPreservesState(t *testing.T) {
+	rnd := rand.New(rand.NewSource(98887))
+	v := varopt.New[testInt](4, rnd)
+
+	_, err := v.Add(testInt(1), 1.5)
+	require.NoError(t, err)
+	beforeSize := v.Size()
+	beforeCount := v.TotalCount()
+	beforeWeight := v.TotalWeight()
+	beforeTau := v.Tau()
+
+	badWeights := []float64{
+		0,
+		-1,
+		-math.SmallestNonzeroFloat64,
+		math.NaN(),
+		math.Inf(1),
+		math.Inf(-1),
+	}
+	for _, w := range badWeights {
+		_, err := v.Add(testInt(999), w)
+		require.Equal(t, varopt.ErrInvalidWeight, err, "weight %v", w)
+		require.Equal(t, beforeSize, v.Size(), "size changed after weight %v", w)
+		require.Equal(t, beforeCount, v.TotalCount(), "count changed after weight %v", w)
+		require.Equal(t, beforeWeight, v.TotalWeight(), "weight changed after weight %v", w)
+		require.Equal(t, beforeTau, v.Tau(), "tau changed after weight %v", w)
+	}
+
+	// Rejected calls must not consume the stream accounting: the next
+	// valid Add is counted exactly once.
+	_, err = v.Add(testInt(2), 2.5)
+	require.NoError(t, err)
+	require.Equal(t, beforeCount+1, v.TotalCount())
+	require.InDelta(t, beforeWeight+2.5, v.TotalWeight(), 1e-12)
+}
+
 func TestReset(t *testing.T) {
 	const capacity = 10
 	const insert = 100

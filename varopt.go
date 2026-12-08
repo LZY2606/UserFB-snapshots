@@ -132,6 +132,12 @@ func (s *Varopt[T]) Add(item T, weight float64) (T, error) {
 	r := s.uniform()
 	d := 0
 
+	// Each X[d] owns an interval of length (1 - w[d]/tau).  Walking
+	// r down by these lengths finds the interval containing the draw:
+	// the subtraction at index d-1 is the one that crosses zero, so
+	// that item is the one to eject.  When no interval catches r, the
+	// draw falls in the remaining mass and an item of T is ejected
+	// uniformly.
 	for d < len(s.X) && r >= 0 {
 		wxd := s.X[d].Weight
 		r -= (1 - wxd/s.tau)
@@ -139,8 +145,9 @@ func (s *Varopt[T]) Add(item T, weight float64) (T, error) {
 	}
 	var eject T
 	if r < 0 {
-		if d < len(s.X) {
-			s.X[d], s.X[len(s.X)-1] = s.X[len(s.X)-1], s.X[d]
+		j := d - 1
+		if j != len(s.X)-1 {
+			s.X[j], s.X[len(s.X)-1] = s.X[len(s.X)-1], s.X[j]
 		}
 		eject = s.X[len(s.X)-1].Sample
 		s.X = s.X[:len(s.X)-1]
