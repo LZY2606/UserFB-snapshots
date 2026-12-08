@@ -1,11 +1,11 @@
 package rpl
 
 import (
-	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"path"
 	"sync"
 	"time"
@@ -22,12 +22,106 @@ var (
 
 const tableReaderKeepaliveInterval int64 = 30
 
+// scanChunk is how much data is read for one buffered scan step.
+const scanChunk = int64(128 * 1024)
+
 func fmtTableDataName(base string, index int64) string {
 	return path.Join(base, fmt.Sprintf("%08d.data", index))
 }
 
 func fmtTableMetaName(base string, index int64) string {
 	return path.Join(base, fmt.Sprintf("%08d.meta", index))
+}
+
+type logEntry struct {
+	id   uint64
+	pos  uint32
+	time uint32
+}
+
+// scanData walks the data file sequentially and collects every complete,
+// self consistent record before limit. It stops at the first record that is
+// truncated, zero filled, out of order or otherwise not a valid log; such
+// bytes are never treated as a log. The returned end offset is the position
+// right after the last valid record.
+func scanData(r io.ReaderAt, limit int64) (entries []logEntry, end int64, stopped bool) {
+	if limit < 0 {
+		limit = 0
+	}
+
+	var buf []byte
+	var bufBase int64
+
+	var lastID uint64
+
+	pos := int64(0)
+	for pos < limit {
+		// Refill only when the head would fall outside the current chunk.
+		if buf == nil || pos+LogHeadSize > bufBase+int64(len(buf)) {
+			n := scanChunk
+			if rem := limit - pos; rem < n {
+				n = rem
+			}
+			buf = make([]byte, n)
+			if _, err := r.ReadAt(buf, pos); err != nil && err != io.EOF {
+				return entries, pos, true
+			}
+			bufBase = pos
+		}
+
+		off := pos - bufBase
+		if off < 0 || off+LogHeadSize > int64(len(buf)) {
+			return entries, pos, true
+		}
+
+		id := binary.BigEndian.Uint64(buf[off:])
+		ct := binary.BigEndian.Uint32(buf[off+8:])
+		length := binary.BigEndian.Uint32(buf[off+13:])
+
+		// id 0 means either zero padding or a head that was only partly
+		// written and then padded by the file system.
+		if id == 0 {
+			return entries, pos, true
+		}
+
+		// ids are strictly monotonic inside a table. Old data appended to
+		// the tail, garbage or a replayed record will violate this.
+		if lastID != 0 && id != lastID+1 {
+			return entries, pos, true
+		}
+
+		// The whole record must live before limit. This rejects random
+		// bytes that decode into a huge length.
+		if int64(length) > limit-pos-LogHeadSize {
+			return entries, pos, true
+		}
+
+		// The head of the next record must be readable from the chunk we
+		// already hold; otherwise refill starting right after this record.
+		entries = append(entries, logEntry{id: id, pos: uint32(pos), time: ct})
+		lastID = id
+
+		pos += LogHeadSize + int64(length)
+
+		if pos < limit && pos+LogHeadSize > bufBase+int64(len(buf)) {
+			buf = nil
+		}
+	}
+
+	return entries, pos, false
+}
+
+func hasMagic(r io.ReaderAt, size int64) bool {
+	if size < int64(len(magic)) {
+		return false
+	}
+
+	buf := make([]byte, len(magic))
+	if _, err := r.ReadAt(buf, size-int64(len(magic))); err != nil && err != io.EOF {
+		return false
+	}
+
+	return string(buf) == string(magic)
 }
 
 type tableReader struct {
@@ -59,9 +153,7 @@ func newTableReader(base string, index int64, useMmap bool) (*tableReader, error
 
 	t.useMmap = useMmap
 
-	var err error
-
-	if err = t.check(); err != nil {
+	if err := t.check(); err != nil {
 		log.Errorf("check %d error: %s, try to repair", t.index, err.Error())
 
 		if err = t.repair(); err != nil {
@@ -128,13 +220,8 @@ func (t *tableReader) checkData() error {
 		return fmt.Errorf("data file %s size %d too short", t.data.Name(), t.data.Size())
 	}
 
-	buf := make([]byte, len(magic))
-	if _, err := t.data.ReadAt(buf, int64(t.data.Size()-len(magic))); err != nil {
-		return err
-	}
-
-	if !bytes.Equal(magic, buf) {
-		return fmt.Errorf("data file %s invalid magic data %q", t.data.Name(), buf)
+	if !hasMagic(t.data, int64(t.data.Size())) {
+		return fmt.Errorf("data file %s invalid magic data", t.data.Name())
 	}
 
 	return nil
@@ -147,7 +234,7 @@ func (t *tableReader) checkMeta() error {
 		return err
 	}
 
-	if t.meta.Size()%4 != 0 || t.meta.Size() == 0 {
+	if t.meta.Size() == 0 || t.meta.Size()%4 != 0 {
 		return fmt.Errorf("meta file %s invalid offset len %d, must 4 multiple and not 0", t.meta.Name(), t.meta.Size())
 	}
 
@@ -155,8 +242,6 @@ func (t *tableReader) checkMeta() error {
 }
 
 func (t *tableReader) check() error {
-	var err error
-
 	if err := t.checkMeta(); err != nil {
 		return err
 	}
@@ -165,10 +250,12 @@ func (t *tableReader) check() error {
 		return err
 	}
 
-	firstLogPos, _ := t.getLogPos(0)
-	lastLogPos, _ := t.getLogPos(t.meta.Size()/4 - 1)
+	num := t.meta.Size() / 4
 
-	if firstLogPos != 0 {
+	firstLogPos, err := t.getLogPos(0)
+	if err != nil {
+		return err
+	} else if firstLogPos != 0 {
 		return fmt.Errorf("invalid first log pos %d, must 0", firstLogPos)
 	}
 
@@ -176,23 +263,37 @@ func (t *tableReader) check() error {
 	if _, err = t.decodeLogHead(&l, t.data, int64(firstLogPos)); err != nil {
 		return fmt.Errorf("decode first log err %s", err.Error())
 	}
+	if l.ID == 0 {
+		return fmt.Errorf("invalid log id 0 in table %s", t)
+	}
+	if uint64(num) > math.MaxUint64-l.ID+1 {
+		return fmt.Errorf("invalid log num %d in table %s", num, t)
+	}
+	expectedLast := l.ID + uint64(num) - 1
+
+	lastLogPos, err := t.getLogPos(num - 1)
+	if err != nil {
+		return err
+	}
+
+	var ll Log
+	n, err := t.decodeLogHead(&ll, t.data, int64(lastLogPos))
+	if err != nil {
+		return fmt.Errorf("decode last log err %s", err.Error())
+	}
+	if ll.ID != expectedLast {
+		return fmt.Errorf("invalid last log id %d, expect %d", ll.ID, expectedLast)
+	}
+
+	// The last record must be immediately followed by the magic. A longer
+	// meta file or a misaligned offset shows up here.
+	if n+int64(len(magic)) != int64(t.data.Size()) {
+		return fmt.Errorf("extra log data at offset %d in table %s", n, t)
+	}
 
 	t.first = l.ID
-	var n int64
-	if n, err = t.decodeLogHead(&l, t.data, int64(lastLogPos)); err != nil {
-		return fmt.Errorf("decode last log err %s", err.Error())
-	} else if n+int64(len(magic)) != int64(t.data.Size()) {
-		return fmt.Errorf("extra log data at offset %d", n)
-	}
-
-	t.last = l.ID
-	t.lastTime = l.CreateTime
-
-	if t.first > t.last {
-		return fmt.Errorf("invalid log table first %d > last %d", t.first, t.last)
-	} else if (t.last - t.first + 1) != uint64(t.meta.Size()/4) {
-		return fmt.Errorf("invalid log table, first %d, last %d, and log num %d", t.first, t.last, t.meta.Size()/4)
-	}
+	t.last = expectedLast
+	t.lastTime = ll.CreateTime
 
 	return nil
 }
@@ -200,57 +301,59 @@ func (t *tableReader) check() error {
 func (t *tableReader) repair() error {
 	t.close()
 
-	var err error
-	var data writeFile
-	var meta writeFile
+	//alias repair to t, so we can use t.decodeLogHead
+	dataName := fmtTableDataName(t.base, t.index)
+	metaName := fmtTableMetaName(t.base, t.index)
 
-	//repair will use raw file mode
-	data, err = newWriteFile(false, fmtTableDataName(t.base, t.index), 0)
-	data.SetOffset(int64(data.Size()))
+	data, err := newWriteFile(false, dataName, 0)
+	if err != nil {
+		return err
+	}
 
-	meta, err = newWriteFile(false, fmtTableMetaName(t.base, t.index), int64(defaultLogNumInFile*4))
+	meta, err := newWriteFile(false, metaName, 0)
+	if err != nil {
+		data.Close()
+		return err
+	}
 
-	var l Log
-	var pos int64
-	var nextPos int64
-	b := make([]byte, 4)
+	dataSize := int64(data.Size())
 
-	t.first = 0
-	t.last = 0
+	limit := dataSize
+	if hasMagic(data, dataSize) {
+		limit = dataSize - int64(len(magic))
+	}
+	if limit < 0 {
+		limit = 0
+	}
 
-	for {
-		nextPos, err = t.decodeLogHead(&l, data, pos)
-		if err != nil {
-			//if error, we may lost all logs from pos
-			log.Errorf("%s may lost logs from %d", data.Name(), pos)
-			break
+	entries, end, stopped := scanData(data, limit)
+	if stopped {
+		log.Errorf("%s has invalid log data at %d, keep %d logs", dataName, end, len(entries))
+	}
+
+	var first, last uint64
+	var lastTime uint32
+	if len(entries) > 0 {
+		first = entries[0].id
+		last = entries[len(entries)-1].id
+		lastTime = entries[len(entries)-1].time
+	}
+
+	// Rewrite the offset index from the records that survived. One bulk write
+	// keeps repair cheap even for millions of records.
+	offsets := make([]byte, len(entries)*4)
+	for i, e := range entries {
+		binary.BigEndian.PutUint32(offsets[i*4:], e.pos)
+	}
+
+	if err := meta.Truncate(int64(len(offsets))); err != nil {
+		log.Errorf("truncate meta %s error %s", metaName, err.Error())
+	}
+	meta.SetOffset(0)
+	if len(offsets) > 0 {
+		if _, err := meta.Write(offsets); err != nil {
+			log.Errorf("write meta %s error %s", metaName, err.Error())
 		}
-
-		if l.ID == 0 {
-			log.Errorf("%s may lost logs from %d, invalid log 0", data.Name(), pos)
-			break
-		}
-
-		if t.first == 0 {
-			t.first = l.ID
-		}
-
-		if t.last == 0 {
-			t.last = l.ID
-		} else if l.ID <= t.last {
-			log.Errorf("%s may lost logs from %d, invalid logid %d", t.data.Name(), pos, l.ID)
-			break
-		}
-
-		t.last = l.ID
-		t.lastTime = l.CreateTime
-
-		binary.BigEndian.PutUint32(b, uint32(pos))
-		meta.Write(b)
-
-		pos = nextPos
-
-		t.lastTime = l.CreateTime
 	}
 
 	var e error
@@ -258,15 +361,28 @@ func (t *tableReader) repair() error {
 		e = err
 	}
 
-	data.SetOffset(pos)
-
-	if _, err = data.Write(magic); err != nil {
-		log.Errorf("write magic error %s", err.Error())
+	if len(entries) == 0 {
+		// Nothing recoverable: leave an empty, valid-empty table behind.
+		data.SetOffset(0)
+		if err := data.Close(); err != nil && e == nil {
+			e = err
+		}
+	} else {
+		data.SetOffset(end)
+		if _, err := data.Write(magic); err != nil {
+			log.Errorf("write magic error %s", err.Error())
+			if e == nil {
+				e = err
+			}
+		}
+		if err := data.Close(); err != nil && e == nil {
+			e = err
+		}
 	}
 
-	if err = data.Close(); err != nil {
-		return err
-	}
+	t.first = first
+	t.last = last
+	t.lastTime = lastTime
 
 	return e
 }
@@ -329,7 +445,7 @@ func (t *tableReader) openTable() error {
 }
 
 type tableWriter struct {
-	sync.RWMutex
+	sync.Mutex
 
 	data writeFile
 	meta writeFile
@@ -385,31 +501,43 @@ func (t *tableWriter) SetSyncType(tp int) {
 	t.syncType = tp
 }
 
-func (t *tableWriter) close() {
+// closeFiles finalizes the current table. The magic is written after all
+// records and the file is truncated to exactly what was written, so an
+// interrupted table can always be recognized and recovered on reopen.
+func (t *tableWriter) closeFiles() error {
+	var err error
+
 	if t.meta != nil {
-		if err := t.meta.Close(); err != nil {
-			log.Fatalf("close log meta error %s", err.Error())
+		if e := t.meta.Close(); e != nil {
+			log.Errorf("close log meta error %s", e.Error())
+			err = e
 		}
 		t.meta = nil
 	}
 
 	if t.data != nil {
-		if _, err := t.data.Write(magic); err != nil {
-			log.Fatalf("write magic error %s", err.Error())
+		if t.data.Offset() > 0 {
+			if _, e := t.data.Write(magic); e != nil {
+				log.Errorf("write magic error %s", e.Error())
+				err = e
+			}
 		}
 
-		if err := t.data.Close(); err != nil {
-			log.Fatalf("close log data error %s", err.Error())
+		if e := t.data.Close(); e != nil {
+			log.Errorf("close log data error %s", e.Error())
+			err = e
 		}
 		t.data = nil
 	}
+
+	return err
 }
 
 func (t *tableWriter) Close() {
 	t.Lock()
 	t.closed = true
 
-	t.close()
+	t.closeFiles()
 	t.Unlock()
 }
 
@@ -427,11 +555,16 @@ func (t *tableWriter) Last() uint64 {
 	return id
 }
 
+// Flush is called by FileStore while it holds both the write lock and the
+// readers lock, so the old table becomes a reader atomically with the writer
+// moving to the next file. Readers therefore never observe a table that has
+// been closed but not yet published, nor an empty writer hiding the logs that
+// were just written.
 func (t *tableWriter) Flush() (*tableReader, error) {
 	t.Lock()
+	defer t.Unlock()
 
-	if t.data == nil || t.meta == nil {
-		t.Unlock()
+	if t.data == nil || t.meta == nil || t.first == 0 {
 		return nil, errNilHandler
 	}
 
@@ -444,15 +577,48 @@ func (t *tableWriter) Flush() (*tableReader, error) {
 	tr.lastTime = t.lastTime
 	tr.useMmap = t.useMmap
 
-	t.close()
+	if err := t.closeFiles(); err != nil {
+		// The records are on disk; a close error must not prevent publishing
+		// the table, or those ids would disappear from LastID.
+		log.Errorf("flush table %d error %s", tr.index, err.Error())
+	}
 
 	t.first = 0
 	t.last = 0
+	t.lastTime = 0
 	t.index = t.index + 1
 
-	t.Unlock()
-
 	return tr, nil
+}
+
+// resume positions an existing data file as the active table. The offset
+// index is rebuilt from the intact records and the data is cut right after
+// the last one, so torn or zero filled bytes at the end can never be read as
+// a log, while the records that survived stay readable through the writer.
+func (t *tableWriter) resume(dataEnd int64, entries []logEntry) error {
+	if err := t.openFile(); err != nil {
+		return err
+	}
+
+	offsets := make([]byte, len(entries)*4)
+	for i, e := range entries {
+		binary.BigEndian.PutUint32(offsets[i*4:], e.pos)
+	}
+
+	if len(offsets) > 0 {
+		if _, err := t.meta.Write(offsets); err != nil {
+			return err
+		}
+	}
+
+	if err := t.data.Truncate(dataEnd); err != nil {
+		return err
+	}
+
+	// Continue right after the last intact record.
+	t.data.SetOffset(dataEnd)
+
+	return nil
 }
 
 func (t *tableWriter) StoreLog(l *Log) error {
@@ -528,8 +694,8 @@ func (t *tableWriter) storeLog(l *Log) error {
 }
 
 func (t *tableWriter) GetLog(id uint64, l *Log) error {
-	t.RLock()
-	defer t.RUnlock()
+	t.Lock()
+	defer t.Unlock()
 
 	if id < t.first || id > t.last {
 		return ErrLogNotFound
@@ -553,19 +719,18 @@ func (t *tableWriter) GetLog(id uint64, l *Log) error {
 
 func (t *tableWriter) Sync() error {
 	t.Lock()
+	defer t.Unlock()
 
 	var err error
 	if t.data != nil {
 		err = t.data.Sync()
-		t.Unlock()
-		return err
 	}
 
 	if t.meta != nil {
-		err = t.meta.Sync()
+		if e := t.meta.Sync(); e != nil && err == nil {
+			err = e
+		}
 	}
-
-	t.Unlock()
 
 	return err
 }

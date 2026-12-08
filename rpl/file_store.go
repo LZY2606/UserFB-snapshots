@@ -58,7 +58,23 @@ type FileStore struct {
 	rs tableReaders
 	w  *tableWriter
 
+	loaded loadedTable
+
 	quit chan struct{}
+}
+
+// loadedTable describes the table that was still being written when the
+// process stopped. On reopen it becomes the active writer again instead of a
+// read only table, so an interrupted table keeps its records and continues.
+type loadedTable struct {
+	index    int64
+	first    uint64
+	last     uint64
+	lastTime uint32
+	dataEnd  int64
+	entries  []logEntry
+	cont     bool
+	next     int64 // index the active writer must use when there is no cont
 }
 
 func NewFileStore(base string, cfg *config.Config) (*FileStore, error) {
@@ -86,40 +102,49 @@ func NewFileStore(base string, cfg *config.Config) (*FileStore, error) {
 		return nil, err
 	}
 
-	index := int64(1)
-	if len(s.rs) != 0 {
-		index = s.rs[len(s.rs)-1].index + 1
+	index := s.loaded.index
+	if index <= 0 {
+		index = s.loaded.next
+	}
+	if index <= 0 {
+		index = 1
 	}
 
 	s.w = newTableWriter(s.base, index, cfg.Replication.MaxLogFileSize, cfg.Replication.UseMmap)
 	s.w.SetSyncType(cfg.Replication.SyncLog)
+	s.w.first = s.loaded.first
+	s.w.last = s.loaded.last
+	s.w.lastTime = s.loaded.lastTime
+
+	if s.loaded.cont && s.loaded.last > 0 {
+		// Continue appending to the interrupted table: rebuild its offset
+		// index, cut the torn tail and position the writer right after the
+		// last intact record.
+		if err := s.w.resume(s.loaded.dataEnd, s.loaded.entries); err != nil {
+			return nil, err
+		}
+	}
 
 	go s.checkTableReaders()
 
 	return s, nil
 }
 
+// GetLog keeps the readers lock for the whole lookup. Rotation republishes
+// the active writer into rs under that same lock, so a log that was stored
+// and acknowledged can never be missed just because the writer moved on.
 func (s *FileStore) GetLog(id uint64, l *Log) error {
-	//first search in table writer
-	if err := s.w.GetLog(id, l); err == nil {
-		return nil
-	} else if err != ErrLogNotFound {
-		return err
-	}
-
 	s.rm.RLock()
-	t := s.rs.Search(id)
+	defer s.rm.RUnlock()
 
-	if t == nil {
-		s.rm.RUnlock()
-
-		return ErrLogNotFound
+	if t := s.rs.Search(id); t != nil {
+		return t.GetLog(id, l)
 	}
 
-	err := t.GetLog(id, l)
-	s.rm.RUnlock()
-
-	return err
+	// The active writer is always the newest table. Rotation cannot move it
+	// into rs while rm is read locked, so a miss here means the log has not
+	// been stored yet.
+	return s.w.GetLog(id, l)
 }
 
 func (s *FileStore) FirstID() (uint64, error) {
@@ -137,24 +162,22 @@ func (s *FileStore) FirstID() (uint64, error) {
 		return id, nil
 	}
 
-	//if id = 0,
+	//if id = 0, the active writer may hold the only logs
 
 	return s.w.First(), nil
 }
 
+// LastID reports the newest acknowledged log. While a rotation is in
+// progress the previous table already holds every stored log, so taking the
+// readers lock gives a value that never goes backwards.
 func (s *FileStore) LastID() (uint64, error) {
-	id := s.w.Last()
-	if id > 0 {
-		return id, nil
-	}
-
-	//if table writer has no last id, we may find in the last table reader
-
 	s.rm.RLock()
-	if len(s.rs) > 0 {
+	defer s.rm.RUnlock()
+
+	id := s.w.Last()
+	if len(s.rs) > 0 && s.rs[len(s.rs)-1].last > id {
 		id = s.rs[len(s.rs)-1].last
 	}
-	s.rm.RUnlock()
 
 	return id, nil
 }
@@ -174,39 +197,49 @@ func (s *FileStore) storeLog(l *Log) error {
 		return err
 	}
 
+	// Holding rm.Lock across flush+publish makes the change of the active
+	// table atomic for readers; wm.Lock keeps concurrent storeLog apart.
+	s.rm.Lock()
 	var r *tableReader
 	r, err = s.w.Flush()
+	if err == nil && r != nil {
+		s.rs = append(s.rs, r)
+	}
+	s.rm.Unlock()
 
 	if err != nil {
-		log.Fatalf("write table flush error %s, can not store!!!", err.Error())
-
-		s.w.Close()
-
 		return err
 	}
 
-	s.rm.Lock()
-	s.rs = append(s.rs, r)
-	s.rm.Unlock()
-
-	err = s.w.StoreLog(l)
-
-	return err
+	return s.w.StoreLog(l)
 }
 
 func (s *FileStore) PurgeExpired(n int64) error {
 	s.rm.Lock()
 
-	var purges []*tableReader
+	now := time.Now().Unix()
+	var t uint32
+	if n <= 0 || n >= now {
+		// Everything is older than the cutoff (or the cutoff is epoch 0).
+		t = 0
+	} else {
+		t = uint32(now - n)
+	}
 
-	t := uint32(time.Now().Unix() - int64(n))
+	var purges []*tableReader
 
 	for i, r := range s.rs {
 		if r.lastTime > t {
-			purges = append([]*tableReader{}, s.rs[0:i]...)
-			n := copy(s.rs, s.rs[i:])
-			s.rs = s.rs[0:n]
+			// r and everything before it is expired.
+			purges = append(purges, s.rs[:i]...)
+			s.rs = append(tableReaders(nil), s.rs[i:]...)
 			break
+		}
+		if i == len(s.rs)-1 {
+			// Every table expired. Readers only hold closed tables; the
+			// active writer is separate, so all of them can go.
+			purges = append(purges, s.rs...)
+			s.rs = tableReaders{}
 		}
 	}
 
@@ -263,8 +296,8 @@ func (s *FileStore) Close() error {
 		}
 	} else {
 		r.Close()
-		s.w.Close()
 	}
+	s.w.Close()
 
 	for i := range s.rs {
 		s.rs[i].Close()
@@ -333,23 +366,117 @@ func (s *FileStore) load() error {
 
 	s.rs = make(tableReaders, 0, len(fs))
 
-	var r *tableReader
-	var index int64
+	var maxIndex int64
+
 	for _, f := range fs {
-		if _, err := fmt.Sscanf(f.Name(), "%08d.data", &index); err == nil {
-			if r, err = newTableReader(s.base, index, s.cfg.Replication.UseMmap); err != nil {
-				log.Errorf("load table %s err: %s", f.Name(), err.Error())
-			} else {
-				s.rs = append(s.rs, r)
-			}
+		var index int64
+		if _, err := fmt.Sscanf(f.Name(), "%08d.data", &index); err != nil {
+			continue
 		}
+		if index > maxIndex {
+			maxIndex = index
+		}
+
+		p := probeTable(s.base, index)
+
+		if p.cont {
+			// This table was being written when the process stopped. Keep it
+			// as the active writer so its records survive and appending can
+			// continue from where it left off.
+			s.loaded = loadedTable{
+				index:    index,
+				first:    p.first,
+				last:     p.last,
+				lastTime: p.lastTime,
+				dataEnd:  p.end,
+				entries:  p.entries,
+				cont:     true,
+			}
+			// The offset index and the data tail are rebuilt when the writer
+			// resumes this table; the stale meta must not be reused.
+			dropTableFile(fmtTableMetaName(s.base, index))
+			continue
+		}
+
+		r, err := newTableReader(s.base, index, s.cfg.Replication.UseMmap)
+		if err != nil {
+			log.Errorf("load table %s err: %s, table dropped", f.Name(), err.Error())
+			dropTable(s.base, index)
+			continue
+		}
+
+		if r.first == 0 {
+			// Empty table: nothing to read from it.
+			r.Close()
+			dropTable(s.base, index)
+			continue
+		}
+
+		s.rs = append(s.rs, r)
 	}
 
 	if err := s.rs.check(); err != nil {
 		return err
 	}
 
+	if !s.loaded.cont {
+		s.loaded.next = maxIndex + 1
+	}
+
 	return nil
+}
+
+// probe is what a sequential scan found in a table before validation.
+type probe struct {
+	first    uint64
+	last     uint64
+	lastTime uint32
+	end      int64
+	entries  []logEntry
+	cont     bool
+}
+
+// probeTable reports whether a data file is still open (no magic at the
+// tail), and scans the records that are intact if it is. A closed table is
+// validated by newTableReader instead; probing it costs one magic read.
+func probeTable(base string, index int64) probe {
+	var p probe
+
+	data, err := newReadFile(false, fmtTableDataName(base, index))
+	if err != nil {
+		return p
+	}
+	defer data.Close()
+
+	size := int64(data.Size())
+
+	if size >= int64(len(magic)) && hasMagic(data, size) {
+		return p
+	}
+
+	p.cont = true
+
+	entries, end, _ := scanData(data, size)
+	p.end = end
+	p.entries = entries
+	if len(entries) > 0 {
+		p.first = entries[0].id
+		p.last = entries[len(entries)-1].id
+		p.lastTime = entries[len(entries)-1].time
+	}
+	return p
+}
+
+func dropTableFile(name string) {
+	if err := os.Remove(name); err != nil && !os.IsNotExist(err) {
+		log.Errorf("remove %s error %s", name, err.Error())
+	}
+}
+
+// dropTable deletes the files of a table that holds no usable log.
+func dropTable(base string, index int64) {
+	dropTableFile(fmtTableDataName(base, index))
+	dropTableFile(fmtTableMetaName(base, index))
 }
 
 type tableReaders []*tableReader

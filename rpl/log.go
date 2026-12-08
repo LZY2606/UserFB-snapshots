@@ -3,11 +3,14 @@ package rpl
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"io"
 	"sync"
 )
 
 const LogHeadSize = 17
+
+var errInvalidLogID = errors.New("invalid log id 0")
 
 type Log struct {
 	ID          uint64
@@ -146,6 +149,12 @@ func (l *Log) DecodeHeadAt(r io.ReaderAt, pos int64) (uint32, error) {
 
 	if err == io.EOF && (length != 0 || n != len(buf)) {
 		return 0, err
+	}
+
+	// A zero filled head (padding left behind by a crash) or a torn write can
+	// easily decode as id 0. Such a record must never be taken as a log.
+	if l.ID == 0 {
+		return 0, errInvalidLogID
 	}
 
 	return length, nil

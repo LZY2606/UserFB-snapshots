@@ -27,6 +27,7 @@ type readFile interface {
 	ReadAt(buf []byte, offset int64) (int, error)
 	Close() error
 	Size() int
+	Stat() (os.FileInfo, error)
 	Name() string
 }
 
@@ -141,6 +142,10 @@ func (m *rawReadFile) Close() error {
 func (m *rawReadFile) Size() int {
 	st, _ := m.f.Stat()
 	return int(st.Size())
+}
+
+func (m *rawReadFile) Stat() (os.FileInfo, error) {
+	return m.f.Stat()
 }
 
 func (m *rawReadFile) ReadAt(b []byte, offset int64) (int, error) {
@@ -288,6 +293,7 @@ type mmapReadFile struct {
 	f    *os.File
 	m    mmap.MMap
 	name string
+	size int64
 }
 
 func newMmapReadFile(name string) (readFile, error) {
@@ -302,12 +308,23 @@ func newMmapReadFile(name string) (readFile, error) {
 	}
 
 	m.m, err = mmap.Map(m.f, mmap.RDONLY, 0)
-	return m, err
+	if err != nil {
+		if m.f != nil {
+			m.f.Close()
+			m.f = nil
+		}
+		return nil, err
+	}
+	m.size = int64(len(m.m))
+	return m, nil
 }
 
 func (m *mmapReadFile) ReadAt(buf []byte, offset int64) (int, error) {
-	if int64(offset) > int64(len(m.m)) {
+	if offset < 0 {
 		return 0, fmt.Errorf("invalid offset %d", offset)
+	}
+	if int64(offset) >= int64(len(m.m)) {
+		return 0, io.EOF
 	}
 
 	n := copy(buf, m.m[offset:])
@@ -337,7 +354,14 @@ func (m *mmapReadFile) Close() error {
 }
 
 func (m *mmapReadFile) Size() int {
-	return len(m.m)
+	if m.m != nil {
+		return len(m.m)
+	}
+	return int(m.size)
+}
+
+func (m *mmapReadFile) Stat() (os.FileInfo, error) {
+	return m.f.Stat()
 }
 
 func (m *mmapReadFile) Name() string {
