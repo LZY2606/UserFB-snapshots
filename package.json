@@ -1,0 +1,93 @@
+{
+  "name": "ical.js",
+  "version": "2.2.1",
+  "author": "Philipp Kewisch",
+  "contributors": [
+    "Github Contributors (https://github.com/kewisch/ical.js/graphs/contributors)"
+  ],
+  "description": "Javascript parser for ics (rfc5545) and vcard (rfc6350) data",
+  "main": "dist/ical.js",
+  "types": "dist/types/module.d.ts",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kewisch/ical.js.git"
+  },
+  "keywords": [
+    "calendar",
+    "iCalendar",
+    "jCal",
+    "vCard",
+    "jCard",
+    "parser"
+  ],
+  "devDependencies": {
+    "@babel/preset-env": "^7.29.7",
+    "@eslint/js": "^10.0.1",
+    "@octokit/core": "^7.0.8",
+    "@rollup/plugin-babel": "^7.1.0",
+    "@rollup/plugin-terser": "^1.0.2",
+    "@rollup/plugin-typescript": "^12.3.1",
+    "@stylistic/eslint-plugin": "^5.10.0",
+    "@web/test-runner": "^1.0.0",
+    "@web/test-runner-playwright": "^1.0.0",
+    "benchmark": "^2.1.4",
+    "c8": "^12.0.0",
+    "chai": "^6.3.0",
+    "clean-jsdoc-theme": "^5.2.1",
+    "eslint": "^10.14.0",
+    "eslint-plugin-html": "^8.2.1",
+    "globals": "^17.14.0",
+    "jsdoc": "^4.0.5",
+    "jsdoc-tsimport-plugin": "^1.0.5",
+    "mocha": "^12.0.3",
+    "node-fetch": "^3.3.2",
+    "playwright": "^1.64.1",
+    "rollup": "^4.67.4",
+    "yauzl-promise": "^4.0.0"
+  },
+  "_overridesComment": "@rollup/plugin-typescript doesn't support TypeScript 7 yet. See https://github.com/rollup/plugins/issues/2016. minimatch/glob are forced to patched majors to clear npm audit findings in eslint/mocha/c8, which still depend on older vulnerable versions; remove once they bump on their own, see https://github.com/eslint/eslint/issues/21463",
+  "overrides": {
+    "@rollup/plugin-typescript": {
+      "typescript": "^6.0.3"
+    },
+    "minimatch": "^11.0.3",
+    "glob": "^14.0.3"
+  },
+  "license": "MPL-2.0",
+  "engine": {
+    "node": ">=10"
+  },
+  "scripts": {
+    "test": "npm run test-unit && npm run test-acceptance",
+    "test-unit": "c8 mocha",
+    "test-acceptance": "mocha test/acceptance/*_test.js",
+    "test-performance": "mocha --reporter test/support/perfReporter.cjs test/performance/*_test.js",
+    "test-browser": "web-test-runner",
+    "test-all": "npm run test-unit && npm run test-acceptance && npm run test-performance && npm run test-browser",
+    "build": "rollup -c",
+    "lint": "eslint",
+    "jsdoc": "rm -rf docs/api && jsdoc --configure jsdoc-prepare.json && rm -rf docs/api && jsdoc --configure jsdoc.json --verbose",
+    "validator": "node tools/scriptutils.js replace-unpkg tools/validator.html docs/validator.html",
+    "recurtester": "node tools/scriptutils.js replace-unpkg tools/recur-tester.html docs/recur-tester.html",
+    "ghpages": "npm run jsdoc && npm run validator && npm run recurtester"
+  },
+  "exports": {
+    "import": "./dist/ical.js",
+    "require": "./dist/ical.es5.cjs",
+    "types": "./dist/types/module.d.ts"
+  },
+  "files": [
+    "dist/ical.js",
+    "dist/ical.min.js",
+    "dist/ical.es5.cjs",
+    "dist/ical.es5.min.cjs",
+    "dist/types/*",
+    "lib/ical/*.js"
+  ],
+  "mocha": {
+    "ui": "tdd",
+    "require": "test/support/helper.js",
+    "reporter": "spec"
+  }
+}
