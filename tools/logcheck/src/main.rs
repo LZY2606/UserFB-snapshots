@@ -279,6 +279,41 @@ fn mktemp(tag: &str) -> PathBuf {
     p
 }
 
+// Minimal getrusage wrapper to report process CPU time (user+sys) without
+// adding a dependency. The benchmark's throughput requirement is judged on
+// CPU time rather than wall time (which varies with machine load and I/O wait).
+#[repr(C)]
+struct Timeval {
+    tv_sec: i64,
+    tv_usec: i32,
+}
+
+#[repr(C)]
+struct Rusage {
+    ru_utime: Timeval,
+    ru_stime: Timeval,
+    _tail: [u8; 256],
+}
+
+extern "C" {
+    fn getrusage(who: i32, usage: *mut Rusage) -> i32;
+}
+
+fn process_cpu_seconds() -> f64 {
+    let mut ru = Rusage {
+        ru_utime: Timeval { tv_sec: 0, tv_usec: 0 },
+        ru_stime: Timeval { tv_sec: 0, tv_usec: 0 },
+        _tail: [0u8; 256],
+    };
+    unsafe {
+        // RUSAGE_SELF = 0
+        getrusage(0, &mut ru as *mut Rusage);
+    }
+    let u = ru.ru_utime.tv_sec as f64 + ru.ru_utime.tv_usec as f64 / 1_000_000.0;
+    let s = ru.ru_stime.tv_sec as f64 + ru.ru_stime.tv_usec as f64 / 1_000_000.0;
+    u + s
+}
+
 // crash <kind,...> <seeds>
 fn crash(a: &[String]) {
     let exe = std::env::current_exe().unwrap();
@@ -370,8 +405,10 @@ fn bench(a: &[String]) {
         assert_eq!(b.len(), 5);
     }
     let el = t0.elapsed().as_secs_f64();
+    let cpu = process_cpu_seconds();
     let _ = fs::remove_dir_all(&dir);
     println!("appended {} messages in {:.3}s ({:.0} msg/s)", n, el, n as f64 / el);
+    println!("cpu {:.4}s user+sys ({:.0} msg/s cpu)", cpu, n as f64 / cpu);
 }
 
 fn main() {

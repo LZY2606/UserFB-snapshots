@@ -1,5 +1,7 @@
 use super::{reader::*, *};
+use crate::message::{serialize as serialize_message, HEADER_SIZE};
 use std::{
+    cell::RefCell,
     fs::{self, File, OpenOptions},
     io::{self, Write},
     os::unix::fs::FileExt,
@@ -18,6 +20,13 @@ pub static SEGMENT_FILE_NAME_EXTENSION: &str = "log";
 /// the possibility of a 0 offset within the index. This helps to identity
 /// the start of new index entries.
 pub static VERSION_1_MAGIC: [u8; 2] = [0xff, 0xff];
+
+/// Target size of the coalescing write buffer used by the single-message
+/// append path. Small messages are copied into this buffer and written to the
+/// segment file in large chunks instead of issuing one `write` syscall per
+/// message. The buffer is also written out before reads, truncation, rollover
+/// and explicit flushes so the on-disk view stays coherent.
+const PENDING_FLUSH_BYTES: usize = 64 * 1024;
 
 #[derive(Debug)]
 pub enum SegmentAppendError {
@@ -48,11 +57,17 @@ pub struct Segment {
     /// Base offset of the log
     base_offset: u64,
 
-    /// current file position for the write
+    /// current file position for the write (logical end of the stream,
+    /// including bytes still held in `pending`)
     write_pos: usize,
 
     /// Maximum number of bytes permitted to be appended to the log
     max_bytes: usize,
+
+    /// Coalesced frame bytes not yet written to `file`. The buffer is behind
+    /// a `RefCell` so `read_slice` (which takes `&self`) can push pending
+    /// bytes to the file before reading through the descriptor.
+    pending: RefCell<Vec<u8>>,
 }
 
 impl Segment {
@@ -84,6 +99,7 @@ impl Segment {
             base_offset,
             write_pos: 2,
             max_bytes,
+            pending: RefCell::new(Vec::new()),
         })
     }
 
@@ -134,6 +150,7 @@ impl Segment {
             write_pos: meta.len() as usize,
             base_offset,
             max_bytes,
+            pending: RefCell::new(Vec::new()),
         })
     }
 
@@ -156,6 +173,10 @@ impl Segment {
             return Err(SegmentAppendError::LogFull);
         }
 
+        // Flush coalesced single-message frames first so the directly written
+        // batch lands after them in the file (and in logical offset order).
+        self.flush_pending()?;
+
         let meta = AppendMetadata {
             starting_position: self.write_pos,
         };
@@ -165,8 +186,61 @@ impl Segment {
         Ok(meta)
     }
 
+    /// Appends a single already-offset-assigned message frame using the
+    /// coalescing write buffer. The frame is encoded with the same on-disk
+    /// format as [`MessageBuf::push`] followed by offset assignment, so the
+    /// resulting bytes are identical.
+    pub fn append_message(
+        &mut self,
+        offset: u64,
+        payload: &[u8],
+    ) -> Result<AppendMetadata, SegmentAppendError> {
+        let frame_len = HEADER_SIZE + payload.len();
+        if frame_len + self.write_pos > self.max_bytes {
+            return Err(SegmentAppendError::LogFull);
+        }
+
+        let meta = AppendMetadata {
+            starting_position: self.write_pos,
+        };
+
+        {
+            let mut pending = self.pending.borrow_mut();
+            pending.reserve(frame_len);
+            let empty_meta: [u8; 0] = [];
+            // Serialization into a growing Vec cannot fail for empty metadata.
+            serialize_message(&mut *pending, offset, &empty_meta, payload)
+                .expect("serializing a message into a Vec cannot fail");
+        }
+        self.write_pos += frame_len;
+
+        // Batch the actual file writes: only issue a write syscall once the
+        // coalescing buffer reaches its target size.
+        if self.pending.borrow().len() >= PENDING_FLUSH_BYTES {
+            self.flush_pending()?;
+        }
+
+        Ok(meta)
+    }
+
+    /// Writes all coalesced frames to the segment file and clears the buffer.
+    /// This does not fsync; callers that need durability use [`Segment::flush_sync`].
+    pub fn flush_pending(&self) -> io::Result<()> {
+        let mut pending = self.pending.borrow_mut();
+        if !pending.is_empty() {
+            // `&File` implements `Write`, allowing the flush through `&self`
+            // from the read path.
+            let mut file = &self.file;
+            file.write_all(&pending[..])?;
+            pending.clear();
+        }
+        Ok(())
+    }
+
     pub fn flush_sync(&mut self) -> io::Result<()> {
-        self.file.flush()
+        self.flush_pending()?;
+        // Persist the segment bytes (a plain `File::flush` is a no-op).
+        self.file.sync_all()
     }
 
     pub fn read_slice<T: LogSliceReader>(
@@ -175,6 +249,9 @@ impl Segment {
         file_pos: u32,
         bytes: u32,
     ) -> Result<T::Result, MessageError> {
+        // Make coalesced-but-not-yet-written frames visible to the descriptor
+        // read before delegating to the reader.
+        self.flush_pending()?;
         reader.read_from(&self.file, file_pos, bytes as usize)
     }
 
@@ -190,6 +267,9 @@ impl Segment {
     /// Truncates the segment file to desired length. Other methods should
     /// ensure that the truncation is at the message boundary.
     pub fn truncate(&mut self, length: u32) -> io::Result<()> {
+        // Persist coalesced frames first so the file length matches the logical
+        // stream before shrinking to the boundary.
+        self.flush_pending()?;
         self.file.set_len(u64::from(length))?;
         self.write_pos = length as usize;
         Ok(())

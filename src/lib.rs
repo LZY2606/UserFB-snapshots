@@ -46,6 +46,7 @@ mod file_set;
 mod index;
 pub mod message;
 pub mod reader;
+mod recovery;
 mod segment;
 #[cfg(test)]
 mod testutil;
@@ -356,11 +357,47 @@ impl CommitLog {
     /// Appends a single message to the log, returning the offset appended.
     #[inline]
     pub fn append_msg<B: AsRef<[u8]>>(&mut self, payload: B) -> Result<Offset, AppendError> {
-        let mut buf = MessageBuf::default();
-        buf.push(payload).expect("Payload size exceeds usize::MAX");
-        let res = self.append(&mut buf)?;
-        assert_eq!(res.len(), 1);
-        Ok(res.first())
+        let payload = payload.as_ref();
+
+        // Same size gate as the batch path: a single `append_msg` frame is
+        // HEADER_SIZE bytes plus the payload (no metadata).
+        if message::HEADER_SIZE + payload.len()
+            > self.file_set.log_options().message_max_bytes
+        {
+            return Err(AppendError::MessageSizeExceeded);
+        }
+
+        let start_off = self.file_set.active_index_mut().next_offset();
+
+        // Encode straight into the segment's coalescing write buffer and add
+        // one index entry. This avoids a per-message Vec allocation, buffer
+        // re-parsing and a per-message write syscall while keeping the exact
+        // on-disk format and offset semantics of the generic append path.
+        let meta = match self
+            .file_set
+            .active_segment_mut()
+            .append_message(start_off, payload)
+        {
+            Ok(meta) => meta,
+            // if the log is full, gracefully close the current segment
+            // and create new one starting from the new offset
+            Err(SegmentAppendError::LogFull) => {
+                self.file_set.roll_segment()?;
+
+                // try again, giving up if we have to
+                self.file_set
+                    .active_segment_mut()
+                    .append_message(start_off, payload)
+                    .map_err(|_| AppendError::FreshSegmentNotWritable)?
+            }
+            Err(SegmentAppendError::IoError(e)) => return Err(AppendError::Io(e)),
+        };
+
+        self.file_set
+            .active_index_mut()
+            .push_entry(start_off, meta.starting_position as u32)?;
+
+        Ok(start_off)
     }
 
     /// Appends log entrites to the commit log, returning the offsets appended.

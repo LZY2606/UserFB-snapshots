@@ -1,10 +1,12 @@
-use log::{error, info, trace, warn};
+use log::{info, trace, warn};
 use std::{
     fs, io,
     mem::{replace, swap},
+    path::PathBuf,
 };
 
 use super::{index::*, segment::*, LogOptions, Offset};
+use crate::recovery;
 use std::collections::BTreeMap;
 
 pub struct FileSet {
@@ -15,8 +17,11 @@ pub struct FileSet {
 
 impl FileSet {
     pub fn load_log(opts: LogOptions) -> io::Result<FileSet> {
-        let mut segments = BTreeMap::new();
-        let mut indexes = BTreeMap::new();
+        fs::create_dir_all(&opts.log_dir).unwrap_or(());
+
+        // Enumerate segment and index files keyed by their base offset.
+        let mut seg_paths: BTreeMap<u64, PathBuf> = BTreeMap::new();
+        let mut idx_paths: BTreeMap<u64, PathBuf> = BTreeMap::new();
 
         let files = fs::read_dir(&opts.log_dir)?
             // ignore Err results
@@ -25,66 +30,171 @@ impl FileSet {
             .filter(|e| e.metadata().map(|m| m.is_file()).unwrap_or(false));
 
         for f in files {
-            match f.path().extension() {
-                Some(ext) if SEGMENT_FILE_NAME_EXTENSION.eq(ext) => {
-                    let segment = match Segment::open(f.path(), opts.log_max_bytes) {
-                        Ok(seg) => seg,
-                        Err(e) => {
-                            error!("Unable to open segment {:?}: {}", f.path(), e);
-                            return Err(e);
-                        }
-                    };
+            let path = f.path();
+            let stem = match path.file_stem().and_then(|s| s.to_str()) {
+                Some(s) => s,
+                None => continue,
+            };
+            let base = match stem
+                .get(0..SEGMENT_FILE_NAME_LEN)
+                .and_then(|s| s.parse::<u64>().ok())
+            {
+                Some(b) => b,
+                None => continue,
+            };
 
-                    let offset = segment.starting_offset();
-                    segments.insert(offset, segment);
+            match path.extension().and_then(|e| e.to_str()) {
+                Some(ext) if SEGMENT_FILE_NAME_EXTENSION.eq(ext) => {
+                    seg_paths.insert(base, path);
                 }
                 Some(ext) if INDEX_FILE_NAME_EXTENSION.eq(ext) => {
-                    let index = match Index::open(f.path()) {
-                        Ok(ind) => ind,
-                        Err(e) => {
-                            error!("Unable to open index {:?}: {}", f.path(), e);
-                            return Err(e);
-                        }
-                    };
-
-                    let offset = index.starting_offset();
-                    indexes.insert(offset, index);
-                    // TODO: fix missing index updates (crash before write to
-                    // index)
+                    idx_paths.insert(base, path);
                 }
                 _ => {}
             }
         }
 
-        // pair up the index and segments (there should be an index per segment)
-        let mut closed = segments
-            .into_iter()
-            .map(move |(i, s)| {
-                match indexes.remove(&i) {
-                    Some(v) => (i, (v, s)),
-                    None => {
-                        // TODO: create the index from the segment
-                        panic!("No index found for segment starting at {}", i);
+        // A brand new directory: create the initial pair at offset 0.
+        if seg_paths.is_empty() {
+            info!("Starting new index and segment at offset 0");
+            let ind = Index::new(&opts.log_dir, 0, opts.index_max_bytes)?;
+            let seg = Segment::new(&opts.log_dir, 0, opts.log_max_bytes)?;
+            return Ok(FileSet {
+                active: (ind, seg),
+                closed: BTreeMap::new(),
+                opts,
+            });
+        }
+
+        // Scan every segment to find its longest valid (complete, CRC-checked,
+        // offset-contiguous) prefix. The segment is the source of truth when
+        // the index is missing, partial or ahead of the data.
+        let mut scans: BTreeMap<u64, recovery::ScannedSegment> = BTreeMap::new();
+        for (base, path) in &seg_paths {
+            let scan = recovery::scan_segment(path, *base)?;
+            if scan.messages.is_empty() {
+                warn!(
+                    "Segment {:020}.{} has no recoverable messages (magic_ok={}, len={})",
+                    base,
+                    SEGMENT_FILE_NAME_EXTENSION,
+                    scan.magic_ok,
+                    scan.file_len
+                );
+            } else if scan.valid_end < scan.file_len {
+                warn!(
+                    "Segment {:020}.{} truncated at recovery: valid prefix {} of {} bytes",
+                    base, SEGMENT_FILE_NAME_EXTENSION, scan.valid_end, scan.file_len
+                );
+            }
+            scans.insert(*base, scan);
+        }
+
+        // The active pair is the highest-base segment that actually contains
+        // messages. A higher, empty pair is residue from a segment roll that
+        // crashed before the first write (empty file, header-only segment or
+        // a pair missing its index); remove it and promote the previous pair.
+        let active_base = scans
+            .iter()
+            .rev()
+            .find(|(_, s)| !s.messages.is_empty())
+            .map(|(b, _)| *b)
+            .unwrap_or_else(|| *scans.keys().next_back().expect("scans non-empty"));
+
+        let residue: Vec<u64> = scans
+            .keys()
+            .filter(|b| **b > active_base)
+            .copied()
+            .collect();
+        for base in residue {
+            info!("Removing roll-residue segment pair starting at {}", base);
+            if let Some(p) = seg_paths.remove(&base) {
+                if let Err(e) = fs::remove_file(&p) {
+                    if e.kind() != io::ErrorKind::NotFound {
+                        warn!("Unable to remove residue segment {:?}: {}", p, e);
                     }
                 }
-            })
-            .collect::<BTreeMap<u64, (Index, Segment)>>();
+            }
+            if let Some(p) = idx_paths.remove(&base) {
+                if let Err(e) = fs::remove_file(&p) {
+                    if e.kind() != io::ErrorKind::NotFound {
+                        warn!("Unable to remove residue index {:?}: {}", p, e);
+                    }
+                }
+            }
+            scans.remove(&base);
+        }
 
-        // try to reuse the last index if it is not full. otherwise, open a new index
-        // at the correct offset
-        let last_entry = closed.keys().next_back().cloned();
-        let (ind, seg) = match last_entry {
-            Some(off) => {
-                info!("Reusing index and segment starting at offset {}", off);
-                closed.remove(&off).unwrap()
+        // Repair segment files: truncate torn tails/zero padding and restore
+        // the magic header. This must happen before indexes are reconciled so
+        // index positions refer to the final file layout.
+        for scan in scans.values() {
+            recovery::repair_segment(scan)?;
+        }
+
+        // Reconcile each index with its recovered segment prefix and open the
+        // pairs. The active index is always read-write and positioned at the
+        // recovered end; closed indexes are finalized read-only.
+        let mut active: Option<(Index, Segment)> = None;
+        let mut closed = BTreeMap::new();
+
+        for (base, scan) in &scans {
+            let seg_path = &seg_paths[base];
+            let idx_path = idx_paths.get(base);
+            let messages = &scan.messages;
+
+            let index = if *base == active_base {
+                match idx_path {
+                    Some(p) if recovery::active_index_intact(p, *base, messages) => {
+                        Index::open_recovered(p, messages.len())?
+                    }
+                    other => {
+                        if other.is_some() {
+                            warn!(
+                                "Active index {:020}.{} does not match recovered segment; rebuilding",
+                                base, INDEX_FILE_NAME_EXTENSION
+                            );
+                        } else {
+                            warn!(
+                                "Missing index for segment {:020}.{}; rebuilding from segment",
+                                base, SEGMENT_FILE_NAME_EXTENSION
+                            );
+                        }
+                        recovery::rebuild_index(
+                            &opts.log_dir,
+                            *base,
+                            messages,
+                            opts.index_max_bytes,
+                            false,
+                        )?
+                    }
+                }
+            } else {
+                match idx_path {
+                    Some(p) if recovery::closed_index_intact(p, *base, messages) => {
+                        Index::open(p)?
+                    }
+                    _ => recovery::rebuild_index(
+                        &opts.log_dir,
+                        *base,
+                        messages,
+                        messages.len() * INDEX_ENTRY_BYTES,
+                        true,
+                    )?,
+                }
+            };
+
+            let segment = Segment::open(seg_path, opts.log_max_bytes)?;
+
+            if *base == active_base {
+                active = Some((index, segment));
+            } else {
+                closed.insert(*base, (index, segment));
             }
-            None => {
-                info!("Starting new index and segment at offset 0");
-                let ind = Index::new(&opts.log_dir, 0, opts.index_max_bytes)?;
-                let seg = Segment::new(&opts.log_dir, 0, opts.log_max_bytes)?;
-                (ind, seg)
-            }
-        };
+        }
+
+        recovery::sync_dir(&opts.log_dir);
+
+        let (ind, seg) = active.expect("active segment pair exists after recovery");
 
         // mark all closed indexes as readonly (indexes are not opened as readonly)
         for &mut (ref mut ind, _) in closed.values_mut() {

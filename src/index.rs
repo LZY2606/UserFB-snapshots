@@ -5,7 +5,7 @@ use memmap2::MmapMut;
 use std::{
     cmp::Ordering,
     fs::{self, File, OpenOptions},
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
     u64, usize,
 };
@@ -202,6 +202,17 @@ impl Index {
 
         let mmap = unsafe { MmapMut::map_mut(&index_file)? };
 
+        if mmap.len() < INDEX_ENTRY_BYTES || mmap.len() % INDEX_ENTRY_BYTES != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "Index file {} has an invalid length {}",
+                    filename,
+                    mmap.len()
+                ),
+            ));
+        }
+
         let (next_write_pos, mode) = {
             let index = &mmap[..];
             assert_eq!(index.len() % INDEX_ENTRY_BYTES, 0);
@@ -248,6 +259,59 @@ impl Index {
         })
     }
 
+    /// Opens an index that has already been reconciled with its segment during
+    /// recovery. `entry_count` is the exact number of valid entries; the index
+    /// is opened read-write positioned immediately after them so appends
+    /// continue at the recovered offset.
+    pub fn open_recovered<P>(index_path: P, entry_count: usize) -> io::Result<Index>
+    where
+        P: AsRef<Path>,
+    {
+        let index_file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .append(true)
+            .open(&index_path)?;
+
+        let filename = index_path.as_ref().file_name().unwrap().to_str().unwrap();
+        let base_offset = match (&filename[0..INDEX_FILE_NAME_LEN]).parse::<u64>() {
+            Ok(v) => v,
+            Err(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Index file name does not parse as u64",
+                ));
+            }
+        };
+
+        let mmap = unsafe { MmapMut::map_mut(&index_file)? };
+        let next_write_pos = entry_count * INDEX_ENTRY_BYTES;
+        if next_write_pos > mmap.len() || mmap.len() % INDEX_ENTRY_BYTES != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "Recovered index {} cannot hold {} entries (file len {})",
+                    filename, entry_count, mmap.len()
+                ),
+            ));
+        }
+
+        info!(
+            "Opened recovered index {}, {} entries, read-write",
+            filename, entry_count
+        );
+
+        Ok(Index {
+            file: index_file,
+            path: index_path.as_ref().to_path_buf(),
+            mmap,
+            mode: AccessMode::ReadWrite,
+            next_write_pos,
+            last_flush_end_pos: next_write_pos,
+            base_offset,
+        })
+    }
+
     #[inline]
     pub fn starting_offset(&self) -> u64 {
         self.base_offset
@@ -263,13 +327,24 @@ impl Index {
     }
 
     // TODO: use memremap on linux
-    fn resize(&mut self) -> io::Result<()> {
-        // increase length by 50% -= 7 for alignment
+    fn resize_to(&mut self, required: usize) -> io::Result<()> {
+        if self.size() >= required {
+            return Ok(());
+        }
+
+        // Grow by 50% when that already covers the request, otherwise grow
+        // exactly to the required (entry-aligned) size. A single append may
+        // carry many entries (e.g. index rebuild during recovery), so a single
+        // 50% step must never leave the mapping shorter than the write.
         let new_len = {
             let l = self.size();
-            let new_size = l + (l / 2);
-            // align to byte size
-            new_size - (new_size % INDEX_ENTRY_BYTES)
+            let grown = l + (l / 2);
+            let aligned = grown - (grown % INDEX_ENTRY_BYTES);
+            if aligned >= required {
+                aligned
+            } else {
+                required - (required % INDEX_ENTRY_BYTES)
+            }
         };
 
         // unmap the file (Set to dummy anonymous map)
@@ -294,9 +369,7 @@ impl Index {
         );
 
         // check if we need to resize
-        if self.size() < (self.next_write_pos + offsets.0.len()) {
-            self.resize()?;
-        }
+        self.resize_to(self.next_write_pos + offsets.0.len())?;
 
         let mem_slice: &mut [u8] = &mut self.mmap[..];
         let start = self.next_write_pos;
@@ -304,6 +377,32 @@ impl Index {
 
         mem_slice[start..end].copy_from_slice(&offsets.0);
 
+        self.next_write_pos = end;
+        Ok(())
+    }
+
+    /// Appends a single index entry directly into the mapped file without
+    /// allocating an [`IndexBuf`]. Used by the high-throughput single-message
+    /// append path. The entry is the same 8-byte little-endian pair written
+    /// by [`IndexBuf::push`].
+    #[inline]
+    pub fn push_entry(&mut self, abs_offset: Offset, position: u32) -> io::Result<()> {
+        assert_eq!(
+            self.mode,
+            AccessMode::ReadWrite,
+            "Attempt to append to readonly index"
+        );
+
+        self.resize_to(self.next_write_pos + INDEX_ENTRY_BYTES)?;
+
+        let rel_offset = (abs_offset - self.base_offset) as u32;
+        let mut entry = [0u8; INDEX_ENTRY_BYTES];
+        LittleEndian::write_u32(&mut entry[0..4], rel_offset);
+        LittleEndian::write_u32(&mut entry[4..8], position);
+
+        let start = self.next_write_pos;
+        let end = start + INDEX_ENTRY_BYTES;
+        self.mmap[start..end].copy_from_slice(&entry);
         self.next_write_pos = end;
         Ok(())
     }
@@ -394,10 +493,12 @@ impl Index {
         if end > start {
             self.mmap.flush_range(start, end - start)?;
             self.last_flush_end_pos = end;
-            self.file.flush()
-        } else {
-            Ok(())
         }
+
+        // fsync the index file as well: the page-range msync above excludes
+        // the partial page holding the newest entries, and fsync writes back
+        // every dirty page of the inode (including mapped writes).
+        self.file.sync_all()
     }
 
     pub fn next_offset(&self) -> Offset {
