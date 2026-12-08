@@ -116,6 +116,20 @@ func (r *safeRead) Entry(reader io.Reader) (*Entry, error) {
 	if h.klen > uint32(1<<16) { // Key length must be below uint16.
 		return nil, errTruncate
 	}
+	// Validate the whole frame against the mapped log file before allocating or
+	// slicing. Malformed length fields in a damaged directory must surface as
+	// a recoverable/truncation error instead of panicking with "slice bounds
+	// out of range" or forcing an oversized allocation. The arithmetic is done
+	// in uint64 so a wrapped uint32 klen+vlen cannot produce a too-small buffer.
+	// The check only applies when Entry reads from the log's own mapping (the
+	// recovery/GC paths); unit tests may feed a plain buffer with no mapping.
+	// logFile embeds *z.MmapFile, which can be nil for such standalone uses.
+	if r.lf != nil && r.lf.MmapFile != nil && len(r.lf.Data) > 0 {
+		frameSize := uint64(hlen) + uint64(h.klen) + uint64(h.vlen) + crc32.Size
+		if uint64(r.recordOffset)+frameSize > uint64(len(r.lf.Data)) {
+			return nil, errTruncate
+		}
+	}
 	kl := int(h.klen)
 	if cap(r.k) < kl {
 		r.k = make([]byte, 2*kl)
@@ -128,7 +142,7 @@ func (r *safeRead) Entry(reader io.Reader) (*Entry, error) {
 	e := &Entry{}
 	e.offset = r.recordOffset
 	e.hlen = hlen
-	buf := make([]byte, h.klen+h.vlen)
+	buf := make([]byte, kl+vl)
 	if _, err := io.ReadFull(tee, buf[:]); err != nil {
 		if err == io.EOF {
 			err = errTruncate
@@ -139,6 +153,9 @@ func (r *safeRead) Entry(reader io.Reader) (*Entry, error) {
 		if buf, err = r.lf.decryptKV(buf[:], r.recordOffset); err != nil {
 			return nil, err
 		}
+	}
+	if len(buf) < kl {
+		return nil, errTruncate
 	}
 	e.Key = buf[:h.klen]
 	e.Value = buf[h.klen:]
@@ -635,9 +652,9 @@ func (vlog *valueLog) open(db *DB) error {
 			return nil
 		})
 	if err != nil {
-		return y.Wrapf(err, "while iterating over: %s", last.path)
+		return wrapf(err, fmt.Sprintf("while iterating over: %s", last.path))
 	}
-	if err := last.checkTail(); err != nil {
+	if err := last.checkTail(true); err != nil {
 		return err
 	}
 	if err := last.Truncate(int64(lastOff)); err != nil {

@@ -196,6 +196,14 @@ func Open(opt Options) (*DB, error) {
 	if err := checkAndSetOptions(&opt); err != nil {
 		return nil, err
 	}
+	// Read-only integrity preflight: detect a damaged record followed by intact
+	// records in any WAL or the active value log before taking the directory
+	// lock or mutating anything. On ErrLogCorrupt the data directory is left
+	// exactly as it was for manual repair. Torn tails are classified as
+	// recoverable here and handled by the normal replay/truncate path below.
+	if err := preflightLogIntegrity(opt); err != nil {
+		return nil, err
+	}
 	var dirLockGuard, valueDirLockGuard *directoryLockGuard
 
 	// Create directories and acquire lock on it only if badger is not running in InMemory mode.
@@ -342,7 +350,7 @@ func Open(opt Options) (*DB, error) {
 	go db.updateSize(db.closers.updateSize)
 
 	if err := db.openMemTables(db.opt); err != nil {
-		return nil, y.Wrapf(err, "while opening memtables")
+		return nil, wrapf(err, "while opening memtables")
 	}
 
 	if !db.opt.ReadOnly {
@@ -377,7 +385,7 @@ func Open(opt Options) (*DB, error) {
 	db.opt.Infof("Set nextTxnTs to %d", db.orc.nextTxnTs)
 
 	if err = db.vlog.open(db); err != nil {
-		return db, y.Wrapf(err, "During db.vlog.open")
+		return db, wrapf(err, "During db.vlog.open")
 	}
 
 	// Let's advance nextTxnTs to one more than whatever we observed via

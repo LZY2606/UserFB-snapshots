@@ -74,7 +74,7 @@ func (db *DB) openMemTables(opt Options) error {
 		}
 		mt, err := db.openMemTable(fid, flags)
 		if err != nil {
-			return y.Wrapf(err, "while opening fid: %d", fid)
+			return wrapf(err, fmt.Sprintf("while opening fid: %d", fid))
 		}
 		// If this memtable is empty we don't need to add it. This is a
 		// memtable that was completely truncated.
@@ -131,7 +131,7 @@ func (db *DB) openMemTable(fid, flags int) (*memTable, error) {
 		return mt, lerr
 	}
 	err := mt.UpdateSkipList()
-	return mt, y.Wrapf(err, "while updating skiplist")
+	return mt, wrapf(err, "while updating skiplist")
 }
 
 func (db *DB) newMemTable() (*memTable, error) {
@@ -204,9 +204,9 @@ func (mt *memTable) UpdateSkipList() error {
 	}
 	endOff, err := mt.wal.iterate(true, 0, mt.replayFunction(mt.opt))
 	if err != nil {
-		return y.Wrapf(err, "while iterating wal: %s", mt.wal.Fd.Name())
+		return wrapf(err, fmt.Sprintf("while iterating wal: %s", mt.wal.Fd.Name()))
 	}
-	if err := mt.wal.checkTail(); err != nil {
+	if err := mt.wal.checkTail(false); err != nil {
 		return err
 	}
 	if endOff < mt.wal.size.Load() && mt.opt.ReadOnly {
@@ -536,26 +536,23 @@ loop:
 	return validEndOffset, nil
 }
 
-// checkTail is called after iterate during recovery. Everything past the point where iterate
-// stopped is expected to be a torn write or unused space. If an intact entry can still be
-// decoded somewhere after it, the log was damaged in the middle and must not be truncated.
-func (lf *logFile) checkTail() error {
-	end := uint32(len(lf.Data))
-	for pos := lf.stopAt + 1; pos < end; pos++ {
-		read := &safeRead{
-			k:            make([]byte, 10),
-			v:            make([]byte, 10),
-			recordOffset: pos,
-			lf:           lf,
-		}
-		e, err := read.Entry(lf.NewReader(int(pos)))
-		if err != nil || e == nil || e.isZero() {
-			continue
-		}
-		return y.Wrapf(ErrLogCorrupt, "%s: reading stopped at offset %d, intact entry at offset %d",
-			lf.path, lf.stopAt, pos)
+// checkTail is called after iterate during recovery. It verifies that the log
+// does not contain a damaged record followed by intact records (middle
+// corruption), which would make truncating the replay boundary drop
+// acknowledged data. Torn tails (a half-written last record, a partial final
+// transaction, garbage/zero fill) are accepted: iterate already stopped at the
+// last committed boundary and the caller truncates there.
+//
+// The scan is the same bounds-checked, allocation-light scanner used by the
+// read-only preflight in preflightLogIntegrity; the vlog path passes vlog=true
+// because value logs are a flat record stream rather than WAL transaction
+// groups.
+func (lf *logFile) checkTail(vlog bool) error {
+	corrupt, detail := scanLogForCorruption(lf.Data, !vlog)
+	if !corrupt {
+		return nil
 	}
-	return nil
+	return fmt.Errorf("%w: %s: %s", ErrLogCorrupt, lf.path, detail)
 }
 
 // Zero out the next entry to deal with any crashes.
