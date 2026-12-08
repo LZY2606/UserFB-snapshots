@@ -1,0 +1,14 @@
+{
+    "go.testFlags": [
+        "-race",
+        "-v",
+        "-cover",
+    ],
+    "go.testEnvVars": {
+     //   "GOFLAGS":"-mod=vendor",
+    },
+    "go.testTimeout": "40s",
+    "files.watcherExclude": {
+        "**/go-coap/v3/**": true
+    }
+}

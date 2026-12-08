@@ -1,0 +1,591 @@
+package message
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/plgd-dev/go-coap/v3/test/net"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const testPathABC = "/a/b/c"
+
+func TestSetPathFailurePreservesOptions(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		id   OptionID
+		set  func(Options, []byte, string) (Options, int, error)
+	}{
+		{name: "URI", id: URIPath, set: Options.SetPath},
+		{name: "location", id: LocationPath, set: Options.SetLocationPath},
+	} {
+		for _, failure := range []struct {
+			name string
+			path string
+			err  error
+		}{
+			{name: "buffer too small", path: "/new/path", err: ErrTooSmall},
+			{name: "invalid segment", path: "/" + strings.Repeat("x", 256), err: ErrInvalidValueLength},
+		} {
+			t.Run(tt.name+"/"+failure.name, func(t *testing.T) {
+				opts := make(Options, 0, 8)
+				opts = append(opts, Option{ID: tt.id, Value: []byte("old")}, Option{ID: URIQuery, Value: []byte("key=value")})
+				want, err := opts.Clone()
+				require.NoError(t, err)
+				got, used, err := tt.set(opts, nil, failure.path)
+				require.ErrorIs(t, err, failure.err)
+				require.Equal(t, -1, used)
+				require.Equal(t, want, opts)
+				require.Equal(t, want, got)
+			})
+		}
+	}
+}
+
+func TestResetOptionsToFailurePreservesOptions(t *testing.T) {
+	options := make(Options, 0, 4)
+	options = append(options, Option{ID: URIPath, Value: []byte("old")}, Option{ID: URIQuery, Value: []byte("existing")})
+	before, err := options.Clone()
+	require.NoError(t, err)
+	input := Options{{ID: URIPath, Value: []byte("new")}, {ID: URIQuery, Value: []byte("long-value")}}
+	got, used, err := options.ResetOptionsTo(make([]byte, 3), input)
+	require.ErrorIs(t, err, ErrTooSmall)
+	require.Equal(t, 13, used)
+	require.Equal(t, before, options)
+	require.Equal(t, before, got)
+}
+
+func TestResetOptionsToManyOptionsWithSameID(t *testing.T) {
+	resetTime := func(count int) time.Duration {
+		in := make(Options, count, count+1)
+		for i := range in {
+			in[i] = Option{ID: URIPath, Value: []byte{}}
+		}
+		in = append(in, Option{ID: Block1, Value: []byte{0x0e}})
+
+		out := make(Options, 0, count+1)
+		buf := make([]byte, 16)
+		start := time.Now()
+		out, used, err := out.ResetOptionsTo(buf, in)
+		elapsed := time.Since(start)
+		require.NoError(t, err)
+		require.Equal(t, 1, used)
+		require.Equal(t, in, out)
+		return elapsed
+	}
+
+	const samples = 5
+	smallTimes := make([]time.Duration, samples)
+	largeTimes := make([]time.Duration, samples)
+	for i := range samples {
+		smallTimes[i] = resetTime(16000)
+		largeTimes[i] = resetTime(64000)
+	}
+	sort.Slice(smallTimes, func(i, j int) bool { return smallTimes[i] < smallTimes[j] })
+	sort.Slice(largeTimes, func(i, j int) bool { return largeTimes[i] < largeTimes[j] })
+	require.Less(t, largeTimes[samples/2], 12*smallTimes[samples/2])
+}
+
+func testFindPositionBytesOption(t *testing.T, options Options, id OptionID, prepend bool, expectedIdx int) int {
+	prepIdx, idx := options.findPosition(id)
+	if prepend {
+		assert.Equal(t, expectedIdx, prepIdx)
+	} else {
+		assert.Equal(t, expectedIdx, idx)
+	}
+	return idx
+}
+
+func TestFindPositonBytesOption1(t *testing.T) {
+	options := make(Options, 0, 10)
+	options = append(options, Options{{ID: 11, Value: []byte{97, 98, 99}}}...)
+	options, _, _ = options.SetUint32(make([]byte, 4), 60, 128)
+	options, _, _ = options.SetUint32(make([]byte, 4), 27, 8)
+	_, _, err := options.Find(27)
+	require.NoError(t, err)
+}
+
+func TestFindObserve(t *testing.T) {
+	options := make(Options, 0, 10)
+	options = append(options, Options{
+		{ID: ETag, Value: []byte{96, 136, 190, 171, 5, 166, 238, 88}},
+		{ID: ContentFormat, Value: []byte{}},
+		{ID: Block2, Value: []byte{4, 8}},
+		{ID: Size2, Value: []byte{19, 136}},
+	}...)
+	_, _, err := options.Find(Observe)
+	require.Error(t, err)
+}
+
+func TestETAG(t *testing.T) {
+	opts := Options{
+		{
+			ID:    ETag,
+			Value: []byte{238, 32, 201, 23, 231, 160, 183, 145},
+		},
+		{
+			ID:    ContentFormat,
+			Value: []byte{},
+		},
+		{
+			ID:    Block2,
+			Value: []byte{0x0e},
+		},
+		{
+			ID:    Size2,
+			Value: []byte{0x14, 0xd2},
+		},
+	}
+	buf := make([]byte, 1024)
+	newOpts := make(Options, 0, len(opts))
+	newOpts, n, err := newOpts.ResetOptionsTo(buf, opts)
+	require.NoError(t, err)
+	require.Equal(t, opts, newOpts)
+	require.Equal(t, 11, n)
+	buf = buf[n:]
+
+	opts, n, err = newOpts.SetUint32(buf, Size2, uint32(5330))
+	require.NoError(t, err)
+	require.Equal(t, opts, newOpts)
+	require.Equal(t, 2, n)
+	buf = buf[n:]
+
+	opts, n, err = newOpts.SetUint32(buf, Block2, uint32(8))
+	require.NoError(t, err)
+	require.Equal(t, opts, newOpts)
+	require.Equal(t, 1, n)
+
+	etag, err := newOpts.GetBytes(ETag)
+	require.NoError(t, err)
+	require.Equal(t, opts[0].Value, etag)
+}
+
+func TestGetPathBufferSize(t *testing.T) {
+	type args struct {
+		p string
+	}
+	tests := []struct {
+		name    string
+		args    args
+		wantErr bool
+		want    string
+	}{
+		{
+			name: "Empty",
+			args: args{p: ""},
+		},
+		{
+			name: "Empty (slash)",
+			args: args{p: "/"},
+		},
+		{
+			name: "Empty (multiple slashes)",
+			args: args{p: "//////////"},
+		},
+		{
+			name:    "Invalid string",
+			args:    args{p: strings.Repeat("a", maxPathValue+1)},
+			wantErr: true,
+		},
+		{
+			name: "Basic path",
+			args: args{p: testPathABC},
+			want: testPathABC,
+		},
+		{
+			name: "Bath with duplicit slashes",
+			args: args{p: "/aaa///bbbbbbbbbbbbbb//ccccc/"},
+			want: "/aaaa/bbbbbbbbbbbbbb/ccccc",
+		},
+		{
+			name: "Path without first slash",
+			args: args{p: "aaaaaaaaaaaaa/bbbbb/ccccccccccccccccccccccccccccccccc/"},
+			want: "/aaaaaaaaaaaaa/bbbbb/ccccccccccccccccccccccccccccccccc",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			size, err := GetPathBufferSize(tt.args.p)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			options := make(Options, 0, 10)
+			_, used, err := options.SetPath(make([]byte, len(tt.args.p)), tt.args.p)
+			require.NoError(t, err)
+			require.Equal(t, used, size)
+		})
+	}
+}
+
+func TestGetPathBufferSizeLongPaths(t *testing.T) {
+	maxURIPathLen := int(CoapOptionDefs[URIPath].MaxLen)
+
+	for i := 8; i < 16; i++ {
+		options := make(Options, 0, 10)
+		path := net.RandomValidURLString(i<<i, maxURIPathLen)
+		size, err := GetPathBufferSize(path)
+		require.NoError(t, err)
+		_, used, err := options.SetPath(make([]byte, len(path)), path)
+		require.NoError(t, err)
+		require.Equal(t, used, size)
+	}
+}
+
+func TestSetPath(t *testing.T) {
+	options := make(Options, 0, 10)
+	options, _, err := options.SetPath(make([]byte, 32), "/light/2")
+	require.NoError(t, err)
+	require.Equal(t, Options{
+		{ID: URIPath, Value: []byte("light")},
+		{ID: URIPath, Value: []byte("2")},
+	}, options)
+
+	marshaled := make([]byte, 128)
+	n, err := options.Marshal(marshaled)
+	require.NoError(t, err)
+	marshaled = marshaled[:n]
+	uoptions := make(Options, 0, 10)
+	un, err := uoptions.Unmarshal(marshaled, CoapOptionDefs)
+	require.NoError(t, err)
+	require.Equal(t, n, un)
+	require.Equal(t, options, uoptions)
+}
+
+func TestLocationPath(t *testing.T) {
+	options := Options{
+		{ID: LocationPath, Value: []byte("foo")},
+		{ID: LocationPath, Value: []byte("bar")},
+	}
+	path, err := options.LocationPath()
+	require.NoError(t, err)
+	require.Equal(t, "/foo/bar", path)
+}
+
+func TestPathRejectsInvalidUTF8(t *testing.T) {
+	options := Options{{ID: URIPath, Value: []byte{0xbf, 'g'}}}
+
+	_, err := options.Path()
+	require.ErrorIs(t, err, ErrInvalidEncoding)
+}
+
+func TestPathRejectsSlashInSegment(t *testing.T) {
+	// A single segment "a/b" must not be joined into the two-segment path "/a/b".
+	options := Options{{ID: URIPath, Value: []byte("a/b")}}
+	_, err := options.Path()
+	require.ErrorIs(t, err, ErrInvalidEncoding)
+
+	options = Options{{ID: LocationPath, Value: []byte("a/b")}}
+	_, err = options.LocationPath()
+	require.ErrorIs(t, err, ErrInvalidEncoding)
+}
+
+func TestSetLocationPath(t *testing.T) {
+	options := make(Options, 0, 10)
+	options, _, err := options.SetLocationPath(make([]byte, 32), "/light/2")
+	require.NoError(t, err)
+	require.Equal(t, Options{
+		{ID: LocationPath, Value: []byte("light")},
+		{ID: LocationPath, Value: []byte("2")},
+	}, options)
+
+	marshaled := make([]byte, 128)
+	n, err := options.Marshal(marshaled)
+	require.NoError(t, err)
+	marshaled = marshaled[:n]
+	uoptions := make(Options, 0, 10)
+	un, err := uoptions.Unmarshal(marshaled, CoapOptionDefs)
+	require.NoError(t, err)
+	require.Equal(t, n, un)
+	require.Equal(t, options, uoptions)
+}
+
+func TestFindPositonBytesOption(t *testing.T) {
+	options := make(Options, 0, 10)
+	testFindPositionBytesOption(t, options, 3, true, -1)
+	testFindPositionBytesOption(t, options, 3, false, 0)
+	options = append(options, Options{{ID: 1}}...)
+	testFindPositionBytesOption(t, options, 0, true, -1)
+	testFindPositionBytesOption(t, options, 0, false, 0)
+	options = append(options, Options{{ID: 2}}...)
+	options = append(options, Options{{ID: 2}}...)
+	options = append(options, Options{{ID: 2}}...)
+	options = append(options, Options{{ID: 2}}...)
+	testFindPositionBytesOption(t, options, 2, true, 0)
+	testFindPositionBytesOption(t, options, 2, false, -1)
+
+	options = append(options, Options{{ID: 5}}...)
+	testFindPositionBytesOption(t, options, 3, true, 4)
+	testFindPositionBytesOption(t, options, 3, false, 5)
+	options = append(options, Options{{ID: 5}}...)
+	testFindPositionBytesOption(t, options, 5, true, 4)
+	testFindPositionBytesOption(t, options, 5, false, -1)
+
+	options = append(options, Options{{ID: 27}}...)
+	options = append(options, Options{{ID: 60}}...)
+	testFindPositionBytesOption(t, options, 27, false, 8)
+	testFindPositionBytesOption(t, options, 60, false, -1)
+}
+
+func TestSetBytesOption(t *testing.T) {
+	options := make(Options, 0, 10)
+	options = options.Set(Option{ID: 0, Value: []byte("0")})
+	require.Len(t, options, 1)
+
+	// options = options[:len]
+	options = append(options, Options{{ID: 0, Value: []byte("1")}}...)
+	options = append(options, Options{{ID: 0, Value: []byte("2")}}...)
+	options = append(options, Options{{ID: 0, Value: []byte("3")}}...)
+	options = options.Set(Option{ID: 0, Value: []byte("4")})
+	require.Len(t, options, 1)
+
+	// options = options[:len]
+	options = append(options, Options{{ID: 1, Value: []byte("5")}}...)
+	options = options.Set(Option{ID: 1, Value: []byte("6")})
+	require.Len(t, options, 2)
+
+	// options = options[:len]
+	options = append(options, Options{{ID: 1, Value: []byte("7")}}...)
+	options = append(options, Options{{ID: 1, Value: []byte("8")}}...)
+	options = options.Set(Option{ID: 1, Value: []byte("9")})
+	require.Len(t, options, 2)
+	// options = options[:len]
+	options = options.Set(Option{ID: 2, Value: []byte("10")})
+	require.Len(t, options, 3)
+	// options = options[:len]
+	options = options.Set(Option{ID: 1, Value: []byte("11")})
+	require.Len(t, options, 3)
+
+	v := make([]string, 2)
+	n, err := options.GetStrings(1, v)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.Equal(t, []string{"11"}, v[:n])
+
+	// options = options[:len]
+}
+
+func testAddBytesOption(t *testing.T, options Options, option Option, expectedIdx int) Options {
+	expectedLen := len(options) + 1
+	options = options.Add(option)
+	require.Len(t, options, expectedLen)
+	require.Equal(t, option, options[expectedIdx])
+	return options
+}
+
+func TestAddBytesOption(t *testing.T) {
+	options := make(Options, 0, 10)
+	options = testAddBytesOption(t, options, Option{ID: 0, Value: []byte("0")}, 0)
+	options = testAddBytesOption(t, options, Option{ID: 0, Value: []byte("1")}, 1)
+	options = testAddBytesOption(t, options, Option{ID: 3, Value: []byte("2")}, 2)
+	options = testAddBytesOption(t, options, Option{ID: 3, Value: []byte("3")}, 3)
+	options = testAddBytesOption(t, options, Option{ID: 1, Value: []byte("4")}, 2)
+	v := make([][]byte, 2)
+	n, err := options.GetBytess(0, v)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	require.Equal(t, [][]byte{{0x30}, {0x31}}, v)
+}
+
+func testRemoveBytesOption(t *testing.T, options Options, option OptionID, expectedLen int) Options {
+	options = options.Remove(option)
+	if len(options) != expectedLen {
+		t.Fatalf("bad size of options %d, expected %d", len(options), expectedLen)
+	}
+	// options = options[:len]
+	for _, o := range options {
+		if o.ID == option {
+			t.Fatalf("option %d wasn't removed", option)
+		}
+	}
+	return options
+}
+
+func TestRemoveBytesOption(t *testing.T) {
+	options := make(Options, 0, 10)
+	options = testAddBytesOption(t, options, Option{ID: 0, Value: []byte("0")}, 0)
+	options = testAddBytesOption(t, options, Option{ID: 0, Value: []byte("1")}, 1)
+	options = testAddBytesOption(t, options, Option{ID: 3, Value: []byte("2")}, 2)
+	options = testAddBytesOption(t, options, Option{ID: 3, Value: []byte("3")}, 3)
+	options = testAddBytesOption(t, options, Option{ID: 1, Value: []byte("4")}, 2)
+
+	options = testRemoveBytesOption(t, options, 99, 5)
+	options = testRemoveBytesOption(t, options, 0, 3)
+	options = testAddBytesOption(t, options, Option{ID: 2, Value: []byte("5")}, 1)
+	testRemoveBytesOption(t, options, 2, 3)
+}
+
+func TestPathOption(t *testing.T) {
+	options := make(Options, 0, 10)
+	path := testPathABC
+	buf := make([]byte, 256)
+	options, bufLen, err := options.SetPath(buf, path)
+	if err != nil {
+		t.Fatalf("unexpected error %d", err)
+	}
+	if bufLen != 3 {
+		t.Fatalf("unexpected length %d", bufLen)
+	}
+
+	newPath, err := options.Path()
+	if err != nil {
+		t.Fatalf("unexpected error %d", err)
+	}
+	if newPath != path {
+		t.Fatalf("unexpected value %v, expected %v", newPath, path)
+	}
+}
+
+func TestQueryOption(t *testing.T) {
+	v := "if=oic.if.baseline"
+	buf := make([]byte, len(v))
+	var opts Options
+	opts, _, err := opts.AddString(buf, URIQuery, v)
+	require.NoError(t, err)
+	require.True(t, opts.HasOption(URIQuery))
+}
+
+func TestGetUint32s(t *testing.T) {
+	// Two repeated uint32 options of the same ID, followed by a different option.
+	opts := Options{
+		{ID: Accept, Value: []byte{0x01}},
+		{ID: Accept, Value: []byte{0x02}},
+		{ID: Size1, Value: []byte{0xAA}},
+	}
+
+	// Result buffer sized exactly to the matched group: must not read the
+	// neighbouring Size1 option nor write past the buffer.
+	r := make([]uint32, 2)
+	n, err := opts.GetUint32s(Accept, r)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	require.Equal(t, []uint32{1, 2}, r)
+
+	// Requested group positioned last must not index past the options slice.
+	r = make([]uint32, 4)
+	n, err = opts.GetUint32s(Size1, r)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	require.Equal(t, uint32(0xAA), r[0])
+}
+
+func TestUnmarshalIllegalLengthOptions(t *testing.T) {
+	// ETag (elective) with 9-byte value, If-None-Match (critical) with 1-byte value
+	data := append([]byte{0x49}, make([]byte, 9)...)
+	data = append(data, 0x11, 0x00)
+	options := make(Options, 0, 10)
+	_, err := options.Unmarshal(data, CoapOptionDefs)
+	require.NoError(t, err)
+	require.Equal(t, Options{{ID: IfNoneMatch, Value: []byte{0x00}}}, options)
+}
+
+func TestUnmarshalRetainsMalformedHopLimit(t *testing.T) {
+	data := []byte{0xD2, 0x03, 1, 1}
+	options := make(Options, 0, 1)
+
+	_, err := options.Unmarshal(data, CoapOptionDefs)
+
+	require.NoError(t, err)
+	require.Equal(t, Options{{ID: HopLimit, Value: []byte{1, 1}}}, options)
+}
+
+func TestRFC9175Options(t *testing.T) {
+	options := Options{
+		{ID: Echo, Value: []byte{1, 2, 3}},
+		{ID: RequestTag, Value: []byte{4, 5}},
+		{ID: RequestTag, Value: []byte{6}},
+	}
+	marshaled := make([]byte, 128)
+	n, err := options.Marshal(marshaled)
+	require.NoError(t, err)
+
+	decoded := make(Options, 0, len(options))
+	decodedLen, err := decoded.Unmarshal(marshaled[:n], CoapOptionDefs)
+	require.NoError(t, err)
+	require.Equal(t, n, decodedLen)
+	require.Equal(t, options, decoded)
+
+	require.Equal(t, Echo, OptionID(252))
+	require.Equal(t, RequestTag, OptionID(292))
+	require.Equal(t, HopLimit, OptionID(16))
+	require.True(t, VerifyOptLen(HopLimit, 1))
+	require.False(t, VerifyOptLen(HopLimit, 0))
+	require.False(t, VerifyOptLen(HopLimit, 2))
+	require.True(t, VerifyOptLen(Echo, 1))
+	require.True(t, VerifyOptLen(Echo, 40))
+	require.False(t, VerifyOptLen(Echo, 0))
+	require.False(t, VerifyOptLen(Echo, 41))
+	require.True(t, VerifyOptLen(RequestTag, 0))
+	require.True(t, VerifyOptLen(RequestTag, 8))
+	require.False(t, VerifyOptLen(RequestTag, 9))
+}
+
+func TestUnmarshalRejectsPayloadMarkerWithoutPayload(t *testing.T) {
+	// A lone payload marker (0xff) with no payload following it is a message
+	// format error (RFC 7252 section 3.1).
+	options := make(Options, 0, 10)
+	_, err := options.Unmarshal([]byte{0xff}, CoapOptionDefs)
+	require.ErrorIs(t, err, ErrPayloadMarkerWithoutPayload)
+
+	// An option followed by a lone payload marker is rejected the same way.
+	options = make(Options, 0, 10)
+	_, err = options.Unmarshal([]byte{0x11, 0x01, 0xff}, CoapOptionDefs)
+	require.ErrorIs(t, err, ErrPayloadMarkerWithoutPayload)
+
+	// A payload marker with a non-empty payload stays valid.
+	options = make(Options, 0, 10)
+	n, err := options.Unmarshal([]byte{0xff, 0x01}, CoapOptionDefs)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+}
+
+func TestMarshalRejectsOverlongOptionValue(t *testing.T) {
+	// 269 + 0xffff bytes is the longest value the 16-bit extended length can encode.
+	options := Options{{ID: ProxyURI, Value: make([]byte, 269+0xffff)}}
+	buf := make([]byte, 70000)
+	n, err := options.Marshal(buf)
+	require.NoError(t, err)
+	require.Equal(t, 4+269+0xffff, n)
+	// delta 35 = 13+22, length 269+0xffff
+	require.Equal(t, []byte{0xde, 22, 0xff, 0xff}, buf[:4])
+
+	// One byte more would wrap the length to 269 and the remaining 0x10000 bytes,
+	// here a Size1 option and a payload, would be decoded as part of the message.
+	value := make([]byte, 269+0x10000)
+	copy(value[269:], []byte{0xd2, 0x0c, 0x12, 0x34, 0xff, 'x'})
+	options = Options{{ID: ProxyURI, Value: value}}
+	_, err = options.Marshal(nil)
+	require.ErrorIs(t, err, ErrInvalidValueLength)
+	_, err = options.Marshal(buf)
+	require.ErrorIs(t, err, ErrInvalidValueLength)
+}
+
+func TestOptionHeaderExtendedLengthBounds(t *testing.T) {
+	for _, length := range []int{65804, 65805} {
+		t.Run(fmt.Sprintf("length-%d", length), func(t *testing.T) {
+			options := Options{{ID: URIQuery, Value: make([]byte, length)}}
+			_, err := options.Marshal(nil)
+			if length == 65804 {
+				require.ErrorIs(t, err, ErrTooSmall)
+			} else {
+				require.ErrorIs(t, err, ErrInvalidValueLength)
+			}
+		})
+	}
+	_, err := marshalOptionHeaderExt(nil, ExtendOptionWordCode, 1<<16)
+	require.ErrorIs(t, err, ErrInvalidValueLength)
+	_, err = marshalOptionHeaderExt(nil, ExtendOptionWordCode, -1)
+	require.ErrorIs(t, err, ErrInvalidValueLength)
+}
+
+func FuzzUnmarshalData(f *testing.F) {
+	f.Fuzz(func(_ *testing.T, input_data []byte) {
+		uoptions := make(Options, 0, 10)
+		_, _ = uoptions.Unmarshal(input_data, CoapOptionDefs)
+	})
+}
