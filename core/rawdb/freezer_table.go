@@ -25,6 +25,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -146,6 +148,11 @@ func newTable(path string, name string, readMeter, writeMeter *metrics.Meter, si
 	} else {
 		idxName = fmt.Sprintf("%s.cidx", name) // compressed index file
 	}
+	if !readonly {
+		// Remove the leftover of an interrupted atomic index rewrite, if
+		// any. The rename never happened, so the index file itself is intact.
+		os.Remove(tempFileName(filepath.Join(path, idxName)))
+	}
 	var (
 		err   error
 		index *os.File
@@ -225,6 +232,21 @@ func (t *freezerTable) repair() error {
 	}
 	if stat.Size() == 0 {
 		if _, err := t.index.Write(buffer); err != nil {
+			return err
+		}
+	}
+	// If the index file ends with a shift marker, a previous run was killed
+	// or lost power in the middle of shortening the index. Redo the shift;
+	// it is idempotent and its source region is still intact.
+	if marker := readIndexShiftMarker(t.index); marker != nil {
+		if t.readonly {
+			return fmt.Errorf("index file(path: %s, name: %s) has an unfinished index shift", t.path, t.name)
+		}
+		t.logger.Warn("Finishing interrupted freezer index shift", "deleted", marker.newDeleted)
+		if err := redoIndexShift(t.index, marker); err != nil {
+			return err
+		}
+		if stat, err = t.index.Stat(); err != nil {
 			return err
 		}
 	}
@@ -382,6 +404,15 @@ func (t *freezerTable) repair() error {
 
 	// Delete the leftover files because of tail deletion
 	t.releaseFilesBefore(t.tailId, true)
+
+	// Delete stale data files that are not referenced by the index anymore.
+	// A crash in the middle of tail deletion can leave files below the tail
+	// behind; the same for files past the head after a crash while advancing
+	// it. Neither is reachable through the open-file cache, so sweep the
+	// directory instead.
+	if err := t.removeStaleFiles(); err != nil {
+		return err
+	}
 
 	// Close opened files and preopen all files
 	if err := t.preopen(); err != nil {
@@ -766,18 +797,6 @@ func (t *freezerTable) truncateTail(items uint64) error {
 	if t.tailId > newTailId {
 		return fmt.Errorf("invalid index, tail-file %d, item-file %d", t.tailId, newTailId)
 	}
-	// Sync the table before performing the index tail truncation. A crash may
-	// occur after truncating the index file without updating the flush offset,
-	// leaving a dangling offset that points to a position outside the file.
-	// The offset will be rewound to the end of file during the next run
-	// automatically and implicitly assumes all the items within the file are
-	// complete.
-	//
-	// Therefore, forcibly flush everything above the offset to ensure this
-	// assumption is satisfied!
-	if err := t.doSync(); err != nil {
-		return err
-	}
 	// Count how many items can be deleted from the file.
 	var (
 		newDeleted = items
@@ -795,32 +814,69 @@ func (t *freezerTable) truncateTail(items uint64) error {
 		}
 		newDeleted = current
 	}
-	// Release any files before the new tail
-	t.releaseFilesBefore(newTailId, true)
-
+	// Physically dropping the tail files requires rewriting the entire index
+	// file: the entries of the deleted items sit at the front of it, so all
+	// the remaining entries have to be shifted down. To keep the write
+	// amplification of rolling-window workloads in check, the deletion is
+	// batched: items stay hidden (and their files stay on disk) until the
+	// hidden span reaches 4/3 of the live span. This bounds the disk space
+	// held by already-hidden data to well below 2.5x of the live data while
+	// making the index rewrites proportionally rare.
+	var (
+		hidden = items - deleted
+		live   = t.items.Load() - items
+	)
+	if 3*hidden < 4*live {
+		return nil
+	}
+	// Sync the table before performing the index tail truncation. A crash may
+	// occur after truncating the index file without updating the flush offset,
+	// leaving a dangling offset that points to a position outside the file.
+	// The offset will be rewound to the end of file during the next run
+	// automatically and implicitly assumes all the items within the file are
+	// complete.
+	//
+	// Therefore, forcibly flush everything above the offset to ensure this
+	// assumption is satisfied!
+	if err := t.doSync(); err != nil {
+		return err
+	}
 	// Close the index file before shorten it.
 	if err := t.index.Close(); err != nil {
 		return err
 	}
 	// Truncate the deleted index entries from the index file.
-	err = copyFrom(t.index.Name(), t.index.Name(), indexEntrySize*(newDeleted-deleted+1), func(f *os.File) error {
-		tailIndex := indexEntry{
-			filenum: newTailId,
-			offset:  uint32(newDeleted),
+	if 2*(newDeleted-deleted) >= hidden+live {
+		// More than half of the indexed items are dropped, so the shift can
+		// be done in place: the move then never overwrites its own source
+		// region, which makes restarting it from the beginning always
+		// possible. Crash safety is provided by a marker record appended to
+		// the file beforehand; the next open finishes the shift if the
+		// process died in the middle of it.
+		if err := shiftIndexFile(t.index.Name(), newTailId, newDeleted, deleted); err != nil {
+			return err
 		}
-		_, err := f.Write(tailIndex.append(nil))
-		return err
-	})
-	if err != nil {
-		return err
+	} else {
+		// Less than half of the indexed items are dropped, so an in-place
+		// shift could destroy data it still needs when interrupted. Stage
+		// the shortened index in a temporary file and atomically rename it
+		// into place instead, so a crash leaves either the old or the new
+		// index behind, never a mixture of both.
+		err = copyFrom(t.index.Name(), t.index.Name(), indexEntrySize*(newDeleted-deleted+1), func(f *os.File) error {
+			tailIndex := indexEntry{
+				filenum: newTailId,
+				offset:  uint32(newDeleted),
+			}
+			_, err := f.Write(tailIndex.append(nil))
+			return err
+		})
+		if err != nil {
+			return err
+		}
 	}
 	// Reopen the modified index file to load the changes
 	t.index, err = openFreezerFileForAppend(t.index.Name())
 	if err != nil {
-		return err
-	}
-	// Sync the file to ensure changes are flushed to disk
-	if err := t.index.Sync(); err != nil {
 		return err
 	}
 	t.tailId = newTailId
@@ -840,6 +896,12 @@ func (t *freezerTable) truncateTail(items uint64) error {
 	if err := t.metadata.setFlushOffset(t.metadata.flushOffset-shorten, true); err != nil {
 		return err
 	}
+	// Drop the data files below the new tail, but only now that neither the
+	// index nor the metadata references them anymore. A crash before this
+	// point simply leaves the files behind; they are removed when the table
+	// is opened the next time.
+	t.releaseFilesBefore(newTailId, true)
+
 	// Retrieve the new size and update the total size counter
 	newSize, err := t.sizeNolock()
 	if err != nil {
@@ -985,6 +1047,39 @@ func (t *freezerTable) releaseFilesBefore(num uint32, remove bool) {
 			}
 		}
 	}
+}
+
+// removeStaleFiles deletes this table's data files outside the [tailId,
+// headId] range. Such files can be left behind when a crash interrupts tail
+// deletion or head advancement; they are not referenced by the index and
+// would otherwise linger forever. It is a no-op in read-only mode.
+func (t *freezerTable) removeStaleFiles() error {
+	if t.readonly {
+		return nil
+	}
+	ext := ".cdat"
+	if t.config.noSnappy {
+		ext = ".rdat"
+	}
+	prefix := t.name + "."
+	ents, err := os.ReadDir(t.path)
+	if err != nil {
+		return err
+	}
+	for _, e := range ents {
+		name := e.Name()
+		if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ext) {
+			continue
+		}
+		num, err := strconv.ParseUint(name[len(prefix):len(name)-len(ext)], 10, 32)
+		if err != nil {
+			continue
+		}
+		if uint32(num) < t.tailId || uint32(num) > t.headId {
+			os.Remove(filepath.Join(t.path, name))
+		}
+	}
+	return nil
 }
 
 // getIndices returns the index entries for the given from-item, covering 'count' items.
