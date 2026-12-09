@@ -618,6 +618,100 @@ MU_TEST(test_noallocreadwithoffset_crc_at_end) {
   free(abuf);
 }
 
+MU_TEST(test_forged_zip64_comp_size_rejected) {
+  // Reproduces the production upload-0412.zip shape: a stored entry whose
+  // central directory claims zip64 sizes, but the extended field forges the
+  // compressed size to 2^64-20 while only a handful of bytes exist. Before the
+  // bounds fix the additive range check wrapped around and the in-memory read
+  // copied past the end of the archive buffer. Every read interface must now
+  // report a negative error and never touch out-of-range memory.
+  unsigned char arc[256];
+  size_t pos = 0, cd, cds, i;
+  const char *name = "report.csv";
+  size_t nl = 10;
+  unsigned long long real = 70;
+  unsigned char out[64];
+  void *heap = NULL;
+  size_t heap_size = 0;
+
+  memset(arc + pos, 0, 30);
+  dz_put32(arc + pos + 0, 0x04034b50UL);
+  dz_put16(arc + pos + 4, 45);
+  dz_put32(arc + pos + 18, (unsigned long)real);
+  dz_put32(arc + pos + 22, (unsigned long)real);
+  dz_put16(arc + pos + 26, (unsigned)nl);
+  pos += 30;
+  memcpy(arc + pos, name, nl);
+  pos += nl;
+  for (i = 0; i < real; i++) {
+    arc[pos++] = (unsigned char)('a' + (i % 26));
+  }
+
+  cd = pos;
+  memset(arc + pos, 0, 46);
+  dz_put32(arc + pos + 0, 0x02014b50UL);
+  dz_put16(arc + pos + 4, 0x031E);
+  dz_put16(arc + pos + 6, 45);
+  dz_put32(arc + pos + 20, 0xFFFFFFFFUL); /* compressed size sentinel */
+  dz_put32(arc + pos + 24, 0xFFFFFFFFUL); /* uncompressed size sentinel */
+  dz_put16(arc + pos + 28, (unsigned)nl);
+  dz_put16(arc + pos + 30, 20); /* zip64 extra field length */
+  pos += 46;
+  memcpy(arc + pos, name, nl);
+  pos += nl;
+  dz_put16(arc + pos + 0, 0x0001); /* zip64 extended information */
+  dz_put16(arc + pos + 2, 16);
+  dz_put64(arc + pos + 4, 100000UL);                 /* forged uncomp size */
+  dz_put64(arc + pos + 12, ~0ULL - 19ULL);          /* 2^64-20 comp size */
+  pos += 20;
+  cds = pos - cd;
+
+  memset(arc + pos, 0, 22);
+  dz_put32(arc + pos + 0, 0x06054b50UL);
+  dz_put16(arc + pos + 8, 1);
+  dz_put16(arc + pos + 10, 1);
+  dz_put32(arc + pos + 12, (unsigned long)cds);
+  dz_put32(arc + pos + 16, (unsigned long)cd);
+  pos += 22;
+
+  struct zip_t *zip = zip_stream_open((const char *)arc, pos, 0, 'r');
+  mu_check(zip != NULL);
+  mu_assert_int_eq(0, zip_entry_openbyindex(zip, 0));
+
+  mu_check(zip_entry_read(zip, &heap, &heap_size) < 0);
+  free(heap);
+  heap = NULL;
+  mu_check(zip_entry_noallocread(zip, out, sizeof(out)) < 0);
+  mu_check(zip_entry_noallocreadwithoffset(zip, 0, sizeof(out), out) < 0);
+  mu_check(zip_entry_noallocreadwithoffset(zip, 1, sizeof(out), out) < 0);
+  mu_check(zip_entry_extract(zip, dz_count, &(size_t){0}) < 0);
+
+  mu_assert_int_eq(0, zip_entry_close(zip));
+  zip_stream_close(zip);
+}
+
+MU_TEST(test_forged_huge_uncomp_no_giant_alloc) {
+  // A small stored payload whose zip64 field declares a 2^48-byte uncompressed
+  // size. The whole-entry read must not allocate that much (which aborts under
+  // sanitizers / OOMs in production); it streams the real bytes and fails the
+  // declared-size check with a negative code.
+  unsigned char arc[160];
+  size_t n = dz_one_entry(arc, 0, (const unsigned char *)"x", 1, 1,
+                          (unsigned long long)1 << 48);
+  void *heap = NULL;
+  size_t heap_size = 0;
+  unsigned char out[8];
+
+  struct zip_t *zip = zip_stream_open((const char *)arc, n, 0, 'r');
+  mu_check(zip != NULL);
+  mu_assert_int_eq(0, zip_entry_openbyindex(zip, 0));
+  mu_check(zip_entry_read(zip, &heap, &heap_size) < 0);
+  free(heap);
+  mu_check(zip_entry_noallocreadwithoffset(zip, 0, sizeof(out), out) < 0);
+  mu_assert_int_eq(0, zip_entry_close(zip));
+  zip_stream_close(zip);
+}
+
 MU_TEST_SUITE(test_read_suite) {
   MU_SUITE_CONFIGURE(&test_setup, &test_teardown);
 
@@ -634,6 +728,8 @@ MU_TEST_SUITE(test_read_suite) {
   MU_RUN_TEST(test_extract_empty_huffman_tables);
   MU_RUN_TEST(test_append_after_central_dir_signature);
   MU_RUN_TEST(test_noallocreadwithoffset_crc_at_end);
+  MU_RUN_TEST(test_forged_zip64_comp_size_rejected);
+  MU_RUN_TEST(test_forged_huge_uncomp_no_giant_alloc);
 }
 
 #define UNUSED(x) (void)x

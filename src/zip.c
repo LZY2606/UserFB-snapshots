@@ -251,6 +251,18 @@ struct zip_entry_t {
   struct zip_encrypt_put_buf_state_t enc_state;
   mz_uint64 enc_header_ofs;
 #endif
+#if ZIP_ENABLE_INFLATE
+  /*
+   * Cached streaming reader for zip_entry_noallocreadwithoffset(). The iterator
+   * decodes entry bytes lazily, so reusing it across sequential window reads
+   * turns an O(n^2) re-decode-per-window into a single linear decode. It is
+   * invalidated on entry open/close and whenever a call seeks backwards or to
+   * another entry; read_iter_pos is the number of uncompressed bytes decoded so
+   * far.
+   */
+  mz_zip_reader_extract_iter_state *read_iter;
+  mz_uint64 read_iter_pos;
+#endif
 };
 
 struct zip_t {
@@ -259,6 +271,11 @@ struct zip_t {
   struct zip_entry_t entry;
   char *password;
 };
+
+#if ZIP_ENABLE_INFLATE
+/* defined together with the streaming read helpers below */
+static void zip_read_iter_reset(struct zip_t *zip);
+#endif
 
 enum zip_modify_t {
   MZ_KEEP = 0,
@@ -1743,8 +1760,11 @@ void zip_close(struct zip_t *zip) {
     } else
 #endif
         if (pZip->m_zip_mode == MZ_ZIP_MODE_READING) {
-      mz_zip_reader_end(pZip);
-    }
+#if ZIP_ENABLE_INFLATE
+          zip_read_iter_reset(zip);
+#endif
+          mz_zip_reader_end(pZip);
+        }
 
     CLEANUP(zip->password);
     CLEANUP(zip);
@@ -1787,6 +1807,11 @@ static int _zip_entry_open(struct zip_t *zip, const char *entryname,
   if (!zip) {
     return ZIP_ENOINIT;
   }
+
+#if ZIP_ENABLE_INFLATE
+  // a different entry (or the same one reopened) cannot reuse the old stream
+  zip_read_iter_reset(zip);
+#endif
 
 #if ZIP_ENABLE_DEFLATE
   local_dir_header_ofs = zip->archive.m_archive_size;
@@ -2064,6 +2089,11 @@ int zip_entry_openbyindex(struct zip_t *zip, size_t index) {
     // zip_t handler is not initialized
     return ZIP_ENOINIT;
   }
+
+#if ZIP_ENABLE_INFLATE
+  // switching entries invalidates any cached streaming reader
+  zip_read_iter_reset(zip);
+#endif
 
   pZip = &(zip->archive);
   if (pZip->m_zip_mode != MZ_ZIP_MODE_READING) {
@@ -2348,6 +2378,9 @@ int zip_entry_close(struct zip_t *zip) {
 
 cleanup:
   if (zip) {
+#if ZIP_ENABLE_INFLATE
+    zip_read_iter_reset(zip);
+#endif
     zip->entry.m_time = 0;
     zip->entry.index = -1;
     CLEANUP(zip->entry.name);
@@ -2564,6 +2597,233 @@ int zip_entry_fwrite(struct zip_t *zip, const char *filename) {
 
 #if ZIP_ENABLE_INFLATE
 
+/*
+ * Entry-open validation shared by every read/extract path.
+ *
+ * The central directory is attacker controlled: its sizes, local header offset
+ * and zip64 extra fields can disagree with the bytes actually present in the
+ * archive (truncation, forged zip64 values, integer wrap-around). miniz derives
+ * its data pointers from those fields, so re-check them here against the real
+ * archive bounds before any extraction can touch memory. All arithmetic is
+ * done in 64-bit with subtraction-based bounds tests so it cannot overflow.
+ *
+ * On success *data_ofs receives the absolute offset of the entry's payload and
+ * the caller may rely on [data_ofs, data_ofs + comp_size) being inside the
+ * archive.
+ */
+static int zip_entry_validate_read(struct zip_t *zip,
+                                   mz_zip_archive_file_stat *stat_out,
+                                   mz_uint64 *data_ofs_out) {
+  mz_zip_archive *pzip = &(zip->archive);
+  mz_zip_archive_file_stat stat;
+  mz_uint8 local_header[MZ_ZIP_LOCAL_DIR_HEADER_SIZE];
+  mz_uint64 header_ofs, data_ofs;
+  mz_uint16 fname_len, extra_len, bit_flag;
+
+  if (zip->entry.index < (ssize_t)0) {
+    return ZIP_ENOENT;
+  }
+
+  if (!mz_zip_reader_file_stat(pzip, (mz_uint)zip->entry.index, &stat)) {
+    return ZIP_ENOENT;
+  }
+
+  /* only stored and raw deflate are decodable; anything else (encryption,
+   * patch data, unknown methods) must not reach the extractor */
+  if (!stat.m_is_supported ||
+      (stat.m_bit_flag &
+       (MZ_ZIP_GENERAL_PURPOSE_BIT_FLAG_IS_ENCRYPTED |
+        MZ_ZIP_GENERAL_PURPOSE_BIT_FLAG_USES_STRONG_ENCRYPTION |
+        MZ_ZIP_GENERAL_PURPOSE_BIT_FLAG_COMPRESSED_PATCH_FLAG)) ||
+      (stat.m_method != 0 && stat.m_method != MZ_DEFLATED)) {
+    return ZIP_EINVENTTYPE;
+  }
+
+  header_ofs = stat.m_local_header_ofs;
+  if (header_ofs > pzip->m_archive_size ||
+      pzip->m_archive_size - header_ofs < MZ_ZIP_LOCAL_DIR_HEADER_SIZE) {
+    return ZIP_ENOHDR;
+  }
+
+  if (pzip->m_pRead(pzip->m_pIO_opaque, header_ofs, local_header,
+                    MZ_ZIP_LOCAL_DIR_HEADER_SIZE) !=
+      MZ_ZIP_LOCAL_DIR_HEADER_SIZE) {
+    return ZIP_EFREAD;
+  }
+
+  if (MZ_READ_LE32(local_header) != MZ_ZIP_LOCAL_DIR_HEADER_SIG) {
+    return ZIP_ENOHDR;
+  }
+
+  fname_len = MZ_READ_LE16(local_header + MZ_ZIP_LDH_FILENAME_LEN_OFS);
+  extra_len = MZ_READ_LE16(local_header + MZ_ZIP_LDH_EXTRA_LEN_OFS);
+  bit_flag = MZ_READ_LE16(local_header + MZ_ZIP_LDH_BIT_FLAG_OFS);
+
+  /* masked local headers hide the very fields the extractor trusts */
+  if (bit_flag & MZ_ZIP_GENERAL_PURPOSE_BIT_FLAG_LOCAL_DIR_IS_MASKED) {
+    return ZIP_EINVENTTYPE;
+  }
+
+  /* header + name + extra must fit, and then the declared compressed payload
+   * must fit as well; subtraction keeps both tests wrap-proof */
+  data_ofs = header_ofs + MZ_ZIP_LOCAL_DIR_HEADER_SIZE;
+  if (data_ofs < header_ofs ||
+      (mz_uint64)fname_len + extra_len > pzip->m_archive_size - data_ofs) {
+    return ZIP_ENOHDR;
+  }
+  data_ofs += (mz_uint64)fname_len + extra_len;
+
+  if (stat.m_comp_size > pzip->m_archive_size - data_ofs) {
+    return ZIP_EFREAD;
+  }
+
+  if (stat_out) {
+    *stat_out = stat;
+  }
+  if (data_ofs_out) {
+    *data_ofs_out = data_ofs;
+  }
+  return 0;
+}
+
+/* Releases the cached streaming reader, if any. */
+static void zip_read_iter_reset(struct zip_t *zip) {
+  if (zip->entry.read_iter) {
+    mz_zip_reader_extract_iter_free(zip->entry.read_iter);
+    zip->entry.read_iter = NULL;
+  }
+  zip->entry.read_iter_pos = 0;
+}
+
+/*
+ * Returns a streaming iterator positioned at uncompressed offset target, or
+ * NULL with *err set to a negative ZIP_E* code. A cached iterator created for
+ * the same entry is reused when the target continues exactly where it stopped;
+ * seeking backwards or jumping ahead rebuilds it and skips forward.
+ */
+static mz_zip_reader_extract_iter_state *
+zip_read_iter_seek(struct zip_t *zip, mz_uint64 target, int *err) {
+  mz_zip_archive *pzip = &(zip->archive);
+  mz_zip_reader_extract_iter_state *iter = zip->entry.read_iter;
+  mz_uint64 pos = zip->entry.read_iter_pos;
+  char scratch[512];
+
+  *err = 0;
+
+  if (iter && pos <= target) {
+    /* continue the cached decode (the common sequential-window case) */
+  } else {
+    zip_read_iter_reset(zip);
+    iter = mz_zip_reader_extract_iter_new(pzip, (mz_uint)zip->entry.index, 0);
+    if (!iter) {
+      *err = ZIP_ENORITER;
+      return NULL;
+    }
+    zip->entry.read_iter = iter;
+    pos = 0;
+  }
+
+  while (pos < target) {
+    size_t want = (size_t)MZ_MIN((mz_uint64)sizeof(scratch), target - pos);
+    size_t got = mz_zip_reader_extract_iter_read(iter, scratch, want);
+    if (got == 0) {
+      /* truncated or otherwise undecodable before the requested offset */
+      zip_read_iter_reset(zip);
+      *err = ZIP_ENORITER;
+      return NULL;
+    }
+    pos += got;
+  }
+
+  zip->entry.read_iter_pos = pos;
+  return iter;
+}
+
+/*
+ * Whole-entry streaming read used by zip_entry_read().
+ *
+ * The buffer grows with the bytes actually decoded instead of being sized up
+ * front from the (attacker-controlled, potentially ~2^48) declared
+ * uncompressed size, so a forged size can never drive a gigantic allocation.
+ * On success the entry is fully decoded and the iterator's end-of-stream size
+ * and CRC checks have passed; *out holds a NUL-terminated heap buffer.
+ */
+static ssize_t zip_entry_read_streaming(struct zip_t *zip, void **out,
+                                        size_t *out_size) {
+  mz_zip_archive *pzip = &(zip->archive);
+  mz_zip_reader_extract_iter_state *iter;
+  unsigned char *data = NULL;
+  size_t cap = 0, len = 0;
+  char window[8192];
+  size_t got;
+  mz_uint8 tail;
+
+  iter = mz_zip_reader_extract_iter_new(pzip, (mz_uint)zip->entry.index, 0);
+  if (!iter) {
+    return (ssize_t)ZIP_ENORITER;
+  }
+
+  for (;;) {
+    got = mz_zip_reader_extract_iter_read(iter, window, sizeof(window));
+    if (got == 0) {
+      break;
+    }
+    if (len > (size_t)-1 - got || len + got + 1 > cap) {
+      size_t ncap = cap ? cap : 64;
+      while (ncap < len + got + 1) {
+        if (ncap > ((size_t)-1) / 2) {
+          ncap = len + got + 1;
+          break;
+        }
+        ncap *= 2;
+      }
+      unsigned char *nb = (unsigned char *)realloc(data, ncap);
+      if (!nb) {
+        free(data);
+        mz_zip_reader_extract_iter_free(iter);
+        return (ssize_t)ZIP_EOOMEM;
+      }
+      data = nb;
+      cap = ncap;
+    }
+    memcpy(data + len, window, got);
+    len += got;
+  }
+
+  /* drive end-of-stream and let the iterator validate size and CRC. Free the
+   * iterator regardless of the first result so an unexpected trailing byte
+   * cannot leak it. */
+  {
+    mz_bool trailing =
+        mz_zip_reader_extract_iter_read(iter, &tail, 1) != 0;
+    mz_bool complete = mz_zip_reader_extract_iter_free(iter);
+    if (trailing || !complete) {
+      free(data);
+      return (ssize_t)ZIP_ENORITER;
+    }
+  }
+
+  if (len != (size_t)zip->entry.uncomp_size) {
+    /* decoded length does not match the central directory declaration */
+    free(data);
+    return (ssize_t)ZIP_ENORITER;
+  }
+
+  if (!data) {
+    data = (unsigned char *)malloc(1);
+    if (!data) {
+      return (ssize_t)ZIP_EOOMEM;
+    }
+    cap = 1;
+  }
+  data[len] = '\0';
+  *out = data;
+  if (out_size) {
+    *out_size = len;
+  }
+  return (ssize_t)len;
+}
+
 static ssize_t zip_entry_decrypt_and_read(struct zip_t *zip, void **buf,
                                           size_t *bufsize) {
   mz_zip_archive *pzip = &(zip->archive);
@@ -2583,23 +2843,37 @@ static ssize_t zip_entry_decrypt_and_read(struct zip_t *zip, void **buf,
   }
 
   cur_file_ofs = stat.m_local_header_ofs;
-  if (pzip->m_pRead(pzip->m_pIO_opaque, cur_file_ofs, local_header,
+  if (cur_file_ofs > pzip->m_archive_size ||
+      pzip->m_archive_size - cur_file_ofs < MZ_ZIP_LOCAL_DIR_HEADER_SIZE ||
+      pzip->m_pRead(pzip->m_pIO_opaque, cur_file_ofs, local_header,
                     MZ_ZIP_LOCAL_DIR_HEADER_SIZE) !=
-      MZ_ZIP_LOCAL_DIR_HEADER_SIZE) {
+          MZ_ZIP_LOCAL_DIR_HEADER_SIZE) {
     return (ssize_t)ZIP_EFREAD;
+  }
+
+  if (MZ_READ_LE32(local_header) != MZ_ZIP_LOCAL_DIR_HEADER_SIG) {
+    return (ssize_t)ZIP_ENOHDR;
   }
 
   fname_len = MZ_READ_LE16(local_header + MZ_ZIP_LDH_FILENAME_LEN_OFS);
   extra_len = MZ_READ_LE16(local_header + MZ_ZIP_LDH_EXTRA_LEN_OFS);
-  cur_file_ofs +=
-      MZ_ZIP_LOCAL_DIR_HEADER_SIZE + (mz_uint64)fname_len + extra_len;
+  // subtraction-based bounds so a forged local header offset/length cannot wrap
+  // cur_file_ofs around and smuggle the payload past the range check
+  cur_file_ofs += MZ_ZIP_LOCAL_DIR_HEADER_SIZE;
+  if ((mz_uint64)fname_len + extra_len >
+      pzip->m_archive_size - cur_file_ofs) {
+    return (ssize_t)ZIP_EFREAD;
+  }
+  cur_file_ofs += (mz_uint64)fname_len + extra_len;
 
+  if (stat.m_comp_size > (mz_uint64)SIZE_MAX) {
+    return (ssize_t)ZIP_EFREAD;
+  }
   enc_size = (size_t)stat.m_comp_size;
   if (enc_size < ZIP_PKWARE_ENCRYPT_HEADER_SIZE) {
     return (ssize_t)ZIP_EPASSWD;
   }
-  if (cur_file_ofs > pzip->m_archive_size ||
-      stat.m_comp_size > pzip->m_archive_size - cur_file_ofs) {
+  if (stat.m_comp_size > pzip->m_archive_size - cur_file_ofs) {
     return (ssize_t)ZIP_EFREAD;
   }
 
@@ -2628,57 +2902,97 @@ static ssize_t zip_entry_decrypt_and_read(struct zip_t *zip, void **buf,
   }
 
   if (stat.m_method == MZ_DEFLATED) {
-    size_t uncomp_size = (size_t)stat.m_uncomp_size;
-    if (uncomp_size == SIZE_MAX) {
-      free(enc_data);
-      return (ssize_t)ZIP_EOOMEM;
-    }
-    out_buf = malloc(uncomp_size + 1);
-    if (!out_buf) {
-      free(enc_data);
-      return (ssize_t)ZIP_EOOMEM;
-    }
+    /* Grow the output with the bytes actually decoded instead of sizing it up
+     * front from the (attacker-controlled) declared uncompressed size. */
+    tinfl_decompressor decomp;
+    mz_uint8 dict[TINFL_LZ_DICT_SIZE];
+    size_t in_pos = 0, out_pos = 0, out_cap = 0;
+    mz_uint8 *grow = NULL;
+    tinfl_status tstatus;
 
-    size_t out_pos = 0;
-    {
-      tinfl_decompressor decomp;
-      size_t in_pos = 0;
-      tinfl_status tstatus;
-      tinfl_init(&decomp);
+    tinfl_init(&decomp);
 
-      for (;;) {
-        size_t in_avail = dec_size - in_pos;
-        size_t out_avail = uncomp_size - out_pos;
+    for (;;) {
+      size_t in_avail = dec_size - in_pos;
+      size_t out_avail =
+          TINFL_LZ_DICT_SIZE - (out_pos & (TINFL_LZ_DICT_SIZE - 1));
+      size_t in_before = in_pos, out_before = out_pos;
 
-        tstatus = tinfl_decompress(&decomp, dec_data + in_pos, &in_avail,
-                                   (mz_uint8 *)out_buf,
-                                   (mz_uint8 *)out_buf + out_pos, &out_avail,
-                                   TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
-        in_pos += in_avail;
+      tstatus = tinfl_decompress(&decomp, dec_data + in_pos, &in_avail, dict,
+                                 dict + (out_pos & (TINFL_LZ_DICT_SIZE - 1)),
+                                 &out_avail, 0);
+      in_pos += in_avail;
+
+      if (out_avail) {
+        if (out_pos > SIZE_MAX - out_avail) {
+          free(enc_data);
+          free(grow);
+          return (ssize_t)ZIP_EOOMEM;
+        }
+        if (out_pos + out_avail > out_cap) {
+          size_t ncap = out_cap ? out_cap : 64;
+          mz_uint8 *ngrow;
+          while (ncap < out_pos + out_avail) {
+            if (ncap > SIZE_MAX / 2) {
+              ncap = out_pos + out_avail;
+              break;
+            }
+            ncap *= 2;
+          }
+          ngrow = (mz_uint8 *)realloc(grow, ncap);
+          if (!ngrow) {
+            free(enc_data);
+            free(grow);
+            return (ssize_t)ZIP_EOOMEM;
+          }
+          grow = ngrow;
+          out_cap = ncap;
+        }
+        memcpy(grow + out_pos,
+               dict + (out_pos & (TINFL_LZ_DICT_SIZE - 1)), out_avail);
         out_pos += out_avail;
+      }
 
-        if (tstatus == TINFL_STATUS_DONE)
-          break;
-        // the whole payload is already in dec_data and the output buffer is
-        // sized to the declared uncomp_size, so a NEEDS_MORE_INPUT or
-        // HAS_MORE_OUTPUT result means the entry is truncated or its declared
-        // size is wrong; bail out instead of spinning on it
+      if (tstatus == TINFL_STATUS_DONE) {
+        break;
+      }
+      if (tstatus < 0) {
+        // corrupt or truncated deflate stream
         free(enc_data);
-        free(out_buf);
+        free(grow);
+        return (ssize_t)ZIP_EPASSWD;
+      }
+      // explicit no-progress guard: the whole input is already in hand, so an
+      // iteration that consumes nothing and emits nothing can never advance;
+      // bail out instead of spinning on a malformed stream
+      if (in_pos == in_before && out_pos == out_before) {
+        free(enc_data);
+        free(grow);
         return (ssize_t)ZIP_EPASSWD;
       }
     }
 
+    // A complete stream that passed the CRC is returned with its actual
+    // decoded length even when the declared uncompressed size is larger
+    // (established behavior: do not expose uninitialized bytes, but do not
+    // reject an otherwise intact entry either). Truncation is caught above by
+    // tinfl never reaching DONE.
 #ifndef MINIZ_DISABLE_ZIP_READER_CRC32_CHECKS
-    if (mz_crc32(MZ_CRC32_INIT, (const mz_uint8 *)out_buf, out_pos) !=
-        stat.m_crc32) {
+    if (mz_crc32(MZ_CRC32_INIT, grow, out_pos) != stat.m_crc32) {
       free(enc_data);
-      free(out_buf);
+      free(grow);
       return (ssize_t)ZIP_EPASSWD;
     }
 #endif
 
     free(enc_data);
+    if (!grow) {
+      grow = (mz_uint8 *)malloc(1);
+      if (!grow) {
+        return (ssize_t)ZIP_EOOMEM;
+      }
+    }
+    out_buf = grow;
     *buf = out_buf;
     if (bufsize) {
       *bufsize = out_pos;
@@ -2716,7 +3030,6 @@ static ssize_t zip_entry_decrypt_and_read(struct zip_t *zip, void **buf,
 ssize_t zip_entry_read(struct zip_t *zip, void **buf, size_t *bufsize) {
   mz_zip_archive *pzip = NULL;
   mz_uint idx;
-  size_t size = 0;
 
   if (!zip) {
     return (ssize_t)ZIP_ENOINIT;
@@ -2737,14 +3050,18 @@ ssize_t zip_entry_read(struct zip_t *zip, void **buf, size_t *bufsize) {
     return zip_entry_decrypt_and_read(zip, buf, bufsize);
   }
 
-  *buf = mz_zip_reader_extract_to_heap(pzip, idx, &size, 0);
-  if (!*buf) {
-    return (ssize_t)ZIP_EOOMEM;
+  {
+    // reject forged/truncated central directory fields before miniz derives
+    // data pointers from them
+    int verr = zip_entry_validate_read(zip, NULL, NULL);
+    if (verr != 0) {
+      return (ssize_t)verr;
+    }
   }
-  if (bufsize) {
-    *bufsize = size;
-  }
-  return (ssize_t)size;
+
+  // stream into a buffer that grows with the decoded length; sizing it from
+  // the declared uncomp_size would let a forged size force a huge allocation
+  return zip_entry_read_streaming(zip, buf, bufsize);
 }
 
 ssize_t zip_entry_noallocread(struct zip_t *zip, void *buf, size_t bufsize) {
@@ -2782,6 +3099,14 @@ ssize_t zip_entry_noallocread(struct zip_t *zip, void *buf, size_t bufsize) {
     memcpy(buf, heap_buf, heap_size);
     free(heap_buf);
     return (ssize_t)heap_size;
+  }
+
+  {
+    // bounds-check the local header and payload before the no-alloc extraction
+    int verr = zip_entry_validate_read(zip, NULL, NULL);
+    if (verr != 0) {
+      return (ssize_t)verr;
+    }
   }
 
   if (!mz_zip_reader_extract_to_mem_no_alloc(pzip, (mz_uint)zip->entry.index,
@@ -2844,41 +3169,64 @@ ssize_t zip_entry_noallocreadwithoffset(struct zip_t *zip, size_t offset,
     return (ssize_t)size;
   }
 
+  // validate the local header and the compressed payload range against the
+  // actual archive before touching any bytes; rejects forged zip64 sizes,
+  // truncated payloads and offsets that would form out-of-range pointers
   {
-    mz_zip_reader_extract_iter_state *iter =
-        mz_zip_reader_extract_iter_new(pzip, (mz_uint)zip->entry.index, 0);
+    int verr = zip_entry_validate_read(zip, NULL, NULL);
+    if (verr != 0) {
+      zip_read_iter_reset(zip);
+      return (ssize_t)verr;
+    }
+  }
+
+  {
+    mz_zip_reader_extract_iter_state *iter;
     int to_end = (mz_uint64)offset + size == zip->entry.uncomp_size;
     size_t nread = 0;
+    int err = 0;
     mz_uint8 tail;
 
+    // reuse the cached iterator for sequential windows so each entry is
+    // decoded once instead of once per window
+    iter = zip_read_iter_seek(zip, (mz_uint64)offset, &err);
     if (!iter) {
+      return (ssize_t)err;
+    }
+
+    while (nread < size) {
+      size_t got = mz_zip_reader_extract_iter_read(
+          iter, (mz_uint8 *)buf + nread, size - nread);
+      if (got == 0) {
+        break;
+      }
+      nread += got;
+    }
+    zip->entry.read_iter_pos = (mz_uint64)offset + nread;
+
+    if (nread != size) {
+      // short read: corrupt or truncated stream. drop the iterator so a later
+      // call cannot observe the half-decoded state
+      zip_read_iter_reset(zip);
       return (ssize_t)ZIP_ENORITER;
     }
 
-    // skip to offset using buf as scratch, then read the window
-    while (offset > 0) {
-      size_t n =
-          mz_zip_reader_extract_iter_read(iter, buf, MZ_MIN(offset, size));
-      if (n == 0) {
-        break;
-      }
-      offset -= n;
-    }
-    if (offset == 0) {
-      nread = mz_zip_reader_extract_iter_read(iter, buf, size);
-    }
     // a read to the end decoded the whole entry: finish the stream so the
-    // iterator can check the size and CRC
-    if (to_end && nread == size &&
-        mz_zip_reader_extract_iter_read(iter, &tail, 1) != 0) {
-      nread = 0;
-    }
-    if (!mz_zip_reader_extract_iter_free(iter) && to_end) {
-      nread = 0;
+    // iterator can check the size and CRC. Always release the iterator first
+    // (it is freed exactly once here), then inspect the results.
+    if (to_end) {
+      mz_bool trailing =
+          mz_zip_reader_extract_iter_read(iter, &tail, 1) != 0;
+      mz_bool complete = mz_zip_reader_extract_iter_free(iter);
+      zip->entry.read_iter = NULL;
+      if (trailing || !complete) {
+        zip->entry.read_iter_pos = 0;
+        return (ssize_t)ZIP_ENORITER;
+      }
+      zip->entry.read_iter_pos = (mz_uint64)offset + nread;
     }
 
-    // size is clamped to the entry, so a short read means corrupt data
-    return nread == size ? (ssize_t)nread : (ssize_t)ZIP_ENORITER;
+    return (ssize_t)nread;
   }
 }
 
@@ -2926,6 +3274,10 @@ int zip_entry_fread(struct zip_t *zip, const char *filename) {
     fclose(fp);
     free(heap_buf);
   } else {
+    int verr = zip_entry_validate_read(zip, NULL, NULL);
+    if (verr != 0) {
+      return verr;
+    }
     if (!mz_zip_reader_extract_to_file(pzip, idx, filename, 0)) {
       return ZIP_ENOFILE;
     }
@@ -2984,6 +3336,13 @@ int zip_entry_extract(struct zip_t *zip,
     }
     free(heap_buf);
     return 0;
+  }
+
+  {
+    int verr = zip_entry_validate_read(zip, NULL, NULL);
+    if (verr != 0) {
+      return verr;
+    }
   }
 
   return (mz_zip_reader_extract_to_callback(pzip, idx, on_extract, arg, 0))
@@ -3270,6 +3629,7 @@ void zip_stream_close(struct zip_t *zip) {
     mz_zip_writer_end(&(zip->archive));
 #endif
 #if ZIP_ENABLE_INFLATE
+    zip_read_iter_reset(zip);
     mz_zip_reader_end(&(zip->archive));
 #endif
     CLEANUP(zip->password);

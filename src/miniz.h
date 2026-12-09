@@ -6038,8 +6038,13 @@ static mz_bool mz_zip_reader_read_central_dir(mz_zip_archive *pZip,
         return mz_zip_set_error(pZip, MZ_ZIP_UNSUPPORTED_MULTIDISK);
 
       if (comp_size != MZ_UINT32_MAX) {
-        if (((mz_uint64)MZ_READ_LE32(p + MZ_ZIP_CDH_LOCAL_HEADER_OFS) +
-             MZ_ZIP_LOCAL_DIR_HEADER_SIZE + comp_size) > pZip->m_archive_size)
+        /* subtraction-based bounds test: an addition here wraps around for
+         * forged near-UINT64_MAX sizes and would let the payload range escape
+         * the archive */
+        mz_uint64 lho = MZ_READ_LE32(p + MZ_ZIP_CDH_LOCAL_HEADER_OFS);
+        if ((lho > pZip->m_archive_size) ||
+            (pZip->m_archive_size - lho <
+             MZ_ZIP_LOCAL_DIR_HEADER_SIZE + comp_size))
           return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
       }
 
@@ -6727,7 +6732,10 @@ static mz_bool mz_zip_reader_extract_to_mem_no_alloc1(
   cur_file_ofs += (mz_uint64)(MZ_ZIP_LOCAL_DIR_HEADER_SIZE) +
                   MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_FILENAME_LEN_OFS) +
                   MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_EXTRA_LEN_OFS);
-  if ((cur_file_ofs + file_stat.m_comp_size) > pZip->m_archive_size)
+  /* subtraction-based test so a forged near-UINT64_MAX comp_size cannot wrap
+   * the sum and smuggle an out-of-range payload past the check */
+  if ((cur_file_ofs > pZip->m_archive_size) ||
+      (file_stat.m_comp_size > pZip->m_archive_size - cur_file_ofs))
     return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
   if ((flags & MZ_ZIP_FLAG_COMPRESSED_DATA) || (!file_stat.m_method)) {
@@ -6968,7 +6976,10 @@ mz_bool mz_zip_reader_extract_to_callback(mz_zip_archive *pZip,
   cur_file_ofs += (mz_uint64)(MZ_ZIP_LOCAL_DIR_HEADER_SIZE) +
                   MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_FILENAME_LEN_OFS) +
                   MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_EXTRA_LEN_OFS);
-  if ((cur_file_ofs + file_stat.m_comp_size) > pZip->m_archive_size)
+  /* subtraction-based test so a forged near-UINT64_MAX comp_size cannot wrap
+   * the sum and smuggle an out-of-range payload past the check */
+  if ((cur_file_ofs > pZip->m_archive_size) ||
+      (file_stat.m_comp_size > pZip->m_archive_size - cur_file_ofs))
     return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
   /* Decompress the file either directly from memory or from a file input
@@ -7215,8 +7226,12 @@ mz_zip_reader_extract_iter_new(mz_zip_archive *pZip, mz_uint file_index,
       (mz_uint64)(MZ_ZIP_LOCAL_DIR_HEADER_SIZE) +
       MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_FILENAME_LEN_OFS) +
       MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_EXTRA_LEN_OFS);
-  if ((pState->cur_file_ofs + pState->file_stat.m_comp_size) >
-      pZip->m_archive_size) {
+  /* subtraction-based test: the additive form wraps for forged zip64 sizes
+   * (e.g. 2^64-20) and would otherwise hand an out-of-range pointer to the
+   * in-memory memcpy path */
+  if ((pState->cur_file_ofs > pZip->m_archive_size) ||
+      (pState->file_stat.m_comp_size >
+       pZip->m_archive_size - pState->cur_file_ofs)) {
     mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
     pZip->m_pFree(pZip->m_pAlloc_opaque, pState);
     return NULL;
@@ -7620,9 +7635,12 @@ mz_bool mz_zip_validate_file(mz_zip_archive *pZip, mz_uint file_index,
   if (local_header_filename_len != strlen(file_stat.m_filename))
     return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
-  if ((local_header_ofs + MZ_ZIP_LOCAL_DIR_HEADER_SIZE +
-       local_header_filename_len + local_header_extra_len +
-       file_stat.m_comp_size) > pZip->m_archive_size)
+  /* subtraction-based bounds test; the additive form wraps for forged
+   * zip64 sizes and would let the payload range escape the archive */
+  if ((local_header_ofs > pZip->m_archive_size) ||
+      ((pZip->m_archive_size - local_header_ofs) <
+       (MZ_ZIP_LOCAL_DIR_HEADER_SIZE + local_header_filename_len +
+        local_header_extra_len + file_stat.m_comp_size)))
     return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
   if (!mz_zip_array_resize(
