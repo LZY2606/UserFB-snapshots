@@ -75,13 +75,45 @@ void Node::loadFromByteArray(const uint8_t* ptr)
 
 	for (uint32_t u32Child = 0; u32Child < m_children; ++u32Child)
 	{
-		m_ptrMBR[u32Child] = m_pTree->m_regionPool.acquire();
-		*(m_ptrMBR[u32Child]) = m_pTree->m_infiniteRegion;
+		// A recycled Node object keeps its m_ptrMBR array and the Regions in
+		// its slots. When the slot is the unique owner of a Region of the
+		// right dimension, overwrite its coordinates in place instead of
+		// acquiring a fresh pooled Region (and releasing the old one) on
+		// every parse. If the PoolPointer chain is shared (e.g. after a
+		// deleteEntry swap-move left a stale slot pointing at the same
+		// Region), fall back to the original acquire/replace sequence so
+		// ownership semantics are unchanged. All coordinate bytes below are
+		// overwritten either way.
+		Region* pMBR = m_ptrMBR[u32Child].get();
+		bool reuseInPlace =
+			(pMBR != nullptr &&
+			 pMBR->m_dimension == m_pTree->m_dimension &&
+			 m_ptrMBR[u32Child].unique());
 
-		memcpy(m_ptrMBR[u32Child]->m_pLow, ptr, m_pTree->m_dimension * sizeof(double));
-		ptr += m_pTree->m_dimension * sizeof(double);
-		memcpy(m_ptrMBR[u32Child]->m_pHigh, ptr, m_pTree->m_dimension * sizeof(double));
-		ptr += m_pTree->m_dimension * sizeof(double);
+		if (!reuseInPlace)
+		{
+			m_ptrMBR[u32Child] = m_pTree->m_regionPool.acquire();
+			pMBR = m_ptrMBR[u32Child].get();
+			// A freshly constructed pooled Region has no coordinate storage
+			// yet; makeDimension() points m_pLow at its inline buffer (or a
+			// heap allocation for higher dimensions).
+			pMBR->makeDimension(m_pTree->m_dimension);
+		}
+
+		if (m_pTree->m_dimension == 2)
+		{
+			memcpy(pMBR->m_pLow, ptr, 2 * sizeof(double));
+			ptr += 2 * sizeof(double);
+			memcpy(pMBR->m_pHigh, ptr, 2 * sizeof(double));
+			ptr += 2 * sizeof(double);
+		}
+		else
+		{
+			memcpy(pMBR->m_pLow, ptr, m_pTree->m_dimension * sizeof(double));
+			ptr += m_pTree->m_dimension * sizeof(double);
+			memcpy(pMBR->m_pHigh, ptr, m_pTree->m_dimension * sizeof(double));
+			ptr += m_pTree->m_dimension * sizeof(double);
+		}
 		memcpy(&(m_pIdentifier[u32Child]), ptr, sizeof(id_type));
 		ptr += sizeof(id_type);
 
@@ -114,7 +146,12 @@ void Node::storeToByteArray(uint8_t** data, uint32_t& len)
 	len = getByteArraySize();
 
 	*data = new uint8_t[len];
-	uint8_t* ptr = *data;
+	storeToBuffer(*data);
+}
+
+void Node::storeToBuffer(uint8_t* data)
+{
+	uint8_t* ptr = data;
 
 	uint32_t nodeType;
 
@@ -132,10 +169,20 @@ void Node::storeToByteArray(uint8_t** data, uint32_t& len)
 
 	for (uint32_t u32Child = 0; u32Child < m_children; ++u32Child)
 	{
-		memcpy(ptr, m_ptrMBR[u32Child]->m_pLow, m_pTree->m_dimension * sizeof(double));
-		ptr += m_pTree->m_dimension * sizeof(double);
-		memcpy(ptr, m_ptrMBR[u32Child]->m_pHigh, m_pTree->m_dimension * sizeof(double));
-		ptr += m_pTree->m_dimension * sizeof(double);
+		if (m_pTree->m_dimension == 2)
+		{
+			memcpy(ptr, m_ptrMBR[u32Child]->m_pLow, 2 * sizeof(double));
+			ptr += 2 * sizeof(double);
+			memcpy(ptr, m_ptrMBR[u32Child]->m_pHigh, 2 * sizeof(double));
+			ptr += 2 * sizeof(double);
+		}
+		else
+		{
+			memcpy(ptr, m_ptrMBR[u32Child]->m_pLow, m_pTree->m_dimension * sizeof(double));
+			ptr += m_pTree->m_dimension * sizeof(double);
+			memcpy(ptr, m_ptrMBR[u32Child]->m_pHigh, m_pTree->m_dimension * sizeof(double));
+			ptr += m_pTree->m_dimension * sizeof(double);
+		}
 		memcpy(ptr, &(m_pIdentifier[u32Child]), sizeof(id_type));
 		ptr += sizeof(id_type);
 
@@ -155,7 +202,7 @@ void Node::storeToByteArray(uint8_t** data, uint32_t& len)
 	memcpy(ptr, m_nodeMBR.m_pHigh, m_pTree->m_dimension * sizeof(double));
 	//ptr += m_pTree->m_dimension * sizeof(double);
 
-	assert(len == (ptr - *data) + m_pTree->m_dimension * sizeof(double));
+	assert(getByteArraySize() == static_cast<uint32_t>(ptr - data) + m_pTree->m_dimension * sizeof(double));
 }
 
 //
@@ -341,7 +388,7 @@ void Node::deleteEntry(uint32_t index)
 	}
 }
 
-bool Node::insertData(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type id, std::stack<id_type>& pathBuffer, uint8_t* overflowTable)
+bool Node::insertData(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type id, PathBuffer& pathBuffer, uint8_t* overflowTable)
 {
 	if (m_children < m_capacity)
 	{
@@ -536,7 +583,8 @@ bool Node::insertData(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type 
 
 void Node::reinsertData(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type id, std::vector<uint32_t>& reinsert, std::vector<uint32_t>& keep)
 {
-	ReinsertEntry** v = new ReinsertEntry*[m_capacity + 1];
+	const uint32_t cEntries = m_capacity + 1;
+	const uint32_t cDim = m_nodeMBR.m_dimension;
 
 	m_pDataLength[m_children] = dataLength;
 	m_pData[m_children] = pData;
@@ -544,43 +592,42 @@ void Node::reinsertData(uint32_t dataLength, uint8_t* pData, Region& mbr, id_typ
 	*(m_ptrMBR[m_children]) = mbr;
 	m_pIdentifier[m_children] = id;
 
-	PointPtr nc = m_pTree->m_pointPool.acquire();
-	m_nodeMBR.getCenter(*nc);
-	PointPtr c = m_pTree->m_pointPool.acquire();
+	// Contiguous storage for the distance entries and the pointer array sorted
+	// by qsort. The original allocated one ReinsertEntry per child (plus the
+	// pointer array) on every overflow reinsert; the distance arithmetic and
+	// the qsort ordering are kept identical.
+	std::vector<ReinsertEntry> entries;
+	entries.reserve(cEntries);
+	std::vector<ReinsertEntry*> v(cEntries);
 
-	for (uint32_t u32Child = 0; u32Child < m_capacity + 1; ++u32Child)
+	for (uint32_t u32Child = 0; u32Child < cEntries; ++u32Child)
 	{
-		try
-		{
-			v[u32Child] = new ReinsertEntry(u32Child, 0.0);
-		}
-		catch (...)
-		{
-			for (uint32_t i = 0; i < u32Child; ++i) delete v[i];
-			delete[] v;
-			throw;
-		}
+		entries.emplace_back(u32Child, 0.0);
+		ReinsertEntry* e = &entries.back();
+		v[u32Child] = e;
 
-		m_ptrMBR[u32Child]->getCenter(*c);
+		const Region* pChild = m_ptrMBR[u32Child].get();
 
 		// calculate relative distance of every entry from the node MBR (ignore square root.)
-		for (uint32_t cDim = 0; cDim < m_nodeMBR.m_dimension; ++cDim)
+		// Center coordinates are computed with the same expression as
+		// Region::getCenter(): (low + high) / 2.0 per dimension.
+		for (uint32_t cDim2 = 0; cDim2 < cDim; ++cDim2)
 		{
-			double d = nc->m_pCoords[cDim] - c->m_pCoords[cDim];
-			v[u32Child]->m_dist += d * d;
+			double nodeCenter = (m_nodeMBR.m_pLow[cDim2] + m_nodeMBR.m_pHigh[cDim2]) / 2.0;
+			double entryCenter = (pChild->m_pLow[cDim2] + pChild->m_pHigh[cDim2]) / 2.0;
+			double d = nodeCenter - entryCenter;
+			e->m_dist += d * d;
 		}
 	}
 
 	// sort by increasing order of distances.
-	::qsort(v, m_capacity + 1, sizeof(ReinsertEntry*), ReinsertEntry::compareReinsertEntry);
+	::qsort(v.data(), cEntries, sizeof(ReinsertEntry*), ReinsertEntry::compareReinsertEntry);
 
-	uint32_t cReinsert = static_cast<uint32_t>(std::floor((m_capacity + 1) * m_pTree->m_reinsertFactor));
+	uint32_t cReinsert = static_cast<uint32_t>(std::floor(cEntries * m_pTree->m_reinsertFactor));
 
-	uint32_t cCount;
-
-	for (cCount = 0; cCount < m_capacity + 1; ++cCount)
+	for (uint32_t cCount = 0; cCount < cEntries; ++cCount)
 	{
-		if (cCount < m_capacity + 1 - cReinsert)
+		if (cCount < cEntries - cReinsert)
 		{
 			// Keep all but cReinsert nodes
 			keep.push_back(v[cCount]->m_index);
@@ -593,10 +640,7 @@ void Node::reinsertData(uint32_t dataLength, uint8_t* pData, Region& mbr, id_typ
 			// matches the order suggested in the paper.
 			reinsert.push_back(v[cCount]->m_index);
 		}
-		delete v[cCount];
 	}
-
-	delete[] v;
 }
 
 void Node::rtreeSplit(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type id, std::vector<uint32_t>& group1, std::vector<uint32_t>& group2)
@@ -1021,7 +1065,7 @@ void Node::pickSeeds(uint32_t& index1, uint32_t& index2)
 	}
 }
 
-void Node::condenseTree(std::stack<NodePtr>& toReinsert, std::stack<id_type>& pathBuffer, NodePtr& ptrThis)
+void Node::condenseTree(std::stack<NodePtr>& toReinsert, PathBuffer& pathBuffer, NodePtr& ptrThis)
 {
 	uint32_t minimumLoad = static_cast<uint32_t>(std::floor(m_capacity * m_pTree->m_fillFactor));
 

@@ -97,23 +97,36 @@ void Buffer::storeByteArray(id_type& page, const uint32_t len, const uint8_t* co
 	}
 	else
 	{
-		if (m_bWriteThrough)
-		{
-			m_pStorageManager->storeByteArray(page, len, data);
-		}
-
-		Entry* e = new Entry(len, data);
-		if (m_bWriteThrough == false) e->m_bDirty = true;
-
 		auto it = m_buffer.find(page);
+
 		if (it != m_buffer.end())
 		{
-			delete (*it).second;
-			(*it).second = e;
-			if (m_bWriteThrough == false) ++m_u64Hits;
+			// Existing cached page: reuse its Entry and backing buffer.
+			Entry* e = (*it).second;
+
+			if (m_bWriteThrough)
+			{
+				m_pStorageManager->storeByteArray(page, len, data);
+				e->assign(len, data);
+				e->m_bDirty = false;
+			}
+			else
+			{
+				e->assign(len, data);
+				e->m_bDirty = true;
+				++m_u64Hits;
+			}
 		}
 		else
 		{
+			if (m_bWriteThrough)
+			{
+				m_pStorageManager->storeByteArray(page, len, data);
+			}
+
+			Entry* e = new Entry(len, data);
+			if (m_bWriteThrough == false) e->m_bDirty = true;
+
 			addEntry(page, e);
 		}
 	}

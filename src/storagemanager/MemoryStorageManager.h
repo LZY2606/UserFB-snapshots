@@ -51,14 +51,27 @@ namespace SpatialIndex
 			public:
 				uint8_t* m_pData;
 				uint32_t m_length;
+				uint32_t m_capacity;
 
-				Entry(uint32_t l, const uint8_t* const d) : m_pData(nullptr), m_length(l)
+				Entry(uint32_t l, const uint8_t* const d) : m_pData(nullptr), m_length(l), m_capacity(l)
 				{
 					m_pData = new uint8_t[m_length];
 					memcpy(m_pData, d, m_length);
 				}
 
 				~Entry() { delete[] m_pData; }
+
+				void assign(uint32_t l, const uint8_t* const d)
+				{
+					if (l > m_capacity)
+					{
+						delete[] m_pData;
+						m_pData = new uint8_t[l];
+						m_capacity = l;
+					}
+					m_length = l;
+					memcpy(m_pData, d, l);
+				}
 			}; // Entry
 
 			std::vector<Entry*> m_buffer;

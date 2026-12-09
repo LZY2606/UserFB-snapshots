@@ -27,6 +27,9 @@
 
 #pragma once
 
+#include <cstdint>
+#include <vector>
+
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wcast-qual"
 
@@ -34,6 +37,63 @@ namespace SpatialIndex
 {
 	namespace RTree
 	{
+		// Allocation-free replacement for std::stack<id_type> on the R*-tree
+		// descent path. Every insertion/reinsertion builds one such stack and
+		// std::stack backed by std::deque allocates a multi-KB block on the
+		// first push; tree depth is small, so the inline array serves the
+		// common case with zero heap traffic and the vector backs up
+		// pathological depths. Exposes the push/top/pop/empty subset used here.
+		class PathBuffer
+		{
+		public:
+			static constexpr uint32_t INLINE_CAPACITY = 16;
+
+			PathBuffer() = default;
+			PathBuffer(const PathBuffer&) = delete;
+			PathBuffer& operator=(const PathBuffer&) = delete;
+
+			void push(id_type id)
+			{
+				if (m_size < INLINE_CAPACITY)
+				{
+					m_inline[m_size] = id;
+				}
+				else
+				{
+					if (m_heap.empty()) m_heap.assign(m_inline, m_inline + m_size);
+					m_heap.push_back(id);
+				}
+				++m_size;
+			}
+
+			id_type top() const
+			{
+				if (m_size <= INLINE_CAPACITY) return m_inline[m_size - 1];
+				return m_heap.back();
+			}
+
+			void pop()
+			{
+				if (m_size <= INLINE_CAPACITY)
+				{
+					--m_size;
+				}
+				else
+				{
+					m_heap.pop_back();
+					--m_size;
+				}
+			}
+
+			bool empty() const { return m_size == 0; }
+			uint32_t size() const { return m_size; }
+
+		private:
+			id_type m_inline[INLINE_CAPACITY];
+			std::vector<id_type> m_heap;
+			uint32_t m_size = 0;
+		}; // PathBuffer
+
 		class RTree;
 		class Leaf;
 		class Index;
@@ -57,6 +117,7 @@ namespace SpatialIndex
 			uint32_t getByteArraySize() override;
 			void loadFromByteArray(const uint8_t* data) override;
 			void storeToByteArray(uint8_t** data, uint32_t& len) override;
+			void storeToBuffer(uint8_t* data);
 
 			//
 			// SpatialIndex::IEntry interface
@@ -84,7 +145,7 @@ namespace SpatialIndex
 			virtual void insertEntry(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type id);
 			virtual void deleteEntry(uint32_t index);
 
-			virtual bool insertData(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type id, std::stack<id_type>& pathBuffer, uint8_t* overflowTable);
+			virtual bool insertData(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type id, PathBuffer& pathBuffer, uint8_t* overflowTable);
 			virtual void reinsertData(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type id, std::vector<uint32_t>& reinsert, std::vector<uint32_t>& keep);
 
 			virtual void rtreeSplit(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type id, std::vector<uint32_t>& group1, std::vector<uint32_t>& group2);
@@ -92,10 +153,10 @@ namespace SpatialIndex
 
 			virtual void pickSeeds(uint32_t& index1, uint32_t& index2);
 
-			virtual void condenseTree(std::stack<NodePtr>& toReinsert, std::stack<id_type>& pathBuffer, NodePtr& ptrThis);
+			virtual void condenseTree(std::stack<NodePtr>& toReinsert, PathBuffer& pathBuffer, NodePtr& ptrThis);
 
-			virtual NodePtr chooseSubtree(const Region& mbr, uint32_t level, std::stack<id_type>& pathBuffer) = 0;
-			virtual NodePtr findLeaf(const Region& mbr, id_type id, std::stack<id_type>& pathBuffer) = 0;
+			virtual NodePtr chooseSubtree(const Region& mbr, uint32_t level, PathBuffer& pathBuffer) = 0;
+			virtual NodePtr findLeaf(const Region& mbr, id_type id, PathBuffer& pathBuffer) = 0;
 
 			virtual void split(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type id, NodePtr& left, NodePtr& right) = 0;
 

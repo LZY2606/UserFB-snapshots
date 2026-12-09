@@ -31,6 +31,8 @@
 #include "Node.h"
 #include "PointerPoolNode.h"
 #include <memory>
+#include <vector>
+#include <cstdint>
 
 namespace SpatialIndex
 {
@@ -141,6 +143,11 @@ namespace SpatialIndex
 			Tools::PointerPool<Region> m_regionPool;
 			Tools::PointerPool<Node> m_indexPool;
 			Tools::PointerPool<Node> m_leafPool;
+
+			// Reused serialization scratch for writeNode(); the storage
+			// manager copies the bytes before returning, so one buffer per
+			// RTree is enough and avoids a heap allocation per node write.
+			std::vector<uint8_t> m_writeScratch;
 
 			std::vector<std::shared_ptr<ICommand> > m_writeNodeCommands;
 			std::vector<std::shared_ptr<ICommand> > m_readNodeCommands;

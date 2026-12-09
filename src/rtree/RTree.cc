@@ -1264,7 +1264,7 @@ void SpatialIndex::RTree::RTree::insertData_impl(uint32_t dataLength, uint8_t* p
 {
 	assert(mbr.getDimension() == m_dimension);
 
-	std::stack<id_type> pathBuffer;
+	PathBuffer pathBuffer;
 	uint8_t* overflowTable = nullptr;
 
 	try
@@ -1296,7 +1296,7 @@ void SpatialIndex::RTree::RTree::insertData_impl(uint32_t dataLength, uint8_t* p
 {
 	assert(mbr.getDimension() == m_dimension);
 
-	std::stack<id_type> pathBuffer;
+	PathBuffer pathBuffer;
 	NodePtr root = readNode(m_rootID);
 	NodePtr n = root->chooseSubtree(mbr, level, pathBuffer);
 
@@ -1314,7 +1314,7 @@ bool SpatialIndex::RTree::RTree::deleteData_impl(const Region& mbr, id_type id)
 {
 	assert(mbr.m_dimension == m_dimension);
 
-	std::stack<id_type> pathBuffer;
+	PathBuffer pathBuffer;
 	NodePtr root = readNode(m_rootID);
 	NodePtr l = root->findLeaf(mbr, id, pathBuffer);
 	if (l.get() == root.get())
@@ -1336,9 +1336,11 @@ bool SpatialIndex::RTree::RTree::deleteData_impl(const Region& mbr, id_type id)
 
 SpatialIndex::id_type SpatialIndex::RTree::RTree::writeNode(Node* n)
 {
-	uint8_t* buffer;
-	uint32_t dataLength;
-	n->storeToByteArray(&buffer, dataLength);
+	const uint32_t dataLength = n->getByteArraySize();
+
+	if (m_writeScratch.size() < dataLength) m_writeScratch.resize(dataLength);
+	uint8_t* buffer = m_writeScratch.data();
+	n->storeToBuffer(buffer);
 
 	id_type page;
 	if (n->m_identifier < 0) page = StorageManager::NewPage;
@@ -1347,11 +1349,9 @@ SpatialIndex::id_type SpatialIndex::RTree::RTree::writeNode(Node* n)
 	try
 	{
 		m_pStorageManager->storeByteArray(page, dataLength, buffer);
-		delete[] buffer;
 	}
 	catch (InvalidPageException& e)
 	{
-		delete[] buffer;
 		std::cerr << e.what() << std::endl;
 		throw;
 	}

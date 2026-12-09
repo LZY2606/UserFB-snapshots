@@ -108,10 +108,8 @@ void MemoryStorageManager::storeByteArray(id_type& page, const uint32_t len, con
 			throw InvalidPageException(page);
 		}
 
-		Entry* e = new Entry(len, data);
-
-		delete e_old;
-		m_buffer[page] = e;
+		// Reuse the existing page entry and its backing allocation.
+		e_old->assign(len, data);
 	}
 }
 

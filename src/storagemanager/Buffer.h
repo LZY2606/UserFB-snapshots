@@ -59,7 +59,7 @@ namespace SpatialIndex
 			class Entry
 			{
 			public:
-				Entry(uint32_t l, const uint8_t* const d) : m_pData(nullptr), m_length(l), m_bDirty(false)
+				Entry(uint32_t l, const uint8_t* const d) : m_pData(nullptr), m_length(l), m_capacity(l), m_bDirty(false)
 				{
 					m_pData = new uint8_t[m_length];
 					memcpy(m_pData, d, m_length);
@@ -67,8 +67,25 @@ namespace SpatialIndex
 
 				~Entry() { delete[] m_pData; }
 
+				// Overwrite the cached page bytes in place, growing the backing
+				// allocation only when the new page is larger. Node pages grow
+				// a few dozen bytes per inserted entry, so reusing the Entry
+				// avoids a heap allocation/free pair on every node write.
+				void assign(uint32_t l, const uint8_t* const d)
+				{
+					if (l > m_capacity)
+					{
+						delete[] m_pData;
+						m_pData = new uint8_t[l];
+						m_capacity = l;
+					}
+					m_length = l;
+					memcpy(m_pData, d, l);
+				}
+
 				uint8_t* m_pData;
 				uint32_t m_length;
+				uint32_t m_capacity;
 				bool m_bDirty;
 			}; // Entry
 

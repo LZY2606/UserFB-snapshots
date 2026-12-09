@@ -42,26 +42,30 @@ namespace SpatialIndex
 		protected:
 			Index(RTree* pTree, id_type id, uint32_t level);
 
-			NodePtr chooseSubtree(const Region& mbr, uint32_t level, std::stack<id_type>& pathBuffer) override;
-			NodePtr findLeaf(const Region& mbr, id_type id, std::stack<id_type>& pathBuffer) override;
+			NodePtr chooseSubtree(const Region& mbr, uint32_t level, PathBuffer& pathBuffer) override;
+			NodePtr findLeaf(const Region& mbr, id_type id, PathBuffer& pathBuffer) override;
 
 			void split(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type id, NodePtr& left, NodePtr& right) override;
 
 			uint32_t findLeastEnlargement(const Region&) const;
 			uint32_t findLeastOverlap(const Region&) const;
 
-			void adjustTree(Node*, std::stack<id_type>&, bool force = false);
-			void adjustTree(Node*, Node*, std::stack<id_type>&, uint8_t* overflowTable);
+			void adjustTree(Node*, PathBuffer&, bool force = false);
+			void adjustTree(Node*, Node*, PathBuffer&, uint8_t* overflowTable);
 
 			class OverlapEntry
 			{
 			public:
 				uint32_t m_index;
 				double m_enlargement;
-				RegionPtr m_original;
-				RegionPtr m_combined;
+				// Non-owning pointer to the live child MBR owned by the node.
+				const Region* m_original;
 				double m_oa;
 				double m_ca;
+				// Combined (child MBR + query MBR) coordinates, pointing into
+				// a contiguous scratch buffer owned by findLeastOverlap().
+				double* m_clo;
+				double* m_chi;
 
 				static int compareEntries(const void* pv1, const void* pv2)
 				{

@@ -26,6 +26,8 @@
 ******************************************************************************/
 
 #include <limits>
+#include <algorithm>
+#include <vector>
 
 #include <spatialindex/SpatialIndex.h>
 #include "RTree.h"
@@ -36,6 +38,47 @@
 using namespace SpatialIndex;
 using namespace SpatialIndex::RTree;
 
+namespace
+{
+	// Exact copies of the arithmetic in Region::getArea() /
+	// Region::getIntersectingArea(), kept operation-for-operation identical so
+	// R*-tree tie decisions never change.
+	inline double rtreeRegionArea(const Region* r)
+	{
+		double area = 1.0;
+		for (uint32_t i = 0; i < r->m_dimension; ++i)
+		{
+			area *= r->m_pHigh[i] - r->m_pLow[i];
+		}
+		return area;
+	}
+
+	inline double rtreeCoordsArea(const double* low, const double* high, uint32_t dim)
+	{
+		double area = 1.0;
+		for (uint32_t i = 0; i < dim; ++i)
+		{
+			area *= high[i] - low[i];
+		}
+		return area;
+	}
+
+	inline double rtreeIntersectingArea(const double* lowA, const double* highA,
+										const Region* b, uint32_t dim)
+	{
+		double ret = 1.0;
+		for (uint32_t d = 0; d < dim; ++d)
+		{
+			if (lowA[d] > b->m_pHigh[d] || highA[d] < b->m_pLow[d]) return 0.0;
+
+			double f1 = std::max(lowA[d], b->m_pLow[d]);
+			double f2 = std::min(highA[d], b->m_pHigh[d]);
+			ret *= f2 - f1;
+		}
+		return ret;
+	}
+}
+
 Index::~Index()
 = default;
 
@@ -43,7 +86,7 @@ Index::Index(SpatialIndex::RTree::RTree* pTree, id_type id, uint32_t level) : No
 {
 }
 
-NodePtr Index::chooseSubtree(const Region& mbr, uint32_t insertionLevel, std::stack<id_type>& pathBuffer)
+NodePtr Index::chooseSubtree(const Region& mbr, uint32_t insertionLevel, PathBuffer& pathBuffer)
 {
 	if (m_level == insertionLevel) return NodePtr(this, &(m_pTree->m_indexPool));
 
@@ -81,7 +124,7 @@ NodePtr Index::chooseSubtree(const Region& mbr, uint32_t insertionLevel, std::st
 	return ret;
 }
 
-NodePtr Index::findLeaf(const Region& mbr, id_type id, std::stack<id_type>& pathBuffer)
+NodePtr Index::findLeaf(const Region& mbr, id_type id, PathBuffer& pathBuffer)
 {
 	pathBuffer.push(m_identifier);
 
@@ -144,17 +187,29 @@ void Index::split(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type id, 
 
 uint32_t Index::findLeastEnlargement(const Region& r) const
 {
+	const uint32_t dim = m_pTree->m_dimension;
 	double area = std::numeric_limits<double>::infinity();
 	uint32_t best = std::numeric_limits<uint32_t>::max();
 
+	// One pooled Region reused as scratch for the combined MBR. Its coordinates
+	// are filled with the same min/max operations as
+	// Region::getCombinedRegion() (copy of the child MBR then combine with r).
 	RegionPtr t = m_pTree->m_regionPool.acquire();
+	if (t->m_dimension != dim) t->makeDimension(dim);
 
 	for (uint32_t cChild = 0; cChild < m_children; ++cChild)
 	{
-		m_ptrMBR[cChild]->getCombinedRegion(*t, r);
+		const Region* pChild = m_ptrMBR[cChild].get();
 
-		double a = m_ptrMBR[cChild]->getArea();
-		double enl = t->getArea() - a;
+		for (uint32_t d = 0; d < dim; ++d)
+		{
+			t->m_pLow[d] = std::min(pChild->m_pLow[d], r.m_pLow[d]);
+			t->m_pHigh[d] = std::max(pChild->m_pHigh[d], r.m_pHigh[d]);
+		}
+
+		// Same evaluation order as Region::getArea() / Region::getArea().
+		double a = rtreeRegionArea(pChild);
+		double enl = rtreeRegionArea(t.get()) - a;
 
 		// Always accept the first child: when the areas involved have
 		// overflowed to infinity, enl is NaN (inf - inf) and fails every
@@ -170,7 +225,7 @@ uint32_t Index::findLeastEnlargement(const Region& r) const
 			// this will rarely happen, so compute best area on the fly only
 			// when necessary.
 			if (enl == std::numeric_limits<double>::infinity()
-			    || a < m_ptrMBR[best]->getArea()) best = cChild;
+			    || a < rtreeRegionArea(m_ptrMBR[best].get())) best = cChild;
 		}
 	}
 
@@ -179,44 +234,56 @@ uint32_t Index::findLeastEnlargement(const Region& r) const
 
 uint32_t Index::findLeastOverlap(const Region& r) const
 {
-	OverlapEntry** entries = new OverlapEntry*[m_children];
+	const uint32_t n = m_children;
+	const uint32_t dim = m_pTree->m_dimension;
+
+	// Contiguous storage for all entries, their combined MBR coordinates and
+	// the pointer array handed to qsort. The original implementation
+	// allocated one OverlapEntry and one pooled Region per child (millions of
+	// heap operations per fleet run); the math, ordering and tie-breaks below
+	// are kept exactly identical.
+	std::vector<OverlapEntry> entries(n);
+	std::vector<double> coords(static_cast<size_t>(n) * 2u * dim);
+	std::vector<OverlapEntry*> ptrs(n);
 
 	double leastOverlap = std::numeric_limits<double>::max();
 	double me = std::numeric_limits<double>::max();
 	OverlapEntry* best = nullptr;
 
 	// find combined region and enlargement of every entry and store it.
-	for (uint32_t cChild = 0; cChild < m_children; ++cChild)
+	for (uint32_t cChild = 0; cChild < n; ++cChild)
 	{
-		try
+		const Region* pOriginal = m_ptrMBR[cChild].get();
+		OverlapEntry& e = entries[cChild];
+
+		e.m_index = cChild;
+		e.m_original = pOriginal;
+		e.m_oa = rtreeRegionArea(pOriginal);
+		e.m_clo = coords.data() + static_cast<size_t>(cChild) * 2u * dim;
+		e.m_chi = e.m_clo + dim;
+
+		// Same combined MBR as getCombinedRegion(*combined, r).
+		for (uint32_t d = 0; d < dim; ++d)
 		{
-			entries[cChild] = new OverlapEntry();
-		}
-		catch (...)
-		{
-			for (uint32_t i = 0; i < cChild; ++i) delete entries[i];
-			delete[] entries;
-			throw;
+			e.m_clo[d] = std::min(pOriginal->m_pLow[d], r.m_pLow[d]);
+			e.m_chi[d] = std::max(pOriginal->m_pHigh[d], r.m_pHigh[d]);
 		}
 
-		entries[cChild]->m_index = cChild;
-		entries[cChild]->m_original = m_ptrMBR[cChild];
-		entries[cChild]->m_combined = m_pTree->m_regionPool.acquire();
-		m_ptrMBR[cChild]->getCombinedRegion(*(entries[cChild]->m_combined), r);
-		entries[cChild]->m_oa = entries[cChild]->m_original->getArea();
-		entries[cChild]->m_ca = entries[cChild]->m_combined->getArea();
-		entries[cChild]->m_enlargement = entries[cChild]->m_ca - entries[cChild]->m_oa;
+		e.m_ca = rtreeCoordsArea(e.m_clo, e.m_chi, dim);
+		e.m_enlargement = e.m_ca - e.m_oa;
+
+		ptrs[cChild] = &e;
 
 		// As in findLeastEnlargement(), always accept the first child so a
 		// NaN enlargement cannot leave best null for the dereferences below.
-		if (cChild == 0 || entries[cChild]->m_enlargement < me)
+		if (cChild == 0 || e.m_enlargement < me)
 		{
-			me = entries[cChild]->m_enlargement;
-			best = entries[cChild];
+			me = e.m_enlargement;
+			best = &e;
 		}
-		else if (entries[cChild]->m_enlargement == me && entries[cChild]->m_oa < best->m_oa)
+		else if (e.m_enlargement == me && e.m_oa < best->m_oa)
 		{
-			best = entries[cChild];
+			best = &e;
 		}
 	}
 
@@ -224,69 +291,62 @@ uint32_t Index::findLeastOverlap(const Region& r) const
 	{
 		uint32_t cIterations;
 
-		if (m_children > m_pTree->m_nearMinimumOverlapFactor)
+		if (n > m_pTree->m_nearMinimumOverlapFactor)
 		{
 			// sort entries in increasing order of enlargement.
-			::qsort(entries, m_children,
+			::qsort(ptrs.data(), n,
 							sizeof(OverlapEntry*),
 							OverlapEntry::compareEntries);
-			assert(entries[0]->m_enlargement <= entries[m_children - 1]->m_enlargement);
+			assert(ptrs[0]->m_enlargement <= ptrs[n - 1]->m_enlargement);
 
 			cIterations = m_pTree->m_nearMinimumOverlapFactor;
 		}
 		else
 		{
-			cIterations = m_children;
+			cIterations = n;
 		}
 
 		// calculate overlap of most important original entries (near minimum overlap cost).
 		for (uint32_t cIndex = 0; cIndex < cIterations; ++cIndex)
 		{
 			double dif = 0.0;
-			OverlapEntry* e = entries[cIndex];
+			OverlapEntry* e = ptrs[cIndex];
 
-			for (uint32_t cChild = 0; cChild < m_children; ++cChild)
+			for (uint32_t cChild = 0; cChild < n; ++cChild)
 			{
 				if (e->m_index != cChild)
 				{
-					double f = e->m_combined->getIntersectingArea(*(m_ptrMBR[cChild]));
-					if (f != 0.0) dif += f - e->m_original->getIntersectingArea(*(m_ptrMBR[cChild]));
+					const Region* pChild = m_ptrMBR[cChild].get();
+					double f = rtreeIntersectingArea(e->m_clo, e->m_chi, pChild, dim);
+					if (f != 0.0) dif += f - e->m_original->getIntersectingArea(*pChild);
 				}
 			} // for (cChild)
 
 			if (dif < leastOverlap)
 			{
 				leastOverlap = dif;
-				best = entries[cIndex];
+				best = e;
 			}
 			else if (dif == leastOverlap)
 			{
 				if (e->m_enlargement == best->m_enlargement)
 				{
 					// keep the one with least area.
-					if (e->m_original->getArea() < best->m_original->getArea()) best = entries[cIndex];
+					if (e->m_original->getArea() < best->m_original->getArea()) best = e;
 				}
 				else
 				{
 					// keep the one with least enlargement.
-					if (e->m_enlargement < best->m_enlargement) best = entries[cIndex];
+					if (e->m_enlargement < best->m_enlargement) best = e;
 				}
 			}
 		} // for (cIndex)
 	}
 
-	uint32_t ret = best->m_index;
-
-	for (uint32_t cChild = 0; cChild < m_children; ++cChild)
-	{
-		delete entries[cChild];
-	}
-	delete[] entries;
-
-	return ret;
+	return best->m_index;
 }
 
-void Index::adjustTree(Node* n, std::stack<id_type>& pathBuffer, bool force)
+void Index::adjustTree(Node* n, PathBuffer& pathBuffer, bool force)
 {
 	++(m_pTree->m_stats.m_u64Adjustments);
 
@@ -332,7 +392,7 @@ void Index::adjustTree(Node* n, std::stack<id_type>& pathBuffer, bool force)
 	}
 }
 
-void Index::adjustTree(Node* n1, Node* n2, std::stack<id_type>& pathBuffer, uint8_t* overflowTable)
+void Index::adjustTree(Node* n1, Node* n2, PathBuffer& pathBuffer, uint8_t* overflowTable)
 {
 	++(m_pTree->m_stats.m_u64Adjustments);
 
