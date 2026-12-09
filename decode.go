@@ -18,13 +18,54 @@ type Decoder struct {
 	err     error
 }
 
+// coalescingReader regroups the short reads delivered by pipes and sockets
+// into the full-sized reads the line scanner requests. The default split
+// function scans the whole accumulated buffer for the line terminator on
+// every Read, so feeding it a few hundred bytes at a time makes line framing
+// quadratic in the record length. Coalescing only changes read boundaries:
+// the byte stream, ordering and upstream errors are unchanged.
+type coalescingReader struct {
+	r io.Reader
+}
+
+func (c *coalescingReader) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	total := 0
+	for total < len(p) {
+		prev := total
+		n, err := c.r.Read(p[total:])
+		total += n
+		if err != nil {
+			return total, err
+		}
+		if n == 0 {
+			// A zero-count, nil-error read is discouraged by the io.Reader
+			// contract; return what we have and let the scanner account for
+			// repeated empty reads.
+			return total, nil
+		}
+		// Hand the bytes back as soon as a line terminator is present so a
+		// complete record is not held back on a sparse pipe or socket. The
+		// search only covers the bytes just appended, so it is linear over
+		// the stream. Long records contain no raw newline until their end
+		// (newlines inside quoted values are escaped), so their reads keep
+		// coalescing into the full-sized requests the scanner asks for.
+		if bytes.IndexByte(p[prev:total], '\n') >= 0 {
+			return total, nil
+		}
+	}
+	return total, nil
+}
+
 // NewDecoder returns a new decoder that reads from r.
 //
 // The decoder introduces its own buffering and may read data from r beyond
 // the logfmt records requested.
 func NewDecoder(r io.Reader) *Decoder {
 	dec := &Decoder{
-		s: bufio.NewScanner(r),
+		s: bufio.NewScanner(&coalescingReader{r: r}),
 	}
 	return dec
 }
@@ -38,7 +79,7 @@ func NewDecoder(r io.Reader) *Decoder {
 // If a log line is longer than the size argument, the Decoder will return
 // a bufio.ErrTooLong error.
 func NewDecoderSize(r io.Reader, size int) *Decoder {
-	scanner := bufio.NewScanner(r)
+	scanner := bufio.NewScanner(&coalescingReader{r: r})
 	scanner.Buffer(make([]byte, 0, size), size)
 	dec := &Decoder{
 		s: scanner,
@@ -174,38 +215,38 @@ qvalue:
 		invalidQuote = "invalid quoted value"
 	)
 
+	// Walk the quoted value once. A backslash starts a two-byte escape
+	// pair whose following byte is skipped verbatim; the first quote not
+	// consumed by such a pair closes the value. This is equivalent to the
+	// previous repeated IndexByte search, but linear in the value length:
+	// that search re-scanned the tail of the line for every escape, which
+	// made escape-dense (code/table) prompts quadratic.
+	open := dec.pos
+	i := open + 1
 	hasEsc := false
-	start = dec.pos
-	p := dec.pos + 1
-	for {
-		q := bytes.IndexByte(line[p:], '"')
-		if q < 0 {
-			break
-		}
-		q += p
-		b := bytes.IndexByte(line[p:q], '\\')
-		if b < 0 {
-			dec.pos = q + 1
+	for i < len(line) {
+		switch line[i] {
+		case '\\':
+			hasEsc = true
+			i += 2
+		case '"':
+			dec.pos = i + 1
 			if hasEsc {
-				v, ok := unquoteBytes(line[start:dec.pos])
+				v, ok := unquoteBytes(line[open:dec.pos])
 				if !ok {
 					dec.syntaxError(invalidQuote)
 					return false
 				}
 				dec.value = v
 			} else {
-				start++
-				end := dec.pos - 1
-				if end > start {
-					dec.value = line[start:end]
+				contentStart := open + 1
+				if i > contentStart {
+					dec.value = line[contentStart:i]
 				}
 			}
 			return true
-		}
-		hasEsc = true
-		p += b + 2
-		if p >= len(line) {
-			break
+		default:
+			i++
 		}
 	}
 	dec.pos = len(line)
