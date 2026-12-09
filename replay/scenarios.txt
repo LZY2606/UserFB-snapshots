@@ -1,0 +1,10 @@
+# One scenario per line, key=value (keys: see parse_scenario() in ptp_replay.c).
+# Times in seconds, offsets/delays in ns, oscillator error and drift in ppb.
+#
+# settle    : Sync count after which the 10 s average of the true offset
+#             stays inside +/-conv ns (settle_s: same, in seconds)
+# mean/std  : true slave offset over the second half of the run
+# drift_err : servo frequency estimate minus actual oscillator error (ppb)
+name=lab_8hz        log_sync=-3 osc=15000  init_drift=15000 owd=20000  jitter=100 s=6 duration=3600 seed=101
+name=lab_1hz_cold   log_sync=0  osc=-9000  owd=15000  jitter=80  s=5 duration=7200 seed=102
+name=restart_wan    log_sync=-3 osc=22000  init_drift=22000 owd=110000 jitter=120 s=6 conv=150 duration=600 seed=103
