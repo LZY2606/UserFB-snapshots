@@ -30,6 +30,7 @@
 #include <sys/stat.h>
 #include <string.h>
 #include <dirent.h>
+#include <errno.h>
 
 
 //include file with initial parameters
@@ -41,32 +42,34 @@
 
 //define lattice constants D3Q19 1/3 1/18 1/36, D2Q9 4/9 1/9 1/36
 #ifdef Lattice3D
-double D=3, Q=19, w1 = 18.0, w2 = 36;
+#define Q 19
+double w1 = 18.0, w2 = 36;
 double wi[19]= {1.0/3.0, 1.0/18.0, 1.0/36.0, 1.0/18.0, 1.0/36.0, 1.0/18.0, 1.0/36.0, 1.0/18.0, 1.0/36.0, 1.0/36.0, 1.0/18.0, 1.0/36.0, 1.0/36.0, 1.0/18.0, 1.0/36.0, 1.0/36.0, 1.0/36.0, 1.0/36.0, 1.0/36.0};
 #else
-int dz;
-double D=2, Q=9, w1 = 9.0, w2 = 36;
+#define Q 9
+double w1 = 9.0, w2 = 36;
 double wi[9]= {4.0/9.0, 1.0/9.0, 1.0/36.0, 1.0/9.0, 1.0/36.0, 1.0/9.0, 1.0/36.0, 1.0/9.0, 1.0/36.0};
 #endif
 double ex[19]= {0.0, 1.0, 1.0, 0.0,-1.0,-1.0,-1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0,-1.0,-1.0, 1.0};
 double ey[19]= {0.0, 0.0, 1.0, 1.0, 1.0, 0.0,-1.0,-1.0,-1.0, 1.0, 0.0,-1.0,-1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0};
 double ez[19]= {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0,-1.0,-1.0,-1.0, 1.0, 1.0,-1.0,-1.0};
 
+/// index of node (x,y,z) in the flat field arrays
+#define ID(x,y,z) ((((x)*ny)+(y))*nz+(z))
+/// index of distribution function k of node (x,y,z) in the flat arrays
+#define FQ(x,y,z,k) ((ID(x,y,z))*Q+(k))
+
 //define global variables
-int ***solid;
-double ***rho, ***ux, ***uy, ***uz, ***p;
-double ****fp, ****fn, ****tmp_f;
+int *solid;
+double *rho, *ux, *uy, *uz, *psi;
+double *fp, *fn, *tmp_f;
 FILE *errorfile;
 int x, y, z, k, t, bot, top, lef, rig, fro, bac, error;
-double feq[19], colision_operator[19], tmp_fn[19];
-double tmp, tmp_rho, tmp_phi, tmp_ux, tmp_uy, tmp_uz, vel1, vel2, vel3, uxyz2, tmp_fp, ux2, uy2, uz2, uxy, uxz, uyz, uxy2, uxz2, uyz2;
+double feq[19], tmp_fn[19];
+double tmp, tmp_rho, tmp_phi, tmp_ux, tmp_uy, tmp_uz, vel1, vel2, vel3, uxyz2, ux2, uy2, uz2, uxy, uxz, uyz, uxy2, uxz2, uyz2;
 double grad_phi_x, grad_phi_y, grad_phi_z, body_force_x, body_force_y, body_force_z;
-double Speed, step_now, time_now, T, rh, press, mass;
-
-//Function prototypes
-int*** init_mem_int3d(int nx, int ny, int nz);
-double*** init_mem_float3d(int nx, int ny, int nz);
-double**** init_mem_float4d(int nx, int ny, int nz, int nu);
+double force_x, force_y, force_z;
+double Speed, step_now, time_now, mass;
 
 //define function prototypes
 void initialize_memory();
@@ -76,14 +79,12 @@ void initialize_distrFunc();
 void finalise();
 void initialize_droplet(int dx, int dy, int dz, int dr, int drop);
 void update();
-void streaming(int x, int y, int z);
 void boundary(int x, int y, int z);
 void streaming_boundary(int x, int y, int z);
-void equlibrium();
 void outputSave();
 void massConservation();
-void writeVTK(int t, int nx, int ny, int nz, double ***rho, int write_rho, double ***pre, int write_pre, double ***ux, double ***uy, double ***uz, int write_vel, char *directory, char *filename);
-void write_collection_pvd(int t, int nx, int ny, int nz, double ***array, char *directory, char *filename);
+void writeVTK(int t, int nx, int ny, int nz, double *rho, int write_rho, double *pre, int write_pre, double *ux, double *uy, double *uz, int write_vel, char *directory, char *filename);
+void write_collection_pvd(int t, int nx, int ny, int nz, double *array, char *directory, char *filename);
 
 
 
@@ -121,22 +122,27 @@ int main(int argc, char **argv)
 
 void initialize_memory()
 {
+    int n;
     mass = 0;
     error = 0;
 #ifndef Lattice3D
     nz=1;
-    dz = 1;
 #endif
-    /// Allocate RAM memory
-    solid = init_mem_int3d(nx,ny,nz);
-    fp    = init_mem_float4d(nx,ny,nz,Q);
-    fn    = init_mem_float4d(nx,ny,nz,Q);
-    rho   = init_mem_float3d(nx,ny,nz);
-    ux    = init_mem_float3d(nx,ny,nz);
-    uy    = init_mem_float3d(nx,ny,nz);
-#ifdef Lattice3D
-    uz    = init_mem_float3d(nx,ny,nz);
-#endif
+    /// Allocate RAM memory (single contiguous block per field)
+    n     = nx*ny*nz;
+    solid = calloc(n, sizeof(*solid));
+    rho   = calloc(n, sizeof(*rho));
+    ux    = calloc(n, sizeof(*ux));
+    uy    = calloc(n, sizeof(*uy));
+    uz    = calloc(n, sizeof(*uz));
+    psi   = calloc(n, sizeof(*psi));
+    fp    = calloc((size_t)n*Q, sizeof(*fp));
+    fn    = calloc((size_t)n*Q, sizeof(*fn));
+    if (solid==NULL || rho==NULL || ux==NULL || uy==NULL || uz==NULL || psi==NULL || fp==NULL || fn==NULL)
+    {
+        printf("Memory allocation failed. Exiting....");
+        exit(1);
+    }
 
 #ifdef MultiPhase
 #else
@@ -145,7 +151,7 @@ void initialize_memory()
     G = 0.0;
 #endif
 
-    write_collection_pvd(t, nx, ny, nz, &rho[0], "output", "openLBMflow");
+    write_collection_pvd(t, nx, ny, nz, rho, "output", "openLBMflow");
 }
 
 void initialize_boundary(int boundary_bot, int boundary_top, int boundary_lef, int boundary_rig, int boundary_fro, int boundary_bac, double rho_boundary)
@@ -157,7 +163,7 @@ void initialize_boundary(int boundary_bot, int boundary_top, int boundary_lef, i
         {
             for (z=0; z<nz; z++)
             {
-                solid[x][y][z] = 0;
+                solid[ID(x,y,z)] = 0;
             }
         }
     }
@@ -170,25 +176,25 @@ void initialize_boundary(int boundary_bot, int boundary_top, int boundary_lef, i
             if (boundary_bot>0)
             {
                 y=0;      // node on bottom boundary
-                solid[x][y][z] = 1;
-                rho[x][y][z] = rho_boundary*(rhoh-rhol)+rhol;
+                solid[ID(x,y,z)] = 1;
+                rho[ID(x,y,z)] = rho_boundary*(rhoh-rhol)+rhol;
                 if (bot_wall_speed!=0)
                 {
-                    ux[x][y][z]=bot_wall_speed;
-                    uy[x][y][z]=0;
-                    uz[x][y][z]=0;
+                    ux[ID(x,y,z)]=bot_wall_speed;
+                    uy[ID(x,y,z)]=0;
+                    uz[ID(x,y,z)]=0;
                 }
             }
             if (boundary_top>0)
             {
                 y=ny-1;    // node on top boundary
-                solid[x][y][z] = 2;
-                rho[x][y][z] = rho_boundary*(rhoh-rhol)+rhol;
+                solid[ID(x,y,z)] = 2;
+                rho[ID(x,y,z)] = rho_boundary*(rhoh-rhol)+rhol;
                 if (top_wall_speed!=0)
                 {
-                    ux[x][y][z]=top_wall_speed;
-                    uy[x][y][z]=0;
-                    uz[x][y][z]=0;
+                    ux[ID(x,y,z)]=top_wall_speed;
+                    uy[ID(x,y,z)]=0;
+                    uz[ID(x,y,z)]=0;
                 }
             }
         }
@@ -201,14 +207,14 @@ void initialize_boundary(int boundary_bot, int boundary_top, int boundary_lef, i
             if (boundary_lef>0)
             {
                 x=0;      // node on left boundary
-                solid[x][y][z] = 3;
-                rho[x][y][z] = rho_boundary*(rhoh-rhol)+rhol;
+                solid[ID(x,y,z)] = 3;
+                rho[ID(x,y,z)] = rho_boundary*(rhoh-rhol)+rhol;
             }
             if (boundary_rig>0)
             {
                 x=nx-1;    // node on right boundary
-                solid[x][y][z] = 4;
-                rho[x][y][z] = rho_boundary*(rhoh-rhol)+rhol;
+                solid[ID(x,y,z)] = 4;
+                rho[ID(x,y,z)] = rho_boundary*(rhoh-rhol)+rhol;
             }
         }
     }
@@ -220,14 +226,14 @@ void initialize_boundary(int boundary_bot, int boundary_top, int boundary_lef, i
             if (boundary_fro>0)
             {
                 z=0;       // node on front boundary
-                solid[x][y][z] = 5;
-                rho[x][y][z] = rho_boundary*(rhoh-rhol)+rhol;
+                solid[ID(x,y,z)] = 5;
+                rho[ID(x,y,z)] = rho_boundary*(rhoh-rhol)+rhol;
             }
             if (boundary_bac>0)
             {
                 z=nz-1;    // node on back boundary
-                solid[x][y][z] = 6;
-                rho[x][y][z] = rho_boundary*(rhoh-rhol)+rhol;
+                solid[ID(x,y,z)] = 6;
+                rho[ID(x,y,z)] = rho_boundary*(rhoh-rhol)+rhol;
             }
         }
     }
@@ -241,9 +247,9 @@ void initialize_density(double density)
         {
             for (z=0; z<nz; z++)
             {
-                if (solid[x][y][z] == 0)
+                if (solid[ID(x,y,z)] == 0)
                 {
-                    rho[x][y][z] = density;
+                    rho[ID(x,y,z)] = density;
                 }
             }
         }
@@ -268,26 +274,30 @@ void initialize_distrFunc()
         {
             for (z=0; z<nz; z++)
             {
-                if (solid[x][y][z] == 0)
+#ifdef MultiPhase
+                //effective mass of solid nodes (wall density is constant)
+                psi[ID(x,y,z)] = PSI(rho[ID(x,y,z)]);
+#endif
+                if (solid[ID(x,y,z)] == 0)
                 {
-                    ux[x][y][z] = tmp_ux;
-                    uy[x][y][z] = tmp_uy;
+                    ux[ID(x,y,z)] = tmp_ux;
+                    uy[ID(x,y,z)] = tmp_uy;
 #ifdef Lattice3D
-                    uz[x][y][z] = tmp_uz;
+                    uz[ID(x,y,z)] = tmp_uz;
 #endif
                     for (k=0; k<Q; k++)
                     {
 #ifdef Lattice3D
-                        vel1 = ex[k]*ux[x][y][z] + ey[k]*uy[x][y][z] + ez[k]*uz[x][y][z];
-                        vel3 = ux[x][y][z]*ux[x][y][z] + uy[x][y][z]*uy[x][y][z] +  uz[x][y][z]*uz[x][y][z];
+                        vel1 = ex[k]*ux[ID(x,y,z)] + ey[k]*uy[ID(x,y,z)] + ez[k]*uz[ID(x,y,z)];
+                        vel3 = ux[ID(x,y,z)]*ux[ID(x,y,z)] + uy[ID(x,y,z)]*uy[ID(x,y,z)] +  uz[ID(x,y,z)]*uz[ID(x,y,z)];
 #else
-                        vel1 = ex[k]*ux[x][y][z] + ey[k]*uy[x][y][z];
-                        vel3 = ux[x][y][z]*ux[x][y][z] + uy[x][y][z]*uy[x][y][z];
+                        vel1 = ex[k]*ux[ID(x,y,z)] + ey[k]*uy[ID(x,y,z)];
+                        vel3 = ux[ID(x,y,z)]*ux[ID(x,y,z)] + uy[ID(x,y,z)]*uy[ID(x,y,z)];
 #endif
                         vel2 = vel1 * vel1;
-                        feq[k] = wi[k]*rho[x][y][z]*(1.0 + 3.0*vel1 + 4.5*vel2 - 1.5*vel3);
-                        fp[x][y][z][k] = feq[k];
-                        fn[x][y][z][k] = feq[k];
+                        feq[k] = wi[k]*rho[ID(x,y,z)]*(1.0 + 3.0*vel1 + 4.5*vel2 - 1.5*vel3);
+                        fp[FQ(x,y,z,k)] = feq[k];
+                        fn[FQ(x,y,z,k)] = feq[k];
                     } //end of k loop
                 } //end of solid
             }//end of z loop
@@ -304,7 +314,7 @@ void initialize_droplet(int dx, int dy, int dz, int dr, int drop)
         {
             for (z=0; z<nz; z++)
             {
-                if (solid[x][y][z] == 0)
+                if (solid[ID(x,y,z)] == 0)
                 {
                     double dx2, dy2, dz2, radius;
                     dx2 = ((double)(x - dx))*((double)(x - dx));
@@ -316,7 +326,7 @@ void initialize_droplet(int dx, int dy, int dz, int dr, int drop)
 #endif
                     radius  = sqrt(dx2 + dy2 + dz2);
                     tmp = 0.5 * ( (rhoh + rhol) - drop * (rhoh - rhol) * tanh ((radius - dr) / ifaceW * 2.0) );
-                    if (tmp>rho[x][y][z]) rho[x][y][z] = tmp;
+                    if (tmp>rho[ID(x,y,z)]) rho[ID(x,y,z)] = tmp;
                 }
             }
         }
@@ -325,26 +335,30 @@ void initialize_droplet(int dx, int dy, int dz, int dr, int drop)
 
 void update()
 {
-    //Calculate rho, u,v
+    int id, dR, dL, dT, dB;
+    int sx = ny*nz;  //stride between x-planes in the flat arrays
+    int sy = nz;     //stride between y-rows in the flat arrays
+#ifdef Lattice3D
+    int dBac, dFro;
+#endif
+
+    //First sweep: density and Shan-Chen effective mass from the current
+    //distribution functions. The interaction force below is computed from
+    //this consistent density field (computing it node by node while
+    //overwriting rho would mix old and new densities and break the
+    //symmetry of the force).
+    id = 0;
     for (x=0; x<nx; x++)
     {
         for (y=0; y<ny; y++)
         {
-            for (z=0; z<nz; z++)
+            for (z=0; z<nz; z++, id++)
             {
-                if (solid[x][y][z]==0)
+                if (solid[id]==0)
                 {
-                    //calculate rho and ux, uy
-#ifdef Lattice3D
-                    tmp_rho =  fp[x][y][z][0]+fp[x][y][z][1]+fp[x][y][z][2]+fp[x][y][z][3]+fp[x][y][z][4]+fp[x][y][z][5]+fp[x][y][z][6]+fp[x][y][z][7]+fp[x][y][z][8]+fp[x][y][z][9]+fp[x][y][z][10]+fp[x][y][z][11]+fp[x][y][z][12]+fp[x][y][z][13]+fp[x][y][z][14]+fp[x][y][z][15]+fp[x][y][z][16]+fp[x][y][z][17]+fp[x][y][z][18];
-                    tmp_ux  = (fp[x][y][z][1]+fp[x][y][z][2]+fp[x][y][z][8]-fp[x][y][z][4]-fp[x][y][z][5]-fp[x][y][z][6]+fp[x][y][z][15]+fp[x][y][z][18]-fp[x][y][z][16]-fp[x][y][z][17])/tmp_rho;
-                    tmp_uy  = (fp[x][y][z][2]+fp[x][y][z][3]+fp[x][y][z][4]-fp[x][y][z][6]-fp[x][y][z][7]-fp[x][y][z][8]+fp[x][y][z][9]+fp[x][y][z][14]-fp[x][y][z][11]-fp[x][y][z][12])/tmp_rho;
-                    tmp_uz  = (fp[x][y][z][9]+fp[x][y][z][10]+fp[x][y][z][11]-fp[x][y][z][12]-fp[x][y][z][13]-fp[x][y][z][14]+fp[x][y][z][15]+fp[x][y][z][16]-fp[x][y][z][17]-fp[x][y][z][18])/tmp_rho;
-#else
-                    tmp_rho =  fp[x][y][z][0]+fp[x][y][z][1]+fp[x][y][z][2]+fp[x][y][z][3]+fp[x][y][z][4]+fp[x][y][z][5]+fp[x][y][z][6]+fp[x][y][z][7]+fp[x][y][z][8];
-                    tmp_ux  = (fp[x][y][z][1]+fp[x][y][z][2]+fp[x][y][z][8]-fp[x][y][z][4]-fp[x][y][z][5]-fp[x][y][z][6])/tmp_rho;
-                    tmp_uy  = (fp[x][y][z][2]+fp[x][y][z][3]+fp[x][y][z][4]-fp[x][y][z][6]-fp[x][y][z][7]-fp[x][y][z][8])/tmp_rho;
-#endif
+                    double *f = &fp[id*Q];
+                    tmp_rho = 0.0;
+                    for (k=0; k<Q; k++) tmp_rho += f[k];
                     if ( (tmp_rho!=tmp_rho)&&(error == 0) )
                     {
                         error = 1;
@@ -353,59 +367,93 @@ void update()
                         fprintf(errorfile, "Exit with error in node x=%d y=%d z=%d at Timestep=%d\n", x, y, z, t);
                         fclose(errorfile);
                     }
-                    //body force
-                    tmp_ux += tau*body_force_x;
-                    tmp_uy += tau*body_force_y;
-#ifdef Lattice3D
-                    tmp_uz += tau*body_force_z;
-#endif
-                    rho[x][y][z] = tmp_rho;
+                    rho[id] = tmp_rho;
 #ifdef MultiPhase
-                    bot = (y+ny-1)%ny;
-                    top = (y+1)%ny;
-                    lef = (x+nx-1)%nx;
-                    rig = (x+1)%nx;
-#ifdef Lattice3D
-                    fro = (z+nz-1)%nz;
-                    bac = (z+1)%nz;
+                    psi[id] = PSI(tmp_rho);
 #endif
-                    tmp_phi = PSI(tmp_rho);
+                }
+            }
+        }
+    }
+
+    //Second sweep: velocity, interaction force, collision and streaming
+    {
+    double itau = 1.0/tau;      //inverse relaxation time
+    double omtau = 1.0 - itau;  //1 - 1/tau
+    double irho, grho, wrho;
+    id = 0;
+    for (x=0; x<nx; x++)
+    {
+        for (y=0; y<ny; y++)
+        {
+            for (z=0; z<nz; z++, id++)
+            {
+                if (solid[id]==0)
+                {
+                    double *f = &fp[id*Q];
+                    //calculate ux, uy
+                    tmp_rho = rho[id];
+                    irho = 1.0/tmp_rho;
+#ifdef Lattice3D
+                    tmp_ux  = (f[1]+f[2]+f[8]-f[4]-f[5]-f[6]+f[15]+f[18]-f[16]-f[17])*irho;
+                    tmp_uy  = (f[2]+f[3]+f[4]-f[6]-f[7]-f[8]+f[9]+f[14]-f[11]-f[12])*irho;
+                    tmp_uz  = (f[9]+f[10]+f[11]-f[12]-f[13]-f[14]+f[15]+f[16]-f[17]-f[18])*irho;
+#else
+                    tmp_ux  = (f[1]+f[2]+f[8]-f[4]-f[5]-f[6])*irho;
+                    tmp_uy  = (f[2]+f[3]+f[4]-f[6]-f[7]-f[8])*irho;
+#endif
+                    //body force
+                    force_x = body_force_x;
+                    force_y = body_force_y;
+#ifdef Lattice3D
+                    force_z = body_force_z;
+#endif
+                    //offsets of the periodic neighbour nodes
+                    dR = (x+1<nx) ?  sx : -(nx-1)*sx;
+                    dL = (x>0)    ? -sx :  (nx-1)*sx;
+                    dT = (y+1<ny) ?  sy : -(ny-1)*sy;
+                    dB = (y>0)    ? -sy :  (ny-1)*sy;
+#ifdef Lattice3D
+                    dBac = (z+1<nz) ?  1 : -(nz-1);
+                    dFro = (z>0)    ? -1 :  (nz-1);
+#endif
+#ifdef MultiPhase
+                    tmp_phi = psi[id];
                     // calculate gradient psi-gradient
-                    grad_phi_x = (PSI(rho[rig][y][z])-PSI(rho[lef][y][z]))/w1;
-                    grad_phi_y = (PSI(rho[x][top][z])-PSI(rho[x][bot][z]))/w1;
-                    grad_phi_x+= (PSI(rho[rig][top][z])-PSI(rho[lef][top][z])+PSI(rho[rig][bot][z])-PSI(rho[lef][bot][z]))/w2;
-                    grad_phi_y+= (PSI(rho[rig][top][z])+PSI(rho[lef][top][z])-PSI(rho[lef][bot][z])-PSI(rho[rig][bot][z]))/w2;
+                    grad_phi_x = (psi[id+dR]-psi[id+dL])/w1;
+                    grad_phi_y = (psi[id+dT]-psi[id+dB])/w1;
+                    grad_phi_x+= (psi[id+dR+dT]-psi[id+dL+dT]+psi[id+dR+dB]-psi[id+dL+dB])/w2;
+                    grad_phi_y+= (psi[id+dR+dT]+psi[id+dL+dT]-psi[id+dL+dB]-psi[id+dR+dB])/w2;
 #ifdef Lattice3D
                     // 3d part
-                    grad_phi_z = (PSI(rho[x][y][bac])-PSI(rho[x][y][fro]))/w1;
-                    grad_phi_z+= (PSI(rho[rig][y][bac])+PSI(rho[lef][y][bac])-PSI(rho[lef][y][fro])-PSI(rho[rig][y][fro]))/w2;
-                    grad_phi_x+= (PSI(rho[rig][y][bac])-PSI(rho[lef][y][bac])+PSI(rho[rig][y][fro])-PSI(rho[lef][y][fro]))/w2;
-                    grad_phi_y+= (PSI(rho[x][top][bac])+PSI(rho[x][top][fro])-PSI(rho[x][bot][bac])-PSI(rho[x][bot][fro]))/w2;
-                    grad_phi_z+= (PSI(rho[x][top][bac])+PSI(rho[x][bot][bac])-PSI(rho[x][bot][fro])-PSI(rho[x][top][fro]))/w2;
+                    grad_phi_z = (psi[id+dBac]-psi[id+dFro])/w1;
+                    grad_phi_z+= (psi[id+dR+dBac]+psi[id+dL+dBac]-psi[id+dL+dFro]-psi[id+dR+dFro])/w2;
+                    grad_phi_x+= (psi[id+dR+dBac]-psi[id+dL+dBac]+psi[id+dR+dFro]-psi[id+dL+dFro])/w2;
+                    grad_phi_y+= (psi[id+dT+dBac]+psi[id+dT+dFro]-psi[id+dB+dBac]-psi[id+dB+dFro])/w2;
+                    grad_phi_z+= (psi[id+dT+dBac]+psi[id+dB+dBac]-psi[id+dB+dFro]-psi[id+dT+dFro])/w2;
 #endif
-                    // interparticule potential in equilibrium velocity
-                    tmp_ux += tau*(-G*tmp_phi*grad_phi_x)/tmp_rho;
-                    tmp_uy += tau*(-G*tmp_phi*grad_phi_y)/tmp_rho;
+                    // interparticule potential
+                    grho = -G*tmp_phi*irho;
+                    force_x += grho*grad_phi_x;
+                    force_y += grho*grad_phi_y;
 #ifdef Lattice3D
-                    tmp_uz += tau*(-G*tmp_phi*grad_phi_z)/tmp_rho;
+                    force_z += grho*grad_phi_z;
+#endif
+#endif //end MultiPhase
+
+                    //interparticule potential in equilibrium velocity
+                    tmp_ux += tau*force_x;
+                    tmp_uy += tau*force_y;
+#ifdef Lattice3D
+                    tmp_uz += tau*force_z;
 #endif
 
-#else //SinglePhase
-                    bot = (y+ny-1)%ny;
-                    top = (y+1)%ny;
-                    lef = (x+nx-1)%nx;
-                    rig = (x+1)%nx;
+                    //store the macroscopic fluid velocity for output
+                    //(equilibrium velocity corrected by half the force)
+                    ux[id] = tmp_ux - (tau-0.5)*force_x;
+                    uy[id] = tmp_uy - (tau-0.5)*force_y;
 #ifdef Lattice3D
-                    fro = (z+nz-1)%nz;
-                    bac = (z+1)%nz;
-#endif
-
-#endif //end Single/Multi Phase
-
-                    ux[x][y][z] = tmp_ux;
-                    uy[x][y][z] = tmp_uy;
-#ifdef Lattice3D
-                    uz[x][y][z] = tmp_uz;
+                    uz[id] = tmp_uz - (tau-0.5)*force_z;
                     uxyz2 = (tmp_ux)*(tmp_ux) + (tmp_uy)*(tmp_uy) + (tmp_uz)*(tmp_uz);
 #else
                     uxyz2 = (tmp_ux)*(tmp_ux) + (tmp_uy)*(tmp_uy);
@@ -420,33 +468,56 @@ void update()
                     uxz = 2.0*tmp_ux*tmp_uz;
                     uyz = 2.0*tmp_uy*tmp_uz;
 
-                    tmp_fn[0] = fp[x][y][z][0] - (fp[x][y][z][0] - (wi[0]*tmp_rho*(1.0 - 1.5*uxyz2)))/tau;
-                    tmp_fn[1] = fp[x][y][z][1] - (fp[x][y][z][1] - (wi[1]*tmp_rho*(1.0 + 3.0*tmp_ux             + 4.5*ux2        - 1.5*uxyz2)))/tau;
-                    tmp_fn[2] = fp[x][y][z][2] - (fp[x][y][z][2] - (wi[2]*tmp_rho*(1.0 + 3.0*(+tmp_ux+tmp_uy)   + 4.5*(uxy2+uxy) - 1.5*uxyz2)))/tau;
-                    tmp_fn[3] = fp[x][y][z][3] - (fp[x][y][z][3] - (wi[3]*tmp_rho*(1.0 + 3.0*tmp_uy             + 4.5*uy2        - 1.5*uxyz2)))/tau;
-                    tmp_fn[4] = fp[x][y][z][4] - (fp[x][y][z][4] - (wi[4]*tmp_rho*(1.0 + 3.0*(-tmp_ux+tmp_uy)   + 4.5*(uxy2-uxy) - 1.5*uxyz2)))/tau;
-                    tmp_fn[5] = fp[x][y][z][5] - (fp[x][y][z][5] - (wi[5]*tmp_rho*(1.0 - 3.0*tmp_ux             + 4.5*ux2        - 1.5*uxyz2)))/tau;
-                    tmp_fn[6] = fp[x][y][z][6] - (fp[x][y][z][6] - (wi[6]*tmp_rho*(1.0 + 3.0*(-tmp_ux-tmp_uy)   + 4.5*(uxy2+uxy) - 1.5*uxyz2)))/tau;
-                    tmp_fn[7] = fp[x][y][z][7] - (fp[x][y][z][7] - (wi[7]*tmp_rho*(1.0 - 3.0*tmp_uy             + 4.5*uy2        - 1.5*uxyz2)))/tau;
-                    tmp_fn[8] = fp[x][y][z][8] - (fp[x][y][z][8] - (wi[8]*tmp_rho*(1.0 + 3.0*(+tmp_ux-tmp_uy)   + 4.5*(uxy2-uxy) - 1.5*uxyz2)))/tau;
+                    wrho = tmp_rho*itau; //rho/tau used by the equilibrium below
+                    tmp_fn[0] = f[0]*omtau + (wi[0]*wrho*(1.0 - 1.5*uxyz2));
+                    tmp_fn[1] = f[1]*omtau + (wi[1]*wrho*(1.0 + 3.0*tmp_ux             + 4.5*ux2        - 1.5*uxyz2));
+                    tmp_fn[2] = f[2]*omtau + (wi[2]*wrho*(1.0 + 3.0*(+tmp_ux+tmp_uy)   + 4.5*(uxy2+uxy) - 1.5*uxyz2));
+                    tmp_fn[3] = f[3]*omtau + (wi[3]*wrho*(1.0 + 3.0*tmp_uy             + 4.5*uy2        - 1.5*uxyz2));
+                    tmp_fn[4] = f[4]*omtau + (wi[4]*wrho*(1.0 + 3.0*(-tmp_ux+tmp_uy)   + 4.5*(uxy2-uxy) - 1.5*uxyz2));
+                    tmp_fn[5] = f[5]*omtau + (wi[5]*wrho*(1.0 - 3.0*tmp_ux             + 4.5*ux2        - 1.5*uxyz2));
+                    tmp_fn[6] = f[6]*omtau + (wi[6]*wrho*(1.0 + 3.0*(-tmp_ux-tmp_uy)   + 4.5*(uxy2+uxy) - 1.5*uxyz2));
+                    tmp_fn[7] = f[7]*omtau + (wi[7]*wrho*(1.0 - 3.0*tmp_uy             + 4.5*uy2        - 1.5*uxyz2));
+                    tmp_fn[8] = f[8]*omtau + (wi[8]*wrho*(1.0 + 3.0*(+tmp_ux-tmp_uy)   + 4.5*(uxy2-uxy) - 1.5*uxyz2));
 #ifdef Lattice3D
-                    tmp_fn[9]  = fp[x][y][z][9]  - (fp[x][y][z][9]  - (wi[9] *tmp_rho*(1.0 + 3.0*(+tmp_uy+tmp_uz)   + 4.5*(uyz2+uyz) - 1.5*uxyz2)))/tau;
-                    tmp_fn[10] = fp[x][y][z][10] - (fp[x][y][z][10] - (wi[10]*tmp_rho*(1.0 + 3.0*(+tmp_uz       )   + 4.5*(uz2     ) - 1.5*uxyz2)))/tau;
-                    tmp_fn[11] = fp[x][y][z][11] - (fp[x][y][z][11] - (wi[11]*tmp_rho*(1.0 + 3.0*(-tmp_uy+tmp_uz)   + 4.5*(uyz2-uyz) - 1.5*uxyz2)))/tau;
-                    tmp_fn[12] = fp[x][y][z][12] - (fp[x][y][z][12] - (wi[12]*tmp_rho*(1.0 + 3.0*(-tmp_uy-tmp_uz)   + 4.5*(uyz2+uyz) - 1.5*uxyz2)))/tau;
-                    tmp_fn[13] = fp[x][y][z][13] - (fp[x][y][z][13] - (wi[13]*tmp_rho*(1.0 + 3.0*(-tmp_uz       )   + 4.5*(uz2     ) - 1.5*uxyz2)))/tau;
-                    tmp_fn[14] = fp[x][y][z][14] - (fp[x][y][z][14] - (wi[14]*tmp_rho*(1.0 + 3.0*(+tmp_uy-tmp_uz)   + 4.5*(uyz2-uyz) - 1.5*uxyz2)))/tau;
-                    tmp_fn[15] = fp[x][y][z][15] - (fp[x][y][z][15] - (wi[15]*tmp_rho*(1.0 + 3.0*(+tmp_ux+tmp_uz)   + 4.5*(uxz2+uxz) - 1.5*uxyz2)))/tau;
-                    tmp_fn[16] = fp[x][y][z][16] - (fp[x][y][z][16] - (wi[16]*tmp_rho*(1.0 + 3.0*(-tmp_ux+tmp_uz)   + 4.5*(uxz2-uxz) - 1.5*uxyz2)))/tau;
-                    tmp_fn[17] = fp[x][y][z][17] - (fp[x][y][z][17] - (wi[17]*tmp_rho*(1.0 + 3.0*(-tmp_ux-tmp_uz)   + 4.5*(uxz2+uxz) - 1.5*uxyz2)))/tau;
-                    tmp_fn[18] = fp[x][y][z][18] - (fp[x][y][z][18] - (wi[18]*tmp_rho*(1.0 + 3.0*(+tmp_ux-tmp_uz)   + 4.5*(uxz2-uxz) - 1.5*uxyz2)))/tau;
+                    tmp_fn[9]  = f[9]*omtau  + (wi[9] *wrho*(1.0 + 3.0*(+tmp_uy+tmp_uz)   + 4.5*(uyz2+uyz) - 1.5*uxyz2));
+                    tmp_fn[10] = f[10]*omtau + (wi[10]*wrho*(1.0 + 3.0*(+tmp_uz       )   + 4.5*(uz2     ) - 1.5*uxyz2));
+                    tmp_fn[11] = f[11]*omtau + (wi[11]*wrho*(1.0 + 3.0*(-tmp_uy+tmp_uz)   + 4.5*(uyz2-uyz) - 1.5*uxyz2));
+                    tmp_fn[12] = f[12]*omtau + (wi[12]*wrho*(1.0 + 3.0*(-tmp_uy-tmp_uz)   + 4.5*(uyz2+uyz) - 1.5*uxyz2));
+                    tmp_fn[13] = f[13]*omtau + (wi[13]*wrho*(1.0 + 3.0*(-tmp_uz       )   + 4.5*(uz2     ) - 1.5*uxyz2));
+                    tmp_fn[14] = f[14]*omtau + (wi[14]*wrho*(1.0 + 3.0*(+tmp_uy-tmp_uz)   + 4.5*(uyz2-uyz) - 1.5*uxyz2));
+                    tmp_fn[15] = f[15]*omtau + (wi[15]*wrho*(1.0 + 3.0*(+tmp_ux+tmp_uz)   + 4.5*(uxz2+uxz) - 1.5*uxyz2));
+                    tmp_fn[16] = f[16]*omtau + (wi[16]*wrho*(1.0 + 3.0*(-tmp_ux+tmp_uz)   + 4.5*(uxz2-uxz) - 1.5*uxyz2));
+                    tmp_fn[17] = f[17]*omtau + (wi[17]*wrho*(1.0 + 3.0*(-tmp_ux-tmp_uz)   + 4.5*(uxz2+uxz) - 1.5*uxyz2));
+                    tmp_fn[18] = f[18]*omtau + (wi[18]*wrho*(1.0 + 3.0*(+tmp_ux-tmp_uz)   + 4.5*(uxz2-uxz) - 1.5*uxyz2));
 #endif
 
-                    streaming(x, y, z);
+                    //streaming to the neighbour nodes
+                    fn[(id)*Q+0]          = tmp_fn[0];
+                    fn[(id+dR)*Q+1]       = tmp_fn[1];
+                    fn[(id+dR+dT)*Q+2]    = tmp_fn[2];
+                    fn[(id+dT)*Q+3]       = tmp_fn[3];
+                    fn[(id+dL+dT)*Q+4]    = tmp_fn[4];
+                    fn[(id+dL)*Q+5]       = tmp_fn[5];
+                    fn[(id+dL+dB)*Q+6]    = tmp_fn[6];
+                    fn[(id+dB)*Q+7]       = tmp_fn[7];
+                    fn[(id+dR+dB)*Q+8]    = tmp_fn[8];
+#ifdef Lattice3D
+                    fn[(id+dT+dBac)*Q+9]  = tmp_fn[9];
+                    fn[(id+dBac)*Q+10]    = tmp_fn[10];
+                    fn[(id+dB+dBac)*Q+11] = tmp_fn[11];
+                    fn[(id+dB+dFro)*Q+12] = tmp_fn[12];
+                    fn[(id+dFro)*Q+13]    = tmp_fn[13];
+                    fn[(id+dT+dFro)*Q+14] = tmp_fn[14];
+                    fn[(id+dR+dBac)*Q+15] = tmp_fn[15];
+                    fn[(id+dL+dBac)*Q+16] = tmp_fn[16];
+                    fn[(id+dL+dFro)*Q+17] = tmp_fn[17];
+                    fn[(id+dR+dFro)*Q+18] = tmp_fn[18];
+#endif
                 }
             }
         }
     }
+    } //end of second sweep
 
     for (x=0; x<nx; x++)
     {
@@ -454,7 +525,7 @@ void update()
         {
             for (z=0; z<nz; z++)
             {
-                if (solid[x][y][z]!=0)
+                if (solid[ID(x,y,z)]!=0)
                 {
                     boundary(x, y, z);
                     streaming_boundary(x, y, z);
@@ -468,90 +539,56 @@ void update()
     fn  = tmp_f;
 }
 
-void streaming(int x, int y, int z)
-{
-    top = (y+1)%ny;
-    bot = (y+ny-1)%ny;
-    rig = (x+1)%nx;
-    lef = (x+nx-1)%nx;
-
-    fn[x][y][z][0]     = tmp_fn[0];
-    fn[rig][y][z][1]   = tmp_fn[1];
-    fn[rig][top][z][2] = tmp_fn[2];
-    fn[x][top][z][3]   = tmp_fn[3];
-    fn[lef][top][z][4] = tmp_fn[4];
-    fn[lef][y][z][5]   = tmp_fn[5];
-    fn[lef][bot][z][6] = tmp_fn[6];
-    fn[x][bot][z][7]   = tmp_fn[7];
-    fn[rig][bot][z][8] = tmp_fn[8];
-
-#ifdef Lattice3D
-    bac = (z+1)%nz;
-    fro = (z+nz-1)%nz;
-
-    fn[x][top][bac][9]  = tmp_fn[9];
-    fn[x][y][bac][10]   = tmp_fn[10];
-    fn[x][bot][bac][11] = tmp_fn[11];
-    fn[x][bot][fro][12] = tmp_fn[12];
-    fn[x][y][fro][13]   = tmp_fn[13];
-    fn[x][top][fro][14] = tmp_fn[14];
-    fn[rig][y][bac][15] = tmp_fn[15];
-    fn[lef][y][bac][16] = tmp_fn[16];
-    fn[lef][y][fro][17] = tmp_fn[17];
-    fn[rig][y][fro][18] = tmp_fn[18];
-#endif
-}
-
 void boundary(int x, int y, int z)
 {
     // Half-Way bounce back
-    tmp = fn[x][y][z][1];
-    fn[x][y][z][1] = fn[x][y][z][5];
-    fn[x][y][z][5] = tmp;
+    tmp = fn[FQ(x,y,z,1)];
+    fn[FQ(x,y,z,1)] = fn[FQ(x,y,z,5)];
+    fn[FQ(x,y,z,5)] = tmp;
 
-    tmp = fn[x][y][z][2];
-    fn[x][y][z][2] = fn[x][y][z][6];
-    fn[x][y][z][6] = tmp;
+    tmp = fn[FQ(x,y,z,2)];
+    fn[FQ(x,y,z,2)] = fn[FQ(x,y,z,6)];
+    fn[FQ(x,y,z,6)] = tmp;
 
-    tmp = fn[x][y][z][3];
-    fn[x][y][z][3] = fn[x][y][z][7];
-    fn[x][y][z][7] = tmp;
+    tmp = fn[FQ(x,y,z,3)];
+    fn[FQ(x,y,z,3)] = fn[FQ(x,y,z,7)];
+    fn[FQ(x,y,z,7)] = tmp;
 
-    tmp = fn[x][y][z][4];
-    fn[x][y][z][4] = fn[x][y][z][8];
-    fn[x][y][z][8] = tmp;
+    tmp = fn[FQ(x,y,z,4)];
+    fn[FQ(x,y,z,4)] = fn[FQ(x,y,z,8)];
+    fn[FQ(x,y,z,8)] = tmp;
 
     if (top_wall_speed != 0) //mouving top wall
     {
-        fn[x][y][z][6] -= top_wall_speed*rho[x][y][z]/6;
-        fn[x][y][z][8] += top_wall_speed/rho[x][y][z]/6;
+        fn[FQ(x,y,z,6)] -= top_wall_speed*rho[ID(x,y,z)]/6;
+        fn[FQ(x,y,z,8)] += top_wall_speed*rho[ID(x,y,z)]/6;
     }
     if (bot_wall_speed != 0) //mouving bottom wall
     {
-        fn[x][y][z][2] += bot_wall_speed*rho[x][y][z]/6;
-        fn[x][y][z][4] -= bot_wall_speed/rho[x][y][z]/6;
+        fn[FQ(x,y,z,2)] += bot_wall_speed*rho[ID(x,y,z)]/6;
+        fn[FQ(x,y,z,4)] -= bot_wall_speed*rho[ID(x,y,z)]/6;
     }
 
 #ifdef Lattice3D
-    tmp = fn[x][y][z][9];
-    fn[x][y][z][9] = fn[x][y][z][12];
-    fn[x][y][z][12] = tmp;
+    tmp = fn[FQ(x,y,z,9)];
+    fn[FQ(x,y,z,9)] = fn[FQ(x,y,z,12)];
+    fn[FQ(x,y,z,12)] = tmp;
 
-    tmp = fn[x][y][z][10];
-    fn[x][y][z][10] = fn[x][y][z][13];
-    fn[x][y][z][13] = tmp;
+    tmp = fn[FQ(x,y,z,10)];
+    fn[FQ(x,y,z,10)] = fn[FQ(x,y,z,13)];
+    fn[FQ(x,y,z,13)] = tmp;
 
-    tmp = fn[x][y][z][14];
-    fn[x][y][z][14] = fn[x][y][z][11];
-    fn[x][y][z][11] = tmp;
+    tmp = fn[FQ(x,y,z,14)];
+    fn[FQ(x,y,z,14)] = fn[FQ(x,y,z,11)];
+    fn[FQ(x,y,z,11)] = tmp;
 
-    tmp = fn[x][y][z][15];
-    fn[x][y][z][15] = fn[x][y][z][17];
-    fn[x][y][z][17] = tmp;
+    tmp = fn[FQ(x,y,z,15)];
+    fn[FQ(x,y,z,15)] = fn[FQ(x,y,z,17)];
+    fn[FQ(x,y,z,17)] = tmp;
 
-    tmp = fn[x][y][z][18];
-    fn[x][y][z][18] = fn[x][y][z][16];
-    fn[x][y][z][16] = tmp;
+    tmp = fn[FQ(x,y,z,18)];
+    fn[FQ(x,y,z,18)] = fn[FQ(x,y,z,16)];
+    fn[FQ(x,y,z,16)] = tmp;
 #endif
 }
 
@@ -562,166 +599,37 @@ void streaming_boundary(int x, int y, int z)
     rig = (x+1)%nx;
     lef = (x+nx-1)%nx;
 
-    fn[x][y][z][0]     = fn[x][y][z][0];
-    fn[rig][y][z][1]   = fn[x][y][z][1];
-    fn[rig][top][z][2] = fn[x][y][z][2];
-    fn[x][top][z][3]   = fn[x][y][z][3];
-    fn[lef][top][z][4] = fn[x][y][z][4];
-    fn[lef][y][z][5]   = fn[x][y][z][5];
-    fn[lef][bot][z][6] = fn[x][y][z][6];
-    fn[x][bot][z][7]   = fn[x][y][z][7];
-    fn[rig][bot][z][8] = fn[x][y][z][8];
+    fn[FQ(x,y,z,0)]     = fn[FQ(x,y,z,0)];
+    fn[FQ(rig,y,z,1)]   = fn[FQ(x,y,z,1)];
+    fn[FQ(rig,top,z,2)] = fn[FQ(x,y,z,2)];
+    fn[FQ(x,top,z,3)]   = fn[FQ(x,y,z,3)];
+    fn[FQ(lef,top,z,4)] = fn[FQ(x,y,z,4)];
+    fn[FQ(lef,y,z,5)]   = fn[FQ(x,y,z,5)];
+    fn[FQ(lef,bot,z,6)] = fn[FQ(x,y,z,6)];
+    fn[FQ(x,bot,z,7)]   = fn[FQ(x,y,z,7)];
+    fn[FQ(rig,bot,z,8)] = fn[FQ(x,y,z,8)];
 
 #ifdef Lattice3D
     bac = (z+1)%nz;
     fro = (z+nz-1)%nz;
 
-    fn[x][top][bac][9]  = fn[x][y][z][9];
-    fn[x][y][bac][10]   = fn[x][y][z][10];
-    fn[x][bot][bac][11] = fn[x][y][z][11];
-    fn[x][bot][fro][12] = fn[x][y][z][12];
-    fn[x][y][fro][13]   = fn[x][y][z][13];
-    fn[x][top][fro][14] = fn[x][y][z][14];
-    fn[rig][y][bac][15] = fn[x][y][z][15];
-    fn[lef][y][bac][16] = fn[x][y][z][16];
-    fn[lef][y][fro][17] = fn[x][y][z][17];
-    fn[rig][y][fro][18] = fn[x][y][z][18];
+    fn[FQ(x,top,bac,9)]  = fn[FQ(x,y,z,9)];
+    fn[FQ(x,y,bac,10)]   = fn[FQ(x,y,z,10)];
+    fn[FQ(x,bot,bac,11)] = fn[FQ(x,y,z,11)];
+    fn[FQ(x,bot,fro,12)] = fn[FQ(x,y,z,12)];
+    fn[FQ(x,y,fro,13)]   = fn[FQ(x,y,z,13)];
+    fn[FQ(x,top,fro,14)] = fn[FQ(x,y,z,14)];
+    fn[FQ(rig,y,bac,15)] = fn[FQ(x,y,z,15)];
+    fn[FQ(lef,y,bac,16)] = fn[FQ(x,y,z,16)];
+    fn[FQ(lef,y,fro,17)] = fn[FQ(x,y,z,17)];
+    fn[FQ(rig,y,fro,18)] = fn[FQ(x,y,z,18)];
 #endif
 }
 
 
-int*** init_mem_int3d(int nx, int ny, int nz)
-{
-    int ***p; /*declaration of p as: pointer-to-pointer-to-pointer of int */
-    int x, y;
-
-    p = malloc( nx * sizeof(*p) ); /*Allocate pointers for the nx */
-    if (p != NULL)
-    {
-        for (x = 0; x < nx; x++)
-        {
-            p[x] = malloc( ny * sizeof **p );/*Allocate pointers for the ny */
-            if (p[x] == NULL)
-            {
-                printf("Memory allocation failed. Exiting....");
-                //return (1);
-            }
-            else
-            {
-                for (y = 0; y < ny; y++)
-                {
-                    p[x][y] = malloc( nz * sizeof ***p ); /*Allocate pointers for the nz */
-                    if (p[x][y] == NULL)
-                    {
-                        printf("Memory allocation failed. Exiting....");
-                        //return (1);
-                    }
-                }
-            }
-        }
-    }
-    else
-    {
-        printf("Memory allocation failed. Exiting....");
-        //return (1);
-    }
-    return p;
-}
-
-
-double*** init_mem_float3d(int nx, int ny, int nz)
-{
-    double ***p; /*declaration of p as: pointer-to-pointer-to-pointer of int */
-    int x, y;
-
-    p = malloc( nx * sizeof(*p) ); /*Allocate pointers for the nx */
-    if (p != NULL)
-    {
-        for (x = 0; x < nx; x++)
-        {
-            p[x] = malloc( ny * sizeof **p );/*Allocate pointers for the ny */
-            if (p[x] == NULL)
-            {
-                printf("Memory allocation failed. Exiting....");
-                //return (1);
-            }
-            else
-            {
-                for (y = 0; y < ny; y++)
-                {
-                    p[x][y] = malloc( nz * sizeof ***p ); /*Allocate pointers for the nz */
-                    if (p[x][y] == NULL)
-                    {
-                        printf("Memory allocation failed. Exiting....");
-                        //return (1);
-                    }
-                }
-            }
-        }
-    }
-    else
-    {
-        printf("Memory allocation failed. Exiting....");
-        //return (1);
-    }
-    return p;
-}
-
-
-double**** init_mem_float4d(int nx, int ny, int nz, int nu)
-{
-    double ****p; /*declaration of p as: pointer-to-pointer-to-pointer of int */
-    int x, y, z;
-
-    p = malloc( nx * sizeof(*p) ); /*Allocate pointers for the nx */
-    if (p != NULL)
-    {
-        for (x = 0; x < nx; x++)
-        {
-            p[x] = malloc( ny * sizeof **p );/*Allocate pointers for the ny */
-            if (p[x] == NULL)
-            {
-                printf("Memory allocation failed. Exiting....");
-                //return (1);
-            }
-            else
-            {
-                for (y = 0; y < ny; y++)
-                {
-                    p[x][y] = malloc( nz * sizeof ***p ); /*Allocate pointers for the nz */
-                    if (p[x][y] == NULL)
-                    {
-                        printf("Memory allocation failed. Exiting....");
-                        //return (1);
-                    }
-                    else
-                    {
-                        for (z = 0; z < nz; z++)
-                        {
-                            p[x][y][z] = malloc( nu * sizeof ****p ); /*Allocate pointers for the nz */
-                            if (p[x][y][z] == NULL)
-                            {
-                                printf("Memory allocation failed. Exiting....");
-                                //return (1);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    else
-    {
-        printf("Memory allocation failed. Exiting....");
-        //return (1);
-    }
-    return p;
-
-}
-
 void outputSave()
 {
-    writeVTK(t, nx, ny, nz, &rho[0], save_rho, &rho[0], save_pre, &ux[0], &uy[0], &uz[0], save_vel, "output", "openLBMflow");
+    writeVTK(t, nx, ny, nz, rho, save_rho, rho, save_pre, ux, uy, uz, save_vel, "output", "openLBMflow");
 
     //check mass conservation for debug only
     //massConservation();
@@ -743,13 +651,13 @@ void massConservation()
         {
             for (z=0; z<nz; z++)
             {
-                mass += rho[x][y][z];
+                mass += rho[ID(x,y,z)];
             }
         }
     }
 }
 
-void writeVTK(int t, int nx, int ny, int nz, double ***rho, int write_rho, double ***pre, int write_pre, double ***ux, double ***uy, double ***uz, int write_vel, char *directory, char *filename)
+void writeVTK(int t, int nx, int ny, int nz, double *rho, int write_rho, double *pre, int write_pre, double *ux, double *uy, double *uz, int write_vel, char *directory, char *filename)
 
 {
     int x,y,z,dir;
@@ -760,7 +668,7 @@ void writeVTK(int t, int nx, int ny, int nz, double ***rho, int write_rho, doubl
 #else
     dir = mkdir(directory,0777);
 #endif
-    if (dir==0) printf("Error: Can't create output directory!\n");
+    if (dir!=0 && errno!=EEXIST) printf("Error: Can't create output directory!\n");
     sprintf(dataFileName,"%s/%s_%07d.vti",directory,filename,t);
     dataFile = fopen(dataFileName,"w");
     fprintf(dataFile, "<?xml version=\"1.0\"?>\n");
@@ -780,7 +688,7 @@ void writeVTK(int t, int nx, int ny, int nz, double ***rho, int write_rho, doubl
             {
                 for (x=0; x<nx; x++)
                 {
-                    fprintf(dataFile,"%.4e ", rho[x][y][z]);
+                    fprintf(dataFile,"%.4e ", rho[ID(x,y,z)]);
                 }
                 fprintf(dataFile, "\n");
             }
@@ -799,9 +707,9 @@ void writeVTK(int t, int nx, int ny, int nz, double ***rho, int write_rho, doubl
                 for (x=0; x<nx; x++)
                 {
 #ifdef MultiPhase
-                    fprintf(dataFile,"%.4e ", rho[x][y][z]/3.0 + G*PSI(rho[x][y][z])*PSI(rho[x][y][z])/6.0);
+                    fprintf(dataFile,"%.4e ", rho[ID(x,y,z)]/3.0 + G*PSI(rho[ID(x,y,z)])*PSI(rho[ID(x,y,z)])/6.0);
 #else
-                    fprintf(dataFile,"%.4e ", rho[x][y][z]/3.0);
+                    fprintf(dataFile,"%.4e ", rho[ID(x,y,z)]/3.0);
 #endif
                 }
                 fprintf(dataFile, "\n");
@@ -821,10 +729,10 @@ void writeVTK(int t, int nx, int ny, int nz, double ***rho, int write_rho, doubl
             {
                 for (x=0; x<nx; x++)
                 {
-                    fprintf(dataFile,"%.4e ", ux[x][y][z]);
-                    fprintf(dataFile,"%.4e ", uy[x][y][z]);
+                    fprintf(dataFile,"%.4e ", ux[ID(x,y,z)]);
+                    fprintf(dataFile,"%.4e ", uy[ID(x,y,z)]);
 #ifdef Lattice3D
-                    fprintf(dataFile,"%.4e ", uz[x][y][z]);
+                    fprintf(dataFile,"%.4e ", uz[ID(x,y,z)]);
 #else
                     fprintf(dataFile,"%d ", 0);
 #endif
@@ -849,7 +757,7 @@ void writeVTK(int t, int nx, int ny, int nz, double ***rho, int write_rho, doubl
     fclose(dataFile);
 }
 
-void write_collection_pvd(int t, int nx, int ny, int nz, double ***array, char *directory, char *filename)
+void write_collection_pvd(int t, int nx, int ny, int nz, double *array, char *directory, char *filename)
 {
     int x,dir;
     char dataFileName[255];
@@ -859,7 +767,7 @@ void write_collection_pvd(int t, int nx, int ny, int nz, double ***array, char *
 #else
     dir = mkdir(directory,0777);
 #endif
-    if (dir==0) printf("Error: Can't create output directory!\n");
+    if (dir!=0 && errno!=EEXIST) printf("Error: Can't create output directory!\n");
     sprintf(dataFileName,"%s/%s.pvd",directory,filename);
     dataFile = fopen(dataFileName,"w");
     fprintf(dataFile, "<?xml version=\"1.0\"?>\n");
@@ -884,11 +792,6 @@ void finalise()
     free(rho);
     free(ux);
     free(uy);
-#ifdef Lattice3D
     free(uz);
-#endif
-
-#ifdef MultiPhase
-#endif
+    free(psi);
 }
-
