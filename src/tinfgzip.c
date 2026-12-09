@@ -25,6 +25,8 @@
 
 #include "tinf.h"
 
+#include <stddef.h>
+
 typedef enum {
 	FTEXT    = 1,
 	FHCRC    = 2,
@@ -51,11 +53,18 @@ int tinf_gzip_uncompress(void *dest, unsigned int *destLen,
                          const void *source, unsigned int sourceLen)
 {
 	const unsigned char *src = (const unsigned char *) source;
+	const unsigned char *src_end;
+	const unsigned char *payload_end;
+	const unsigned char *p;
 	unsigned char *dst = (unsigned char *) dest;
-	const unsigned char *start;
 	unsigned int dlen, crc32;
+	unsigned int payload_len;
 	int res;
 	unsigned char flg;
+
+	if (dest == NULL || destLen == NULL || source == NULL) {
+		return TINF_DATA_ERROR;
+	}
 
 	/* -- Check header -- */
 
@@ -63,6 +72,11 @@ int tinf_gzip_uncompress(void *dest, unsigned int *destLen,
 	if (sourceLen < 18) {
 		return TINF_DATA_ERROR;
 	}
+
+	src_end = src + sourceLen;
+
+	/* The last 8 bytes are the CRC32 and ISIZE trailer */
+	payload_end = src_end - 8;
 
 	/* Check id bytes */
 	if (src[0] != 0x1F || src[1] != 0x8B) {
@@ -85,74 +99,91 @@ int tinf_gzip_uncompress(void *dest, unsigned int *destLen,
 	/* -- Find start of compressed data -- */
 
 	/* Skip base header of 10 bytes */
-	start = src + 10;
+	p = src + 10;
 
 	/* Skip extra data if present */
 	if (flg & FEXTRA) {
-		unsigned int xlen = read_le16(start);
+		unsigned int xlen;
 
-		if (xlen > sourceLen - 12) {
+		if ((size_t) (payload_end - p) < 2) {
 			return TINF_DATA_ERROR;
 		}
 
-		start += xlen + 2;
+		xlen = read_le16(p);
+		p += 2;
+
+		if ((size_t) (payload_end - p) < xlen) {
+			return TINF_DATA_ERROR;
+		}
+
+		p += xlen;
 	}
 
 	/* Skip file name if present */
 	if (flg & FNAME) {
-		do {
-			if (start - src >= sourceLen) {
-				return TINF_DATA_ERROR;
-			}
-		} while (*start++);
+		while (p < payload_end && *p != 0) {
+			++p;
+		}
+
+		if (p >= payload_end) {
+			return TINF_DATA_ERROR;
+		}
+
+		++p; /* Skip terminating NUL */
 	}
 
 	/* Skip file comment if present */
 	if (flg & FCOMMENT) {
-		do {
-			if (start - src >= sourceLen) {
-				return TINF_DATA_ERROR;
-			}
-		} while (*start++);
+		while (p < payload_end && *p != 0) {
+			++p;
+		}
+
+		if (p >= payload_end) {
+			return TINF_DATA_ERROR;
+		}
+
+		++p; /* Skip terminating NUL */
 	}
 
 	/* Check header crc if present */
 	if (flg & FHCRC) {
 		unsigned int hcrc;
 
-		if (start - src > sourceLen - 2) {
+		if ((size_t) (payload_end - p) < 2) {
 			return TINF_DATA_ERROR;
 		}
 
-		hcrc = read_le16(start);
+		hcrc = read_le16(p);
 
-		if (hcrc != (tinf_crc32(src, start - src) & 0x0000FFFF)) {
+		if (hcrc != (tinf_crc32(src, (unsigned int) (p - src)) & 0x0000FFFFU)) {
 			return TINF_DATA_ERROR;
 		}
 
-		start += 2;
+		p += 2;
 	}
 
-	/* -- Get decompressed length -- */
+	/* -- Get decompressed length and CRC32 from trailer -- */
 
-	dlen = read_le32(&src[sourceLen - 4]);
+	dlen = read_le32(src_end - 4);
+	crc32 = read_le32(src_end - 8);
 
 	if (dlen > *destLen) {
 		return TINF_BUF_ERROR;
 	}
 
-	/* -- Get CRC32 checksum of original data -- */
-
-	crc32 = read_le32(&src[sourceLen - 8]);
-
 	/* -- Decompress data -- */
 
-	if ((src + sourceLen) - start < 8) {
+	if (p > payload_end) {
 		return TINF_DATA_ERROR;
 	}
 
-	res = tinf_uncompress(dst, destLen, start,
-	                      (src + sourceLen) - start - 8);
+	payload_len = (unsigned int) (payload_end - p);
+
+	if (payload_len == 0) {
+		return TINF_DATA_ERROR;
+	}
+
+	res = tinf_uncompress(dst, destLen, p, payload_len);
 
 	if (res != TINF_OK) {
 		return TINF_DATA_ERROR;

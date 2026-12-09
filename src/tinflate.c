@@ -25,8 +25,6 @@
 
 #include "tinf.h"
 
-#include <assert.h>
-#include <limits.h>
 #include <string.h>
 
 #if defined(UINT_MAX) && (UINT_MAX) < 0xFFFFFFFFUL
@@ -35,14 +33,24 @@
 
 /* -- Internal data structures -- */
 
-#define TINF_FAST_BITS 9
+/*
+ * Short Huffman codes are decoded through a direct lookup table of
+ * TINF_FAST_BITS bits.  An entry packs the code length in the top bits
+ * and the symbol in the low 9 bits (literal/length symbols go up to 285
+ * and distance symbols up to 29).  A zero entry means the code is longer
+ * than TINF_FAST_BITS and must be decoded with the tree walk.
+ */
+#define TINF_FAST_BITS 12
+#define TINF_FAST_SIZE (1U << TINF_FAST_BITS)
+#define TINF_FAST_SYM_MASK 0x1FFU
 
-struct tinf_tree {
-	unsigned short counts[16]; /* Number of codes with a given length */
-	unsigned short symbols[288]; /* Symbols sorted by code */
-	unsigned short fast[1 << TINF_FAST_BITS]; /* (length << 9) | symbol */
-	int max_sym;
-};
+	struct tinf_tree {
+		unsigned short counts[16]; /* Number of codes with a given length */
+		unsigned short symbols[288]; /* Symbols sorted by code */
+		unsigned short fast[TINF_FAST_SIZE]; /* (length << 9) | symbol */
+		int max_sym;
+		int single_code; /* Special one-code-length-1 tree with a fake code */
+	};
 
 struct tinf_data {
 	const unsigned char *source;
@@ -71,25 +79,25 @@ static void tinf_build_fast(struct tinf_tree *t)
 {
 	unsigned int code = 0, idx = 0;
 	int len;
+	unsigned int j;
 
-	for (len = 0; len < (1 << TINF_FAST_BITS); ++len) {
-		t->fast[len] = 0;
+	for (j = 0; j < TINF_FAST_SIZE; ++j) {
+		t->fast[j] = 0;
 	}
 
 	for (len = 1; len <= TINF_FAST_BITS; ++len) {
 		unsigned int n;
 
 		for (n = 0; n < t->counts[len]; ++n, ++code, ++idx) {
-			unsigned int rev = 0, c = code, j;
-			int k;
+			unsigned int rev = 0, c = code, k;
 
 			/* Codes are stored most significant bit first */
-			for (k = 0; k < len; ++k) {
+			for (k = 0; k < (unsigned int) len; ++k) {
 				rev = (rev << 1) | (c & 1);
 				c >>= 1;
 			}
 
-			for (j = rev; j < (1U << TINF_FAST_BITS); j += 1U << len) {
+			for (j = rev; j < TINF_FAST_SIZE; j += 1U << len) {
 				t->fast[j] = (unsigned short) ((len << 9) | t->symbols[idx]);
 			}
 		}
@@ -126,6 +134,7 @@ static void tinf_build_fixed_trees(struct tinf_tree *lt, struct tinf_tree *dt)
 	}
 
 	lt->max_sym = 285;
+	lt->single_code = 0;
 
 	/* Build fixed distance tree */
 	for (i = 0; i < 16; ++i) {
@@ -139,6 +148,7 @@ static void tinf_build_fixed_trees(struct tinf_tree *lt, struct tinf_tree *dt)
 	}
 
 	dt->max_sym = 29;
+	dt->single_code = 0;
 
 	tinf_build_fast(lt);
 	tinf_build_fast(dt);
@@ -151,20 +161,26 @@ static int tinf_build_tree(struct tinf_tree *t, const unsigned char *lengths,
 	unsigned short offs[16];
 	unsigned int i, num_codes, available;
 
-	assert(num <= 288);
-
 	for (i = 0; i < 16; ++i) {
 		t->counts[i] = 0;
+		offs[i] = 0;
 	}
 
 	t->max_sym = -1;
+	t->single_code = 0;
+
+	if (num > 288) {
+		return TINF_DATA_ERROR;
+	}
 
 	/* Count number of codes for each non-zero length */
 	for (i = 0; i < num; ++i) {
-		assert(lengths[i] <= 15);
+		if (lengths[i] > 15) {
+			return TINF_DATA_ERROR;
+		}
 
 		if (lengths[i]) {
-			t->max_sym = i;
+			t->max_sym = (int) i;
 			t->counts[lengths[i]]++;
 		}
 	}
@@ -179,13 +195,17 @@ static int tinf_build_tree(struct tinf_tree *t, const unsigned char *lengths,
 		}
 		available = 2 * (available - used);
 
-		offs[i] = num_codes;
+		offs[i] = (unsigned short) num_codes;
 		num_codes += used;
 	}
 
 	/*
 	 * Check all codes were used, or for the special case of only one
-	 * code that it has length 1
+	 * code that it has length 1.  A tree with no codes at all is allowed
+	 * here: it can be an unused distance alphabet in a block that only
+	 * contains literals and EOB; such a tree is never decoded.  The code
+	 * length tree and the literal/length tree are checked for emptiness
+	 * by the caller.
 	 */
 	if ((num_codes > 1 && available > 0)
 	 || (num_codes == 1 && t->counts[1] != 1)) {
@@ -195,17 +215,19 @@ static int tinf_build_tree(struct tinf_tree *t, const unsigned char *lengths,
 	/* Fill in symbols sorted by code */
 	for (i = 0; i < num; ++i) {
 		if (lengths[i]) {
-			t->symbols[offs[lengths[i]]++] = i;
+			t->symbols[offs[lengths[i]]++] = (unsigned short) i;
 		}
 	}
 
 	/*
 	 * For the special case of only one code (which will be 0) add a
-	 * code 1 which results in a symbol that is too large
+	 * code 1 which results in a symbol that is too large.  Decoding
+	 * the extra bit yields this symbol, which callers reject.
 	 */
 	if (num_codes == 1) {
 		t->counts[1] = 2;
-		t->symbols[1] = t->max_sym + 1;
+		t->symbols[1] = (unsigned short) (t->max_sym + 1);
+		t->single_code = 1;
 	}
 
 	tinf_build_fast(t);
@@ -213,72 +235,108 @@ static int tinf_build_tree(struct tinf_tree *t, const unsigned char *lengths,
 	return TINF_OK;
 }
 
-/* -- Decode functions -- */
+/* -- Bit reader -- */
 
-static void tinf_refill(struct tinf_data *d, int num)
+/*
+ * Refill the bit reservoir until at least `num` bits are available.
+ *
+ * Unlike the original tinf, reading past the end of the input is not
+ * treated as zero bits: a truncated stream is a data error.
+ */
+static int tinf_refill(struct tinf_data *d, int num)
 {
-	assert(num >= 0 && num <= 32);
-
-	/* Read bytes until at least num bits available, past the end of
-	 * input the stream reads as zero bits */
 	while (d->bitcount < num) {
-		if (d->source != d->source_end) {
-			d->tag |= (unsigned int) *d->source++ << d->bitcount;
+		if (d->source == d->source_end) {
+			return TINF_DATA_ERROR;
 		}
+
+		d->tag |= (unsigned int) *d->source++ << d->bitcount;
 		d->bitcount += 8;
 	}
 
-	assert(d->bitcount <= 32);
+	return TINF_OK;
 }
 
-static unsigned int tinf_getbits_no_refill(struct tinf_data *d, int num)
+/* Get num bits from source stream */
+static int tinf_getbits(struct tinf_data *d, int num, unsigned int *value)
 {
 	unsigned int bits;
 
-	assert(num >= 0 && num <= d->bitcount);
+	if (num == 0) {
+		*value = 0;
+		return TINF_OK;
+	}
 
-	/* Get bits from tag */
-	bits = d->tag & ((1UL << num) - 1);
+	if (tinf_refill(d, num) != TINF_OK) {
+		return TINF_DATA_ERROR;
+	}
+
+	bits = d->tag & ((1U << num) - 1U);
 
 	/* Remove bits from tag */
 	d->tag >>= num;
 	d->bitcount -= num;
 
-	return bits;
-}
-
-/* Get num bits from source stream */
-static unsigned int tinf_getbits(struct tinf_data *d, int num)
-{
-	tinf_refill(d, num);
-	return tinf_getbits_no_refill(d, num);
+	*value = bits;
+	return TINF_OK;
 }
 
 /* Read a num bit value from stream and add base */
-static unsigned int tinf_getbits_base(struct tinf_data *d, int num, int base)
+static int tinf_getbits_base(struct tinf_data *d, int num, int base,
+                             unsigned int *value)
 {
-	return base + (num ? tinf_getbits(d, num) : 0);
+	unsigned int bits;
+	int res = tinf_getbits(d, num, &bits);
+
+	if (res != TINF_OK) {
+		return res;
+	}
+
+	*value = (unsigned int) base + bits;
+	return TINF_OK;
+}
+
+/*
+ * Best-effort refill of the lookup window.  Keeps the fast table index
+ * populated with as many bits as the input holds, but never fails when
+ * the end of input is reached: a short hit is rejected via the code
+ * length check and the strict slow path reports truncation.
+ */
+static void tinf_peek_refill(struct tinf_data *d)
+{
+	while (d->bitcount < TINF_FAST_BITS && d->source < d->source_end) {
+		d->tag |= (unsigned int) *d->source++ << d->bitcount;
+		d->bitcount += 8;
+	}
 }
 
 /* Given a data stream and a tree, decode a symbol */
-static int tinf_decode_symbol(struct tinf_data *d, const struct tinf_tree *t)
+static int tinf_decode_symbol(struct tinf_data *d, const struct tinf_tree *t,
+                             int *symbol)
 {
 	int base = 0, offs = 0;
 	int len;
 	unsigned int entry;
 
 	/* Look up short codes directly */
-	tinf_refill(d, TINF_FAST_BITS);
+	tinf_peek_refill(d);
 
-	entry = t->fast[d->tag & ((1U << TINF_FAST_BITS) - 1)];
+	entry = t->fast[d->tag & (TINF_FAST_SIZE - 1U)];
 
-	if (entry) {
-		tinf_getbits_no_refill(d, entry >> 9);
-		return entry & 0x1FF;
+	if (entry != 0) {
+		int codelen = (int) (entry >> 9);
+
+		/* Only consume if the whole code is actually buffered */
+		if (codelen <= d->bitcount) {
+			d->tag >>= codelen;
+			d->bitcount -= codelen;
+			*symbol = (int) (entry & TINF_FAST_SYM_MASK);
+			return TINF_OK;
+		}
 	}
 
 	/*
-	 * Get more bits while code index is above number of codes
+	 * Get more bits while code index is above number of codes.
 	 *
 	 * Rather than the actual code, we are computing the position of the
 	 * code in the sorted order of codes, which is the index of the
@@ -290,22 +348,26 @@ static int tinf_decode_symbol(struct tinf_data *d, const struct tinf_tree *t)
 	 * falls within the leaves we are done. Otherwise we adjust the range
 	 * of offs and add one more bit to it.
 	 */
-	for (len = 1; ; ++len) {
-		offs = 2 * offs + tinf_getbits(d, 1);
+	for (len = 1; len <= 15; ++len) {
+		unsigned int bit;
+		int res = tinf_getbits(d, 1, &bit);
 
-		assert(len <= 15);
+		if (res != TINF_OK) {
+			return res;
+		}
+
+		offs = 2 * offs + (int) bit;
 
 		if (offs < t->counts[len]) {
-			break;
+			*symbol = t->symbols[base + offs];
+			return TINF_OK;
 		}
 
 		base += t->counts[len];
 		offs -= t->counts[len];
 	}
 
-	assert(base + offs >= 0 && base + offs < 288);
-
-	return t->symbols[base + offs];
+	return TINF_DATA_ERROR;
 }
 
 /* Given a data stream, decode dynamic trees from it */
@@ -321,17 +383,28 @@ static int tinf_decode_trees(struct tinf_data *d, struct tinf_tree *lt,
 	};
 
 	unsigned int hlit, hdist, hclen;
-	unsigned int i, num, length;
+	unsigned int i, num, total;
+	unsigned int length;
+	int sym;
 	int res;
 
 	/* Get 5 bits HLIT (257-286) */
-	hlit = tinf_getbits_base(d, 5, 257);
+	res = tinf_getbits_base(d, 5, 257, &hlit);
+	if (res != TINF_OK) {
+		return res;
+	}
 
 	/* Get 5 bits HDIST (1-32) */
-	hdist = tinf_getbits_base(d, 5, 1);
+	res = tinf_getbits_base(d, 5, 1, &hdist);
+	if (res != TINF_OK) {
+		return res;
+	}
 
 	/* Get 4 bits HCLEN (4-19) */
-	hclen = tinf_getbits_base(d, 4, 4);
+	res = tinf_getbits_base(d, 4, 4, &hclen);
+	if (res != TINF_OK) {
+		return res;
+	}
 
 	/*
 	 * The RFC limits the range of HLIT to 286, but lists HDIST as range
@@ -342,7 +415,7 @@ static int tinf_decode_trees(struct tinf_data *d, struct tinf_tree *lt,
 	 *
 	 * See also: https://github.com/madler/zlib/issues/82
 	 */
-	if (hlit > 286 || hdist > 30) {
+	if (hlit > 286 || hdist > 30 || hclen > 19) {
 		return TINF_DATA_ERROR;
 	}
 
@@ -352,10 +425,15 @@ static int tinf_decode_trees(struct tinf_data *d, struct tinf_tree *lt,
 
 	/* Read code lengths for code length alphabet */
 	for (i = 0; i < hclen; ++i) {
-		/* Get 3 bits code length (0-7) */
-		unsigned int clen = tinf_getbits(d, 3);
+		unsigned int clen;
 
-		lengths[clcidx[i]] = clen;
+		/* Get 3 bits code length (0-7) */
+		res = tinf_getbits(d, 3, &clen);
+		if (res != TINF_OK) {
+			return res;
+		}
+
+		lengths[clcidx[i]] = (unsigned char) clen;
 	}
 
 	/* Build code length tree (in literal/length tree to save space) */
@@ -370,11 +448,16 @@ static int tinf_decode_trees(struct tinf_data *d, struct tinf_tree *lt,
 		return TINF_DATA_ERROR;
 	}
 
-	/* Decode code lengths for the dynamic trees */
-	for (num = 0; num < hlit + hdist; ) {
-		int sym = tinf_decode_symbol(d, lt);
+	total = hlit + hdist;
 
-		if (sym > lt->max_sym) {
+	/* Decode code lengths for the dynamic trees */
+	for (num = 0; num < total; ) {
+		res = tinf_decode_symbol(d, lt, &sym);
+		if (res != TINF_OK) {
+			return res;
+		}
+
+		if (sym > lt->max_sym || sym < 0) {
 			return TINF_DATA_ERROR;
 		}
 
@@ -385,17 +468,26 @@ static int tinf_decode_trees(struct tinf_data *d, struct tinf_tree *lt,
 				return TINF_DATA_ERROR;
 			}
 			sym = lengths[num - 1];
-			length = tinf_getbits_base(d, 2, 3);
+			res = tinf_getbits_base(d, 2, 3, &length);
+			if (res != TINF_OK) {
+				return res;
+			}
 			break;
 		case 17:
 			/* Repeat code length 0 for 3-10 times (read 3 bits) */
 			sym = 0;
-			length = tinf_getbits_base(d, 3, 3);
+			res = tinf_getbits_base(d, 3, 3, &length);
+			if (res != TINF_OK) {
+				return res;
+			}
 			break;
 		case 18:
 			/* Repeat code length 0 for 11-138 times (read 7 bits) */
 			sym = 0;
-			length = tinf_getbits_base(d, 7, 11);
+			res = tinf_getbits_base(d, 7, 11, &length);
+			if (res != TINF_OK) {
+				return res;
+			}
 			break;
 		default:
 			/* Values 0-15 represent the actual code lengths */
@@ -403,12 +495,12 @@ static int tinf_decode_trees(struct tinf_data *d, struct tinf_tree *lt,
 			break;
 		}
 
-		if (length > hlit + hdist - num) {
+		if (length > total - num) {
 			return TINF_DATA_ERROR;
 		}
 
 		while (length--) {
-			lengths[num++] = sym;
+			lengths[num++] = (unsigned char) sym;
 		}
 	}
 
@@ -435,78 +527,134 @@ static int tinf_decode_trees(struct tinf_data *d, struct tinf_tree *lt,
 
 /* -- Block inflate functions -- */
 
+/*
+ * Copy a DEFLATE match.
+ *
+ * The source is `offset` bytes behind the destination and the ranges may
+ * overlap, so the copy must reproduce the byte-wise recurrence
+ * `dst[i] = dst[i - offset]`.  The offset-1 case is a run of a single
+ * byte and uses memset.
+ */
+static void tinf_copy_match(unsigned char *dst, int offset, int length)
+{
+	if (offset == 1) {
+		memset(dst, dst[-1], (size_t) length);
+		return;
+	}
+
+	{
+		int i;
+
+		for (i = 0; i < length; ++i) {
+			dst[i] = dst[i - offset];
+		}
+	}
+}
+
 /* Given a stream and two trees, inflate a block of data */
 static int tinf_inflate_block_data(struct tinf_data *d, struct tinf_tree *lt,
                                    struct tinf_tree *dt)
 {
 	/* Extra bits and base tables for length codes */
 	static const unsigned char length_bits[30] = {
-		0, 0, 0, 0, 0, 0, 0, 0, 1, 1,
-		1, 1, 2, 2, 2, 2, 3, 3, 3, 3,
-		4, 4, 4, 4, 5, 5, 5, 5, 0, 127
+		 0, 0, 0, 0, 0, 0, 0, 0, 1, 1,
+		 1, 1, 2, 2, 2, 2, 3, 3, 3, 3,
+		 4, 4, 4, 4, 5, 5, 5, 5, 0, 0
 	};
 
 	static const unsigned short length_base[30] = {
-		 3,  4,  5,   6,   7,   8,   9,  10,  11,  13,
-		15, 17, 19,  23,  27,  31,  35,  43,  51,  59,
-		67, 83, 99, 115, 131, 163, 195, 227, 258,   0
+			  3,  4,  5,   6,   7,   8,   9,  10,  11,  13,
+			 15, 17, 19,  23,  27,  31,  35,  43,  51,  59,
+			 67, 83, 99, 115, 131, 163, 195, 227, 258,   0
 	};
 
 	/* Extra bits and base tables for distance codes */
 	static const unsigned char dist_bits[30] = {
-		0, 0,  0,  0,  1,  1,  2,  2,  3,  3,
-		4, 4,  5,  5,  6,  6,  7,  7,  8,  8,
-		9, 9, 10, 10, 11, 11, 12, 12, 13, 13
+		 0, 0,  0,  0, 1,  1, 2,  2, 3,  3,
+		 4, 4,  5,  5, 6,  6, 7,  7, 8,  8,
+		 9, 9, 10, 10, 11, 11, 12, 12, 13, 13
 	};
 
 	static const unsigned short dist_base[30] = {
-		   1,    2,    3,    4,    5,    7,    9,    13,    17,    25,
-		  33,   49,   65,   97,  129,  193,  257,   385,   513,   769,
-		1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577
+			   1,    2,    3,    4,    5,    7,    9,    13,    17,    25,
+			  33,   49,   65,   97,  129,  193,  257,   385,   513,   769,
+			1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577
 	};
 
 	for (;;) {
-		int sym = tinf_decode_symbol(d, lt);
+		int sym;
+		int res = tinf_decode_symbol(d, lt, &sym);
+
+		if (res != TINF_OK) {
+			return res;
+		}
+
+		/* In the one-code special tree, the extra synthetic code is invalid */
+		if (lt->single_code && sym != lt->max_sym) {
+			return TINF_DATA_ERROR;
+		}
 
 		if (sym < 256) {
 			if (d->dest == d->dest_end) {
 				return TINF_BUF_ERROR;
 			}
-			*d->dest++ = sym;
+			*d->dest++ = (unsigned char) sym;
 		}
 		else {
-			int length, dist, offs;
-			int i;
+			unsigned int length, offs;
+			int length_idx, dist_sym;
 
 			/* Check for end of block */
 			if (sym == 256) {
 				return TINF_OK;
 			}
 
-			sym -= 257;
-
-			/* Possibly get more bits from length code */
-			length = tinf_getbits_base(d, length_bits[sym],
-			                           length_base[sym]);
-
-			dist = tinf_decode_symbol(d, dt);
-
-			/* Possibly get more bits from distance code */
-			offs = tinf_getbits_base(d, dist_bits[dist],
-			                         dist_base[dist]);
-
-			if (offs > d->dest - d->dest_start) {
+			/* Symbols 286 and 287 are reserved and invalid */
+			if (sym > 285) {
 				return TINF_DATA_ERROR;
 			}
 
-			if (d->dest_end - d->dest < length) {
+			length_idx = sym - 257;
+
+			/* Possibly get more bits from length code */
+			res = tinf_getbits_base(d, length_bits[length_idx],
+			                       length_base[length_idx], &length);
+			if (res != TINF_OK) {
+				return res;
+			}
+
+			res = tinf_decode_symbol(d, dt, &dist_sym);
+			if (res != TINF_OK) {
+				return res;
+			}
+
+			/* In the one-code special distance tree, the synthetic code is invalid */
+			if (dt->single_code && dist_sym != dt->max_sym) {
+				return TINF_DATA_ERROR;
+			}
+
+			/* Distance codes 30 and 31 are reserved and invalid */
+			if (dist_sym > 29) {
+				return TINF_DATA_ERROR;
+			}
+
+			/* Possibly get more bits from distance code */
+			res = tinf_getbits_base(d, dist_bits[dist_sym],
+			                       dist_base[dist_sym], &offs);
+			if (res != TINF_OK) {
+				return res;
+			}
+
+			if (offs == 0 || offs > (unsigned int) (d->dest - d->dest_start)) {
+				return TINF_DATA_ERROR;
+			}
+
+			if ((size_t) (d->dest_end - d->dest) < length) {
 				return TINF_BUF_ERROR;
 			}
 
 			/* Copy match */
-			for (i = 0; i < length; ++i) {
-				d->dest[i] = d->dest[i - offs];
-			}
+			tinf_copy_match(d->dest, (int) offs, (int) length);
 
 			d->dest += length;
 		}
@@ -517,8 +665,28 @@ static int tinf_inflate_block_data(struct tinf_data *d, struct tinf_tree *lt,
 static int tinf_inflate_uncompressed_block(struct tinf_data *d)
 {
 	unsigned int length, invlength;
+	const unsigned char *aligned;
+	int pad;
 
-	if (d->source_end - d->source < 4) {
+	/*
+	 * The 3-bit block header may end in the middle of a byte, and the
+	 * fast decoder may already have buffered (read ahead) whole bytes in
+	 * d->tag.  Align the bit position to the next byte boundary and
+	 * rewind the source pointer to that aligned byte.
+	 */
+	pad = d->bitcount & 7;
+	if (pad != 0) {
+		d->tag >>= pad;
+		d->bitcount -= pad;
+	}
+
+	aligned = d->source - (d->bitcount >> 3);
+
+	d->tag = 0;
+	d->bitcount = 0;
+	d->source = aligned;
+
+	if ((size_t) (d->source_end - d->source) < 4) {
 		return TINF_DATA_ERROR;
 	}
 
@@ -529,17 +697,17 @@ static int tinf_inflate_uncompressed_block(struct tinf_data *d)
 	invlength = read_le16(d->source + 2);
 
 	/* Check length */
-	if (length != (~invlength & 0x0000FFFF)) {
+	if (length != (~invlength & 0x0000FFFFU)) {
 		return TINF_DATA_ERROR;
 	}
 
 	d->source += 4;
 
-	if (d->source_end - d->source < length) {
+	if ((size_t) (d->source_end - d->source) < length) {
 		return TINF_DATA_ERROR;
 	}
 
-	if (d->dest_end - d->dest < length) {
+	if ((size_t) (d->dest_end - d->dest) < length) {
 		return TINF_BUF_ERROR;
 	}
 
@@ -547,10 +715,6 @@ static int tinf_inflate_uncompressed_block(struct tinf_data *d)
 	memcpy(d->dest, d->source, length);
 	d->dest += length;
 	d->source += length;
-
-	/* Make sure we start next block on a byte boundary */
-	d->tag = 0;
-	d->bitcount = 0;
 
 	return TINF_OK;
 }
@@ -594,6 +758,10 @@ int tinf_uncompress(void *dest, unsigned int *destLen,
 	struct tinf_data d;
 	int bfinal;
 
+	if (dest == NULL || destLen == NULL || source == NULL) {
+		return TINF_DATA_ERROR;
+	}
+
 	/* Initialise data */
 	d.source = (const unsigned char *) source;
 	d.source_end = d.source + sourceLen;
@@ -605,14 +773,21 @@ int tinf_uncompress(void *dest, unsigned int *destLen,
 	d.dest_end = d.dest + *destLen;
 
 	do {
-		unsigned int btype;
+		unsigned int bfinal_bits, btype;
 		int res;
 
 		/* Read final block flag */
-		bfinal = tinf_getbits(&d, 1);
+		res = tinf_getbits(&d, 1, &bfinal_bits);
+		if (res != TINF_OK) {
+			return res;
+		}
+		bfinal = (int) bfinal_bits;
 
 		/* Read block type (2 bits) */
-		btype = tinf_getbits(&d, 2);
+		res = tinf_getbits(&d, 2, &btype);
+		if (res != TINF_OK) {
+			return res;
+		}
 
 		/* Decompress block */
 		switch (btype) {
@@ -629,6 +804,7 @@ int tinf_uncompress(void *dest, unsigned int *destLen,
 			res = tinf_inflate_dynamic_block(&d);
 			break;
 		default:
+			/* btype == 3 is reserved */
 			res = TINF_DATA_ERROR;
 			break;
 		}
@@ -638,27 +814,24 @@ int tinf_uncompress(void *dest, unsigned int *destLen,
 		}
 	} while (!bfinal);
 
-	*destLen = d.dest - d.dest_start;
+	*destLen = (unsigned int) (d.dest - d.dest_start);
 
 	return TINF_OK;
 }
 
 /* clang -g -O1 -fsanitize=fuzzer,address -DTINF_FUZZING tinflate.c */
 #if defined(TINF_FUZZING)
-#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <string.h>
 
 unsigned char depacked[64 * 1024];
 
 extern int
 LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
-	if (size > UINT_MAX / 2) { return 0; }
 	unsigned int destLen = sizeof(depacked);
-	tinf_uncompress(depacked, &destLen, data, size);
+	tinf_uncompress(depacked, &destLen, data, (unsigned int) size);
 	return 0;
 }
 #endif

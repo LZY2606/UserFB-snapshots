@@ -25,6 +25,8 @@
 
 #include "tinf.h"
 
+#include <stddef.h>
+
 static unsigned int read_be32(const unsigned char *p)
 {
 	return ((unsigned int) p[0] << 24)
@@ -41,6 +43,10 @@ int tinf_zlib_uncompress(void *dest, unsigned int *destLen,
 	unsigned int a32;
 	int res;
 	unsigned char cmf, flg;
+
+	if (dest == NULL || destLen == NULL || source == NULL) {
+		return TINF_DATA_ERROR;
+	}
 
 	/* -- Check header -- */
 
