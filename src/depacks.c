@@ -29,18 +29,6 @@
 
 #include <string.h>
 
-/*
- * Minimum number of bytes of input that must remain for the main loop to
- * decode a token without bounds checks.
- */
-#define BLZ_FAST_SRC_MARGIN 8
-
-/*
- * Minimum number of bytes of output space that must remain for the main
- * loop to decode a token without bounds checks.
- */
-#define BLZ_FAST_DST_MARGIN 8
-
 /* Internal data structure */
 struct blz_state {
 	const unsigned char *src;
@@ -138,6 +126,12 @@ static const unsigned char blz_gamma_lookup[256][2] = {
 };
 #endif
 
+/*
+ * Read the next bit from the tag word.
+ *
+ * Returns 0 and leaves *result unchanged if fewer than two bytes remain to
+ * load a new tag word.  All tag loads are therefore inside the input buffer.
+ */
 static int
 blz_getbit_safe(struct blz_state *bs, unsigned int *result)
 {
@@ -165,6 +159,13 @@ blz_getbit_safe(struct blz_state *bs, unsigned int *result)
 	return 1;
 }
 
+/*
+ * Decode a gamma2 value.
+ *
+ * The lookup table handles the common short codes; longer codes fall back to
+ * the bit-by-bit loop, which is bounds checked and rejects codes that grow
+ * beyond the supported range.
+ */
 static int
 blz_getgamma_safe(struct blz_state *bs, unsigned long *result)
 {
@@ -216,60 +217,21 @@ blz_getgamma_safe(struct blz_state *bs, unsigned long *result)
 	return 1;
 }
 
-static unsigned int
-blz_getbit_fast(struct blz_state *bs)
-{
-	unsigned int bit;
-
-	/* Check if tag is empty */
-	if (!bs->bits_left--) {
-		/* Load next tag */
-		bs->tag = (unsigned int) bs->src[0]
-		       | ((unsigned int) bs->src[1] << 8);
-		bs->src += 2;
-		bs->bits_left = 15;
-	}
-
-	/* Shift bit out of tag */
-	bit = (bs->tag & 0x8000) ? 1 : 0;
-	bs->tag <<= 1;
-
-	return bit;
-}
-
-static unsigned long
-blz_getgamma_fast(struct blz_state *bs)
-{
-	unsigned long result = 1;
-
-#if !defined(BLZ_NO_LUT)
-	/* Decode up to 8 bits of gamma2 code using lookup if possible */
-	if (bs->bits_left >= 8) {
-		unsigned int top8 = (bs->tag >> 8) & 0x00FF;
-		int shift;
-
-		result = blz_gamma_lookup[top8][0];
-		shift = (int) blz_gamma_lookup[top8][1];
-
-		if (shift) {
-			bs->tag <<= shift;
-			bs->bits_left -= shift;
-			return result;
-		}
-
-		bs->tag <<= 8;
-		bs->bits_left -= 8;
-	}
-#endif
-
-	/* Input gamma2-encoded bits */
-	do {
-		result = (result << 1) + blz_getbit_fast(bs);
-	} while (blz_getbit_fast(bs));
-
-	return result;
-}
-
+/*
+ * Copy a match of `len` bytes from `p` (which is `off` bytes behind `dst`
+ * in the output buffer) to `dst`.
+ *
+ * `dst_left` is the number of bytes remaining from `dst` to the end of the
+ * output buffer, and the caller has already verified `len <= dst_left` and
+ * `off <= dst_position`.
+ *
+ * The wide memcpy loops may write up to 15 bytes past the requested match
+ * end, and may read a little ahead of the match source.  They are only used
+ * when at least 16 bytes of slack remain after the match, so every access
+ * stays inside the output buffer.  Overwritten tail bytes belong to output
+ * positions that later tokens fill in.  Small offsets use the byte-by-byte
+ * loop, which preserves the overlapping copy semantics.
+ */
 static void
 blz_copy_match(unsigned char *dst, const unsigned char *p, unsigned long len,
                unsigned long off, unsigned long dst_left)
@@ -328,38 +290,7 @@ blz_depack_safe(const void *src, unsigned long src_size,
 
 	/* Main decompression loop */
 	while (dst_size < depacked_size) {
-		/* Fast path: enough input and output left for any token */
-		if ((unsigned long) (bs.src_end - bs.src) >= BLZ_FAST_SRC_MARGIN
-		 && depacked_size - dst_size >= BLZ_FAST_DST_MARGIN) {
-			if (blz_getbit_fast(&bs)) {
-				unsigned long len = blz_getgamma_fast(&bs) + 2;
-				unsigned long off = blz_getgamma_fast(&bs) - 2;
-
-				if (off >= 0x00FFFFFFUL) {
-					return BLZ_ERROR;
-				}
-
-				off = (off << 8) + (unsigned long) *bs.src++ + 1;
-
-				dst_size += len;
-
-				if (dst_size > depacked_size || off > dst_size) {
-					return BLZ_ERROR;
-				}
-
-				blz_copy_match(bs.dst, bs.dst - off, len, off,
-				               depacked_size - (dst_size - len));
-				bs.dst += len;
-			}
-			else {
-				*bs.dst++ = *bs.src++;
-				dst_size++;
-			}
-
-			continue;
-		}
-
-		/* Slow path: check every read and write */
+		/* Every bit read is bounds checked against the input buffer */
 		if (!blz_getbit_safe(&bs, &bit)) {
 			return BLZ_ERROR;
 		}
@@ -367,6 +298,7 @@ blz_depack_safe(const void *src, unsigned long src_size,
 		if (bit) {
 			unsigned long len;
 			unsigned long off;
+			unsigned long dst_left;
 
 			/* Input match length and offset */
 			if (!blz_getgamma_safe(&bs, &len)) {
@@ -383,30 +315,33 @@ blz_depack_safe(const void *src, unsigned long src_size,
 				return BLZ_ERROR;
 			}
 
+			/* The offset is followed by one raw byte */
 			if (bs.src_end == bs.src) {
 				return BLZ_ERROR;
 			}
 
 			off = (off << 8) + (unsigned long) *bs.src++ + 1;
 
+			/*
+			 * The offset is a distance into the output already
+			 * produced: it must not point before the output start.
+			 * Check against the current position, before adding the
+			 * match length.
+			 */
 			if (off > dst_size) {
 				return BLZ_ERROR;
 			}
 
-			if (len > depacked_size - dst_size) {
+			/* The match must fit in the remaining output space */
+			dst_left = depacked_size - dst_size;
+
+			if (len > dst_left) {
 				return BLZ_ERROR;
 			}
 
 			/* Copy match */
-			{
-				const unsigned char *p = bs.dst - off;
-				unsigned long i;
-
-				for (i = len; i > 0; --i) {
-					*bs.dst++ = *p++;
-				}
-			}
-
+			blz_copy_match(bs.dst, bs.dst - off, len, off, dst_left);
+			bs.dst += len;
 			dst_size += len;
 		}
 		else {
