@@ -6,7 +6,13 @@
 #include <time.h>
 #include <math.h>
 #include <string.h>
+#include <stdint.h>
 #include <fcntl.h>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#elif defined(__x86_64__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif
 #if defined _WIN32
     #include "win.h"
 #else
@@ -59,6 +65,10 @@ typedef struct {
     float *v; // value (dim,)
     float *att; // buffer for scores/attention values (n_heads, seq_len)
     float *logits; // output logits
+    // cached RoPE tables, keyed by the within-head dimension
+    float *rope_freq; // (head_size,) architecture constant 1 / powf(10000, hd/head_size)
+    float *rope_cos;  // (head_size,) cosf(pos * rope_freq[hd]) for the current position
+    float *rope_sin;  // (head_size,) sinf(pos * rope_freq[hd]) for the current position
     // kv cache
     float* key_cache;   // (layer, seq_len, dim)
     float* value_cache; // (layer, seq_len, dim)
@@ -77,6 +87,7 @@ typedef struct {
 void malloc_run_state(RunState* s, Config* p) {
     // we calloc instead of malloc to keep valgrind happy
     int kv_dim = (p->dim * p->n_kv_heads) / p->n_heads;
+    int head_size = p->dim / p->n_heads;
     s->x = calloc(p->dim, sizeof(float));
     s->xb = calloc(p->dim, sizeof(float));
     s->xb2 = calloc(p->dim, sizeof(float));
@@ -87,9 +98,17 @@ void malloc_run_state(RunState* s, Config* p) {
     s->value_cache = calloc(p->n_layers * p->seq_len * kv_dim, sizeof(float));
     s->att = calloc(p->n_heads * p->seq_len, sizeof(float));
     s->logits = calloc(p->vocab_size, sizeof(float));
+    s->rope_freq = calloc(head_size, sizeof(float));
+    s->rope_cos = calloc(head_size, sizeof(float));
+    s->rope_sin = calloc(head_size, sizeof(float));
+    // the RoPE frequencies only depend on the architecture, so compute them once
+    for (int hd = 0; hd < head_size; hd++) {
+        s->rope_freq[hd] = 1.0f / powf(10000.0f, (float)hd / (float)head_size);
+    }
     // ensure all mallocs went fine
     if (!s->x || !s->xb || !s->xb2 || !s->hb || !s->hb2 || !s->q
-     || !s->key_cache || !s->value_cache || !s->att || !s->logits) {
+     || !s->key_cache || !s->value_cache || !s->att || !s->logits
+     || !s->rope_freq || !s->rope_cos || !s->rope_sin) {
         fprintf(stderr, "malloc failed!\n");
         exit(EXIT_FAILURE);
     }
@@ -104,6 +123,9 @@ void free_run_state(RunState* s) {
     free(s->q);
     free(s->att);
     free(s->logits);
+    free(s->rope_freq);
+    free(s->rope_cos);
+    free(s->rope_sin);
     free(s->key_cache);
     free(s->value_cache);
 }
@@ -216,7 +238,55 @@ void softmax(float* x, int size) {
 
 void matmul(float* xout, float* x, float* w, int n, int d) {
     // W (d,n) @ x (n,) -> xout (d,)
-    // by far the most amount of time is spent inside this little function
+    // This is the dominant kernel (the vocabulary projection alone is
+    // d=vocab_size=32000 outputs of length n=dim). On AArch64 use NEON to
+    // evaluate sixteen products per iteration with four independent vector
+    // accumulators; the remaining <16 elements use the scalar expression.
+    // Every checkpoint geometry (any dim/hidden/head/kv-head combination) is
+    // handled because the vector loop is guarded by j+16 <= n and the tail is
+    // scalar. Other architectures use the original scalar accumulation.
+#if defined(__aarch64__)
+    for (int i = 0; i < d; i++) {
+        const float* wr = w + (long long)i * n;
+        float32x4_t a0 = vdupq_n_f32(0.0f), a1 = vdupq_n_f32(0.0f);
+        float32x4_t a2 = vdupq_n_f32(0.0f), a3 = vdupq_n_f32(0.0f);
+        int j = 0;
+        for (; j + 16 <= n; j += 16) {
+            a0 = vfmaq_f32(a0, vld1q_f32(wr + j + 0),  vld1q_f32(x + j + 0));
+            a1 = vfmaq_f32(a1, vld1q_f32(wr + j + 4),  vld1q_f32(x + j + 4));
+            a2 = vfmaq_f32(a2, vld1q_f32(wr + j + 8),  vld1q_f32(x + j + 8));
+            a3 = vfmaq_f32(a3, vld1q_f32(wr + j + 12), vld1q_f32(x + j + 12));
+        }
+        float32x4_t vs = vaddq_f32(vaddq_f32(a0, a1), vaddq_f32(a2, a3));
+        float t[4];
+        vst1q_f32(t, vs);
+        float val = (t[0] + t[1]) + (t[2] + t[3]);
+        for (; j < n; j++) {
+            val += wr[j] * x[j];
+        }
+        xout[i] = val;
+    }
+#elif defined(__x86_64__) || defined(_M_X64)
+    // SSE2 is baseline on x86-64: eight products per iteration, two accumulators.
+    for (int i = 0; i < d; i++) {
+        const float* wr = w + (long long)i * n;
+        __m128 a0 = _mm_setzero_ps();
+        __m128 a1 = _mm_setzero_ps();
+        int j = 0;
+        for (; j + 8 <= n; j += 8) {
+            a0 = _mm_add_ps(a0, _mm_mul_ps(_mm_loadu_ps(wr + j),     _mm_loadu_ps(x + j)));
+            a1 = _mm_add_ps(a1, _mm_mul_ps(_mm_loadu_ps(wr + j + 4), _mm_loadu_ps(x + j + 4)));
+        }
+        __m128 vs = _mm_add_ps(a0, a1);
+        float t[4];
+        _mm_storeu_ps(t, vs);
+        float val = (t[0] + t[1]) + (t[2] + t[3]);
+        for (; j < n; j++) {
+            val += wr[j] * x[j];
+        }
+        xout[i] = val;
+    }
+#else
     int i;
     #pragma omp parallel for private(i)
     for (i = 0; i < d; i++) {
@@ -226,9 +296,10 @@ void matmul(float* xout, float* x, float* w, int n, int d) {
         }
         xout[i] = val;
     }
+#endif
 }
 
-float* forward(Transformer* transformer, int token, int pos) {
+float* forward(Transformer* transformer, int token, int pos, int want_logits) {
 
     // a few convenience variables
     Config* p = &transformer->config;
@@ -244,6 +315,18 @@ float* forward(Transformer* transformer, int token, int pos) {
     // copy the token embedding into x
     float* content_row = w->token_embedding_table + token * dim;
     memcpy(x, content_row, dim*sizeof(*x));
+
+    // RoPE: the frequency of each within-head dimension is architecture-constant
+    // (cached in rope_freq) and cos/sin depend only on the position, so compute
+    // the head_size pairs once here instead of recomputing powf/cosf/sinf for
+    // every layer and every head. The arithmetic inputs are identical to the
+    // original inline expression, so the rotated vectors are bit-identical.
+    for (int hd = 0; hd < head_size; hd++) {
+        float ang = pos * s->rope_freq[hd];
+        s->rope_cos[hd] = cosf(ang);
+        s->rope_sin[hd] = sinf(ang);
+    }
+    float attn_scale = sqrtf((float)head_size); // divisor of every attention score
 
     // forward all the layers
     for(unsigned long long l = 0; l < p->n_layers; l++) {
@@ -264,10 +347,8 @@ float* forward(Transformer* transformer, int token, int pos) {
         // RoPE relative positional encoding: complex-valued rotate q and k in each head
         for (int i = 0; i < dim; i+=2) {
             int head_dim = i % head_size;
-            float freq = 1.0f / powf(10000.0f, head_dim / (float)head_size);
-            float val = pos * freq;
-            float fcr = cosf(val);
-            float fci = sinf(val);
+            float fcr = s->rope_cos[head_dim];
+            float fci = s->rope_sin[head_dim];
             int rotn = i < kv_dim ? 2 : 1; // how many vectors? 2 = q & k, 1 = q only
             for (int v = 0; v < rotn; v++) {
                 float* vec = v == 0 ? s->q : s->k; // the vector to rotate (query or key)
@@ -295,7 +376,7 @@ float* forward(Transformer* transformer, int token, int pos) {
                 for (int i = 0; i < head_size; i++) {
                     score += q[i] * k[i];
                 }
-                score /= sqrtf(head_size);
+                score /= attn_scale;
                 // save the score to the attention buffer
                 att[t] = score;
             }
@@ -353,6 +434,15 @@ float* forward(Transformer* transformer, int token, int pos) {
         }
     }
 
+    // The final norm + classifier are only needed when the caller is going to
+    // sample from the logits. During prompt processing in generate() the logits
+    // are never read; the next forward overwrites x and the KV cache has already
+    // been filled, so the whole tail can be skipped without changing any state
+    // that later computation observes.
+    if (!want_logits) {
+        return NULL;
+    }
+
     // final rmsnorm
     rmsnorm(x, x, w->rms_final_weight, dim);
 
@@ -376,10 +466,27 @@ typedef struct {
     int vocab_size;
     unsigned int max_token_length;
     unsigned char byte_pieces[512]; // stores all single-byte strings
+    // open-addressing hash table mapping vocab string -> vocab id.
+    // ht_ids[slot] stores id+1 (0 means empty); capacity is a power of two.
+    int* ht_ids;
+    int ht_cap;
+    uint32_t* vocab_hash; // cached FNV-1a hash of each vocab string
 } Tokenizer;
 
 int compare_tokens(const void *a, const void *b) {
     return strcmp(((TokenIndex*)a)->str, ((TokenIndex*)b)->str);
+}
+
+// FNV-1a 32-bit hash of a NUL-terminated vocab string. Only used to pick the
+// hash-table probe slot; correctness never depends on the hash (collisions are
+// resolved with strcmp).
+static uint32_t token_hash(const char* s) {
+    uint32_t h = 2166136261u;
+    for (const unsigned char* p = (const unsigned char*)s; *p != '\0'; p++) {
+        h ^= (uint32_t)(*p);
+        h *= 16777619u;
+    }
+    return h;
 }
 
 void build_tokenizer(Tokenizer* t, char* tokenizer_path, int vocab_size) {
@@ -389,6 +496,9 @@ void build_tokenizer(Tokenizer* t, char* tokenizer_path, int vocab_size) {
     t->vocab = (char**)malloc(vocab_size * sizeof(char*));
     t->vocab_scores = (float*)malloc(vocab_size * sizeof(float));
     t->sorted_vocab = NULL; // initialized lazily
+    t->ht_ids = NULL;
+    t->ht_cap = 0;
+    t->vocab_hash = (uint32_t*)malloc(vocab_size * sizeof(uint32_t));
     for (int i = 0; i < 256; i++) {
         t->byte_pieces[i * 2] = (unsigned char)i;
         t->byte_pieces[i * 2 + 1] = '\0';
@@ -406,6 +516,24 @@ void build_tokenizer(Tokenizer* t, char* tokenizer_path, int vocab_size) {
         t->vocab[i][len] = '\0'; // add the string terminating token
     }
     fclose(file);
+
+    // Build a compact open-addressing hash for exact string->id lookup.
+    // Capacity is at least 2*vocab_size (power of two) so the load factor is
+    // <= 0.5; collisions are resolved with strcmp, so lookup results are
+    // identical to the sorted-vocab bsearch.
+    int cap = 16;
+    while (cap < vocab_size * 2) cap <<= 1;
+    t->ht_cap = cap;
+    t->ht_ids = (int*)calloc((size_t)cap, sizeof(int));
+    if (!t->ht_ids) { fprintf(stderr, "malloc failed!\n"); exit(EXIT_FAILURE); }
+    for (int i = 0; i < vocab_size; i++) {
+        uint32_t h = token_hash(t->vocab[i]);
+        t->vocab_hash[i] = h;
+        uint32_t mask = (uint32_t)cap - 1;
+        uint32_t pos = h & mask;
+        while (t->ht_ids[pos] != 0) { pos = (pos + 1) & mask; }
+        t->ht_ids[pos] = i + 1; // encode id+1, 0 = empty slot
+    }
 }
 
 void free_tokenizer(Tokenizer* t) {
@@ -413,6 +541,8 @@ void free_tokenizer(Tokenizer* t) {
     free(t->vocab);
     free(t->vocab_scores);
     free(t->sorted_vocab);
+    free(t->ht_ids);
+    free(t->vocab_hash);
 }
 
 char* decode(Tokenizer* t, int prev_token, int token) {
@@ -442,11 +572,53 @@ void safe_printf(char *piece) {
     printf("%s", piece);
 }
 
-int str_lookup(char *str, TokenIndex *sorted_vocab, int vocab_size) {
-    // efficiently find the perfect match for str in vocab, return its index or -1 if not found
+int str_lookup(char *str, Tokenizer* t) {
+    // find the perfect match for str in vocab, return its index or -1 if not found.
+    // Use the open-addressing hash table (O(1) expected); fall back to the
+    // sorted-vocab binary search if the table was not built.
+    if (t->ht_ids != NULL && t->ht_cap > 0) {
+        uint32_t mask = (uint32_t)t->ht_cap - 1;
+        uint32_t pos = token_hash(str) & mask;
+        while (t->ht_ids[pos] != 0) {
+            int id = t->ht_ids[pos] - 1;
+            if (strcmp(t->vocab[id], str) == 0) {
+                return id;
+            }
+            pos = (pos + 1) & mask;
+        }
+        return -1;
+    }
     TokenIndex tok = { .str = str }; // acts as the key to search for
-    TokenIndex *res = bsearch(&tok, sorted_vocab, vocab_size, sizeof(TokenIndex), compare_tokens);
+    TokenIndex *res = bsearch(&tok, t->sorted_vocab, t->vocab_size, sizeof(TokenIndex), compare_tokens);
     return res != NULL ? res->id : -1;
+}
+
+// Look up the concatenation vocab[id_a] || b in the hash table without building
+// the joined string. FNV-1a is streaming: vocab_hash[id_a] is the hash state
+// after processing piece a, so continuing with the bytes of b yields exactly
+// token_hash(a||b). Probe hits are verified piece-by-piece, so the returned id
+// is identical to the original sprintf("%s%s", a, b) + str_lookup.
+int str_lookup_pair(Tokenizer* t, int id_a, const char* b) {
+    const char* a = t->vocab[id_a];
+    uint32_t h = t->vocab_hash[id_a];
+    for (const unsigned char* p = (const unsigned char*)b; *p != '\0'; p++) {
+        h ^= (uint32_t)(*p);
+        h *= 16777619u;
+    }
+    uint32_t mask = (uint32_t)t->ht_cap - 1;
+    uint32_t pos = h & mask;
+    size_t la = strlen(a), lb = strlen(b);
+    while (t->ht_ids[pos] != 0) {
+        int id = t->ht_ids[pos] - 1;
+        const char* v = t->vocab[id];
+        if (strlen(v) == la + lb
+         && memcmp(v, a, la) == 0
+         && memcmp(v + la, b, lb) == 0) {
+            return id;
+        }
+        pos = (pos + 1) & mask;
+    }
+    return -1;
 }
 
 void encode(Tokenizer* t, char *text, int8_t bos, int8_t eos, int *tokens, int *n_tokens) {
@@ -480,7 +652,7 @@ void encode(Tokenizer* t, char *text, int8_t bos, int8_t eos, int *tokens, int *
     // TODO: pretty sure this isn't correct in the general case but I don't have the
     // energy to read more of the sentencepiece code to figure out what it's doing
     if (text[0] != '\0') {
-        int dummy_prefix = str_lookup(" ", t->sorted_vocab, t->vocab_size);
+        int dummy_prefix = str_lookup(" ", t);
         tokens[(*n_tokens)++] = dummy_prefix;
     }
 
@@ -517,7 +689,7 @@ void encode(Tokenizer* t, char *text, int8_t bos, int8_t eos, int *tokens, int *
         }
 
         // ok c+1 is not a continuation byte, so we've read in a full codepoint
-        int id = str_lookup(str_buffer, t->sorted_vocab, t->vocab_size);
+        int id = str_lookup(str_buffer, t);
 
         if (id != -1) {
             // we found this codepoint in vocab, add it as a token
@@ -541,8 +713,8 @@ void encode(Tokenizer* t, char *text, int8_t bos, int8_t eos, int *tokens, int *
 
         for (int i=0; i < (*n_tokens-1); i++) {
             // check if we can merge the pair (tokens[i], tokens[i+1])
-            sprintf(str_buffer, "%s%s", t->vocab[tokens[i]], t->vocab[tokens[i+1]]);
-            int id = str_lookup(str_buffer, t->sorted_vocab, t->vocab_size);
+            // streaming hash lookup of vocab[tokens[i]] + vocab[tokens[i+1]]
+            int id = str_lookup_pair(t, tokens[i], t->vocab[tokens[i+1]]);
             if (id != -1 && t->vocab_scores[id] > best_score) {
                 // this merge pair exists in vocab! record its score and position
                 best_score = t->vocab_scores[id];
@@ -746,11 +918,17 @@ void generate(Transformer *transformer, Tokenizer *tokenizer, Sampler *sampler, 
     int pos = 0;     // position in the sequence
     while (pos < steps) {
 
+        // While feeding any prompt token except the last one, the logits are
+        // never consumed: the next token is forced from the prompt. Skip the
+        // final norm + classifier in that case. sample() is only called in the
+        // branch below, so the RNG stream is unchanged.
+        int prompt_phase = (pos < num_prompt_tokens - 1);
+
         // forward the transformer to get logits for the next token
-        float* logits = forward(transformer, token, pos);
+        float* logits = forward(transformer, token, pos, !prompt_phase);
 
         // advance the state machine
-        if (pos < num_prompt_tokens - 1) {
+        if (prompt_phase) {
             // if we are still processing the input prompt, force the next prompt token
             next = prompt_tokens[pos + 1];
         } else {
@@ -867,7 +1045,10 @@ void chat(Transformer *transformer, Tokenizer *tokenizer, Sampler *sampler,
         if (token == 2) { user_turn = 1; }
 
         // forward the transformer to get logits for the next token
-        float* logits = forward(transformer, token, pos);
+        // chat keeps the original every-iteration path: every sample() call
+        // consumes RNG state and the sampled token can affect the EOS newline
+        // bookkeeping, so no logits are skipped here.
+        float* logits = forward(transformer, token, pos, 1);
         next = sample(sampler, logits);
         pos++;
 
