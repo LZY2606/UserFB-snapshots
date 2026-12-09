@@ -128,7 +128,7 @@ where
                 Ok((unsafe { StringOutput::data(s, ascii_only) }, index + 1))
             }
             (StringChunk::Backslash, ascii_only, index) => {
-                decode_to_tape(data, index, tape, start, ascii_only, allow_partial)
+                decode_to_tape(data, index, tape, start, start, ascii_only, allow_partial)
             }
         }
     }
@@ -139,11 +139,16 @@ where
 /// cap stops a short string near the start of a large document reserving the whole document.
 const MAX_TAPE_RESERVE: usize = 8192;
 
-fn decode_to_tape<'t, 'j>(
+/// `start` is where the string's raw content starts; `err_base` is what error indices count
+/// from. The two differ only for a decode that resumes mid-string, where `err_base` is the
+/// string start plus the decoded length of the part already consumed.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn decode_to_tape<'t, 'j>(
     data: &'j [u8],
     mut index: usize,
     tape: &'t mut Tape,
     start: usize,
+    err_base: usize,
     mut ascii_only: bool,
     allow_partial: bool,
 ) -> JsonResult<(StringOutput<'t, 'j>, usize)> {
@@ -170,7 +175,7 @@ fn decode_to_tape<'t, 'j>(
                     }
                     Err(e) => {
                         if allow_partial && e.error_type == JsonErrorType::EofWhileParsingString {
-                            let s = to_str(tape, ascii_only, start, allow_partial)?;
+                            let s = to_str(tape, ascii_only, err_base, allow_partial)?;
                             // SAFETY: `ascii_only` tracks whether the decoded string contains only ASCII.
                             return Ok((unsafe { StringOutput::tape(s, ascii_only) }, e.index));
                         }
@@ -182,7 +187,7 @@ fn decode_to_tape<'t, 'j>(
             index += 1;
         } else {
             if allow_partial {
-                let s = to_str(tape, ascii_only, start, allow_partial)?;
+                let s = to_str(tape, ascii_only, err_base, allow_partial)?;
                 // SAFETY: `ascii_only` tracks whether the decoded string contains only ASCII.
                 return Ok((unsafe { StringOutput::tape(s, ascii_only) }, index));
             }
@@ -193,7 +198,7 @@ fn decode_to_tape<'t, 'j>(
             (StringChunk::StringEnd, ascii_only, new_index) => {
                 tape.extend_from_slice(&data[index..new_index]);
                 index = new_index + 1;
-                let s = to_str(tape, ascii_only, start, allow_partial)?;
+                let s = to_str(tape, ascii_only, err_base, allow_partial)?;
                 // SAFETY: `ascii_only` tracks whether the decoded string contains only ASCII.
                 return Ok((unsafe { StringOutput::tape(s, ascii_only) }, index));
             }
@@ -211,7 +216,7 @@ pub(crate) enum StringChunk {
     Backslash,
 }
 
-fn to_str(bytes: &[u8], ascii_only: bool, start: usize, allow_partial: bool) -> JsonResult<&str> {
+pub(crate) fn to_str(bytes: &[u8], ascii_only: bool, start: usize, allow_partial: bool) -> JsonResult<&str> {
     if ascii_only {
         // safety: in this case we've already confirmed that all characters are ascii, we can safely
         // transmute from bytes to str
