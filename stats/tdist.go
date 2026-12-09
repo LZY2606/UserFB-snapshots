@@ -4,37 +4,41 @@
 
 package stats
 
-import (
-	"math"
-
-	"github.com/aclements/go-moremath/mathx"
-)
+import "math"
 
 // A TDist is a Student's t-distribution with V degrees of freedom.
 type TDist struct {
 	V float64
 }
 
-func lgamma(x float64) float64 {
-	y, _ := math.Lgamma(x)
-	return y
-}
-
+// PDF returns the value of the probability density function of the
+// Student's t-distribution at x.
 func (t TDist) PDF(x float64) float64 {
-	return math.Exp(lgamma((t.V+1)/2)-lgamma(t.V/2)) /
-		math.Sqrt(t.V*math.Pi) * math.Pow(1+(x*x)/t.V, -(t.V+1)/2)
-}
-
-func (t TDist) CDF(x float64) float64 {
-	if x == 0 {
-		return 0.5
-	} else if x > 0 {
-		return 1 - 0.5*mathx.BetaInc(t.V/(t.V+x*x), t.V/2, 0.5)
-	} else if x < 0 {
-		return 1 - t.CDF(-x)
-	} else {
+	l := tLogPDF(x, t.V)
+	if math.IsNaN(l) {
 		return math.NaN()
 	}
+	return math.Exp(l)
+}
+
+// CDF returns the cumulative distribution function Pr[T ≤ x]. It is
+// accurate across the full range of degrees of freedom and down to
+// tail probabilities of about 1e-308; smaller values underflow to 0.
+// It never panics.
+func (t TDist) CDF(x float64) float64 {
+	if math.IsNaN(x) || math.IsNaN(t.V) || !(t.V > 0) {
+		return math.NaN()
+	}
+	return tCDF(x, t.V)
+}
+
+// InvCDF returns the quantile (inverse CDF) of the Student's
+// t-distribution: the value x for which CDF(x) = p. For p == 0 or
+// p == 1 it returns -Inf or +Inf. Extreme quantiles beyond the
+// representable range are clipped to ±1e100, matching SciPy. It never
+// panics.
+func (t TDist) InvCDF(p float64) float64 {
+	return tInvCDF(p, t.V)
 }
 
 func (t TDist) Bounds() (float64, float64) {

@@ -159,7 +159,10 @@ func MeanCI(xs []float64, confidence float64) (mean, lo, hi float64) {
 		s := StdDev(xs)
 		tdist := TDist{V: float64(len(xs) - 1)}
 		alpha := (1 - confidence) / 2
-		t := -InvCDF(tdist)(alpha)
+		// Use the distribution's direct quantile function instead of
+		// the generic bisection-based inverse; this is both more
+		// accurate in the tails and substantially faster.
+		t := -tdist.InvCDF(alpha)
 		w = t * s / math.Sqrt(float64(len(xs)))
 	}
 

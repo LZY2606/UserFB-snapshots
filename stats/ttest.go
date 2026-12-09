@@ -31,15 +31,18 @@ type TTestResult struct {
 }
 
 func newTTestResult(n1, n2 int, t, dof float64, alt LocationHypothesis) *TTestResult {
-	dist := TDist{dof}
 	var p float64
 	switch alt {
 	case LocationDiffers:
-		p = 2 * (1 - dist.CDF(math.Abs(t)))
+		// Two-sided: 2 * Pr[T > |t|].
+		p = 2 * tSF(math.Abs(t), dof)
 	case LocationLess:
-		p = dist.CDF(t)
+		// Pr[T <= t] = CDF(t) = SF(-t).
+		p = tCDF(t, dof)
 	case LocationGreater:
-		p = 1 - dist.CDF(t)
+		// Pr[T > t], evaluated directly so it stays accurate even
+		// when the tail is far below 1e-16.
+		p = tSF(t, dof)
 	}
 	return &TTestResult{N1: n1, N2: n2, T: t, DoF: dof, AltHypothesis: alt, P: p}
 }

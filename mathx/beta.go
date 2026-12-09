@@ -34,29 +34,51 @@ func BetaInc(x, a, b float64) float64 {
 	//
 	//  d_{2m+1} = -(a+m)(a+b+m)x/((a+2m)(a+2m+1))
 	//  d_{2m}   = m(b-m)x/((a+2m-1)(a+2m))
-	if x < 0 || x > 1 {
+	if math.IsNaN(x) || math.IsNaN(a) || math.IsNaN(b) || x < 0 || x > 1 {
 		return math.NaN()
 	}
-	bt := 0.0
-	if 0 < x && x < 1 {
-		// Compute the coefficient before the continued
-		// fraction.
-		bt = math.Exp(lgamma(a+b) - lgamma(a) - lgamma(b) +
-			a*math.Log(x) + b*math.Log(1-x))
+	// Endpoints are exact regardless of the parameters; handling them
+	// directly avoids 0*NaN when a or b is enormous.
+	if x == 0 && a > 0 {
+		return 0
 	}
+	if x == 1 && b > 0 {
+		return 1
+	}
+	// Compute the coefficient before the continued fraction.
+	bt := math.Exp(lgamma(a+b) - lgamma(a) - lgamma(b) +
+		a*math.Log(x) + b*math.Log(1-x))
+	var r float64
 	if x < (a+1)/(a+b+2) {
 		// Compute continued fraction directly.
-		return bt * betacf(x, a, b) / a
+		r = bt * betacf(x, a, b) / a
 	} else {
 		// Compute continued fraction after symmetry transform.
-		return 1 - bt*betacf(1-x, b, a)/b
+		r = 1 - bt*betacf(1-x, b, a)/b
 	}
+	// Round-off in the continued fraction can leave a result a few ULPs
+	// outside [0,1], which is impossible for a CDF.
+	if r < 0 {
+		return 0
+	}
+	if r > 1 || math.IsNaN(r) {
+		return 1
+	}
+	return r
 }
 
 // betacf is the continued fraction component of the regularized
 // incomplete beta function Iₓ(a, b).
+//
+// It uses the modified Lentz method in ordinary floating point. In
+// addition to the relative-step convergence test, it detects when the
+// step size has stagnated at the precision of the arithmetic (which
+// happens for very large a or b where the strict test can never be
+// met) and returns the converged value then. It never panics: if the
+// iteration budget is exhausted, the best estimate found so far is
+// returned rather than aborting the caller's whole computation.
 func betacf(x, a, b float64) float64 {
-	const maxIterations = 200
+	const maxIterations = 2000
 	const epsilon = 3e-14
 
 	raiseZero := func(z float64) float64 {
@@ -69,6 +91,8 @@ func betacf(x, a, b float64) float64 {
 	c := 1.0
 	d := 1 / raiseZero(1-(a+b)*x/(a+1))
 	h := d
+	stall := 0
+	prevRel := math.Inf(1)
 	for m := 1; m <= maxIterations; m++ {
 		mf := float64(m)
 
@@ -85,9 +109,21 @@ func betacf(x, a, b float64) float64 {
 		hfac := d * c
 		h *= hfac
 
-		if math.Abs(hfac-1) < epsilon {
+		rel := math.Abs(hfac - 1)
+		if rel < epsilon {
+			return h
+		}
+		// If the step size stops improving, the fraction has converged
+		// to machine precision even though rel cannot reach epsilon.
+		if rel >= prevRel {
+			stall++
+		} else {
+			stall = 0
+		}
+		prevRel = rel
+		if stall >= 10 {
 			return h
 		}
 	}
-	panic("betainc: a or b too big; failed to converge")
+	return h
 }

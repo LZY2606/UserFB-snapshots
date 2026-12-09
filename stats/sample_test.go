@@ -38,8 +38,11 @@ func TestMeanCI(t *testing.T) {
 
 	xs = []float64{-8, 2, 3, 4, 5, 6}
 	check(0, 2, 2, 2)
-	check(0.95, 2, -3.351092806089359, 7.351092806089359)
-	check(0.99, 2, -6.39357495385287, 10.39357495385287)
+	// Bounds are the correctly-rounded t-based confidence limits
+	// (the previous constants came from the generic bisection inverse
+	// and were off by a few ULPs).
+	check(0.95, 2, -3.351092806089355, 7.351092806089355)
+	check(0.99, 2, -6.393574953852841, 10.393574953852841)
 	check(1, 2, -inf, inf)
 
 	xs = []float64{1}
