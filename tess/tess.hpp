@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -43,8 +44,17 @@ struct Mesh {
 
 class Tessellator {
 public:
+    Tessellator();
+    ~Tessellator();
+
     // Triangulates every feature of `in` into `out` (previous contents of `out` are discarded).
     void run(const FeatureSet& in, Mesh& out);
+
+private:
+    // Reusable tessellation state (earcut instance plus scratch ring storage); kept behind a
+    // pointer so the heavy header stays out of this public header and buffers survive passes.
+    struct Core;
+    std::unique_ptr<Core> core_;
 };
 
 } // namespace tess
