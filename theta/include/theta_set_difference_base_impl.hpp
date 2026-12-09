@@ -67,10 +67,14 @@ CS theta_set_difference_base<EN, EK, CS, A>::compute(FwdSketch&& a, const Sketch
       }
 
       // scan A lookup B
-      const uint64_t theta_a = a.get_theta64();
+      //
+      // The result sketch carries theta = min(theta_a, theta_b), so only A hashes below
+      // that shared threshold may be kept: every returned hash must lie below the result
+      // theta or get_estimate() divides a mixed-threshold sample by the finer theta and
+      // the difference is inflated (severely when B is the larger, finer-sampled sketch).
       for (auto&& entry: a) {
         const uint64_t hash = EK()(entry);
-        if (hash < theta_a) {
+        if (hash < theta) {
           auto result = table.find(hash);
           if (!result.second) entries.emplace_back(conditional_forward<FwdSketch>(entry));
         } else if (a.is_ordered()) {

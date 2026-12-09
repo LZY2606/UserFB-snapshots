@@ -144,7 +144,23 @@ uint64_t theta_update_sketch_base<EN, EK, A>::hash_and_screen(const void* data, 
 
 template<typename EN, typename EK, typename A>
 auto theta_update_sketch_base<EN, EK, A>::find(uint64_t key) const -> std::pair<iterator, bool> {
-  return find(entries_, lg_cur_size_, key);
+  // The valid entries are kept sorted and packed in [0, num_entries_), so membership is a
+  // binary search. On a miss the returned pointer is the lower_bound insertion slot; the
+  // caller passes it to insert(), which shifts the suffix right.
+  uint32_t lo = 0;
+  uint32_t hi = num_entries_;
+  while (lo < hi) {
+    const uint32_t mid = lo + (hi - lo) / 2;
+    if (EK()(entries_[mid]) < key) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  if (lo < num_entries_ && EK()(entries_[lo]) == key) {
+    return std::pair<iterator, bool>(entries_ + lo, true);
+  }
+  return std::pair<iterator, bool>(entries_ != nullptr ? entries_ + lo : nullptr, false);
 }
 
 template<typename EN, typename EK, typename A>
@@ -170,7 +186,16 @@ auto theta_update_sketch_base<EN, EK, A>::find(EN* entries, uint8_t lg_size, uin
 template<typename EN, typename EK, typename A>
 template<typename Fwd>
 void theta_update_sketch_base<EN, EK, A>::insert(iterator it, Fwd&& entry) {
-  new (it) EN(std::forward<Fwd>(entry));
+  // `it` is the lower_bound slot returned by find() for a key that is not present.
+  // Shift the sorted suffix one slot to the right and place the new entry there. The
+  // table capacity is always at least num_entries_ + 1 here because the maintenance
+  // thresholds below fire well before the array is full.
+  size_t idx = static_cast<size_t>(it - entries_);
+  if (idx > num_entries_) idx = num_entries_;
+  if (idx < num_entries_) {
+    std::move_backward(entries_ + idx, entries_ + num_entries_, entries_ + num_entries_ + 1);
+  }
+  new (&entries_[idx]) EN(std::forward<Fwd>(entry));
   ++num_entries_;
   if (num_entries_ > get_capacity(lg_cur_size_, lg_nom_size_)) {
     if (lg_cur_size_ <= lg_nom_size_) {
@@ -207,17 +232,23 @@ template<typename EN, typename EK, typename A>
 void theta_update_sketch_base<EN, EK, A>::resize() {
   const size_t old_size = 1ULL << lg_cur_size_;
   const uint8_t lg_new_size = std::min<uint8_t>(lg_cur_size_ + static_cast<uint8_t>(rf_), lg_nom_size_ + 1);
+  if (lg_new_size == lg_cur_size_) {
+    // No growth is possible with this resize factor (X1 has a zero log step, or the table
+    // already reached the nominal+1 ceiling). The array is the full preallocated capacity;
+    // the load-based trigger must not cause a same-size reallocation (which, with the
+    // threshold still exceeded, used to fire on every subsequent insert and doubled the
+    // live footprint transiently). Sorted insertion and the rebuild threshold keep the
+    // table within capacity.
+    return;
+  }
   const size_t new_size = 1ULL << lg_new_size;
   EN* new_entries = allocator_.allocate(new_size);
   for (size_t i = 0; i < new_size; ++i) EK()(new_entries[i]) = 0;
-  for (size_t i = 0; i < old_size; ++i) {
-    const uint64_t key = EK()(entries_[i]);
-    if (key != 0) {
-      // always finds an empty slot in a larger table
-      new (find(new_entries, lg_new_size, key).first) EN(std::move(entries_[i]));
-      entries_[i].~EN();
-      EK()(entries_[i]) = 0;
-    }
+  // The valid entries are a sorted packed prefix, so the grow is a straight copy.
+  for (uint32_t i = 0; i < num_entries_; ++i) {
+    new (&new_entries[i]) EN(std::move(entries_[i]));
+    entries_[i].~EN();
+    EK()(entries_[i]) = 0;
   }
   std::swap(entries_, new_entries);
   lg_cur_size_ = lg_new_size;
@@ -227,27 +258,18 @@ void theta_update_sketch_base<EN, EK, A>::resize() {
 // assumes number of entries > nominal size
 template<typename EN, typename EK, typename A>
 void theta_update_sketch_base<EN, EK, A>::rebuild() {
-  const size_t size = 1ULL << lg_cur_size_;
-  const uint32_t nominal_size = 1 << lg_nom_size_;
-
-  // empty entries have uninitialized payloads
-  // TODO: avoid this for empty or trivial payloads (arithmetic types)
-  consolidate_non_empty(entries_, size, num_entries_);
-
-  std::nth_element(entries_, entries_ + nominal_size, entries_ + num_entries_, comparator());
+  // The valid entries are maintained sorted and packed at the front of the single
+  // preallocated array. Keep the nominal_size smallest entries and use the next one as the
+  // exclusive theta boundary (identical order statistic to the upstream nth_element
+  // rebuild). The discarded tail is destroyed and zeroed in place: no replacement array
+  // is allocated, so a rebuild never doubles the heap peak and never adds allocator calls.
+  const uint32_t nominal_size = 1u << lg_nom_size_;
   this->theta_ = EK()(entries_[nominal_size]);
-  EN* old_entries = entries_;
-  const size_t num_old_entries = num_entries_;
-  entries_ = allocator_.allocate(size);
-  for (size_t i = 0; i < size; ++i) EK()(entries_[i]) = 0;
-  num_entries_ = nominal_size;
-  // relies on consolidating non-empty entries to the front
-  for (size_t i = 0; i < nominal_size; ++i) {
-    new (find(EK()(old_entries[i])).first) EN(std::move(old_entries[i]));
-    old_entries[i].~EN();
+  for (uint32_t i = nominal_size; i < num_entries_; ++i) {
+    entries_[i].~EN();
+    EK()(entries_[i]) = 0;
   }
-  for (size_t i = nominal_size; i < num_old_entries; ++i) old_entries[i].~EN();
-  allocator_.deallocate(old_entries, size);
+  num_entries_ = nominal_size;
 }
 
 template<typename EN, typename EK, typename A>
