@@ -9,5 +9,10 @@ lzma-rs = { path = "../.." }
 
 [profile.release]
 debug = false
+# Favor decode throughput in the instruction-count benchmark: single codegen
+# unit plus thin LTO gives the optimizer the whole decoder across inlined
+# boundaries.
+codegen-units = 1
+lto = "thin"
 
 [workspace]

@@ -346,8 +346,25 @@ where
                     filter.filter_id
                 )));
             }
-            // TODO: properties??
-            Lzma2Decoder::new().decompress(&mut count_input, output)?;
+            // The single LZMA2 filter properties byte encodes the dictionary
+            // size, using the same compact encoding as liblzma's
+            // lzma_lzma2_props_decode().
+            let props = filter.props[0];
+            if props & 0xC0 != 0 || props > 40 {
+                return Err(error::Error::XzError(format!(
+                    "Invalid LZMA2 filter properties byte 0x{:02x}",
+                    props
+                )));
+            }
+            let dict_size = if props == 40 {
+                u32::MAX as usize
+            } else {
+                let dict = (2u32 | (props as u32 & 1)) << (props as u32 / 2 + 11);
+                dict as usize
+            };
+            let mut decoder = Lzma2Decoder::new();
+            decoder.set_dict_size(dict_size);
+            decoder.decompress(&mut count_input, output)?;
             Ok(count_input.count())
         }
     }

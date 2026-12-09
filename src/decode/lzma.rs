@@ -1,5 +1,5 @@
-use crate::decode::lzbuffer::{LzBuffer, LzCircularBuffer};
-use crate::decode::rangecoder::{BitTree, LenDecoder, RangeDecoder};
+use crate::decode::lzbuffer::{LzAccumBuffer, LzBuffer, LzCircularBuffer};
+use crate::decode::rangecoder::{BitTree, LenDecoder, RangeDecoder, SliceRangeDecoder};
 use crate::decompress::{Options, UnpackedSize};
 use crate::error;
 use crate::util::vec2d::Vec2D;
@@ -36,6 +36,39 @@ enum ProcessingMode {
 enum ProcessingStatus {
     Continue,
     Finished,
+}
+
+/// Outcome of decoding one symbol on the LZMA2 fast path.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Lzma2Step {
+    /// A literal or match was produced; keep decoding the chunk.
+    Continue,
+    /// The LZMA end-of-payload marker distance (0xFFFF_FFFF) was decoded.
+    /// LZMA2 chunks use explicit sizes and must not contain this marker.
+    EndOfPayloadMarker,
+}
+
+/// Validate a 1-based match distance against the produced output and the
+/// LZMA2 dictionary window (the liblzma oracle uses a 64 MiB dictionary).
+#[inline]
+fn check_lzma2_distance(
+    dist: usize,
+    produced: usize,
+    dict_limit: usize,
+) -> error::Result<()> {
+    if dist == 0 || dist > produced {
+        return Err(error::Error::LzmaError(format!(
+            "LZMA2 match distance {} is beyond output size {}",
+            dist, produced
+        )));
+    }
+    if dist > dict_limit {
+        return Err(error::Error::LzmaError(format!(
+            "LZMA2 match distance {} is beyond dictionary size {}",
+            dist, dict_limit
+        )));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Copy, Clone)]
@@ -248,6 +281,7 @@ impl DecoderState {
         self.rep_len_decoder = LenDecoder::new();
     }
 
+    #[cfg_attr(not(feature = "raw_decoder"), allow(dead_code))]
     pub fn set_unpacked_size(&mut self, unpacked_size: Option<u64>) {
         self.unpacked_size = unpacked_size;
     }
@@ -267,6 +301,230 @@ impl DecoderState {
         rangecoder: &mut RangeDecoder<'_, R>,
     ) -> error::Result<()> {
         self.process_mode(output, rangecoder, ProcessingMode::Partial)
+    }
+
+    /// Decode one complete LZMA2 chunk from its contiguous packed payload.
+    ///
+    /// `target_len` is the absolute output length (bytes already accumulated
+    /// in `output` plus the chunk's declared unpacked size). The chunk must
+    /// produce exactly that many bytes and the range decoder must consume
+    /// the whole payload; otherwise the stream is corrupt and an error is
+    /// returned, matching liblzma's LZMA2 chunk validation.
+    ///
+    /// Returns the number of payload bytes consumed.
+    pub(crate) fn process_lzma2_chunk<W: io::Write>(
+        &mut self,
+        output: &mut LzAccumBuffer<W>,
+        payload: &[u8],
+        target_len: u64,
+        dict_limit: usize,
+    ) -> error::Result<usize> {
+        let mut rangecoder = SliceRangeDecoder::new(payload)?;
+
+        // The chunk declares its exact output size; pre-reserve the buffer
+        // so the byte/match appends do not trigger a chain of geometric
+        // reallocations and copies.
+        let chunk_output = target_len.saturating_sub(output.len() as u64) as usize;
+        output.reserve_capacity(chunk_output);
+
+        loop {
+            if output.len() as u64 >= target_len {
+                break;
+            }
+            match self.decode_lzma2_symbol(output, &mut rangecoder, dict_limit)? {
+                Lzma2Step::Continue => {}
+                Lzma2Step::EndOfPayloadMarker => {
+                    return Err(error::Error::LzmaError(
+                        "LZMA2 chunk contains an end-of-payload marker, which is not allowed"
+                            .to_string(),
+                    ));
+                }
+            }
+        }
+
+        if output.len() as u64 != target_len {
+            return Err(error::Error::LzmaError(format!(
+                "LZMA2 chunk produced {} bytes but expected {}",
+                output.len(),
+                target_len
+            )));
+        }
+
+        // Mirror liblzma's completion check: once the declared output size
+        // has been produced, the range decoder must be in its finished state
+        // (code == 0). A mutated trailing range-coder byte can otherwise
+        // leave `code` nonzero even though the right number of output bytes
+        // was produced. The last decoded bit already ran its normalization,
+        // so this is the same state the reference checks after its final
+        // normalization.
+        if rangecoder.code != 0 {
+            return Err(error::Error::LzmaError(
+                "LZMA2 chunk range decoder did not reach a finished state (corrupt data)"
+                    .to_string(),
+            ));
+        }
+
+        Ok(rangecoder.consumed())
+    }
+
+    /// Decode a single LZMA symbol from a slice-backed range decoder.
+    ///
+    /// This is the tight, non-resumable counterpart of
+    /// [`DecoderState::process_next_inner`] for the one-shot LZMA2 path.
+    #[inline(always)]
+    fn decode_lzma2_symbol<W: io::Write>(
+        &mut self,
+        output: &mut LzAccumBuffer<W>,
+        rangecoder: &mut SliceRangeDecoder<'_>,
+        dict_limit: usize,
+    ) -> error::Result<Lzma2Step> {
+        let pos_state = output.len() & ((1 << self.lzma_props.pb) - 1);
+
+        // Literal
+        if !rangecoder.decode_bit(&mut self.is_match[(self.state << 4) + pos_state])? {
+            let byte = self.decode_literal_slice(output, rangecoder)?;
+            output.append_literal(byte)?;
+
+            self.state = if self.state < 4 {
+                0
+            } else if self.state < 10 {
+                self.state - 3
+            } else {
+                self.state - 6
+            };
+            return Ok(Lzma2Step::Continue);
+        }
+
+        // LZ match
+        let mut len: usize;
+        if rangecoder.decode_bit(&mut self.is_rep[self.state])? {
+            // Repeated match
+            if !rangecoder.decode_bit(&mut self.is_rep_g0[self.state])? {
+                // Distance is rep[0]; check whether the match is one byte long.
+                if !rangecoder.decode_bit(
+                    &mut self.is_rep_0long[(self.state << 4) + pos_state],
+                )? {
+                    // Short rep: len = 1
+                    self.state = if self.state < 7 { 9 } else { 11 };
+                    let dist = self.rep[0] + 1;
+                    check_lzma2_distance(dist, output.len(), dict_limit)?;
+                    output.append_lz(1, dist)?;
+                    return Ok(Lzma2Step::Continue);
+                }
+            } else {
+                // Distance is rep[1], rep[2] or rep[3].
+                let idx: usize;
+                if !rangecoder.decode_bit(&mut self.is_rep_g1[self.state])? {
+                    idx = 1;
+                } else if !rangecoder.decode_bit(&mut self.is_rep_g2[self.state])? {
+                    idx = 2;
+                } else {
+                    idx = 3;
+                }
+                // Update LRU
+                let dist = self.rep[idx];
+                for i in (0..idx).rev() {
+                    self.rep[i + 1] = self.rep[i];
+                }
+                self.rep[0] = dist;
+            }
+
+            len = self.rep_len_decoder.decode_slice(rangecoder, pos_state)?;
+            self.state = if self.state < 7 { 8 } else { 11 };
+        } else {
+            // New distance: update LRU, decode length then distance.
+            self.rep[3] = self.rep[2];
+            self.rep[2] = self.rep[1];
+            self.rep[1] = self.rep[0];
+
+            len = self.len_decoder.decode_slice(rangecoder, pos_state)?;
+            self.state = if self.state < 7 { 7 } else { 10 };
+
+            let rep_0 = self.decode_distance_slice(rangecoder, len)?;
+            // The end-of-payload marker is the u32 distance 0xFFFF_FFFF
+            // (compared as a fixed constant, not usize::MAX which is
+            // 0xFFFF_FFFF_FFFF_FFFF on 64-bit targets).
+            if rep_0 == 0xFFFF_FFFF {
+                return Ok(Lzma2Step::EndOfPayloadMarker);
+            }
+            self.rep[0] = rep_0;
+        }
+
+        len += 2;
+
+        let dist = self.rep[0] + 1;
+        check_lzma2_distance(dist, output.len(), dict_limit)?;
+        output.append_lz(len, dist)?;
+
+        Ok(Lzma2Step::Continue)
+    }
+
+    #[inline(always)]
+    fn decode_literal_slice<W: io::Write>(
+        &mut self,
+        output: &mut LzAccumBuffer<W>,
+        rangecoder: &mut SliceRangeDecoder<'_>,
+    ) -> error::Result<u8> {
+        let prev_byte = output.last_or(0u8) as usize;
+
+        let mut result: usize = 1;
+        let lit_state = ((output.len() & ((1 << self.lzma_props.lp) - 1))
+            << self.lzma_props.lc)
+            + (prev_byte >> (8 - self.lzma_props.lc));
+        let probs = &mut self.literal_probs[lit_state];
+
+        if self.state >= 7 {
+            let mut match_byte = output.last_n(self.rep[0] + 1)? as usize;
+
+            while result < 0x100 {
+                let match_bit = (match_byte >> 7) & 1;
+                match_byte <<= 1;
+                let bit =
+                    rangecoder.decode_bit(&mut probs[((1 + match_bit) << 8) + result])?
+                        as usize;
+                result = (result << 1) ^ bit;
+                if match_bit != bit {
+                    break;
+                }
+            }
+        }
+
+        while result < 0x100 {
+            result =
+                (result << 1) ^ (rangecoder.decode_bit(&mut probs[result])? as usize);
+        }
+
+        Ok((result - 0x100) as u8)
+    }
+
+    #[inline(always)]
+    fn decode_distance_slice(
+        &mut self,
+        rangecoder: &mut SliceRangeDecoder<'_>,
+        length: usize,
+    ) -> error::Result<usize> {
+        let len_state = if length > 3 { 3 } else { length };
+
+        let pos_slot = self.pos_slot_decoder[len_state].parse_slice(rangecoder)? as usize;
+        if pos_slot < 4 {
+            return Ok(pos_slot);
+        }
+
+        let num_direct_bits = (pos_slot >> 1) - 1;
+        let mut result = (2 ^ (pos_slot & 1)) << num_direct_bits;
+
+        if pos_slot < 14 {
+            result += rangecoder.parse_reverse_bit_tree(
+                num_direct_bits,
+                &mut self.pos_decoders,
+                result - pos_slot,
+            )? as usize;
+        } else {
+            result += (rangecoder.get(num_direct_bits - 4)? as usize) << 4;
+            result += self.align_decoder.parse_reverse_slice(rangecoder)? as usize;
+        }
+
+        Ok(result)
     }
 
     /// Process the next iteration of the loop.

@@ -44,8 +44,9 @@ where
     stream: W,
     /// Buffer
     buf: Vec<u8>,
-    /// Buffer memory limit
-    memlimit: usize,
+    /// Maximum allowed match distance (the LZMA2 dictionary size used for
+    /// acceptance parity with liblzma). Distances are 1-based here.
+    dict_size: usize,
     /// Total number of bytes sent through the buffer
     len: usize,
 }
@@ -54,11 +55,11 @@ impl<W> LzAccumBuffer<W>
 where
     W: io::Write,
 {
-    pub fn from_stream(stream: W, memlimit: usize) -> Self {
+    pub fn from_stream(stream: W, dict_size: usize) -> Self {
         Self {
             stream,
             buf: Vec::new(),
-            memlimit,
+            dict_size,
             len: 0,
         }
     }
@@ -67,6 +68,14 @@ where
     pub fn append_bytes(&mut self, buf: &[u8]) {
         self.buf.extend_from_slice(buf);
         self.len += buf.len();
+    }
+
+    /// Reserve capacity for at least `additional` more bytes in the
+    /// accumulating buffer, avoiding repeated geometric reallocations while
+    /// a chunk is decoded.
+    #[inline]
+    pub fn reserve_capacity(&mut self, additional: usize) {
+        self.buf.reserve(additional);
     }
 
     /// Reset the internal dictionary.
@@ -82,10 +91,12 @@ impl<W> LzBuffer<W> for LzAccumBuffer<W>
 where
     W: io::Write,
 {
+    #[inline]
     fn len(&self) -> usize {
         self.len
     }
 
+    #[inline]
     fn last_or(&self, lit: u8) -> u8 {
         let buf_len = self.buf.len();
         if buf_len == 0 {
@@ -95,48 +106,61 @@ where
         }
     }
 
+    #[inline]
     fn last_n(&self, dist: usize) -> error::Result<u8> {
         let buf_len = self.buf.len();
-        if dist > buf_len {
+        if dist == 0 || dist > buf_len {
             return Err(error::Error::LzmaError(format!(
                 "Match distance {} is beyond output size {}",
                 dist, buf_len
+            )));
+        }
+        if dist > self.dict_size {
+            return Err(error::Error::LzmaError(format!(
+                "Match distance {} is beyond dictionary size {}",
+                dist, self.dict_size
             )));
         }
 
         Ok(self.buf[buf_len - dist])
     }
 
+    #[inline]
     fn append_literal(&mut self, lit: u8) -> error::Result<()> {
-        let new_len = self.len + 1;
-
-        if new_len > self.memlimit {
-            Err(error::Error::LzmaError(format!(
-                "exceeded memory limit of {}",
-                self.memlimit
-            )))
-        } else {
-            self.buf.push(lit);
-            self.len = new_len;
-            Ok(())
-        }
+        self.buf.push(lit);
+        self.len += 1;
+        Ok(())
     }
 
+    #[inline]
     fn append_lz(&mut self, len: usize, dist: usize) -> error::Result<()> {
         lzma_debug!("LZ {{ len: {}, dist: {} }}", len, dist);
         let buf_len = self.buf.len();
-        if dist > buf_len {
+        if dist == 0 || dist > buf_len {
             return Err(error::Error::LzmaError(format!(
                 "LZ distance {} is beyond output size {}",
                 dist, buf_len
             )));
         }
+        if dist > self.dict_size {
+            return Err(error::Error::LzmaError(format!(
+                "LZ distance {} is beyond dictionary size {}",
+                dist, self.dict_size
+            )));
+        }
 
-        let mut offset = buf_len - dist;
-        for _ in 0..len {
-            let x = self.buf[offset];
-            self.buf.push(x);
-            offset += 1;
+        // Repeat the `dist` bytes immediately before the current end until
+        // `len` bytes have been produced. Chunking at `dist` boundaries lets
+        // us use `extend_from_within` (a memmove-style copy) instead of a
+        // per-byte Rust loop; this is both faster and exactly equivalent
+        // for overlapping copies (distance < length).
+        let pattern_start = buf_len - dist;
+        let mut remaining = len;
+        while remaining > 0 {
+            let take = remaining.min(dist);
+            self.buf
+                .extend_from_within(pattern_start..pattern_start + take);
+            remaining -= take;
         }
         self.len += len;
         Ok(())

@@ -207,7 +207,6 @@ pub struct LenDecoder {
     mid_coder: [BitTree<{ 1 << 3 }>; 16],
     high_coder: BitTree<{ 1 << 8 }>,
 }
-
 impl LenDecoder {
     pub fn new() -> Self {
         LenDecoder {
@@ -266,5 +265,172 @@ impl LenDecoder {
         } else {
             Ok(self.high_coder.parse(rangecoder, update)? as usize + 16)
         }
+    }
+
+    /// Decode a length using a slice-backed range decoder (LZMA2 fast path).
+    #[inline(always)]
+    pub fn decode_slice(
+        &mut self,
+        rangecoder: &mut SliceRangeDecoder<'_>,
+        pos_state: usize,
+    ) -> error::Result<usize> {
+        if !rangecoder.decode_bit(&mut self.choice)? {
+            Ok(self.low_coder[pos_state].parse_slice(rangecoder)? as usize)
+        } else if !rangecoder.decode_bit(&mut self.choice2)? {
+            Ok(self.mid_coder[pos_state].parse_slice(rangecoder)? as usize + 8)
+        } else {
+            Ok(self.high_coder.parse_slice(rangecoder)? as usize + 16)
+        }
+    }
+}
+
+/// A range decoder reading directly from a contiguous LZMA2 chunk payload.
+///
+/// This implements the same arithmetic as [`RangeDecoder`] but reads
+/// normalization bytes by indexed access into the chunk slice instead of
+/// going through a generic [`io::Read`] chain. The chunk is exactly the
+/// declared packed size, so running past its end is a corrupt stream and is
+/// reported as an error rather than panicking.
+pub struct SliceRangeDecoder<'a> {
+    data: &'a [u8],
+    pos: usize,
+    pub range: u32,
+    pub code: u32,
+}
+
+impl<'a> SliceRangeDecoder<'a> {
+    /// Initialize from the 5-byte range-coder header at the start of a
+    /// chunk payload. The first byte is the mandatory zero initialization
+    /// byte (validated, as liblzma does).
+    pub fn new(data: &'a [u8]) -> error::Result<Self> {
+        if data.len() < 5 {
+            return Err(error::Error::LzmaError(
+                "LZMA2 chunk payload is shorter than the 5-byte range coder header".to_string(),
+            ));
+        }
+        if data[0] != 0 {
+            return Err(error::Error::LzmaError(
+                "LZMA2 range coder initial byte must be 0x00".to_string(),
+            ));
+        }
+        let code = u32::from_be_bytes([data[1], data[2], data[3], data[4]]);
+        Ok(Self {
+            data,
+            pos: 5,
+            range: 0xFFFF_FFFF,
+            code,
+        })
+    }
+
+    /// Number of payload bytes consumed so far (including the 5 init bytes).
+    #[inline]
+    pub fn consumed(&self) -> usize {
+        self.pos
+    }
+
+    #[inline(always)]
+    fn normalize(&mut self) -> error::Result<()> {
+        if self.range < 0x0100_0000 {
+            self.range <<= 8;
+            if self.pos >= self.data.len() {
+                return Err(error::Error::LzmaError(
+                    "LZMA range decoder read past the end of the chunk".to_string(),
+                ));
+            }
+            let byte = self.data[self.pos];
+            self.pos += 1;
+            self.code = (self.code << 8) | byte as u32;
+        }
+        Ok(())
+    }
+
+    pub fn get(&mut self, count: usize) -> error::Result<u32> {
+        let mut result = 0u32;
+        for _ in 0..count {
+            self.range >>= 1;
+            let bit = self.code >= self.range;
+            if bit {
+                self.code -= self.range;
+            }
+            self.normalize()?;
+            result = (result << 1) ^ (bit as u32);
+        }
+        Ok(result)
+    }
+
+    /// Decode one binary probability decision. This is the hottest operation
+    /// in the decoder; always inline it so the whole symbol loop stays in
+    /// one codegen unit and the slice bounds check can be optimized.
+    #[inline(always)]
+    pub fn decode_bit(&mut self, prob: &mut u16) -> error::Result<bool> {
+        let bound: u32 = (self.range >> 11) * (*prob as u32);
+
+        if self.code < bound {
+            *prob += (0x800_u16 - *prob) >> 5;
+            self.range = bound;
+            self.normalize()?;
+            Ok(false)
+        } else {
+            *prob -= *prob >> 5;
+            self.code -= bound;
+            self.range -= bound;
+            self.normalize()?;
+            Ok(true)
+        }
+    }
+
+    /// Decode a variable-width forward bit tree.
+    #[inline(always)]
+    pub fn parse_bit_tree(
+        &mut self,
+        num_bits: usize,
+        probs: &mut [u16],
+    ) -> error::Result<u32> {
+        let mut tmp: u32 = 1;
+        for _ in 0..num_bits {
+            let bit = self.decode_bit(&mut probs[tmp as usize])?;
+            tmp = (tmp << 1) ^ (bit as u32);
+        }
+        Ok(tmp - (1 << num_bits))
+    }
+
+    /// Decode a reverse bit tree (bits are emitted from low to high).
+    #[inline(always)]
+    pub fn parse_reverse_bit_tree(
+        &mut self,
+        num_bits: usize,
+        probs: &mut [u16],
+        offset: usize,
+    ) -> error::Result<u32> {
+        let mut result = 0u32;
+        let mut tmp: usize = 1;
+        for i in 0..num_bits {
+            let bit = self.decode_bit(&mut probs[offset + tmp])?;
+            tmp = (tmp << 1) ^ (bit as usize);
+            result ^= (bit as u32) << i;
+        }
+        Ok(result)
+    }
+}
+
+impl<const PROBS_ARRAY_LEN: usize> BitTree<PROBS_ARRAY_LEN> {
+    /// Decode this tree with a slice-backed range decoder.
+    #[inline(always)]
+    pub fn parse_slice(
+        &mut self,
+        rangecoder: &mut SliceRangeDecoder<'_>,
+    ) -> error::Result<u32> {
+        // NUM_BITS is a compile-time constant for this BitTree; the
+        // #[inline(always)] chain lets the loop be unrolled.
+        rangecoder.parse_bit_tree(Self::NUM_BITS, &mut self.probs)
+    }
+
+    /// Decode this reverse tree with a slice-backed range decoder.
+    #[inline(always)]
+    pub fn parse_reverse_slice(
+        &mut self,
+        rangecoder: &mut SliceRangeDecoder<'_>,
+    ) -> error::Result<u32> {
+        rangecoder.parse_reverse_bit_tree(Self::NUM_BITS, &mut self.probs, 0)
     }
 }
