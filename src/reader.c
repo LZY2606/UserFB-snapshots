@@ -50,6 +50,17 @@ yaml_parser_set_reader_error(yaml_parser_t *parser, const char *problem,
 static int
 yaml_parser_determine_encoding(yaml_parser_t *parser)
 {
+    /* Ensure that we have enough bytes to recognize a BOM even when the
+     * read handler hands us only a few bytes per call.  This is bounded:
+     * at most three bytes are needed, so the raw buffer stays fixed-size. */
+
+    while (!parser->eof
+            && parser->raw_buffer.last - parser->raw_buffer.pointer < 3) {
+        if (!yaml_parser_update_raw_buffer(parser)) {
+            return 0;
+        }
+    }
+
     /* Determine the encoding. */
 
     if (parser->raw_buffer.last - parser->raw_buffer.pointer >= 2
@@ -123,65 +134,6 @@ yaml_parser_update_raw_buffer(yaml_parser_t *parser)
 }
 
 /*
- * Grow a byte buffer so that at least `room` bytes are free after `last`.
- */
-
-static int
-yaml_parser_grow_buffer(yaml_parser_t *parser, unsigned char **start,
-        unsigned char **end, unsigned char **pointer, unsigned char **last,
-        size_t room)
-{
-    size_t size = *end - *start;
-    size_t used = *last - *start;
-    size_t offset = *pointer - *start;
-    unsigned char *new_start;
-
-    if (*end - *last >= (ptrdiff_t)room)
-        return 1;
-
-    while (size - used < room)
-        size *= 2;
-
-    new_start = (unsigned char *)yaml_realloc(*start, size);
-    if (!new_start) {
-        parser->error = YAML_MEMORY_ERROR;
-        return 0;
-    }
-
-    *start = new_start;
-    *end = new_start + size;
-    *pointer = new_start + offset;
-    *last = new_start + used;
-
-    return 1;
-}
-
-/*
- * Pull the rest of the stream into the raw buffer.
- */
-
-static int
-yaml_parser_read_input(yaml_parser_t *parser)
-{
-    while (!parser->eof)
-    {
-        if (!yaml_parser_grow_buffer(parser, &parser->raw_buffer.start,
-                    &parser->raw_buffer.end, &parser->raw_buffer.pointer,
-                    &parser->raw_buffer.last, INPUT_RAW_BUFFER_SIZE))
-            return 0;
-        if (!yaml_parser_update_raw_buffer(parser))
-            return 0;
-        if (parser->offset + (parser->raw_buffer.last - parser->raw_buffer.pointer)
-                >= MAX_FILE_SIZE) {
-            return yaml_parser_set_reader_error(parser, "input is too long",
-                    parser->offset, -1);
-        }
-    }
-
-    return 1;
-}
-
-/*
  * Ensure that the buffer contains at least `length` characters.
  * Return 1 on success, 0 on failure.
  *
@@ -205,10 +157,7 @@ yaml_parser_update_buffer(yaml_parser_t *parser, size_t length)
     if (parser->unread >= length)
         return 1;
 
-    /* Read the input and determine its encoding if it is not known yet. */
-
-    if (!yaml_parser_read_input(parser))
-        return 0;
+    /* Determine the input encoding if it is not known yet. */
 
     if (!parser->encoding) {
         if (!yaml_parser_determine_encoding(parser))
@@ -229,12 +178,6 @@ yaml_parser_update_buffer(yaml_parser_t *parser, size_t length)
         parser->buffer.last = parser->buffer.start;
     }
 
-    if (!yaml_parser_grow_buffer(parser, &parser->buffer.start,
-                &parser->buffer.end, &parser->buffer.pointer,
-                &parser->buffer.last,
-                (parser->raw_buffer.last - parser->raw_buffer.pointer) * 2 + 1))
-        return 0;
-
     /* Fill the buffer until it has enough characters. */
 
     while (parser->unread < length)
@@ -251,6 +194,7 @@ yaml_parser_update_buffer(yaml_parser_t *parser, size_t length)
         while (parser->raw_buffer.pointer != parser->raw_buffer.last)
         {
             unsigned int value = 0, value2 = 0;
+            int incomplete = 0;
             unsigned char octet;
             unsigned int width = 0;
             int low, high;
@@ -298,12 +242,20 @@ yaml_parser_update_buffer(yaml_parser_t *parser, size_t length)
                                 "invalid leading UTF-8 octet",
                                 parser->offset, octet);
 
-                    /* Check if the raw buffer contains an incomplete character. */
+                    /* Check if the raw buffer contains an incomplete character.
+                     * A sequence split across read chunks is carried over to
+                     * the next raw fill; only a truncated sequence at EOF is
+                     * an error. */
 
-                    if (width > raw_unread)
-                        return yaml_parser_set_reader_error(parser,
-                                "incomplete UTF-8 octet sequence",
-                                parser->offset, -1);
+                    if (width > raw_unread) {
+                        if (parser->eof) {
+                            return yaml_parser_set_reader_error(parser,
+                                    "incomplete UTF-8 octet sequence",
+                                    parser->offset, -1);
+                        }
+                        incomplete = 1;
+                        break;
+                    }
 
                     /* Decode the leading octet. */
 
@@ -383,10 +335,15 @@ yaml_parser_update_buffer(yaml_parser_t *parser, size_t length)
 
                     /* Check for incomplete UTF-16 character. */
 
-                    if (raw_unread < 2)
-                        return yaml_parser_set_reader_error(parser,
-                                "incomplete UTF-16 character",
-                                parser->offset, -1);
+                    if (raw_unread < 2) {
+                        if (parser->eof) {
+                            return yaml_parser_set_reader_error(parser,
+                                    "incomplete UTF-16 character",
+                                    parser->offset, -1);
+                        }
+                        incomplete = 1;
+                        break;
+                    }
 
                     /* Get the character. */
 
@@ -408,10 +365,15 @@ yaml_parser_update_buffer(yaml_parser_t *parser, size_t length)
 
                         /* Check for incomplete surrogate pair. */
 
-                        if (raw_unread < 4)
-                            return yaml_parser_set_reader_error(parser,
-                                    "incomplete UTF-16 surrogate pair",
-                                    parser->offset, -1);
+                        if (raw_unread < 4) {
+                            if (parser->eof) {
+                                return yaml_parser_set_reader_error(parser,
+                                        "incomplete UTF-16 surrogate pair",
+                                        parser->offset, -1);
+                            }
+                            incomplete = 1;
+                            break;
+                        }
 
                         /* Get the next character. */
 
@@ -439,6 +401,12 @@ yaml_parser_update_buffer(yaml_parser_t *parser, size_t length)
                 default:
                     assert(1);      /* Impossible. */
             }
+
+            /* The tail of the raw buffer holds a partial character that
+             * will be completed by the next read; stop decoding this batch
+             * without advancing the raw pointer. */
+
+            if (incomplete) break;
 
             /*
              * Check if the character is in the allowed range:

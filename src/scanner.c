@@ -3062,9 +3062,9 @@ yaml_parser_scan_flow_scalar(yaml_parser_t *parser, yaml_token_t *token,
     int leading_blanks;
 
     if (!STRING_INIT(parser, string, INITIAL_STRING_SIZE)) goto error;
-    if (!STRING_INIT(parser, leading_break, INITIAL_STRING_SIZE)) goto error;
-    if (!STRING_INIT(parser, trailing_breaks, INITIAL_STRING_SIZE)) goto error;
-    if (!STRING_INIT(parser, whitespaces, INITIAL_STRING_SIZE)) goto error;
+    /* The fold/whitespace auxiliary buffers are allocated lazily when the
+     * quoted scalar actually contains line breaks or runs of blanks, so
+     * single-line quoted scalars do not pay for three unused buffers. */
 
     /* Eat the left quote. */
 
@@ -3334,6 +3334,7 @@ yaml_parser_scan_flow_scalar(yaml_parser_t *parser, yaml_token_t *token,
                 /* Consume a space or a tab character. */
 
                 if (!leading_blanks) {
+                    if (!STRING_LAZY(parser, whitespaces)) goto error;
                     if (!READ(parser, whitespaces)) goto error;
                 }
                 else {
@@ -3348,12 +3349,15 @@ yaml_parser_scan_flow_scalar(yaml_parser_t *parser, yaml_token_t *token,
 
                 if (!leading_blanks)
                 {
-                    CLEAR(parser, whitespaces);
+                    if (whitespaces.start)
+                        CLEAR(parser, whitespaces);
+                    if (!STRING_LAZY(parser, leading_break)) goto error;
                     if (!READ_LINE(parser, leading_break)) goto error;
                     leading_blanks = 1;
                 }
                 else
                 {
+                    if (!STRING_LAZY(parser, trailing_breaks)) goto error;
                     if (!READ_LINE(parser, trailing_breaks)) goto error;
                 }
             }
@@ -3366,8 +3370,8 @@ yaml_parser_scan_flow_scalar(yaml_parser_t *parser, yaml_token_t *token,
         {
             /* Do we need to fold line breaks? */
 
-            if (leading_break.start[0] == '\n') {
-                if (trailing_breaks.start[0] == '\0') {
+            if (leading_break.start && leading_break.start[0] == '\n') {
+                if (!trailing_breaks.start || trailing_breaks.start[0] == '\0') {
                     if (!STRING_EXTEND(parser, string)) goto error;
                     *(string.pointer++) = ' ';
                 }
@@ -3380,14 +3384,17 @@ yaml_parser_scan_flow_scalar(yaml_parser_t *parser, yaml_token_t *token,
             else {
                 if (!JOIN(parser, string, leading_break)) goto error;
                 if (!JOIN(parser, string, trailing_breaks)) goto error;
-                CLEAR(parser, leading_break);
-                CLEAR(parser, trailing_breaks);
+                if (leading_break.start)
+                    CLEAR(parser, leading_break);
+                if (trailing_breaks.start)
+                    CLEAR(parser, trailing_breaks);
             }
         }
         else
         {
             if (!JOIN(parser, string, whitespaces)) goto error;
-            CLEAR(parser, whitespaces);
+            if (whitespaces.start)
+                CLEAR(parser, whitespaces);
         }
     }
 
@@ -3651,6 +3658,15 @@ yaml_parser_scan_plain_run(yaml_parser_t *parser, yaml_string_t *string)
             break;
 
         if (octet == ':') {
+            /*
+             * The lookahead byte may lie just past the end of the currently
+             * decoded batch when a token boundary coincides with a read
+             * chunk boundary.  Stop the run before the colon in that case;
+             * the caller's CACHE() call refills the buffer and the colon is
+             * re-examined with the following byte available.
+             */
+            if (pointer + 1 >= last)
+                break;
             yaml_char_t next = pointer[1];
             if (next == ' ' || next == '\t' || next == '\r' || next == '\n'
                     || next == '\0')
@@ -3699,7 +3715,9 @@ yaml_parser_scan_plain_run(yaml_parser_t *parser, yaml_string_t *string)
     parser->buffer.pointer = pointer;
     parser->mark.index += count;
     parser->mark.column += count;
-    parser->unread -= length;
+    /* unread counts characters, while `length` is the byte span of the
+     * run (a UTF-8 character may occupy several bytes). */
+    parser->unread -= count;
 
     return 1;
 }
