@@ -115,6 +115,13 @@ template <class Bhiksha> class BitPackedMiddle : public BitPacked {
       return util::BitAddress(base_, addr);
     }
 
+    // Reconstruct the BitAddress returned by Find/ReadEntry for a known entry
+    // index.  Used by the query lookup cache to replay a memoized Find result
+    // without re-running the sorted search.
+    util::BitAddress AddressFor(uint64_t pointer) const {
+      return util::BitAddress(base_, pointer * total_bits_ + word_bits_);
+    }
+
   private:
     uint8_t quant_bits_;
     Bhiksha bhiksha_;
