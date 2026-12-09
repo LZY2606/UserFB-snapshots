@@ -7,7 +7,9 @@
 //!
 //! Run with `cargo run --release --example weight_rollup`.
 
-use average::{Kurtosis, Merge};
+use average::Merge;
+#[cfg(any(feature = "std", feature = "libm"))]
+use average::Kurtosis;
 use std::time::Instant;
 
 struct Lcg(u64);
@@ -28,6 +30,7 @@ impl Lcg {
     }
 }
 
+#[cfg(any(feature = "std", feature = "libm"))]
 fn summarize(label: &str, k: &Kurtosis) {
     println!(
         "{:<24} n={:>7}  mean={:<13.6e} sd={:<13.6e} skew={:<14.9} kurt={:.9}",
@@ -40,6 +43,7 @@ fn summarize(label: &str, k: &Kurtosis) {
     );
 }
 
+#[cfg(any(feature = "std", feature = "libm"))]
 fn main() {
     let mut rng = Lcg(2026);
 
@@ -72,4 +76,10 @@ fn main() {
     }
     summarize("single pass", &single);
     summarize("merged shards", &merged);
+}
+
+// The moment estimators are only built with the `std` or `libm` feature.
+#[cfg(not(any(feature = "std", feature = "libm")))]
+fn main() {
+    eprintln!("the weight_rollup example requires the `std` or `libm` feature");
 }

@@ -52,8 +52,10 @@ impl Skewness {
     /// Express the accumulated sums in units of `scale`.
     #[inline]
     fn rescale(&mut self, scale: f64) {
-        let r = self.avg.scale() / scale;
-        self.sum_3 *= Float::powi(r, 3);
+        if self.avg.scale() == scale {
+            return;
+        }
+        self.sum_3 = rescale_moment(self.sum_3, self.avg.scale(), scale, 3);
         self.avg.rescale(scale);
     }
 
@@ -86,7 +88,7 @@ impl Skewness {
     /// Calculate the sample variance.
     ///
     /// This is an unbiased estimator of the variance of the population.
-    /// 
+    ///
     /// Returns NaN for samples of size 1 or less.
     #[inline]
     pub fn sample_variance(&self) -> f64 {
@@ -96,7 +98,7 @@ impl Skewness {
     /// Calculate the biased population variance.
     ///
     /// This is a biased estimator of the variance of the population.
-    /// 
+    ///
     /// Returns NaN for an empty sample.
     #[inline]
     pub fn population_variance(&self) -> f64 {
@@ -110,20 +112,21 @@ impl Skewness {
     }
 
     /// Estimate the skewness of the population.
-    /// 
+    ///
     /// Returns NaN for an empty sample.
     #[inline]
     pub fn skewness(&self) -> f64 {
         if self.is_empty() {
             return f64::NAN;
         }
-        if self.sum_3 == 0. {
+        let sum_2 = self.avg.sum_2;
+        if sum_2 == 0. || self.sum_3 == 0. {
             return 0.;
         }
         let n = self.len().to_f64().unwrap();
-        let sum_2 = self.avg.sum_2;
-        debug_assert_ne!(sum_2, 0.);
-        Float::sqrt(n) * self.sum_3 / Float::sqrt(sum_2*sum_2*sum_2)
+        // g_1 = sqrt(n) * sum_3 / sum_2^(3/2). The grouping below keeps the
+        // intermediate values bounded even when the normalized sums are large.
+        Float::sqrt(n) * (self.sum_3 / sum_2) / Float::sqrt(sum_2)
     }
 
     /// Calculate the sample skewness.
@@ -148,8 +151,8 @@ impl Skewness {
         // where m_p = sum_p / n are the biased central moments.
         // Since skewness() = sqrt(n) * sum_3 / sum_2^{3/2} = m_3 / m_2^{3/2},
         // this is equivalent to sqrt(n*(n-1)) / (n-2) * skewness().
-        Float::sqrt(n * (n - 1.)) / (n - 2.)
-            * Float::sqrt(n) * self.sum_3 / Float::sqrt(sum_2 * sum_2 * sum_2)
+        let skewness = Float::sqrt(n) * (self.sum_3 / sum_2) / Float::sqrt(sum_2);
+        Float::sqrt(n * (n - 1.)) / (n - 2.) * skewness
     }
 }
 

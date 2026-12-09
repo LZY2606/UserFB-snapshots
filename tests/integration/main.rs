@@ -16,6 +16,8 @@ mod quantile;
 #[cfg(any(feature = "std", feature = "libm"))]
 mod random;
 #[cfg(any(feature = "std", feature = "libm"))]
+mod scale_robustness;
+#[cfg(any(feature = "std", feature = "libm"))]
 mod skewness;
 #[cfg(feature = "std")]
 mod streaming_stats;

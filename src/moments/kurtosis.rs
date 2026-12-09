@@ -52,8 +52,10 @@ impl Kurtosis {
     /// Express the accumulated sums in units of `scale`.
     #[inline]
     fn rescale(&mut self, scale: f64) {
-        let r = self.avg.scale() / scale;
-        self.sum_4 *= Float::powi(r, 4);
+        if self.avg.scale() == scale {
+            return;
+        }
+        self.sum_4 = rescale_moment(self.sum_4, self.avg.scale(), scale, 4);
         self.avg.rescale(scale);
     }
 
@@ -86,7 +88,7 @@ impl Kurtosis {
     /// Calculate the sample variance.
     ///
     /// This is an unbiased estimator of the variance of the population.
-    /// 
+    ///
     /// Returns NaN for samples of size 1 or less.
     #[inline]
     pub fn sample_variance(&self) -> f64 {
@@ -96,7 +98,7 @@ impl Kurtosis {
     /// Calculate the biased population variance.
     ///
     /// This is a biased estimator of the variance of the population.
-    /// 
+    ///
     /// Returns NaN for an empty sample.
     #[inline]
     pub fn population_variance(&self) -> f64 {
@@ -110,7 +112,7 @@ impl Kurtosis {
     }
 
     /// Estimate the skewness of the population.
-    /// 
+    ///
     /// Returns NaN for an empty sample.
     #[inline]
     pub fn skewness(&self) -> f64 {
@@ -125,12 +127,14 @@ impl Kurtosis {
         if self.is_empty() {
             return f64::NAN;
         }
-        if self.sum_4 == 0. {
+        let sum_2 = self.avg.avg.sum_2;
+        if self.sum_4 == 0. || sum_2 == 0. {
             return 0.;
         }
         let n = self.len().to_f64().unwrap();
-        debug_assert_ne!(self.avg.avg.sum_2, 0.);
-        n * self.sum_4 / (self.avg.avg.sum_2 * self.avg.avg.sum_2) - 3.
+        // g_2 = n * sum_4 / sum_2^2 - 3. The two divisions keep the
+        // intermediate values bounded instead of forming `sum_2 * sum_2`.
+        n * ((self.sum_4 / sum_2) / sum_2) - 3.
     }
 
     /// Calculate the sample skewness.
@@ -161,10 +165,8 @@ impl Kurtosis {
         // G_2 = (n-1)/((n-2)(n-3)) * ((n+1)*g_2 + 6)
         // where g_2 = m_4/m_2^2 - 3 is the biased excess kurtosis,
         // and m_4/m_2^2 = n*sum_4/sum_2^2.
-        // Expanding: (n+1)*(n-1)/((n-2)(n-3)) * n*sum_4/sum_2^2
-        //            - 3*(n-1)^2/((n-2)(n-3))
-        (n + 1.) * (n - 1.) * n * self.sum_4 / ((n - 2.) * (n - 3.) * sum_2 * sum_2)
-            - 3. * (n - 1.) * (n - 1.) / ((n - 2.) * (n - 3.))
+        let g_2 = n * ((self.sum_4 / sum_2) / sum_2) - 3.;
+        (n - 1.) / ((n - 2.) * (n - 3.)) * ((n + 1.) * g_2 + 6.)
     }
 
 }
@@ -207,21 +209,25 @@ impl Merge for Kurtosis {
             *self = other.clone();
             return;
         }
+        // Align both estimators to the coarser (larger) power-of-two unit.
+        // Every cross-term below must read the *aligned* sums of `other`;
+        // using its unscaled fields would mix units whenever the shards have
+        // different scales and corrupt the fourth moment.
         let scale = if self.scale() < other.scale() { other.scale() } else { self.scale() };
         self.rescale(scale);
         let mut aligned = other.clone();
         aligned.rescale(scale);
         let len_self = self.len().to_f64().unwrap();
-        let len_other = other.len().to_f64().unwrap();
+        let len_other = aligned.len().to_f64().unwrap();
         let len_total = len_self + len_other;
-        let delta = (other.mean() - self.mean()) / scale;
+        let delta = (aligned.mean() - self.mean()) / scale;
         let delta_n = delta / len_total;
         let delta_n_sq = delta_n * delta_n;
         self.sum_4 += aligned.sum_4
             + delta * delta_n*delta_n_sq * len_self*len_other
               * (len_self*len_self - len_self*len_other + len_other*len_other)
-            + 6.*delta_n_sq * (len_self*len_self * other.avg.avg.sum_2 + len_other*len_other * self.avg.avg.sum_2)
-            + 4.*delta_n * (len_self * other.avg.sum_3 - len_other * self.avg.sum_3);
+            + 6.*delta_n_sq * (len_self*len_self * aligned.avg.avg.sum_2 + len_other*len_other * self.avg.avg.sum_2)
+            + 4.*delta_n * (len_self * aligned.avg.sum_3 - len_other * self.avg.sum_3);
         self.avg.merge(&aligned.avg);
     }
 }
