@@ -15,7 +15,9 @@ double output_counter;
 double *state;                //Fluid state.             Dimensions: (1-hs:nx+hs,1-hs:nz+hs,NUM_VARS)
 double *state_tmp;            //Fluid state.             Dimensions: (1-hs:nx+hs,1-hs:nz+hs,NUM_VARS)
 double *flux;                 //Cell interface fluxes.   Dimensions: (nx+1,nz+1,NUM_VARS)
+double *hvflux;               //Hyperviscosity fluxes.   Dimensions: (nx+1,nz+1,NUM_VARS)
 double *tend;                 //Fluid state tendencies.  Dimensions: (nx,nz,NUM_VARS)
+double *gw_src;               //Gravity-wave w-momentum forcing, cell-centered (null for other specs)
 
 static void hydro_const_theta( double z , double &r , double &t ) {
   const double theta0 = 300.;  //Background potential temperature
@@ -98,7 +100,9 @@ void init() {
   state              = (double *) malloc( (nx+2*hs)*(nz+2*hs)*NUM_VARS*sizeof(double) );
   state_tmp          = (double *) malloc( (nx+2*hs)*(nz+2*hs)*NUM_VARS*sizeof(double) );
   flux               = (double *) malloc( (nx+1)*(nz+1)*NUM_VARS*sizeof(double) );
+  hvflux             = (double *) malloc( (nx+1)*(nz+1)*NUM_VARS*sizeof(double) );
   tend               = (double *) malloc( nx*nz*NUM_VARS*sizeof(double) );
+  gw_src             = (double *) calloc( nx*nz , sizeof(double) );
   hy_dens_cell       = (double *) malloc( (nz+2*hs)*sizeof(double) );
   hy_dens_theta_cell = (double *) malloc( (nz+2*hs)*sizeof(double) );
   hy_dens_int        = (double *) malloc( (nz+1)*sizeof(double) );
@@ -155,13 +159,29 @@ void init() {
     hy_dens_theta_int[k] = hr*ht;
     hy_pressure_int  [k] = C0*pow((hr*ht),gamm);
   }
+
+  //Precompute the stationary gravity-wave w-momentum forcing (only used by that spec)
+  if (data_spec_int == DATA_SPEC_GRAVITY_WAVES) {
+    const double x0 = xlen/8, z0 = 1000., xrad = 500., zrad = 500., amp = 0.01;
+    for (k=0; k<nz; k++) {
+      for (i=0; i<nx; i++) {
+        x = (i_beg + i+0.5)*dx;
+        z = (k_beg + k+0.5)*dz;
+        double dist = sqrt( ((x-x0)/xrad)*((x-x0)/xrad) + ((z-z0)/zrad)*((z-z0)/zrad) ) * pi / 2.;
+        double wpert = (dist <= pi/2.) ? amp * pow(cos(dist),2.) : 0.;
+        gw_src[k*nx+i] = wpert * hy_dens_cell[hs+k];
+      }
+    }
+  }
 }
 
 void finalize() {
   free( state );
   free( state_tmp );
   free( flux );
+  free( hvflux );
   free( tend );
+  free( gw_src );
   free( hy_dens_cell );
   free( hy_dens_theta_cell );
   free( hy_dens_int );

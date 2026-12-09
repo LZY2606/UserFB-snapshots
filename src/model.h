@@ -64,7 +64,9 @@ extern double output_counter;
 extern double *state;
 extern double *state_tmp;
 extern double *flux;
+extern double *hvflux;   //hyperviscosity interface fluxes, same layout as flux
 extern double *tend;
+extern double *gw_src;   //gravity-wave momentum forcing (cell-centered), null otherwise
 
 // Index helpers
 inline int IDX_S( int ll , int k , int i ) { return ll*(nz+2*hs)*(nx+2*hs) + k*(nx+2*hs) + i; }
@@ -78,12 +80,12 @@ void finalize();
 void set_halo_values_x( double *state );
 void set_halo_values_z( double *state );
 // flux.cpp
-void compute_tendencies_x( double *state , double *flux , double *tend , double dt );
-void compute_tendencies_z( double *state , double *flux , double *tend , double dt );
-// hypervis.cpp
-void apply_hyperviscosity( double *state , double *tend , double dt , int dir );
+// Inviscid interface fluxes (fused reconstruction/EOS) plus conservative z hyperviscosity,
+// then the flux divergence (the periodic x hyperviscosity is fused into the x divergence).
+void compute_tendencies_x( double *state , double *flux , double *hvflux , double *tend , double dt );
+void compute_tendencies_z( double *state , double *flux , double *hvflux , double *tend , double dt );
 // timestep.cpp
-void perform_timestep( double *state , double *state_tmp , double *flux , double *tend , double dt );
+void perform_timestep( double *state , double *state_tmp , double *flux , double *hvflux , double *tend , double dt );
 // diagnostics.cpp
 struct Totals { double mass , rhot , te; };
 Totals reductions( double *state );

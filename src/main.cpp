@@ -12,7 +12,7 @@ int main( int argc , char **argv ) {
   auto c1 = std::chrono::steady_clock::now();
   while (etime < sim_time) {
     if (etime + dt > sim_time) { dt = sim_time - etime; }
-    perform_timestep(state,state_tmp,flux,tend,dt);
+    perform_timestep(state,state_tmp,flux,hvflux,tend,dt);
     etime = etime + dt;
     output_counter = output_counter + dt;
     if (output_freq >= 0 && output_counter >= output_freq) {
