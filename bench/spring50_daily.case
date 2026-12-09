@@ -1,0 +1,11 @@
+nnodes 50
+dt_hours 24
+exp_trans 1
+noflux 0
+days 120
+start_doy 60
+tmean -2.0
+tamp 14.0
+tdiur 5.0
+tbot 1.0
+report_every 1
