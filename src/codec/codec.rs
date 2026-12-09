@@ -76,7 +76,11 @@ pub trait Codec: QuadEncoder + Decoder {
         for block in input.chunks(Self::block_size()) {
             self.encode_block(block, &mut out_buffer, &mut signature, &mut protection_state);
         }
-        Ok(out_buffer.index)
+        if out_buffer.failed {
+            Err(EncodeError {})
+        } else {
+            Ok(out_buffer.index)
+        }
     }
 
     fn decode(&mut self, input: &[u8], output: &mut [u8]) -> Result<usize, DecodeError> {
@@ -92,8 +96,17 @@ pub trait Codec: QuadEncoder + Decoder {
             } else {
                 let mark = in_buffer.index;
                 let mut signature = Self::read_signature(&mut in_buffer);
-                for _ in 0..iterations {
+                let mut iteration = 0;
+                while iteration + 4 <= iterations {
                     self.decode_unit(&mut in_buffer, &mut signature, &mut out_buffer);
+                    self.decode_unit(&mut in_buffer, &mut signature, &mut out_buffer);
+                    self.decode_unit(&mut in_buffer, &mut signature, &mut out_buffer);
+                    self.decode_unit(&mut in_buffer, &mut signature, &mut out_buffer);
+                    iteration += 4;
+                }
+                while iteration < iterations {
+                    self.decode_unit(&mut in_buffer, &mut signature, &mut out_buffer);
+                    iteration += 1;
                 }
                 protection_state.update(in_buffer.index - mark >= Self::block_size());
             }
@@ -122,6 +135,10 @@ pub trait Codec: QuadEncoder + Decoder {
             }
         }
 
-        Ok(out_buffer.index)
+        if in_buffer.failed || out_buffer.failed {
+            Err(DecodeError {})
+        } else {
+            Ok(out_buffer.index)
+        }
     }
 }
