@@ -78,9 +78,7 @@ func Decode(dst, src []byte) ([]byte, error) {
 // https://github.com/google/snappy/blob/master/framing_format.txt
 func NewReader(r io.Reader) *Reader {
 	return &Reader{
-		r:       r,
-		decoded: make([]byte, maxBlockSize),
-		buf:     make([]byte, maxEncodedLenOfMaxBlockSize+checksumSize),
+		r: r,
 	}
 }
 
@@ -88,8 +86,11 @@ func NewReader(r io.Reader) *Reader {
 //
 // Reader handles the Snappy stream format, not the Snappy block format.
 type Reader struct {
-	r       io.Reader
-	err     error
+	r   io.Reader
+	err error
+	// decoded and buf are allocated lazily, and grow (monotonically) only as
+	// needed by the chunks actually seen, so that decoding a small stream
+	// does not allocate the worst-case buffers.
 	decoded []byte
 	buf     []byte
 	// decoded[i:j] contains decoded bytes that have not yet been passed on.
@@ -118,9 +119,39 @@ func (r *Reader) readFull(p []byte, allowEOF bool) (ok bool) {
 	return true
 }
 
+// ensureBuf grows r.buf to at least n bytes, if it isn't already that large.
+// Buffers are allocated lazily, and only as large as the chunks actually seen
+// require, so that decoding many small streams stays allocation-cheap.
+func (r *Reader) ensureBuf(n int) {
+	if len(r.buf) < n {
+		r.buf = make([]byte, n)
+	}
+}
+
+// ensureDecoded grows r.decoded to at least n bytes, if it isn't already that
+// large.
+func (r *Reader) ensureDecoded(n int) {
+	if len(r.decoded) < n {
+		r.decoded = make([]byte, n)
+	}
+}
+
+// skip reads and discards n bytes from r.r. As with readFull, a short read is
+// reported as ErrCorrupt.
+func (r *Reader) skip(n int) (ok bool) {
+	if _, r.err = io.CopyN(io.Discard, r.r, int64(n)); r.err != nil {
+		if r.err == io.EOF {
+			r.err = ErrCorrupt
+		}
+		return false
+	}
+	return true
+}
+
 func (r *Reader) fill() error {
 	for r.i >= r.j {
-		if !r.readFull(r.buf[:4], true) {
+		r.ensureBuf(chunkHeaderSize)
+		if !r.readFull(r.buf[:chunkHeaderSize], true) {
 			return r.err
 		}
 		chunkType := r.buf[0]
@@ -132,7 +163,12 @@ func (r *Reader) fill() error {
 			r.readHeader = true
 		}
 		chunkLen := int(r.buf[1]) | int(r.buf[2])<<8 | int(r.buf[3])<<16
-		if chunkLen > len(r.buf) {
+		// The chunk length of every chunk type other than the skippable ones
+		// (padding and reserved skippable chunks, which may legitimately be
+		// larger and are discarded without being buffered) is bounded by the
+		// maximum encoded length of a maximum-size block.
+		if chunkLen > maxEncodedLenOfMaxBlockSize+checksumSize &&
+			(chunkType < 0x80 || chunkType == chunkTypeStreamIdentifier) {
 			r.err = ErrUnsupported
 			return r.err
 		}
@@ -146,6 +182,7 @@ func (r *Reader) fill() error {
 				r.err = ErrCorrupt
 				return r.err
 			}
+			r.ensureBuf(chunkLen)
 			buf := r.buf[:chunkLen]
 			if !r.readFull(buf, false) {
 				return r.err
@@ -158,10 +195,11 @@ func (r *Reader) fill() error {
 				r.err = err
 				return r.err
 			}
-			if n > len(r.decoded) {
+			if n > maxBlockSize {
 				r.err = ErrCorrupt
 				return r.err
 			}
+			r.ensureDecoded(n)
 			if _, err := Decode(r.decoded, buf); err != nil {
 				r.err = err
 				return r.err
@@ -186,10 +224,11 @@ func (r *Reader) fill() error {
 			checksum := uint32(buf[0]) | uint32(buf[1])<<8 | uint32(buf[2])<<16 | uint32(buf[3])<<24
 			// Read directly into r.decoded instead of via r.buf.
 			n := chunkLen - checksumSize
-			if n > len(r.decoded) {
+			if n > maxBlockSize {
 				r.err = ErrCorrupt
 				return r.err
 			}
+			r.ensureDecoded(n)
 			if !r.readFull(r.decoded[:n], false) {
 				return r.err
 			}
@@ -206,6 +245,7 @@ func (r *Reader) fill() error {
 				r.err = ErrCorrupt
 				return r.err
 			}
+			r.ensureBuf(len(magicBody))
 			if !r.readFull(r.buf[:len(magicBody)], false) {
 				return r.err
 			}
@@ -225,7 +265,9 @@ func (r *Reader) fill() error {
 		}
 		// Section 4.4 Padding (chunk type 0xfe).
 		// Section 4.6. Reserved skippable chunks (chunk types 0x80-0xfd).
-		if !r.readFull(r.buf[:chunkLen], false) {
+		// Their contents are discarded, not buffered, so their (spec-bounded)
+		// length does not affect how much memory decoding allocates.
+		if !r.skip(chunkLen) {
 			return r.err
 		}
 	}
