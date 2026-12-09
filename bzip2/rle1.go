@@ -101,3 +101,54 @@ func (rle *runLengthEncoding) Read(buf []byte) (int, error) {
 }
 
 func (rle *runLengthEncoding) Bytes() []byte { return rle.buf[:rle.idx] }
+
+// rle1Stream is a streaming decoder for the first RLE stage. It implements the
+// same state machine as runLengthEncoding.Read, but reads the encoded block
+// bytes through the next source function instead of a contiguous buffer. This
+// lets the BWT inverse walk feed the RLE stage directly, so the
+// inverse-transformed block does not need its own backing array.
+type rle1Stream struct {
+	next    func() (byte, bool) // Returns the next encoded byte; ok is false at end of source.
+	lastVal byte
+	lastCnt int
+}
+
+// Init resets the decoder to read from next.
+func (rle *rle1Stream) Init(next func() (byte, bool)) {
+	*rle = rle1Stream{next: next}
+}
+
+// Read decodes RLE1 bytes into buf. It returns rleDone once the source is
+// exhausted and every decoded byte has been produced; a malformed repeat
+// marker returns a corrupted-input error.
+func (rle *rle1Stream) Read(buf []byte) (int, error) {
+	if rle.next == nil {
+		return 0, rleDone
+	}
+	for i := range buf {
+		switch {
+		case rle.lastCnt == -4:
+			b, ok := rle.next()
+			if !ok {
+				return i, errorf(errors.Corrupted, "missing terminating run-length repeater")
+			}
+			rle.lastCnt = int(b)
+			if rle.lastCnt > 0 {
+				break // Break the switch
+			}
+			fallthrough // Count was zero, continue the work
+		case rle.lastCnt <= 0:
+			b, ok := rle.next()
+			if !ok {
+				return i, rleDone
+			}
+			if b != rle.lastVal {
+				rle.lastCnt = 0
+				rle.lastVal = b
+			}
+		}
+		buf[i] = rle.lastVal
+		rle.lastCnt--
+	}
+	return len(buf), nil
+}

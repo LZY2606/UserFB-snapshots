@@ -109,3 +109,48 @@ func (bwt *burrowsWheelerTransform) Decode(buf []byte, ptr int) {
 	}
 	copy(buf, buf2)
 }
+
+// inversePerm builds the LF permutation for the inverse BWT of buf and returns
+// the starting index implied by the origin pointer. It is the same perm
+// construction used by Decode, but leaves the walk to the caller so that the
+// reconstructed byte stream can be consumed without a destination buffer.
+func (bwt *burrowsWheelerTransform) inversePerm(buf []byte, ptr int) (perm []uint32, start int) {
+	var cumm [256]int
+	for _, v := range buf {
+		cumm[v]++
+	}
+	var sum int
+	for i, v := range cumm {
+		cumm[i] = sum
+		sum += v
+	}
+	if cap(bwt.perm) < len(buf) {
+		bwt.perm = make([]uint32, len(buf))
+	}
+	perm = bwt.perm[:len(buf)]
+	for i, b := range buf {
+		perm[cumm[b]] = uint32(i)
+		cumm[b]++
+	}
+	return perm, int(perm[ptr])
+}
+
+// bwtWalk yields the bytes of the inverse BWT stream in reconstruction order
+// by following the LF permutation chain. It implements the source function
+// expected by rle1Stream.
+type bwtWalk struct {
+	src  []byte
+	perm []uint32
+	idx  int
+	left int
+}
+
+func (w *bwtWalk) next() (byte, bool) {
+	if w.left == 0 {
+		return 0, false
+	}
+	b := w.src[w.idx]
+	w.idx = int(w.perm[uint32(w.idx)])
+	w.left--
+	return b, true
+}

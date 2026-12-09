@@ -468,6 +468,11 @@ func TestReader(t *testing.T) {
 		inIdx: 20, outIdx: 0,
 		errf: "IsCorrupted", // Should not be IsUnexpectedEOF
 	}, {
+		// The block data decodes to "Hello, world!", but the stored block
+		// checksum is wrong. Since the block is now fully decoded and
+		// verified before any of its bytes are released, the entire block is
+		// withheld and ReadAll observes no output alongside the corruption
+		// error (previously the 13 bytes were delivered before the error).
 		name: "InvalidBlockChecksum",
 		input: db(`>>>
 			"BZh9"
@@ -479,8 +484,8 @@ func TestReader(t *testing.T) {
 			< 1101 000 100 000 100 0111 010 010 0011 0001 110 0111 110 1111
 			> H48:177245385090 H32:8e9a7706
 		`),
-		output: []byte("Hello, world!"),
-		inIdx:  51 - 10, outIdx: 13,
+		output: nil,
+		inIdx:  51 - 10, outIdx: 0,
 		errf: "IsCorrupted",
 	}, {
 		name: "InvalidStreamChecksum",
@@ -528,7 +533,10 @@ func TestReader(t *testing.T) {
 		output: db(`>>> X:41*4`),
 		inIdx:  41, outIdx: 4,
 	}, {
-		// RLE1 stage with missing repeater value.
+		// RLE1 stage with missing repeater value. The malformed RLE1 stream
+		// is detected during the pre-delivery verification pass, so the four
+		// literal bytes of the block are withheld along with the error (the
+		// old streaming decoder returned them before reporting the failure).
 		name: "RLE1-3",
 		input: db(`>>>
 			"BZh1"
@@ -539,8 +547,8 @@ func TestReader(t *testing.T) {
 			< 11 01 0 # Pre-RLE1: "AAAA"
 			> H48:177245385090 H32:e16e6571
 		`),
-		output: db(`>>> X:41*4`),
-		inIdx:  37 - 10, outIdx: 4,
+		output: nil,
+		inIdx:  37 - 10, outIdx: 0,
 		errf: "IsCorrupted",
 	}, {
 		// RLE1 stage with sub-optimal repeater usage.
@@ -640,7 +648,10 @@ func TestReader(t *testing.T) {
 			< 0 0 0 0 0 01 0 01 0 01 01 0 0 0 0 01 011 0 011 111 # a*(100k-1) b*2 a
 			> H48:177245385090 H32:79235035
 		`),
-		inIdx: 41 - 10, outIdx: 0,
+		// The over-size run is rejected as soon as it is expanded while the
+		// prefix symbols are streamed, so the trailing bits are not consumed;
+		// the discarded input offset rounds to 30 bytes.
+		inIdx: 30, outIdx: 0,
 		errf: "IsCorrupted",
 	}, {
 		// This input has a sequence of RUNA and RUNB symbols that tries to

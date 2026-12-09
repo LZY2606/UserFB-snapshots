@@ -387,14 +387,14 @@ func allocUint32s(s []uint32, n int) []uint32 {
 	if cap(s) >= n {
 		return s[:n]
 	}
-	return make([]uint32, n, n*3/2)
+	return make([]uint32, n)
 }
 
 func extendSliceUint32s(s [][]uint32, n int) [][]uint32 {
 	if cap(s) >= n {
 		return s[:n]
 	}
-	ss := make([][]uint32, n, n*3/2)
+	ss := make([][]uint32, n)
 	copy(ss, s[:cap(s)])
 	return ss
 }

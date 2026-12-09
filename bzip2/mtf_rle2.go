@@ -31,6 +31,10 @@ type moveToFront struct {
 	vals    []byte
 	syms    []uint16
 	blkSize int
+
+	// Streaming decoder state used by decodeInit/decodeSymbol/decodeFinish.
+	decLastCnt uint
+	decLastRun uint32
 }
 
 func (mtf *moveToFront) Init(dict []uint8, blkSize int) {
@@ -86,48 +90,101 @@ func (mtf *moveToFront) Encode(vals []byte) (syms []uint16) {
 }
 
 func (mtf *moveToFront) Decode(syms []uint16) (vals []byte) {
-	dict := mtf.dictBuf[:mtf.dictLen]
-	vals = mtf.vals[:0]
-
-	var lastCnt uint
-	var lastRun uint32
+	mtf.decodeInit()
 	for _, sym := range syms {
-		// Run-length encoding augmentation.
-		if sym < 2 {
-			lastRun |= uint32(sym) << lastCnt
-			lastCnt++
-			continue
-		}
-		if lastCnt > 0 {
-			cnt := int((1<<lastCnt)|lastRun) - 1
-			if len(vals)+cnt > mtf.blkSize || lastCnt > 24 {
-				panicf(errors.Corrupted, "run-length decoding exceeded block size")
-			}
-			for i := cnt; i > 0; i-- {
-				vals = append(vals, dict[0])
-			}
-			lastCnt, lastRun = 0, 0
-		}
+		mtf.decodeSymbol(sym)
+	}
+	mtf.decodeFinish()
+	return mtf.vals
+}
 
-		// Normal move-to-front transform.
-		val := dict[sym-1] // Forward lookup val in dict
-		copy(dict[1:], dict[:sym-1])
-		dict[0] = val
+// decodeInit resets the streaming MTF/RLE2 decoder so that decodeSymbol can
+// be driven one prefix symbol at a time (avoiding a materialized symbol slice
+// on the Reader hot path).
+func (mtf *moveToFront) decodeInit() {
+	mtf.vals = mtf.vals[:0]
+	mtf.decLastCnt = 0
+	mtf.decLastRun = 0
+}
 
-		if len(vals) >= mtf.blkSize {
+// growVals ensures that mtf.vals has room for n bytes and grows the backing
+// array by doubling. The runtime append growth strategy grows large slices by
+// only ~1.25x, so the sum of all discarded backing arrays (which counts toward
+// cumulative allocation) is several times the final size; doubling keeps that
+// churn close to twice the final size.
+func (mtf *moveToFront) growVals(n int) {
+	if cap(mtf.vals) >= n {
+		return
+	}
+	nc := cap(mtf.vals)
+	if nc == 0 {
+		nc = 64
+	}
+	for nc < n {
+		nc *= 2
+	}
+	nv := make([]byte, len(mtf.vals), nc)
+	copy(nv, mtf.vals)
+	mtf.vals = nv
+}
+
+func (mtf *moveToFront) decodeAppend(b byte) {
+	if len(mtf.vals) == cap(mtf.vals) {
+		mtf.growVals(len(mtf.vals) + 1)
+	}
+	mtf.vals = append(mtf.vals, b)
+}
+
+// decodeSymbol processes a single prefix symbol, appending the inverse
+// MTF/RLE2 result (the BWT-transformed block) to mtf.vals.
+func (mtf *moveToFront) decodeSymbol(sym uint16) {
+	dict := mtf.dictBuf[:mtf.dictLen]
+
+	// Run-length encoding augmentation.
+	if sym < 2 {
+		mtf.decLastRun |= uint32(sym) << mtf.decLastCnt
+		mtf.decLastCnt++
+		return
+	}
+	if mtf.decLastCnt > 0 {
+		cnt := int((1<<mtf.decLastCnt)|mtf.decLastRun) - 1
+		if len(mtf.vals)+cnt > mtf.blkSize || mtf.decLastCnt > 24 {
 			panicf(errors.Corrupted, "run-length decoding exceeded block size")
 		}
-		vals = append(vals, val)
-	}
-	if lastCnt > 0 {
-		cnt := int((1<<lastCnt)|lastRun) - 1
-		if len(vals)+cnt > mtf.blkSize || lastCnt > 24 {
-			panicf(errors.Corrupted, "run-length decoding exceeded block size")
+		mtf.growVals(len(mtf.vals) + cnt)
+		oldLen := len(mtf.vals)
+		mtf.vals = mtf.vals[:oldLen+cnt]
+		for i := oldLen; i < oldLen+cnt; i++ {
+			mtf.vals[i] = dict[0]
 		}
-		for i := cnt; i > 0; i-- {
-			vals = append(vals, dict[0])
-		}
+		mtf.decLastCnt, mtf.decLastRun = 0, 0
 	}
-	mtf.vals = vals
-	return vals
+
+	// Normal move-to-front transform.
+	val := dict[sym-1] // Forward lookup val in dict
+	copy(dict[1:], dict[:sym-1])
+	dict[0] = val
+
+	if len(mtf.vals) >= mtf.blkSize {
+		panicf(errors.Corrupted, "run-length decoding exceeded block size")
+	}
+	mtf.decodeAppend(val)
+}
+
+// decodeFinish flushes a trailing RUNA/RUNB run.
+func (mtf *moveToFront) decodeFinish() {
+	if mtf.decLastCnt == 0 {
+		return
+	}
+	dict := mtf.dictBuf[:mtf.dictLen]
+	cnt := int((1<<mtf.decLastCnt)|mtf.decLastRun) - 1
+	if len(mtf.vals)+cnt > mtf.blkSize || mtf.decLastCnt > 24 {
+		panicf(errors.Corrupted, "run-length decoding exceeded block size")
+	}
+	mtf.growVals(len(mtf.vals) + cnt)
+	oldLen := len(mtf.vals)
+	mtf.vals = mtf.vals[:oldLen+cnt]
+	for i := oldLen; i < oldLen+cnt; i++ {
+		mtf.vals[i] = dict[0]
+	}
 }
