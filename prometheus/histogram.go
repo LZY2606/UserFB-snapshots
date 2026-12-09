@@ -624,10 +624,249 @@ func newHistogram(desc *Desc, opts HistogramOpts, labelValues ...string) Histogr
 	h.counts[1] = &histogramCounts{buckets: make([]uint64, len(h.upperBounds))}
 	atomic.StoreUint64(&h.counts[1].nativeHistogramZeroThresholdBits, math.Float64bits(h.nativeHistogramZeroThreshold))
 	atomic.StoreInt32(&h.counts[1].nativeHistogramSchema, h.nativeHistogramSchema)
+	if opts.NativeHistogramBucketFactor > 1 {
+		h.counts[0].nativeHistogramBucketsPositive = &sparseBuckets{}
+		h.counts[0].nativeHistogramBucketsNegative = &sparseBuckets{}
+		h.counts[1].nativeHistogramBucketsPositive = &sparseBuckets{}
+		h.counts[1].nativeHistogramBucketsNegative = &sparseBuckets{}
+	}
 	h.exemplars = make([]atomic.Value, len(h.upperBounds)+1)
 
 	h.init(h) // Init self-collection.
 	return h
+}
+
+// sparseBucketState is an immutable snapshot of a set of sparse buckets.
+// Structural changes never mutate a published state in place; they build a
+// new state and publish it atomically. keys and counts are parallel slices,
+// with keys kept in strictly ascending order.
+type sparseBucketState struct {
+	keys   []int
+	counts []int64
+}
+
+// sparseBuckets stores the sparse (native histogram) buckets of one sign. It
+// replaces the former sync.Map-based implementation. Reads and increments of
+// existing buckets are allocation-free. The increment fast path only takes a
+// read lock (so observations on distinct buckets proceed in parallel), while
+// structural changes (adding, deleting, merging buckets) take the write lock
+// and publish a new immutable state. Because the read lock is held for the
+// whole increment, a structural rebuild cannot race an in-flight increment
+// and may therefore migrate the counters freely.
+type sparseBuckets struct {
+	rw    sync.RWMutex
+	state atomic.Pointer[sparseBucketState]
+}
+
+func searchSparseKeys(keys []int, key int) (int, bool) {
+	i := sort.Search(len(keys), func(i int) bool { return keys[i] >= key })
+	return i, i < len(keys) && keys[i] == key
+}
+
+// len returns the number of populated bucket indices (zero-count buckets
+// kept around between scrapes included).
+func (b *sparseBuckets) len() int {
+	b.rw.RLock()
+	defer b.rw.RUnlock()
+	s := b.state.Load()
+	if s == nil {
+		return 0
+	}
+	return len(s.keys)
+}
+
+// add increments the bucket at key by incr. It returns true if a new bucket
+// had to be created. The fast path for an existing bucket does not allocate.
+func (b *sparseBuckets) add(key int, incr int64) bool {
+	b.rw.RLock()
+	s := b.state.Load()
+	if s != nil {
+		if i, ok := searchSparseKeys(s.keys, key); ok {
+			atomic.AddInt64(&s.counts[i], incr)
+			b.rw.RUnlock()
+			return false
+		}
+	}
+	b.rw.RUnlock()
+	return b.addSlow(key, incr)
+}
+
+func (b *sparseBuckets) addSlow(key int, incr int64) bool {
+	b.rw.Lock()
+	defer b.rw.Unlock()
+	s := b.state.Load()
+	if s != nil {
+		if i, ok := searchSparseKeys(s.keys, key); ok {
+			// The bucket was created concurrently while we were waiting.
+			atomic.AddInt64(&s.counts[i], incr)
+			return false
+		}
+	}
+	var newKeys []int
+	var newCounts []int64
+	if s != nil {
+		i, _ := searchSparseKeys(s.keys, key)
+		newKeys = make([]int, 0, len(s.keys)+1)
+		newKeys = append(newKeys, s.keys[:i]...)
+		newKeys = append(newKeys, key)
+		newKeys = append(newKeys, s.keys[i:]...)
+		newCounts = make([]int64, 0, len(s.counts)+1)
+		newCounts = append(newCounts, s.counts[:i]...)
+		newCounts = append(newCounts, 0)
+		newCounts = append(newCounts, s.counts[i:]...)
+	} else {
+		newKeys = []int{key}
+		newCounts = []int64{0}
+	}
+	b.state.Store(&sparseBucketState{keys: newKeys, counts: newCounts})
+	i, _ := searchSparseKeys(newKeys, key)
+	atomic.AddInt64(&newCounts[i], incr)
+	return true
+}
+
+// smallestKey returns the smallest bucket index, or math.MaxInt32 if the set
+// is empty.
+func (b *sparseBuckets) smallestKey() int {
+	b.rw.RLock()
+	defer b.rw.RUnlock()
+	s := b.state.Load()
+	if s == nil || len(s.keys) == 0 {
+		return math.MaxInt32
+	}
+	return s.keys[0]
+}
+
+// rangeAll calls fn for every bucket in ascending key order. Iteration stops
+// if fn returns false.
+func (b *sparseBuckets) rangeAll(fn func(key int, count int64) bool) {
+	b.rw.RLock()
+	defer b.rw.RUnlock()
+	s := b.state.Load()
+	if s == nil {
+		return
+	}
+	for i, key := range s.keys {
+		if !fn(key, atomic.LoadInt64(&s.counts[i])) {
+			return
+		}
+	}
+}
+
+// zeroCounts resets all counters to zero while keeping all bucket indices, so
+// that the same buckets don't have to be recreated on the next scrape.
+func (b *sparseBuckets) zeroCounts() {
+	b.rw.Lock()
+	defer b.rw.Unlock()
+	s := b.state.Load()
+	if s == nil {
+		return
+	}
+	for i := range s.counts {
+		atomic.StoreInt64(&s.counts[i], 0)
+	}
+}
+
+// delete removes the bucket at key. It returns whether a bucket was removed.
+// Surviving counters are preserved exactly.
+func (b *sparseBuckets) delete(key int) bool {
+	b.rw.Lock()
+	defer b.rw.Unlock()
+	s := b.state.Load()
+	if s == nil {
+		return false
+	}
+	i, ok := searchSparseKeys(s.keys, key)
+	if !ok {
+		return false
+	}
+	b.removeAtLocked(i)
+	return true
+}
+
+// extract removes the bucket at key and returns its counter. It returns
+// whether a bucket was removed. Surviving counters are preserved exactly.
+func (b *sparseBuckets) extract(key int) (int64, bool) {
+	b.rw.Lock()
+	defer b.rw.Unlock()
+	s := b.state.Load()
+	if s == nil {
+		return 0, false
+	}
+	i, ok := searchSparseKeys(s.keys, key)
+	if !ok {
+		return 0, false
+	}
+	count := s.counts[i]
+	b.removeAtLocked(i)
+	return count, true
+}
+
+// removeAtLocked drops the bucket at index i, migrating all surviving
+// counters into fresh arrays. The caller must hold b.rw.
+func (b *sparseBuckets) removeAtLocked(i int) {
+	s := b.state.Load()
+	newKeys := make([]int, 0, len(s.keys)-1)
+	newKeys = append(newKeys, s.keys[:i]...)
+	newKeys = append(newKeys, s.keys[i+1:]...)
+	newCounts := make([]int64, 0, len(s.counts)-1)
+	newCounts = append(newCounts, s.counts[:i]...)
+	newCounts = append(newCounts, s.counts[i+1:]...)
+	if len(newKeys) == 0 {
+		b.state.Store(nil)
+		return
+	}
+	b.state.Store(&sparseBucketState{keys: newKeys, counts: newCounts})
+}
+
+// reset drops all buckets.
+func (b *sparseBuckets) reset() {
+	b.rw.Lock()
+	defer b.rw.Unlock()
+	b.state.Store(nil)
+}
+
+// halveSparseKey maps a bucket index at schema n to the index of the bucket
+// it merges into at schema n-1. Positive indices use ceiling division,
+// non-positive indices truncation toward zero. Using (key+1)/2 for negative
+// keys would be wrong, as it would shift sub-1 observations toward larger
+// magnitudes (which biases quantiles high).
+func halveSparseKey(key int) int {
+	if key > 0 {
+		key++
+	}
+	return key / 2
+}
+
+// mergeAndReset adds all non-zero counters of src into dst and then zeroes
+// src in place (keeping its bucket indices around). dst bucket creations are
+// counted in bucketNumber.
+func (dst *sparseBuckets) mergeAndReset(src *sparseBuckets, bucketNumber *uint32) {
+	src.rangeAll(func(key int, count int64) bool {
+		if count == 0 {
+			return true
+		}
+		if dst.add(key, count) {
+			atomic.AddUint32(bucketNumber, 1)
+		}
+		return true
+	})
+	src.zeroCounts()
+}
+
+// mergeHalvedAndReset adds all counters of src into dst at the halved key
+// (schema reduced by one) and then drops src's buckets entirely, since its
+// indices refer to the old, coarser schema.
+func (dst *sparseBuckets) mergeHalvedAndReset(src *sparseBuckets, bucketNumber *uint32) {
+	src.rangeAll(func(key int, count int64) bool {
+		if count == 0 {
+			return true
+		}
+		if dst.add(halveSparseKey(key), count) {
+			atomic.AddUint32(bucketNumber, 1)
+		}
+		return true
+	})
+	src.reset()
 }
 
 type histogramCounts struct {
@@ -657,16 +896,11 @@ type histogramCounts struct {
 	// Regular buckets.
 	buckets []uint64
 
-	// The sparse buckets for native histograms are implemented with a
-	// sync.Map for now. A dedicated data structure will likely be more
-	// efficient. There are separate maps for negative and positive
-	// observations. The map's value is an *int64, counting observations in
-	// that bucket. (Note that we don't use uint64 as an int64 won't
-	// overflow in practice, and working with signed numbers from the
-	// beginning simplifies the handling of deltas.) The map's key is the
-	// index of the bucket according to the used
-	// nativeHistogramSchema. Index 0 is for an upper bound of 1.
-	nativeHistogramBucketsPositive, nativeHistogramBucketsNegative sync.Map
+	// The sparse buckets for native histograms. There are separate sets for
+	// negative and positive observations. Each set's key is the index of the
+	// bucket according to the used nativeHistogramSchema. Index 0 is for an
+	// upper bound of 1. They are nil if sparse buckets are not used.
+	nativeHistogramBucketsPositive, nativeHistogramBucketsNegative *sparseBuckets
 }
 
 // observe manages the parts of observe that only affects
@@ -710,9 +944,9 @@ func (hc *histogramCounts) observe(v float64, bucket int, doSparse bool) {
 		}
 		switch {
 		case v > zeroThreshold:
-			bucketCreated = addToBucket(&hc.nativeHistogramBucketsPositive, key, 1)
+			bucketCreated = hc.nativeHistogramBucketsPositive.add(key, 1)
 		case v < -zeroThreshold:
-			bucketCreated = addToBucket(&hc.nativeHistogramBucketsNegative, key, 1)
+			bucketCreated = hc.nativeHistogramBucketsNegative.add(key, 1)
 		default:
 			atomic.AddUint64(&hc.nativeHistogramZeroBucket, 1)
 		}
@@ -779,6 +1013,71 @@ type histogram struct {
 	afterFunc func(time.Duration, func()) *time.Timer
 }
 
+// bucketWithValues bundles a classic dto.Bucket, the scalar values its
+// pointers point to, and the pointer handed to the dto output, so the whole
+// classic bucket set can live in one backing slice.
+type bucketWithValues struct {
+	bucket          dto.Bucket
+	cumulativeCount uint64
+	upperBound      float64
+	ptr             *dto.Bucket
+}
+
+// histogramFrame is the per-Write, fully independent storage backing the
+// dto.Histogram handed out by Write. Every pointer and slice in the returned
+// metric references this frame so concurrent Writes never alias each other's
+// output while the number of heap allocations stays small and independent of
+// the number of buckets.
+type histogramFrame struct {
+	his       dto.Histogram
+	createdTs timestamppb.Timestamp
+	sampleCnt uint64
+	sampleSum float64
+	zeroThr   float64
+	schema    int32
+	zeroCnt   uint64
+	infBound  float64
+	infBucket dto.Bucket
+
+	// Classic bucket cells (length nBounds, plus an optional +Inf bucket) and
+	// the pointer slice handed to the dto output. A histogram without classic
+	// buckets leaves these nil.
+	classicCells []bucketWithValues
+	bucketPtrs   []*dto.Bucket
+	// Inline slot used when a histogram without classic buckets carries an
+	// exemplar in the +Inf bucket: the output still needs a single classic
+	// +Inf bucket, which is backed here so no extra allocation is required.
+	infPtrSlot [1]*dto.Bucket
+
+	// Native histogram span/delta encoding. The per-sign destinations are
+	// carved out of these combined arrays so each is allocated only once per
+	// Write, regardless of the number of spans.
+	deltaArr    []int64
+	cellArr     []spanCell
+	spanPtrArr  []*dto.BucketSpan
+	exemplarArr []*dto.Exemplar
+	// Inline backing storage for the common case of few exemplars (the
+	// default NativeHistogramMaxExemplars is 10). Avoids a separate
+	// allocation; larger, custom limits fall back to exemplarArr on the heap.
+	exemplarBuf [16]*dto.Exemplar
+}
+
+// spanCell holds one dto.BucketSpan together with the scalars its pointers
+// reference. It embeds a protobuf message (which carries a lock), so values
+// are never copied: the backing slice is pre-sized and cells are only ever
+// addressed by index.
+type spanCell struct {
+	span   dto.BucketSpan
+	offset int32
+	length uint32
+}
+
+// nativeScratchSizes reports the current number of sparse bucket indices for
+// each sign, used to size a write frame exactly.
+func nativeScratchSizes(neg, pos *sparseBuckets) (int, int) {
+	return neg.len(), pos.len()
+}
+
 func (h *histogram) Desc() *Desc {
 	return h.desc
 }
@@ -822,82 +1121,235 @@ func (h *histogram) Write(out *dto.Metric) error {
 	// in waitForCooldown.
 	defer func() {
 		if h.nativeHistogramSchema > math.MinInt32 {
-			coldCounts.nativeHistogramBucketsPositive.Range(addAndReset(&hotCounts.nativeHistogramBucketsPositive, &hotCounts.nativeHistogramBucketsNumber))
-			coldCounts.nativeHistogramBucketsNegative.Range(addAndReset(&hotCounts.nativeHistogramBucketsNegative, &hotCounts.nativeHistogramBucketsNumber))
+			hotCounts.nativeHistogramBucketsPositive.mergeAndReset(coldCounts.nativeHistogramBucketsPositive, &hotCounts.nativeHistogramBucketsNumber)
+			hotCounts.nativeHistogramBucketsNegative.mergeAndReset(coldCounts.nativeHistogramBucketsNegative, &hotCounts.nativeHistogramBucketsNumber)
 		}
 		addAndResetCounts(hotCounts, coldCounts)
 	}()
 
-	his := &dto.Histogram{
-		Bucket:           make([]*dto.Bucket, len(h.upperBounds)),
-		SampleCount:      new(count),
-		SampleSum:        new(math.Float64frombits(atomic.LoadUint64(&coldCounts.sumBits))),
-		CreatedTimestamp: timestamppb.New(h.lastResetTime),
+	// Build an independent output frame for this Write. It is not shared with
+	// any other (possibly concurrent) Write, so the returned dto.Metric stays
+	// valid and race-free even when the same histogram is scraped from several
+	// goroutines. All variable-length data is consolidated into a handful of
+	// backing arrays, keeping the number of heap allocations constant and
+	// independent of the bucket count.
+	frame := &histogramFrame{}
+
+	// Classic buckets (if any) live in one frame-owned slice; the +1 cell
+	// covers an optional +Inf exemplar bucket. The pointer slice is pre-sized
+	// once so it never grows.
+	nBounds := len(h.upperBounds)
+	if nBounds > 0 {
+		frame.classicCells = make([]bucketWithValues, nBounds+1)
+		frame.bucketPtrs = make([]*dto.Bucket, 0, nBounds+1)
 	}
+
+	// Pre-size the native encoding arrays once. Each per-index entry can
+	// produce at most three deltas (a two-bucket gap filled with two zeros
+	// plus its own delta), so 3*N is a safe upper bound; +1 covers the no-op
+	// span of an empty histogram with a zero threshold.
+	nativeEnabled := h.nativeHistogramSchema > math.MinInt32
+	var negN, posN int
+	if nativeEnabled {
+		negN, posN = nativeScratchSizes(coldCounts.nativeHistogramBucketsNegative, coldCounts.nativeHistogramBucketsPositive)
+		frame.deltaArr = make([]int64, 3*(negN+posN)+1)
+		frame.cellArr = make([]spanCell, negN+posN+1)
+		frame.spanPtrArr = make([]*dto.BucketSpan, negN+posN+1)
+	}
+
+	his := &frame.his
+	if nBounds > 0 {
+		var cumCount uint64
+		for i, upperBound := range h.upperBounds {
+			cumCount += atomic.LoadUint64(&coldCounts.buckets[i])
+			bd := &frame.classicCells[i]
+			bd.cumulativeCount = cumCount
+			bd.upperBound = upperBound
+			bd.bucket = dto.Bucket{
+				CumulativeCount: &bd.cumulativeCount,
+				UpperBound:      &bd.upperBound,
+			}
+			if e := h.exemplars[i].Load(); e != nil {
+				bd.bucket.Exemplar = e.(*dto.Exemplar)
+			}
+			bd.ptr = &bd.bucket
+			frame.bucketPtrs = append(frame.bucketPtrs, bd.ptr)
+		}
+	}
+
+	// If there is an exemplar for the +Inf bucket, add that classic bucket
+	// explicitly. This happens even for a native-only histogram (without any
+	// regular buckets), whose exemplar is stored in the extra +Inf exemplar
+	// slot, so the emitted metric must still contain the +Inf bucket.
+	if e := h.exemplars[nBounds].Load(); e != nil {
+		frame.infBound = math.Inf(1)
+		frame.infBucket = dto.Bucket{
+			CumulativeCount: &frame.sampleCnt,
+			UpperBound:      &frame.infBound,
+			Exemplar:        e.(*dto.Exemplar),
+		}
+		if nBounds > 0 {
+			infCell := &frame.classicCells[nBounds]
+			infCell.bucket.CumulativeCount = &frame.sampleCnt
+			infCell.bucket.UpperBound = &frame.infBound
+			infCell.bucket.Exemplar = e.(*dto.Exemplar)
+			infCell.ptr = &infCell.bucket
+			frame.bucketPtrs = append(frame.bucketPtrs, infCell.ptr)
+		} else {
+			frame.infPtrSlot[0] = &frame.infBucket
+			frame.bucketPtrs = frame.infPtrSlot[:1]
+		}
+	}
+	if len(frame.bucketPtrs) > 0 {
+		his.Bucket = frame.bucketPtrs
+	}
+
+	frame.sampleCnt = count
+	frame.sampleSum = math.Float64frombits(atomic.LoadUint64(&coldCounts.sumBits))
+	his.SampleCount = &frame.sampleCnt
+	his.SampleSum = &frame.sampleSum
+	frame.createdTs.Seconds = h.lastResetTime.Unix()
+	frame.createdTs.Nanos = int32(h.lastResetTime.Nanosecond())
+	his.CreatedTimestamp = &frame.createdTs
+
 	out.Histogram = his
 	out.Label = h.labelPairs
 
-	// Allocate the buckets and the values they point to in one go instead
-	// of three times per bucket. A histogram without classic buckets does
-	// not allocate.
-	type bucketWithValues struct {
-		bucket          dto.Bucket
-		cumulativeCount uint64
-		upperBound      float64
-	}
-	var bucketData []bucketWithValues
-	if len(h.upperBounds) > 0 {
-		bucketData = make([]bucketWithValues, len(h.upperBounds))
-	}
-	var cumCount uint64
-	for i, upperBound := range h.upperBounds {
-		cumCount += atomic.LoadUint64(&coldCounts.buckets[i])
-		bd := &bucketData[i]
-		bd.cumulativeCount = cumCount
-		bd.upperBound = upperBound
-		bd.bucket.CumulativeCount = &bd.cumulativeCount
-		bd.bucket.UpperBound = &bd.upperBound
-		his.Bucket[i] = &bd.bucket
-		if e := h.exemplars[i].Load(); e != nil {
-			his.Bucket[i].Exemplar = e.(*dto.Exemplar)
-		}
-	}
-	// If there is an exemplar for the +Inf bucket, we have to add that bucket explicitly.
-	if e := h.exemplars[len(h.upperBounds)].Load(); e != nil {
-		b := &dto.Bucket{
-			CumulativeCount: new(count),
-			UpperBound:      new(math.Inf(1)),
-			Exemplar:        e.(*dto.Exemplar),
-		}
-		his.Bucket = append(his.Bucket, b)
-	}
-	if h.nativeHistogramSchema > math.MinInt32 {
-		his.ZeroThreshold = new(math.Float64frombits(atomic.LoadUint64(&coldCounts.nativeHistogramZeroThresholdBits)))
-		his.Schema = new(atomic.LoadInt32(&coldCounts.nativeHistogramSchema))
-		zeroBucket := atomic.LoadUint64(&coldCounts.nativeHistogramZeroBucket)
+	if nativeEnabled {
+		frame.zeroThr = math.Float64frombits(atomic.LoadUint64(&coldCounts.nativeHistogramZeroThresholdBits))
+		frame.schema = atomic.LoadInt32(&coldCounts.nativeHistogramSchema)
+		frame.zeroCnt = atomic.LoadUint64(&coldCounts.nativeHistogramZeroBucket)
+		his.ZeroThreshold = &frame.zeroThr
+		his.Schema = &frame.schema
+		his.ZeroCount = &frame.zeroCnt
 
-		his.ZeroCount = new(zeroBucket)
-		his.NegativeSpan, his.NegativeDelta = makeBuckets(&coldCounts.nativeHistogramBucketsNegative)
-		his.PositiveSpan, his.PositiveDelta = makeBuckets(&coldCounts.nativeHistogramBucketsPositive)
+		his.NegativeSpan, his.NegativeDelta = encodeSparseBuckets(
+			coldCounts.nativeHistogramBucketsNegative, frame.signDst(0, negN, 0))
+		his.PositiveSpan, his.PositiveDelta = encodeSparseBuckets(
+			coldCounts.nativeHistogramBucketsPositive, frame.signDst(negN, posN, 3*negN))
 
-		// Add a no-op span to a histogram without observations and with
-		// a zero threshold of zero. Otherwise, a native histogram would
-		// look like a classic histogram to scrapers.
-		if *his.ZeroThreshold == 0 && *his.ZeroCount == 0 && len(his.PositiveSpan) == 0 && len(his.NegativeSpan) == 0 {
-			his.PositiveSpan = []*dto.BucketSpan{{
-				Offset: proto.Int32(0),
-				Length: proto.Uint32(0),
-			}}
+		// Add a no-op span to a histogram without observations and with a zero
+		// threshold of zero. Otherwise, a native histogram would look like a
+		// classic histogram to scrapers.
+		if frame.zeroThr == 0 && frame.zeroCnt == 0 && len(his.PositiveSpan) == 0 && len(his.NegativeSpan) == 0 {
+			his.PositiveSpan = frame.noopSpan()
 		}
 
 		if h.nativeExemplars.isEnabled() {
 			h.nativeExemplars.Lock()
-			his.Exemplars = append(his.Exemplars, h.nativeExemplars.exemplars...)
+			if n := len(h.nativeExemplars.exemplars); n > 0 {
+				if n <= len(frame.exemplarBuf) {
+					frame.exemplarArr = frame.exemplarBuf[:n]
+				} else {
+					frame.exemplarArr = make([]*dto.Exemplar, n)
+				}
+				copy(frame.exemplarArr, h.nativeExemplars.exemplars)
+				his.Exemplars = frame.exemplarArr
+			}
 			h.nativeExemplars.Unlock()
 		}
-
 	}
 	return nil
+}
+
+// nativeSignDst is the per-sign view into a frame's shared encoding arrays.
+// All slices are pre-sized sub-slices of the frame's backing arrays; encoding
+// only writes by index and never appends, so no lock-carrying value is ever
+// copied. deltaBase gives this sign's starting offset in the shared delta
+// array.
+type nativeSignDst struct {
+	cells     []spanCell
+	spanPtrs  []*dto.BucketSpan
+	deltas    []int64 // whole shared delta array; accesses are offset by deltaBase.
+	deltaBase int
+}
+
+// signDst carves a per-sign destination out of the frame's combined arrays.
+// cellBase is this sign's starting cell/span index, n its number of bucket
+// indices, and deltaBase its starting offset in the shared delta array.
+func (f *histogramFrame) signDst(cellBase, n, deltaBase int) *nativeSignDst {
+	return &nativeSignDst{
+		cells:     f.cellArr[cellBase : cellBase+n],
+		spanPtrs:  f.spanPtrArr[cellBase : cellBase+n],
+		deltas:    f.deltaArr,
+		deltaBase: deltaBase,
+	}
+}
+
+// noopSpan returns a single zero-length span at offset 0, placed in the spare
+// slot reserved at the end of the frame's span arrays.
+func (f *histogramFrame) noopSpan() []*dto.BucketSpan {
+	idx := len(f.cellArr) - 1
+	cell := &f.cellArr[idx]
+	cell.offset = 0
+	cell.length = 0
+	cell.span.Offset = &cell.offset
+	cell.span.Length = &cell.length
+	f.spanPtrArr[idx] = &cell.span
+	return f.spanPtrArr[idx : idx+1]
+}
+
+// encodeSparseBuckets turns the sparse buckets of one sign into the dto
+// span/delta encoding, writing into the frame's pre-sized arrays and therefore
+// performing no allocation itself. It returns nil slices for an empty set.
+func encodeSparseBuckets(b *sparseBuckets, dst *nativeSignDst) ([]*dto.BucketSpan, []int64) {
+	// Hold the read lock for the whole encoding so that a concurrent
+	// structural change (bucket addition, schema reduction, zero bucket
+	// widening) cannot swap the state out from under us. Counter increments
+	// into existing buckets remain possible and atomic.
+	b.rw.RLock()
+	defer b.rw.RUnlock()
+	s := b.state.Load()
+	if s == nil || len(s.keys) == 0 {
+		return nil, nil
+	}
+
+	deltas := dst.deltas[dst.deltaBase:]
+	spanCount := 0
+	deltaCount := 0
+
+	var (
+		prevCount int64
+		nextI     int
+	)
+	appendDelta := func(count int64) {
+		cell := &dst.cells[spanCount-1]
+		cell.length++
+		cell.span.Length = &cell.length
+		deltas[deltaCount] = count - prevCount
+		deltaCount++
+		prevCount = count
+	}
+	for idx, key := range s.keys {
+		count := atomic.LoadInt64(&s.counts[idx])
+		// Multiple spans with only small gaps in between are probably
+		// encoded more efficiently as one larger span with a few empty
+		// buckets. Needs some research to find the sweet spot. For now,
+		// we assume that gaps of one or two buckets should not create
+		// a new span.
+		iDelta := int32(key - nextI)
+		if idx == 0 || iDelta > 2 {
+			// We have to create a new span, either because we are at the
+			// very beginning, or because we have found a gap of more
+			// than two buckets.
+			cell := &dst.cells[spanCount]
+			cell.offset = iDelta
+			cell.length = 0
+			cell.span.Offset = &cell.offset
+			cell.span.Length = &cell.length
+			dst.spanPtrs[spanCount] = &cell.span
+			spanCount++
+		} else {
+			// We have found a small gap (or no gap at all). Insert empty
+			// buckets as needed.
+			for range iDelta {
+				appendDelta(0)
+			}
+		}
+		appendDelta(count)
+		nextI = key + 1
+	}
+	return dst.spanPtrs[:spanCount], dst.deltas[dst.deltaBase : dst.deltaBase+deltaCount]
 }
 
 // findBucket returns the index of the bucket for the provided value, or
@@ -1059,8 +1511,8 @@ func (h *histogram) maybeWidenZeroBucket(hot, cold *histogramCounts) bool {
 		return false
 	}
 	// Find the key of the bucket closest to zero.
-	smallestKey := findSmallestKey(&hot.nativeHistogramBucketsPositive)
-	smallestNegativeKey := findSmallestKey(&hot.nativeHistogramBucketsNegative)
+	smallestKey := hot.nativeHistogramBucketsPositive.smallestKey()
+	smallestNegativeKey := hot.nativeHistogramBucketsNegative.smallestKey()
 	if smallestNegativeKey < smallestKey {
 		smallestKey = smallestNegativeKey
 	}
@@ -1071,14 +1523,10 @@ func (h *histogram) maybeWidenZeroBucket(hot, cold *histogramCounts) bool {
 	if newZeroThreshold > h.nativeHistogramMaxZeroThreshold {
 		return false // New threshold would exceed the max threshold.
 	}
+	// The cold counts are zero between scrapes, but they may retain bucket
+	// indices. Adopt the new threshold there before the swap, then handle the
+	// actual counts after it.
 	atomic.StoreUint64(&cold.nativeHistogramZeroThresholdBits, math.Float64bits(newZeroThreshold))
-	// Remove applicable buckets.
-	if _, loaded := cold.nativeHistogramBucketsNegative.LoadAndDelete(smallestKey); loaded {
-		atomicDecUint32(&cold.nativeHistogramBucketsNumber)
-	}
-	if _, loaded := cold.nativeHistogramBucketsPositive.LoadAndDelete(smallestKey); loaded {
-		atomicDecUint32(&cold.nativeHistogramBucketsNumber)
-	}
 	// Make cold counts the new hot counts.
 	n := atomic.AddUint64(&h.countAndHotIdx, 1<<63)
 	count := n & ((1 << 63) - 1)
@@ -1086,43 +1534,46 @@ func (h *histogram) maybeWidenZeroBucket(hot, cold *histogramCounts) bool {
 	// the rest less confusing.
 	hot, cold = cold, hot
 	waitForCooldown(count, cold)
-	// Add all the now cold counts to the new hot counts...
+	// Add all the now cold scalar counts to the new hot counts...
 	addAndResetCounts(hot, cold)
-	// ...adjust the new zero threshold in the cold counts, too...
-	atomic.StoreUint64(&cold.nativeHistogramZeroThresholdBits, math.Float64bits(newZeroThreshold))
-	// ...and then merge the newly deleted buckets into the wider zero
-	// bucket.
-	mergeAndDeleteOrAddAndReset := func(hotBuckets, coldBuckets *sync.Map) func(k, v any) bool {
-		return func(k, v any) bool {
-			key := k.(int)
-			bucket := v.(*int64)
-			if key == smallestKey {
-				// Merge into hot zero bucket...
-				atomic.AddUint64(&hot.nativeHistogramZeroBucket, uint64(atomic.LoadInt64(bucket)))
-				// ...and delete from cold counts.
-				coldBuckets.Delete(key)
-				atomicDecUint32(&cold.nativeHistogramBucketsNumber)
-			} else {
-				// Add to corresponding hot bucket...
-				if addToBucket(hotBuckets, key, atomic.LoadInt64(bucket)) {
-					atomic.AddUint32(&hot.nativeHistogramBucketsNumber, 1)
-				}
-				// ...and reset cold bucket.
-				atomic.StoreInt64(bucket, 0)
-			}
-			return true
-		}
-	}
+	// ...and merge the cold sparse buckets (with their retained indices) into
+	// the new hot buckets. All real counters move, nothing is dropped.
+	hot.nativeHistogramBucketsPositive.mergeAndReset(cold.nativeHistogramBucketsPositive, &hot.nativeHistogramBucketsNumber)
+	hot.nativeHistogramBucketsNegative.mergeAndReset(cold.nativeHistogramBucketsNegative, &hot.nativeHistogramBucketsNumber)
 
-	cold.nativeHistogramBucketsPositive.Range(mergeAndDeleteOrAddAndReset(&hot.nativeHistogramBucketsPositive, &cold.nativeHistogramBucketsPositive))
-	cold.nativeHistogramBucketsNegative.Range(mergeAndDeleteOrAddAndReset(&hot.nativeHistogramBucketsNegative, &cold.nativeHistogramBucketsNegative))
+	// Now widen the zero bucket by extracting the bucket at smallestKey from
+	// the merged hot set. Its actual observations move into the zero bucket.
+	// The same index is then dropped from the cold set's retained indices so
+	// the two sets stay consistent. Everything is driven by the real counters.
+	extractIntoZero := func(buckets *sparseBuckets) (moved int64, removed bool) {
+		return buckets.extract(smallestKey)
+	}
+	if c, ok := extractIntoZero(hot.nativeHistogramBucketsPositive); ok {
+		atomic.AddUint64(&hot.nativeHistogramZeroBucket, uint64(c))
+	}
+	if c, ok := extractIntoZero(hot.nativeHistogramBucketsNegative); ok {
+		atomic.AddUint64(&hot.nativeHistogramZeroBucket, uint64(c))
+	}
+	// Drop the index from the cold retained set as well, without touching
+	// hot's bucket number.
+	cold.nativeHistogramBucketsPositive.delete(smallestKey)
+	cold.nativeHistogramBucketsNegative.delete(smallestKey)
+
+	atomic.StoreUint64(&hot.nativeHistogramZeroThresholdBits, math.Float64bits(newZeroThreshold))
+	atomic.StoreUint64(&cold.nativeHistogramZeroThresholdBits, math.Float64bits(newZeroThreshold))
+	// Recompute the bucket number from the actual sets so it can never drift,
+	// even after repeated widenings of retained (zero-count) indices.
+	atomic.StoreUint32(&hot.nativeHistogramBucketsNumber,
+		uint32(hot.nativeHistogramBucketsPositive.len()+hot.nativeHistogramBucketsNegative.len()))
+	atomic.StoreUint32(&cold.nativeHistogramBucketsNumber, 0)
 	return true
 }
 
 // doubleBucketWidth doubles the bucket width (by decrementing the schema
 // number). Note that very sparse buckets could lead to a low reduction of the
 // bucket count (or even no reduction at all). The method does nothing if the
-// schema is already -4.
+// schema is already -4. All existing counters are re-bucketed from the real
+// observations instead of being discarded.
 func (h *histogram) doubleBucketWidth(hot, cold *histogramCounts) {
 	coldSchema := atomic.LoadInt32(&cold.nativeHistogramSchema)
 	if coldSchema == -4 {
@@ -1130,10 +1581,11 @@ func (h *histogram) doubleBucketWidth(hot, cold *histogramCounts) {
 	}
 	coldSchema--
 	atomic.StoreInt32(&cold.nativeHistogramSchema, coldSchema)
-	// Play it simple and just delete all cold buckets.
+	// The counts currently serving as cold start the next life as hot with
+	// an empty sparse set at the new, coarser schema.
 	atomic.StoreUint32(&cold.nativeHistogramBucketsNumber, 0)
-	deleteSyncMap(&cold.nativeHistogramBucketsNegative)
-	deleteSyncMap(&cold.nativeHistogramBucketsPositive)
+	cold.nativeHistogramBucketsNegative.reset()
+	cold.nativeHistogramBucketsPositive.reset()
 	// Make coldCounts the new hot counts.
 	n := atomic.AddUint64(&h.countAndHotIdx, 1<<63)
 	count := n & ((1 << 63) - 1)
@@ -1141,31 +1593,18 @@ func (h *histogram) doubleBucketWidth(hot, cold *histogramCounts) {
 	// the rest less confusing.
 	hot, cold = cold, hot
 	waitForCooldown(count, cold)
-	// Add all the now cold counts to the new hot counts...
+	// Add all the now cold scalar counts to the new hot counts...
 	addAndResetCounts(hot, cold)
-	// ...adjust the schema in the cold counts, too...
+	// ...and merge the old hot buckets (now cold) into the coarser hot
+	// buckets, remapping every key exactly once through halveSparseKey. No
+	// counter is dropped.
+	hot.nativeHistogramBucketsPositive.mergeHalvedAndReset(cold.nativeHistogramBucketsPositive, &hot.nativeHistogramBucketsNumber)
+	hot.nativeHistogramBucketsNegative.mergeHalvedAndReset(cold.nativeHistogramBucketsNegative, &hot.nativeHistogramBucketsNumber)
 	atomic.StoreInt32(&cold.nativeHistogramSchema, coldSchema)
-	// ...and then merge the cold buckets into the wider hot buckets.
-	merge := func(hotBuckets *sync.Map) func(k, v any) bool {
-		return func(k, v any) bool {
-			key := k.(int)
-			bucket := v.(*int64)
-			// Adjust key to match the bucket to merge into.
-			key = (key + 1) / 2
-			// Add to corresponding hot bucket.
-			if addToBucket(hotBuckets, key, atomic.LoadInt64(bucket)) {
-				atomic.AddUint32(&hot.nativeHistogramBucketsNumber, 1)
-			}
-			return true
-		}
-	}
-
-	cold.nativeHistogramBucketsPositive.Range(merge(&hot.nativeHistogramBucketsPositive))
-	cold.nativeHistogramBucketsNegative.Range(merge(&hot.nativeHistogramBucketsNegative))
-	// Play it simple again and just delete all cold buckets.
+	// Recompute the bucket number from the actual resulting sets.
+	atomic.StoreUint32(&hot.nativeHistogramBucketsNumber,
+		uint32(hot.nativeHistogramBucketsPositive.len()+hot.nativeHistogramBucketsNegative.len()))
 	atomic.StoreUint32(&cold.nativeHistogramBucketsNumber, 0)
-	deleteSyncMap(&cold.nativeHistogramBucketsNegative)
-	deleteSyncMap(&cold.nativeHistogramBucketsPositive)
 }
 
 func (h *histogram) resetCounts(counts *histogramCounts) {
@@ -1178,8 +1617,10 @@ func (h *histogram) resetCounts(counts *histogramCounts) {
 	for i := range h.upperBounds {
 		atomic.StoreUint64(&counts.buckets[i], 0)
 	}
-	deleteSyncMap(&counts.nativeHistogramBucketsNegative)
-	deleteSyncMap(&counts.nativeHistogramBucketsPositive)
+	if counts.nativeHistogramBucketsNegative != nil {
+		counts.nativeHistogramBucketsNegative.reset()
+		counts.nativeHistogramBucketsPositive.reset()
+	}
 }
 
 // updateExemplar replaces the exemplar for the provided classic bucket.
@@ -1522,115 +1963,6 @@ func pickSchema(bucketFactor float64) int32 {
 	}
 }
 
-func makeBuckets(buckets *sync.Map) ([]*dto.BucketSpan, []int64) {
-	var ii []int
-	buckets.Range(func(k, _ any) bool {
-		ii = append(ii, k.(int))
-		return true
-	})
-	sort.Ints(ii)
-
-	if len(ii) == 0 {
-		return nil, nil
-	}
-
-	var (
-		spans     []*dto.BucketSpan
-		deltas    []int64
-		prevCount int64
-		nextI     int
-	)
-
-	appendDelta := func(count int64) {
-		*spans[len(spans)-1].Length++
-		deltas = append(deltas, count-prevCount)
-		prevCount = count
-	}
-
-	for n, i := range ii {
-		v, _ := buckets.Load(i)
-		count := atomic.LoadInt64(v.(*int64))
-		// Multiple spans with only small gaps in between are probably
-		// encoded more efficiently as one larger span with a few empty
-		// buckets. Needs some research to find the sweet spot. For now,
-		// we assume that gaps of one or two buckets should not create
-		// a new span.
-		iDelta := int32(i - nextI)
-		if n == 0 || iDelta > 2 {
-			// We have to create a new span, either because we are
-			// at the very beginning, or because we have found a gap
-			// of more than two buckets.
-			spans = append(spans, &dto.BucketSpan{
-				Offset: new(iDelta),
-				Length: proto.Uint32(0),
-			})
-		} else {
-			// We have found a small gap (or no gap at all).
-			// Insert empty buckets as needed.
-			for range iDelta {
-				appendDelta(0)
-			}
-		}
-		appendDelta(count)
-		nextI = i + 1
-	}
-	return spans, deltas
-}
-
-// addToBucket increments the sparse bucket at key by the provided amount. It
-// returns true if a new sparse bucket had to be created for that.
-func addToBucket(buckets *sync.Map, key int, increment int64) bool {
-	if existingBucket, ok := buckets.Load(key); ok {
-		// Fast path without allocation.
-		atomic.AddInt64(existingBucket.(*int64), increment)
-		return false
-	}
-	// Bucket doesn't exist yet. Slow path allocating new counter.
-	newBucket := increment // TODO(beorn7): Check if this is sufficient to not let increment escape.
-	if actualBucket, loaded := buckets.LoadOrStore(key, &newBucket); loaded {
-		// The bucket was created concurrently in another goroutine.
-		// Have to increment after all.
-		atomic.AddInt64(actualBucket.(*int64), increment)
-		return false
-	}
-	return true
-}
-
-// addAndReset returns a function to be used with sync.Map.Range of spare
-// buckets in coldCounts. It increments the buckets in the provided hotBuckets
-// according to the buckets ranged through. It then resets all buckets ranged
-// through to 0 (but leaves them in place so that they don't need to get
-// recreated on the next scrape).
-func addAndReset(hotBuckets *sync.Map, bucketNumber *uint32) func(k, v any) bool {
-	return func(k, v any) bool {
-		bucket := v.(*int64)
-		if addToBucket(hotBuckets, k.(int), atomic.LoadInt64(bucket)) {
-			atomic.AddUint32(bucketNumber, 1)
-		}
-		atomic.StoreInt64(bucket, 0)
-		return true
-	}
-}
-
-func deleteSyncMap(m *sync.Map) {
-	m.Range(func(k, _ any) bool {
-		m.Delete(k)
-		return true
-	})
-}
-
-func findSmallestKey(m *sync.Map) int {
-	result := math.MaxInt32
-	m.Range(func(k, _ any) bool {
-		key := k.(int)
-		if key < result {
-			result = key
-		}
-		return true
-	})
-	return result
-}
-
 func getLe(key int, schema int32) float64 {
 	// Here a bit of context about the behavior for the last bucket counting
 	// regular numbers (called simply "last bucket" below) and the bucket
@@ -1702,12 +2034,6 @@ func atomicAddFloat(bits *uint64, v float64) {
 			break
 		}
 	}
-}
-
-// atomicDecUint32 atomically decrements the uint32 p points to.  See
-// https://pkg.go.dev/sync/atomic#AddUint32 to understand how this is done.
-func atomicDecUint32(p *uint32) {
-	atomic.AddUint32(p, ^uint32(0))
 }
 
 // addAndResetCounts adds certain fields (count, sum, conventional buckets, zero

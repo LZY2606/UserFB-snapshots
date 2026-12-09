@@ -1607,10 +1607,10 @@ func TestFindBucket(t *testing.T) {
 	}
 }
 
-func syncMapToMap(syncmap *sync.Map) (m map[int]int64) {
+func sparseToMap(b *sparseBuckets) (m map[int]int64) {
 	m = map[int]int64{}
-	syncmap.Range(func(key, value any) bool {
-		m[key.(int)] = *value.(*int64)
+	b.rangeAll(func(key int, count int64) bool {
+		m[key] = count
 		return true
 	})
 	return m
@@ -2125,8 +2125,8 @@ func TestConstNativeHistogram(t *testing.T) {
 			consthist, err := NewConstNativeHistogram(_his.Desc(),
 				cold.count,
 				math.Float64frombits(cold.sumBits),
-				syncMapToMap(&cold.nativeHistogramBucketsPositive),
-				syncMapToMap(&cold.nativeHistogramBucketsNegative),
+				sparseToMap(cold.nativeHistogramBucketsPositive),
+				sparseToMap(cold.nativeHistogramBucketsNegative),
 				cold.nativeHistogramZeroBucket,
 				cold.nativeHistogramSchema,
 				math.Float64frombits(cold.nativeHistogramZeroThresholdBits),
