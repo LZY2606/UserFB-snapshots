@@ -1,6 +1,7 @@
 use crate::image::{RGBAPLU, RGBLU};
 use rgb::alt::*;
 use rgb::*;
+use std::sync::OnceLock;
 
 /// See `GammaPixel` & `ToRGBAPLU`
 #[doc(hidden)]
@@ -10,6 +11,14 @@ pub trait GammaComponent {
     fn to_linear(&self, lut: &Self::Lut) -> f32;
     fn make_lut() -> Self::Lut;
 }
+
+/// Process-wide cached gamma LUTs. `make_lut()` keeps its exact public
+/// signature (an owned LUT is still returned), but is backed by a lazily
+/// initialized static table so that converting a batch of many small
+/// bitmaps doesn't rebuild a 65 536-entry LUT — tens of thousands of
+/// `powf` evaluations — for every single image.
+static GAMMA_LUT_U8: OnceLock<[f32; 256]> = OnceLock::new();
+static GAMMA_LUT_U16: OnceLock<[f32; 65536]> = OnceLock::new();
 
 /// Downsampling should be done in linear RGB color space.
 ///
@@ -58,13 +67,15 @@ impl GammaComponent for u8 {
         lut[*self as usize]
     }
 
-    #[inline(always)]
+    #[inline]
     fn make_lut() -> Self::Lut {
-        let mut out = [0.; 256];
-        for (i, o) in out.iter_mut().enumerate() {
-            *o = to_linear(i as f32 / f32::from(Self::MAX));
-        }
-        out
+        *GAMMA_LUT_U8.get_or_init(|| {
+            let mut out = [0.; 256];
+            for (i, o) in out.iter_mut().enumerate() {
+                *o = to_linear(i as f32 / f32::from(Self::MAX));
+            }
+            out
+        })
     }
 }
 
@@ -78,13 +89,15 @@ impl GammaComponent for u16 {
         lut[*self as usize]
     }
 
-    #[inline(always)]
+    #[inline]
     fn make_lut() -> Self::Lut {
-        let mut out = [0.; 65536];
-        for (i, o) in out.iter_mut().enumerate() {
-            *o = to_linear(i as f32 / f32::from(Self::MAX));
-        }
-        out
+        *GAMMA_LUT_U16.get_or_init(|| {
+            let mut out = [0.; 65536];
+            for (i, o) in out.iter_mut().enumerate() {
+                *o = to_linear(i as f32 / f32::from(Self::MAX));
+            }
+            out
+        })
     }
 }
 
@@ -153,8 +166,11 @@ impl<M> GammaPixel for GrayAlpha<M> where M: Copy + Clone + Into<f32> + GammaCom
     type Output = RGBAPLU;
 
     fn to_linear(&self, gamma_lut: &M::Lut) -> RGBAPLU {
-        let a_unit = self.value().into() / M::max_value() as f32;
+        // `value()` is the grayscale component; `.a` is alpha. The grayscale
+        // must be gamma-decoded through the LUT like every other color
+        // component, and only then premultiplied by alpha.
         let g = self.value().to_linear(gamma_lut);
+        let a_unit = self.a.into() / M::max_value() as f32;
         RGBAPLU {
             r: g * a_unit,
             g: g * a_unit,
@@ -194,5 +210,51 @@ impl<P> ToRGBAPLU for [P] where P: GammaPixel<Output=RGBAPLU> {
     fn to_rgblu(&self) -> Vec<RGBLU> {
         let gamma_lut = P::make_lut();
         self.iter().map(|px| px.to_linear(&gamma_lut).rgb()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rgb::alt::GrayAlpha;
+    use rgb::{RGBA16, RGBA8};
+
+    /// The same logical pixel must convert identically no matter how it is
+    /// stored. This is the regression test for the bug where `GrayAlpha`
+    /// mistook the grayscale component for alpha and skipped its gamma
+    /// decode.
+    #[test]
+    fn gray_alpha_matches_rgba() {
+        for &(g, a) in &[(0u8, 0u8), (1, 200), (30, 128), (127, 255), (200, 64), (255, 255)] {
+            let ga = [GrayAlpha(g, a)].to_rgbaplu();
+            let rgba = [RGBA8::new(g, g, g, a)].to_rgbaplu();
+            assert_eq!(ga[0], rgba[0], "u8 GrayAlpha({g},{a}) != RGBA");
+
+            // 8-bit and 16-bit encodings of the same level must agree too.
+            let ga16 = [GrayAlpha(g as u16 * 257, a as u16 * 257)].to_rgbaplu();
+            let rgba16 = [RGBA16::new(g as u16 * 257, g as u16 * 257, g as u16 * 257, a as u16 * 257)].to_rgbaplu();
+            assert_eq!(ga16[0], rgba16[0], "u16 GrayAlpha != RGBA");
+            assert_eq!(ga[0], ga16[0], "u8 vs u16 GrayAlpha diverged");
+        }
+    }
+
+    /// Grayscale must be gamma-decoded (it is a color component), and the
+    /// result must be premultiplied by a *separate* alpha.
+    #[test]
+    fn gray_alpha_gamma_and_premultiply() {
+        let g = 64u8;
+        let a = 128u8;
+        let out = [GrayAlpha(g, a)].to_rgbaplu()[0];
+        let expected_color = to_linear(g as f32 / 255.0);
+        let a_unit = a as f32 / 255.0;
+
+        assert!((out.a - a_unit).abs() < 1e-7, "alpha must come from .a, got {}", out.a);
+        for c in [out.r, out.g, out.b] {
+            assert!((c - expected_color * a_unit).abs() < 1e-7);
+        }
+        // A fully opaque mid-gray must not be squashed toward black by alpha.
+        let opaque = [GrayAlpha(127u8, 255u8)].to_rgbaplu()[0];
+        assert!((opaque.a - 1.0).abs() < 1e-7);
+        assert!(opaque.r > 0.1, "opaque gray must keep its linear brightness");
     }
 }

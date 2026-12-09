@@ -14,6 +14,7 @@ mod image;
 #[cfg(not(feature = "threads"))]
 mod lieon;
 mod linear;
+mod parallel;
 mod tolab;
 mod val;
 

@@ -4,6 +4,11 @@
 // under both CC0 and AGPL-3.0, whichever you prefer.
 // <https://creativecommons.org/public-domain/cc0/>
 
+// This is a drop-in compatibility surface for the rayon API; the adaptive
+// parallel layer (see `parallel.rs`) only needs a subset of it when the
+// `threads` feature is off, so not every item is necessarily referenced.
+#![allow(dead_code)]
+
 pub mod prelude {
     pub use super::*;
     pub use itertools::Itertools;

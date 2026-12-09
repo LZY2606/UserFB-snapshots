@@ -4,6 +4,7 @@
 use crate::image::ToRGB;
 use crate::image::RGBAPLU;
 use crate::image::RGBLU;
+use crate::parallel;
 use imgref::*;
 #[cfg(not(feature = "threads"))]
 use crate::lieon as rayon;
@@ -90,9 +91,13 @@ impl ToLABBitmap for GBitmap {
         };
 
         #[cfg(feature = "threads")]
-        let out = (0..self.height()).into_par_iter().flat_map_iter(|y| {
-            self[y].iter().map(|&fy| f(fy))
-        }).collect();
+        let out = if parallel::use_parallel(self.width(), self.height()) {
+            (0..self.height()).into_par_iter().flat_map_iter(|y| {
+                self[y].iter().map(|&fy| f(fy))
+            }).collect()
+        } else {
+            self.pixels().map(f).collect()
+        };
 
         #[cfg(not(feature = "threads"))]
         let out = self.pixels().map(f).collect();
@@ -114,24 +119,41 @@ fn rgb_to_lab<T: Copy + Sync + Send + 'static, F>(img: ImgRef<'_, T>, cb: F) -> 
     let mut out_a = Vec::with_capacity(area);
     let mut out_b = Vec::with_capacity(area);
 
-    // For output width == stride
-    out_l.spare_capacity_mut().par_chunks_exact_mut(width).take(height).zip(
-        out_a.spare_capacity_mut().par_chunks_exact_mut(width).take(height).zip(
-            out_b.spare_capacity_mut().par_chunks_exact_mut(width).take(height))
-    ).enumerate()
-    .for_each(|(y, (l_row, (a_row, b_row)))| {
-        let in_row = &img.rows().nth(y).unwrap()[0..width];
-        let l_row = &mut l_row[0..width];
-        let a_row = &mut a_row[0..width];
-        let b_row = &mut b_row[0..width];
-        for x in 0..width {
-            let n = (x+11) ^ (y+11);
-            let (l,a,b) = cb(in_row[x], n);
-            l_row[x].write(l);
-            a_row[x].write(a);
-            b_row[x].write(b);
+    if parallel::use_parallel(width, height) {
+        // For output width == stride
+        out_l.spare_capacity_mut().par_chunks_exact_mut(width).take(height).zip(
+            out_a.spare_capacity_mut().par_chunks_exact_mut(width).take(height).zip(
+                out_b.spare_capacity_mut().par_chunks_exact_mut(width).take(height))
+        ).enumerate()
+        .for_each(|(y, (l_row, (a_row, b_row)))| {
+            let in_row = &img.rows().nth(y).unwrap()[0..width];
+            let l_row = &mut l_row[0..width];
+            let a_row = &mut a_row[0..width];
+            let b_row = &mut b_row[0..width];
+            for x in 0..width {
+                let n = (x+11) ^ (y+11);
+                let (l,a,b) = cb(in_row[x], n);
+                l_row[x].write(l);
+                a_row[x].write(a);
+                b_row[x].write(b);
+            }
+        });
+    } else {
+        // Small image: plain row loops on the calling thread, no rayon tasks.
+        for y in 0..height {
+            let in_row = &img.rows().nth(y).unwrap()[0..width];
+            let l_row = &mut out_l.spare_capacity_mut()[y * width..][..width];
+            let a_row = &mut out_a.spare_capacity_mut()[y * width..][..width];
+            let b_row = &mut out_b.spare_capacity_mut()[y * width..][..width];
+            for x in 0..width {
+                let n = (x+11) ^ (y+11);
+                let (l,a,b) = cb(in_row[x], n);
+                l_row[x].write(l);
+                a_row[x].write(a);
+                b_row[x].write(b);
+            }
         }
-    });
+    }
 
     unsafe { out_l.set_len(area) };
     unsafe { out_a.set_len(area) };

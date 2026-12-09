@@ -22,6 +22,7 @@
 use crate::blur;
 use crate::image::*;
 use crate::linear::ToRGBAPLU;
+use crate::parallel;
 pub use crate::tolab::ToLABBitmap;
 pub use crate::val::Dssim as Val;
 use imgref::*;
@@ -209,50 +210,86 @@ impl Dssim {
     {
         let num_scales = self.scale_weights.len();
         let mut scale = Vec::with_capacity(num_scales);
-        Self::make_scales_recursive(num_scales, MaybeArc::Borrowed(src_img), &mut scale);
+        Self::make_scales_recursive(num_scales, MaybeArc::Borrowed(src_img), &mut scale, None);
         scale.reverse(); // depth-first made smallest scales first
 
         Some(DssimImage { scale })
     }
 
     #[inline(never)]
-    fn make_scales_recursive<InBitmap, OutBitmap>(scales_left: usize, image: MaybeArc<'_, InBitmap>, scales: &mut Vec<DssimChanScale<f32>>)
+    fn make_scales_recursive<InBitmap, OutBitmap>(scales_left: usize, image: MaybeArc<'_, InBitmap>, scales: &mut Vec<DssimChanScale<f32>>, parallel_hint: Option<bool>)
     where
         InBitmap: ToLABBitmap + Send + Sync + Downsample<Output = OutBitmap>,
         OutBitmap: ToLABBitmap + Send + Sync + Downsample<Output = OutBitmap>,
     {
-        // Run to_lab and next downsampling in parallel
-        let (chan, _) = rayon::join({
-            let image = image.clone();
-            move || {
+        match parallel_hint {
+            None => {
+                // Root scale: run `to_lab` on this thread once so its result
+                // can decide whether the whole image is worth rayon work.
+                // `to_lab` is itself size-adaptive, so this stays scalar for
+                // small inputs.
                 let lab = image.to_lab();
-                drop(image); // Free larger RGB image ASAP
-                DssimChanScale {
-                    chan: lab.into_par_iter().with_max_len(1).enumerate().map(|(n,l)| {
-                        let w = l.width();
-                        let h = l.height();
-                        let mut ch = DssimChan::new(l, n > 0);
+                let parallel = parallel::use_parallel(lab[0].width(), lab[0].height());
 
-                        let pixels = w * h;
-                        let mut tmp = Vec::with_capacity(pixels);
-                        ch.preprocess(&mut tmp.spare_capacity_mut()[..pixels]);
-                        ch
-                    }).collect(),
-                }
+                let (chan, _) = parallel::join_maybe(parallel, {
+                    move || Self::preprocess_lab(lab, parallel)
+                }, {
+                    let scales = &mut *scales;
+                    move || Self::downsample_recurse(scales_left, image, scales, parallel)
+                });
+                scales.push(chan);
             }
-        }, {
-            let scales = &mut *scales;
-            move || {
-                if scales_left > 0 {
-                    let down = image.downsample();
-                    drop(image);
-                    if let Some(downsampled) = down {
-                        Self::make_scales_recursive(scales_left - 1, MaybeArc::Owned(Arc::new(downsampled)), scales);
+            Some(parallel) => {
+                // Deeper scales: keep `to_lab` inside the join so it overlaps
+                // with the next level's downsampling, exactly as before.
+                let (chan, _) = parallel::join_maybe(parallel, {
+                    let image = image.clone();
+                    move || {
+                        let lab = image.to_lab();
+                        drop(image); // Free larger RGB image ASAP
+                        Self::preprocess_lab(lab, parallel)
                     }
-                }
+                }, {
+                    let scales = &mut *scales;
+                    move || Self::downsample_recurse(scales_left, image, scales, parallel)
+                });
+                scales.push(chan);
             }
-        });
-        scales.push(chan);
+        }
+    }
+
+    fn preprocess_lab(lab: Vec<ImgVec<f32>>, parallel: bool) -> DssimChanScale<f32> {
+        DssimChanScale {
+            chan: parallel::map_owned(parallel, lab, |n, l| {
+                let w = l.width();
+                let h = l.height();
+                let mut ch = DssimChan::new(l, n > 0);
+
+                let pixels = w * h;
+                let mut tmp = Vec::with_capacity(pixels);
+                ch.preprocess(&mut tmp.spare_capacity_mut()[..pixels]);
+                ch
+            }),
+        }
+    }
+
+    fn downsample_recurse<InBitmap, OutBitmap>(
+        scales_left: usize,
+        image: MaybeArc<'_, InBitmap>,
+        scales: &mut Vec<DssimChanScale<f32>>,
+        parallel: bool,
+    )
+    where
+        InBitmap: ToLABBitmap + Send + Sync + Downsample<Output = OutBitmap>,
+        OutBitmap: ToLABBitmap + Send + Sync + Downsample<Output = OutBitmap>,
+    {
+        if scales_left > 0 {
+            let down = image.downsample();
+            drop(image);
+            if let Some(downsampled) = down {
+                Self::make_scales_recursive(scales_left - 1, MaybeArc::Owned(Arc::new(downsampled)), scales, Some(parallel));
+            }
+        }
     }
 
     /// Compare original with another image. See `create_image`
@@ -266,32 +303,34 @@ impl Dssim {
 
     #[inline(never)]
     fn compare_inner(&self, original_image: &DssimImage<f32>, modified_image: &DssimImage<f32>) -> (Val, Vec<SsimMap>) {
-        let scaled_images_iter = modified_image.scale.iter().zip(original_image.scale.iter());
-        let combined_iter = self.scale_weights.iter().copied().zip(scaled_images_iter).enumerate();
+        // The largest scale decides: if it's small, every scale is small and
+        // the rayon fan-out would cost more than the work itself.
+        let first = &original_image.scale[0].chan[0];
+        let parallel = parallel::use_parallel(first.width, first.height);
 
-        let mut res: Vec<_> = combined_iter.par_bridge().map(|(n, (weight, (modified_image_scale, original_image_scale)))| {
+        let per_scale = |n: usize, weight: f64, pair: (&DssimChanScale<f32>, &DssimChanScale<f32>)| {
+            let (modified_image_scale, original_image_scale) = pair;
             let scale_width = original_image_scale.chan[0].width;
             let scale_height = original_image_scale.chan[0].height;
             let pixels = scale_width * scale_height;
 
             let ssim_map = match original_image_scale.chan.len() {
                 3 => {
-                    // Compute the per-channel cross-blur (img1·img2 then blur) for L, a, b
-                    // in parallel — three independent blurs over disjoint memory.
+                    // Compute the per-channel cross-blur (img1·img2 then blur) for L, a, b.
                     // Each channel gets its own tmp buffer.
-                    let img1_img2_blur: Vec<Vec<f32>> = (0..3usize).into_par_iter().map(|c| {
+                    let img1_img2_blur: Vec<Vec<f32>> = parallel::map_indexed_fine(parallel, 3, |c| {
                         let mut tmp_buf: Vec<f32> = Vec::with_capacity(pixels);
                         let tmp = &mut tmp_buf.spare_capacity_mut()[..pixels];
                         original_image_scale.chan[c]
                             .img1_img2_blur(&modified_image_scale.chan[c], tmp)
-                    }).collect();
-                    Self::compare_scale_3ch(original_image_scale, modified_image_scale, &img1_img2_blur)
+                    });
+                    Self::compare_scale_3ch(original_image_scale, modified_image_scale, &img1_img2_blur, parallel)
                 },
                 1 => {
                     let mut tmp_buf: Vec<f32> = Vec::with_capacity(pixels);
                     let tmp = &mut tmp_buf.spare_capacity_mut()[..pixels];
                     let img1_img2_blur = original_image_scale.chan[0].img1_img2_blur(&modified_image_scale.chan[0], tmp);
-                    Self::compare_scale(&original_image_scale.chan[0], &modified_image_scale.chan[0], &img1_img2_blur)
+                    Self::compare_scale(&original_image_scale.chan[0], &modified_image_scale.chan[0], &img1_img2_blur, parallel)
                 },
                 _ => panic!(),
             };
@@ -310,10 +349,22 @@ impl Dssim {
                 None
             };
             (n, score, weight, map)
-        }).collect();
+        };
+
+        let pairs = modified_image.scale.iter().zip(original_image.scale.iter());
+        let combined_iter = self.scale_weights.iter().copied().zip(pairs).enumerate();
+
+        let mut res: Vec<_> = if parallel {
+            combined_iter.par_bridge().map(|(n, (weight, pair))| per_scale(n, weight, pair)).collect()
+        } else {
+            // Small image: stay on this thread, keep scale order directly.
+            combined_iter.map(|(n, (weight, pair))| per_scale(n, weight, pair)).collect()
+        };
         // par_bridge collects in arbitrary order; restore scale order so
         // the weighted accumulation and `ssim_maps` are deterministic.
-        res.sort_unstable_by_key(|&(n, ..)| n);
+        if parallel {
+            res.sort_unstable_by_key(|&(n, ..)| n);
+        }
 
         let mut ssim_sum = 0.0;
         let mut weight_sum = 0.0;
@@ -339,6 +390,7 @@ impl Dssim {
         original: &DssimChanScale<f32>,
         modified: &DssimChanScale<f32>,
         img1_img2_blur: &[Vec<f32>],
+        parallel: bool,
     ) -> ImgVec<f32> {
         let width = original.chan[0].width;
         let height = original.chan[0].height;
@@ -367,7 +419,7 @@ impl Dssim {
         let c2: f32 = 0.03 * 0.03;
         let inv3: f32 = 1.0 / 3.0;
 
-        let map_out: Vec<f32> = (0..pixels).into_par_iter().with_min_len(1 << 10).map(|i| {
+        let map_out: Vec<f32> = parallel::map_indexed(parallel, pixels, |i| {
             let mu1_0 = o0_mu[i]; let mu2_0 = m0_mu[i];
             let mu1_1 = o1_mu[i]; let mu2_1 = m1_mu[i];
             let mu1_2 = o2_mu[i]; let mu2_2 = m2_mu[i];
@@ -392,13 +444,13 @@ impl Dssim {
 
             2.0f32.mul_add(mu1_mu2, c1) * 2.0f32.mul_add(sigma12, c2)
                 / ((mu1_sq + mu2_sq + c1) * (sigma1_sq + sigma2_sq + c2))
-        }).collect();
+        });
 
         ImgVec::new(map_out, width, height)
     }
 
     #[inline(never)]
-    fn compare_scale<L>(original: &DssimChan<L>, modified: &DssimChan<L>, img1_img2_blur: &[L]) -> ImgVec<f32>
+    fn compare_scale<L>(original: &DssimChan<L>, modified: &DssimChan<L>, img1_img2_blur: &[L], parallel: bool) -> ImgVec<f32>
     where
         L: Send + Sync + Clone + Copy + ops::Mul<Output = L> + ops::Sub<Output = L> + 'static,
         f32: From<L>,
@@ -417,23 +469,28 @@ impl Dssim {
         debug_assert_eq!(img1_img2_blur.len(), original.mu.len());
         debug_assert_eq!(img1_img2_blur.len(), original.img_sq_blur.len());
 
-        let mu_iter = original.mu.as_slice().par_iter().with_min_len(1<<10).cloned().zip_eq(modified.mu.as_slice().par_iter().with_min_len(1<<10).cloned());
-        let sq_iter = original.img_sq_blur.as_slice().par_iter().with_min_len(1<<10).cloned().zip_eq(modified.img_sq_blur.as_slice().par_iter().with_min_len(1<<10).cloned());
-        let map_out = img1_img2_blur.par_iter().with_min_len(1<<10).cloned().zip_eq(mu_iter).zip_eq(sq_iter)
-        .map(|((img1_img2_blur, (mu1, mu2)), (img1_sq_blur, img2_sq_blur))| {
+        let pixel = |i: usize| {
+            let mu1 = original.mu[i];
+            let mu2 = modified.mu[i];
             let mu1mu1 = mu1 * mu1;
             let mu1mu2 = mu1 * mu2;
             let mu2mu2 = mu2 * mu2;
             let mu1_sq: f32 = mu1mu1.into();
             let mu2_sq: f32 = mu2mu2.into();
             let mu1_mu2: f32 = mu1mu2.into();
-            let sigma1_sq: f32 = (img1_sq_blur - mu1mu1).into();
-            let sigma2_sq: f32 = (img2_sq_blur - mu2mu2).into();
-            let sigma12: f32 = (img1_img2_blur - mu1mu2).into();
+            let sigma1_sq: f32 = (original.img_sq_blur[i] - mu1mu1).into();
+            let sigma2_sq: f32 = (modified.img_sq_blur[i] - mu2mu2).into();
+            let sigma12: f32 = (img1_img2_blur[i] - mu1mu2).into();
 
             2.0f32.mul_add(mu1_mu2, c1) * 2.0f32.mul_add(sigma12, c2) /
                        ((mu1_sq + mu2_sq + c1) * (sigma1_sq + sigma2_sq + c2))
-        }).collect();
+        };
+
+        let map_out = if parallel {
+            (0..original.mu.len()).into_par_iter().with_min_len(1<<10).map(pixel).collect()
+        } else {
+            (0..original.mu.len()).map(pixel).collect()
+        };
 
         ImgVec::new(map_out, width, height)
     }
@@ -631,5 +688,81 @@ fn ssim_maps_scale_order() {
     // Same inputs -> identical score bits (deterministic accumulation).
     let (score2, _) = d.compare(&img1, &img2);
     assert_eq!(f64::from(score1).to_bits(), f64::from(score2).to_bits());
+}
+
+/// End-to-end format-independence guarantee. The same sprite stored as
+/// gray+alpha or RGBA, 8-bit or 16-bit, must compare as identical; two
+/// different sprites must get the same score regardless of storage format;
+/// and the result must be symmetric in the argument order.
+#[test]
+fn format_and_depth_independence() {
+    use crate::linear::*;
+    use imgref::*;
+    use rgb::alt::GrayAlpha;
+    use rgb::{RGBA16, RGBA8};
+
+    let d = new();
+
+    // Deterministic semi-transparent gray sprites, including very dark ones
+    // (the old gray+alpha bug was worst on dark pixels). Sizes stay small so
+    // this exercises the scalar adaptive path.
+    fn sprite(seed: u32, w: usize, h: usize) -> Vec<(u8, u8)> {
+        let mut s = seed;
+        let mut xors = || {
+            s ^= s << 13; s ^= s >> 17; s ^= s << 5; s
+        };
+        (0..w * h).map(|i| {
+            let g = ((xors() % 40) as u8).max(1); // deliberately dark 1..=40
+            let a = ((xors() % 256) as u8).max(1);
+            let _ = i;
+            (g, a)
+        }).collect()
+    }
+
+    let (w, h) = (24usize, 20usize);
+    let forms = |px: &[(u8, u8)]| -> [DssimImage<f32>; 4] {
+        let rgba8: Vec<RGBA8> = px.iter().map(|&(g, a)| RGBA8::new(g, g, g, a)).collect();
+        let ga8: Vec<GrayAlpha<u8>> = px.iter().map(|&(g, a)| GrayAlpha(g, a)).collect();
+        let ga16: Vec<GrayAlpha<u16>> = px.iter().map(|&(g, a)| GrayAlpha(g as u16 * 257, a as u16 * 257)).collect();
+        let rgba16: Vec<RGBA16> = px.iter().map(|&(g, a)| RGBA16::new(g as u16 * 257, g as u16 * 257, g as u16 * 257, a as u16 * 257)).collect();
+        [
+            d.create_image(&Img::new(ga8.to_rgbaplu(), w, h)).unwrap(),
+            d.create_image(&Img::new(ga16.to_rgbaplu(), w, h)).unwrap(),
+            d.create_image(&Img::new(rgba8.to_rgbaplu(), w, h)).unwrap(),
+            d.create_image(&Img::new(rgba16.to_rgbaplu(), w, h)).unwrap(),
+        ]
+    };
+
+    let a = forms(&sprite(0xA5A5_0001, w, h));
+    let b = forms(&sprite(0x5A5A_0002, w, h));
+
+    // 1. Same sprite, any pair of formats/depths, both argument orders:
+    //    must be exactly zero (identical RGBAPLU -> identical DssimImage).
+    for i in 0..4 {
+        for j in 0..4 {
+            let (s_ab, _) = d.compare(&a[i], &a[j]);
+            let (s_ba, _) = d.compare(&a[j], &a[i]);
+            assert_eq!(f64::from(s_ab), 0.0, "same sprite form {i} vs {j} scored {s_ab}");
+            assert_eq!(f64::from(s_ba), 0.0, "reversed order form {j} vs {i} scored {s_ba}");
+        }
+    }
+
+    // 2. Two different sprites: gray+alpha score must match the RGBA score.
+    //    Index layout: 0 = GA8, 1 = GA16, 2 = RGBA8, 3 = RGBA16.
+    let rel_close = |x: f64, y: f64| {
+        let denom = x.abs().max(y.abs()).max(1e-12);
+        (x - y).abs() <= 1e-6 * denom
+    };
+    let rgba_score = f64::from(d.compare(&a[2], &b[2]).0);
+    assert!(rgba_score > 0.0, "different sprites must differ");
+    for &(ai, bi) in &[(0usize, 0usize), (1, 1), (0, 2), (3, 1)] {
+        let gray_score = f64::from(d.compare(&a[ai], &b[bi]).0);
+        assert!(rel_close(gray_score, rgba_score), "gray form {ai}/{bi} score {gray_score} != rgba {rgba_score}");
+    }
+
+    // 3. Argument-order symmetry for genuinely different images.
+    let s_fwd = f64::from(d.compare(&a[0], &b[0]).0);
+    let s_rev = f64::from(d.compare(&b[0], &a[0]).0);
+    assert!(rel_close(s_fwd, s_rev), "asymmetric scores {s_fwd} vs {s_rev}");
 }
 
