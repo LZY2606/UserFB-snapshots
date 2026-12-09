@@ -13,13 +13,16 @@ You may also find the [Upgrade Guide](https://rust-random.github.io/book/update.
 ### Fixes
 - Fix `WeightedIndex::update_weights` panic (debug) or silent wrap (release) when the sum of integer weights overflows; return `Error::Overflow` instead ([#1846])
 - Fix panic in `index::sample_weighted` when `amount` exceeds `u32::MAX` ([#1848])
+- Fix floating-point `WeightedIndex` losing small weights to cumulative-sum rounding: `weights()`/`weight(i)` now return the last weight that was set, `total_weight()` no longer drifts over a long update history, and a transient very large weight can no longer corrupt the other slots when it is reset ([#1850])
 
 ### Changes
 - Use a cheaper hasher in the rejection sampler of `index::sample` ([#1849])
+- Rework `WeightedIndex` internals: store the weights directly and back floating-point weights (`f32`/`f64`) with a numerically robust `f64` Eytzinger segment tree, making an `O(k log N)` update allocation-free while keeping sampling `O(log N)`. Integer and other exactly-summable weights keep the cumulative-weight layout, so their sampling sequence is unchanged ([#1850])
 
 [#1846]: https://github.com/rust-random/rand/pull/1846
 [#1848]: https://github.com/rust-random/rand/pull/1848
 [#1849]: https://github.com/rust-random/rand/pull/1849
+[#1850]: https://github.com/rust-random/rand/pull/1850
 
 ## [0.10.4] — 2026-11-15
 

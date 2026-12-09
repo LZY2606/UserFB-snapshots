@@ -37,6 +37,31 @@ pub trait Weight: Clone {
     ///     discarded.
     #[allow(clippy::result_unit_err)]
     fn checked_add_assign(&mut self, v: &Self) -> Result<(), ()>;
+
+    /// Implementation detail: view the weight as an `f64`.
+    ///
+    /// Floating-point weight types (`f32`, `f64`) override this; the default
+    /// returns `None`. This is used to select the numerically robust internal
+    /// sampling structure and is not part of the stable API.
+    #[doc(hidden)]
+    #[inline]
+    fn __weight_as_f64(&self) -> Option<f64> {
+        None
+    }
+
+    /// Implementation detail: convert an `f64` back into the weight type.
+    ///
+    /// Floating-point weight types (`f32`, `f64`) override this; the default
+    /// returns `None`. This is used to select the numerically robust internal
+    /// sampling structure and is not part of the stable API.
+    #[doc(hidden)]
+    #[inline]
+    fn __weight_from_f64(_value: f64) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        None
+    }
 }
 
 macro_rules! impl_weight_int {
@@ -71,6 +96,18 @@ macro_rules! impl_weight_float {
                 // Floats have an explicit representation for overflow
                 *self += *v;
                 Ok(())
+            }
+
+            #[doc(hidden)]
+            #[inline]
+            fn __weight_as_f64(&self) -> Option<f64> {
+                Some(*self as f64)
+            }
+
+            #[doc(hidden)]
+            #[inline]
+            fn __weight_from_f64(value: f64) -> Option<Self> {
+                Some(value as $t)
             }
         }
     };
