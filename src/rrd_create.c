@@ -1251,6 +1251,10 @@ static void reset_pdp_prep(
         rrd->pdp_prep[ds_index].scratch[PDP_val].u_val = DNAN;
         rrd->pdp_prep[ds_index].scratch[PDP_unkn_sec_cnt].u_cnt =
             rrd->live_head->last_up % rrd->stat_head->pdp_step;
+        /* continuous unknown seconds of the open PDP (reserved scratch
+         * slot 2; the file layout is unchanged) */
+        rrd->pdp_prep[ds_index].scratch[2].u_val =
+            (double) (rrd->live_head->last_up % rrd->stat_head->pdp_step);
     }
 }
 
