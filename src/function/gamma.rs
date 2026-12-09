@@ -195,59 +195,10 @@ pub fn checked_gamma_ur(a: f64, x: f64) -> Result<f64, GammaFuncError> {
         return Err(GammaFuncError::XInvalid);
     }
 
-    let eps = 0.000000000000001;
-    let big = 4503599627370496.0;
-    let big_inv = 2.22044604925031308085e-16;
-
-    if x < 1.0 || x <= a {
-        return Ok(1.0 - gamma_lr(a, x));
-    }
-
-    let mut ax = a * x.ln() - x - ln_gamma(a);
-    if ax < -709.78271289338399 {
-        return if a < x { Ok(0.0) } else { Ok(1.0) };
-    }
-
-    ax = ax.exp();
-    let mut y = 1.0 - a;
-    let mut z = x + y + 1.0;
-    let mut c = 0.0;
-    let mut pkm2 = 1.0;
-    let mut qkm2 = x;
-    let mut pkm1 = x + 1.0;
-    let mut qkm1 = z * x;
-    let mut ans = pkm1 / qkm1;
-    loop {
-        y += 1.0;
-        z += 2.0;
-        c += 1.0;
-        let yc = y * c;
-        let pk = pkm1 * z - pkm2 * yc;
-        let qk = qkm1 * z - qkm2 * yc;
-
-        pkm2 = pkm1;
-        pkm1 = pk;
-        qkm2 = qkm1;
-        qkm1 = qk;
-
-        if pk.abs() > big {
-            pkm2 *= big_inv;
-            pkm1 *= big_inv;
-            qkm2 *= big_inv;
-            qkm1 *= big_inv;
-        }
-
-        if qk != 0.0 {
-            let r = pk / qk;
-            let t = ((ans - r) / r).abs();
-            ans = r;
-
-            if t <= eps {
-                break;
-            }
-        }
-    }
-    Ok(ans * ax)
+    // The shared core returns `(P, Q)` with the small tail evaluated directly
+    // and the other side as its complement, so `gamma_ur` and `gamma_lr`
+    // stay exactly consistent.
+    Ok(crate::function::gamma_core::gamma_pq(a, x).1)
 }
 
 /// Computes the lower incomplete regularized gamma function
@@ -289,75 +240,10 @@ pub fn checked_gamma_lr(a: f64, x: f64) -> Result<f64, GammaFuncError> {
         return Err(GammaFuncError::XInvalid);
     }
 
-    let eps = 0.000000000000001;
-    let big = 4503599627370496.0;
-    let big_inv = 2.22044604925031308085e-16;
-
-    let ax = a * x.ln() - x - ln_gamma(a);
-    if ax < -709.78271289338399 {
-        if a < x {
-            return Ok(1.0);
-        }
-        return Ok(0.0);
-    }
-    if x <= 1.0 || x <= a {
-        let mut r2 = a;
-        let mut c2 = 1.0;
-        let mut ans2 = 1.0;
-        loop {
-            r2 += 1.0;
-            c2 *= x / r2;
-            ans2 += c2;
-
-            if c2 / ans2 <= eps {
-                break;
-            }
-        }
-        return Ok(ax.exp() * ans2 / a);
-    }
-
-    let mut y = 1.0 - a;
-    let mut z = x + y + 1.0;
-    let mut c = 0;
-
-    let mut p3 = 1.0;
-    let mut q3 = x;
-    let mut p2 = x + 1.0;
-    let mut q2 = z * x;
-    let mut ans = p2 / q2;
-
-    loop {
-        y += 1.0;
-        z += 2.0;
-        c += 1;
-        let yc = y * f64::from(c);
-
-        let p = p2 * z - p3 * yc;
-        let q = q2 * z - q3 * yc;
-
-        p3 = p2;
-        p2 = p;
-        q3 = q2;
-        q2 = q;
-
-        if p.abs() > big {
-            p3 *= big_inv;
-            p2 *= big_inv;
-            q3 *= big_inv;
-            q2 *= big_inv;
-        }
-
-        if q != 0.0 {
-            let nextans = p / q;
-            let error = ((ans - nextans) / nextans).abs();
-            ans = nextans;
-
-            if error <= eps {
-                break;
-            }
-        }
-    }
-    Ok(1.0 - ax.exp() * ans)
+    // The shared core evaluates the lower tail with the power series (and the
+    // saddle expansion for large parameters near the centre) and derives the
+    // upper tail as its complement.
+    Ok(crate::function::gamma_core::gamma_pq(a, x).0)
 }
 
 /// Computes the Digamma function which is defined as the derivative of

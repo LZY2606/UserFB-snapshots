@@ -155,7 +155,17 @@ impl ContinuousCDF<f64, f64> for Gamma {
         } else if x.is_infinite() {
             1.0
         } else {
-            gamma::gamma_lr(self.shape, x * self.rate)
+            // Scale to the rate-one gamma argument.  A product that saturates
+            // to +inf (or collapses to 0 underflow) is exactly at the
+            // corresponding support endpoint in f64.
+            let z = x * self.rate;
+            if z.is_infinite() {
+                1.0
+            } else if z == 0.0 {
+                0.0
+            } else {
+                gamma::gamma_lr(self.shape, z)
+            }
         }
     }
 
@@ -180,7 +190,14 @@ impl ContinuousCDF<f64, f64> for Gamma {
         } else if x.is_infinite() {
             0.0
         } else {
-            gamma::gamma_ur(self.shape, x * self.rate)
+            let z = x * self.rate;
+            if z.is_infinite() {
+                0.0
+            } else if z == 0.0 {
+                1.0
+            } else {
+                gamma::gamma_ur(self.shape, z)
+            }
         }
     }
 
@@ -195,41 +212,22 @@ impl ContinuousCDF<f64, f64> for Gamma {
             return self.max();
         };
 
-        // Bracket the quantile so that `cdf(low) <= p <= cdf(high)`.
-        let mut high = 2.0;
-        let mut low = 1.0;
-        while self.cdf(low) > p {
-            low /= 2.0;
+        // The infinite-rate convention pinned by the crate's tests is a step
+        // at `shape` (`cdf(shape) == 1`, `cdf(x < shape) == 0`); the interior
+        // quantile of that degenerate convention is the step point.
+        if self.rate.is_infinite() {
+            return self.shape;
         }
-        while self.cdf(high) < p {
-            high *= 2.0;
-        }
-
-        // Safeguarded Newton–Raphson (cf. Numerical Recipes' `rtsafe`): keep the
-        // bracket `[low, high]` as an invariant, taking a bisection step whenever a
-        // Newton step is non-finite or would leave the bracket. Without this guard the
-        // quantile of a shape < 1 distribution, which lies extremely close to 0, makes
-        // the first Newton step overshoot below the support (where `pdf == 0`); the
-        // iteration then diverges to NaN (#361, #373).
-        const MAX_ITERATIONS: usize = 100;
-        let mut x = (high + low) / 2.0;
-        for _ in 0..MAX_ITERATIONS {
-            let value = self.cdf(x);
-            if value >= p {
-                high = x;
-            } else {
-                low = x;
-            }
-            let mut next = x - (value - p) / self.pdf(x);
-            if !next.is_finite() || next <= low || next >= high {
-                next = (high + low) / 2.0;
-            }
-            if prec::convergence(&mut x, next) {
-                break;
-            }
+        // The incomplete-gamma core supports finite shapes.  An infinite shape
+        // with a finite rate is accepted by the constructor but the previous
+        // solver panicked through gamma-function validation, so keep that.
+        if !self.shape.is_finite() {
+            panic!("Gamma::inverse_cdf requires a finite shape");
         }
 
-        x
+        // Solve the rate-one standardized quantile and rescale by the rate.
+        let z = crate::function::gamma_core::gamma_inv_p(self.shape, p);
+        z / self.rate
     }
 }
 

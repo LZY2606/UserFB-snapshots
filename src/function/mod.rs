@@ -9,6 +9,7 @@ pub mod evaluate;
 pub mod exponential;
 pub mod factorial;
 pub mod gamma;
+pub(crate) mod gamma_core;
 pub mod harmonic;
 pub mod kernel;
 pub mod logistic;
