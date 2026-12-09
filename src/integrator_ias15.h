@@ -51,6 +51,7 @@ struct reb_integrator_ias15_state {
     double* REB_RESTRICT e;
     double* REB_RESTRICT br;              // Used for resetting the b coefficients if a timestep gets rejected
     double* REB_RESTRICT er;              // Same for e coefficients
+    double dt_last_step;                  // Internal: signed length of the last successful IAS15 step. Used to re-scale the carried predictor when r->dt is changed externally (e.g. exact finish time sampling).
 };
 
 // Returns the gravitational timescale as calculated in Pham, Rein, Spiegel (2023). Useful for setting the initial IAS15 timestep.

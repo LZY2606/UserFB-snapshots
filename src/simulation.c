@@ -449,7 +449,20 @@ static void* reb_simulation_integrate_raw(void* args){
     }
     reb_simulation_synchronize(r);
     if(r->exact_finish_time==1){ // if finish_time = 1, r->dt could have been shrunk, so set to the last full timestep
-        r->dt = last_full_dt; 
+        if (r->integrator.callbacks.step == reb_integrator_ias15.step){
+            // IAS15 is adaptive and its step routine leaves r->dt set to the
+            // controller's recommended next step, with the predicted IAS15
+            // coefficients matching that dt. The exact-finish clip above only
+            // shortened the *last* step to land on tmax; restoring the stale
+            // dt of the step before the clip would disconnect the adaptive
+            // feedback loop from the sampled-time sequence (it can lock the
+            // timestep into a small fixed cycle between consecutive sample
+            // times). Keep IAS15's proposal so successive sampled calls
+            // continue the normal adaptive sequence. Fixed-step integrators
+            // keep the historical restore behavior unchanged.
+        }else{
+            r->dt = last_full_dt;
+        }
     }
     if (r->simulationarchive_filename){ reb_simulationarchive_heartbeat(r);}
 

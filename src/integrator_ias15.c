@@ -358,6 +358,22 @@ static int reb_integrator_ias15_step_try(struct reb_simulation* r, struct reb_in
         csb.p6[k] = 0.;
     }
 
+    // The carried b/e prediction was built by the previous successful step's
+    // epilogue for the controller-proposed dt. The exact finish-time logic
+    // (or a user setting r->dt) may have changed r->dt before this try, for
+    // instance to shorten the last step so that an observation time is hit
+    // exactly. Re-derive the predictor for the dt actually used here from the
+    // last successful coefficients (er/br) -- the same rollback re-prediction
+    // used after a rejected step. If r->dt is unchanged the result is identical
+    // to the carried prediction. A well-scaled initial guess keeps the
+    // predictor-corrector iteration count at its normal level for sampled runs.
+    if (ias15->dt_last_step != 0.0){
+        const double rescale_ratio = r->dt/ias15->dt_last_step;
+        const struct reb_dpconst7 erc = dpcast(ias15->er, N3);
+        const struct reb_dpconst7 brc = dpcast(ias15->br, N3);
+        predict_next_step(rescale_ratio, N3, erc, brc, e, b);
+    }
+
     for(size_t k=0;k<N3;k++) {
         g.p0[k] = b.p6[k]*d[15] + b.p5[k]*d[10] + b.p4[k]*d[6] + b.p3[k]*d[3]  + b.p2[k]*d[1]  + b.p1[k]*d[0]  + b.p0[k];
         g.p1[k] = b.p6[k]*d[16] + b.p5[k]*d[11] + b.p4[k]*d[7] + b.p3[k]*d[4]  + b.p2[k]*d[2]  + b.p1[k];
@@ -604,7 +620,7 @@ static int reb_integrator_ias15_step_try(struct reb_simulation* r, struct reb_in
             }
         }
     }
-    // Set time back to initial value (will be updated below) 
+    // Set time back to initial value (will be updated below)
     r->t = t_beginning;
     // Find new timestep
     const double dt_done = r->dt;
@@ -742,8 +758,8 @@ static int reb_integrator_ias15_step_try(struct reb_simulation* r, struct reb_in
                 predict_next_step(ratio, N3, er, br, e, b);
             }
 
-            return 0; // Step rejected. Do again. 
-        }       
+            return 0; // Step rejected. Do again.
+        }
         if (fabs(dt_new/dt_done) > 1.0) {   // New timestep is larger.
             if (dt_new/dt_done > 1./safety_factor){
                 dt_new = dt_done /safety_factor; // Don't increase the timestep by too much compared to the last one.
@@ -777,6 +793,7 @@ static int reb_integrator_ias15_step_try(struct reb_simulation* r, struct reb_in
 
     r->t += dt_done;
     r->dt_last_done = dt_done;
+    ias15->dt_last_step = dt_done;
 
     if (r->calculate_megno){
         double dY = dt_done*integrator_megno_thisdt;
@@ -804,8 +821,8 @@ static int reb_integrator_ias15_step_try(struct reb_simulation* r, struct reb_in
         particles_var[mk].vy = v0[3*k+1];
         particles_var[mk].vz = v0[3*k+2];
     }
-    copybuffers(e,er,N3);       
-    copybuffers(b,br,N3);       
+    copybuffers(e,er,N3);
+    copybuffers(b,br,N3);
     double ratio = r->dt/dt_done;
     predict_next_step(ratio, N3, e, b, e, b);
     return 1; // Success.
