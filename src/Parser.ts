@@ -301,8 +301,14 @@ export class Parser implements Callbacks {
 
     private readonly buffers: string[] = [];
     private bufferOffset = 0;
-    /** The index of the last written buffer. Used when resuming after a `pause()`. */
-    private writeIndex = 0;
+    /**
+     * Raw chunks written while the tokenizer is paused. They are replayed in
+     * order from `pausedIndex` on `resume()`; the chunk that was being parsed
+     * when the pause was requested is the tokenizer's own current buffer and
+     * is drained by `Tokenizer.resume()` first.
+     */
+    private readonly pausedChunks: string[] = [];
+    private pausedIndex = 0;
     /** Indicates whether the parser has finished running / `.end` has been called. */
     private ended = false;
     /** The start index of the last event. */
@@ -525,7 +531,6 @@ export class Parser implements Callbacks {
 
     private shiftBuffer(): void {
         this.bufferOffset += this.buffers[0].length;
-        this.writeIndex--;
         this.buffers.shift();
     }
 
@@ -537,9 +542,12 @@ export class Parser implements Callbacks {
      * @internal
      */
     ontext(start: number, endIndex: number): void {
-        const data = this.getSlice(start, endIndex);
         this.endIndex = endIndex - 1;
-        this.cbs.ontext?.(data);
+        // Slicing is only needed to deliver the data; index bookkeeping below
+        // stays in sync even when no text consumer is registered.
+        if (this.cbs.ontext) {
+            this.cbs.ontext(this.getSlice(start, endIndex));
+        }
         this.startIndex = endIndex;
     }
 
@@ -850,7 +858,8 @@ export class Parser implements Callbacks {
         this.foreignContext.length = 0;
         this.foreignContext.unshift(ForeignContext.None);
         this.bufferOffset = 0;
-        this.writeIndex = 0;
+        this.pausedChunks.length = 0;
+        this.pausedIndex = 0;
         this.ended = false;
     }
 
@@ -876,8 +885,9 @@ export class Parser implements Callbacks {
 
         /*
          * Sockets can hand us a few bytes at a time. Fold such fragments
-         * into the previous buffer so `getSlice` does not have to walk
-         * thousands of tiny strings.
+         * into the previous slice-table buffer so `getSlice` does not have
+         * to walk thousands of tiny strings. The tokenizer always receives
+         * the original chunk with its own contiguous global offsets.
          */
         const last = this.buffers.length - 1;
         if (
@@ -888,13 +898,18 @@ export class Parser implements Callbacks {
             this.buffers[last] += chunk;
         } else {
             this.buffers.push(chunk);
-            if (this.tokenizer.running) {
-                // Count the chunk first, as a callback may call `reset()`.
-                this.writeIndex++;
-            }
         }
+
         if (this.tokenizer.running) {
             this.tokenizer.write(chunk);
+        } else {
+            /*
+             * Backpressure: a callback paused the tokenizer while the socket
+             * kept delivering. The chunk is not fed yet; keep it verbatim so
+             * `resume()` can replay it in order. The folded slice table above
+             * already covers its bytes for `getSlice`.
+             */
+            this.pausedChunks.push(chunk);
         }
     }
 
@@ -924,13 +939,23 @@ export class Parser implements Callbacks {
      * Resumes parsing after `pause` was called.
      */
     resume(): void {
+        // Drain the chunk the tokenizer was inside when the pause happened.
         this.tokenizer.resume();
 
+        // Replay the chunks that arrived while paused. If a callback pauses
+        // again mid-replay, stop at that chunk; the next `resume()` drains it
+        // through `Tokenizer.resume()` and continues at `pausedIndex`.
         while (
             this.tokenizer.running &&
-            this.writeIndex < this.buffers.length
+            this.pausedIndex < this.pausedChunks.length
         ) {
-            this.tokenizer.write(this.buffers[this.writeIndex++]);
+            this.tokenizer.write(this.pausedChunks[this.pausedIndex++]);
+        }
+
+        if (this.pausedIndex >= this.pausedChunks.length) {
+            // Every held chunk has been replayed; drop the queue.
+            this.pausedChunks.length = 0;
+            this.pausedIndex = 0;
         }
 
         if (this.ended) this.tokenizer.end();

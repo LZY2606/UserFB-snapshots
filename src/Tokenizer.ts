@@ -407,85 +407,63 @@ export default class Tokenizer {
     }
 
     /**
-     * Comments and CDATA end with `-->` (or `--!>`) and `]]>`.
+     * Comments and CDATA end with `-->` (also `--!>`) and `]]>`.
      *
-     * The body is skipped with a native search for the doubled lead
-     * character; `write` keeps the unfinished section in the buffer, so a
-     * terminator that straddles two chunks is still found here.
+     * Terminator matching is incremental: `sequenceIndex` records how many
+     * characters of the end sequence have been matched and persists across
+     * `write` calls, so a terminator straddling two chunks is handled exactly
+     * like one inside a single buffer. The fast-forward skips runs that do
+     * not contain the sequence's lead character.
      * @param c Current character code point.
      */
     private stateInCommentLike(c: number): void {
-        const { buffer, offset } = this;
-        const isComment = this.currentSequence === Sequences.CommentEnd;
-        const lead = isComment ? "--" : "]]";
-
         if (
-            isComment &&
             !this.xmlMode &&
-            this.index === this.sectionStart
+            this.currentSequence === Sequences.CommentEnd &&
+            this.sequenceIndex <= 1 &&
+            /*
+             * We're still at the very start of the comment: the only
+             * characters consumed since `<!--` are the dashes that
+             * advanced sequenceIndex (0 for `<!-->`, 1 for `<!--->`).
+             */
+            this.index === this.sectionStart + this.sequenceIndex &&
+            c === CharCodes.Gt
         ) {
-            // Abruptly closed empty HTML comment: `<!-->` or `<!--->`.
-            if (c === CharCodes.Gt) {
-                this.emitComment(0);
-                return;
-            }
-            if (
-                c === CharCodes.Dash &&
-                buffer.charCodeAt(this.index - offset + 1) === CharCodes.Gt
-            ) {
-                this.index++;
-                this.emitComment(1);
-                return;
-            }
-        }
-
-        let from = this.index - offset;
-        for (;;) {
-            const hit = buffer.indexOf(lead, from);
-            if (hit < 0) break;
-            const next = buffer.charCodeAt(hit + 2);
-            if (next === CharCodes.Gt) {
-                this.index = hit + 2 + offset;
-                if (isComment) {
-                    this.emitComment(2);
-                } else {
+            // Abruptly closed empty HTML comment.
+            this.emitComment(this.sequenceIndex);
+        } else if (
+            this.currentSequence === Sequences.CommentEnd &&
+            this.sequenceIndex === 2 &&
+            c === CharCodes.Gt
+        ) {
+            // `!` is optional here, so the same sequence also accepts `-->`.
+            this.emitComment(2);
+        } else if (
+            this.currentSequence === Sequences.CommentEnd &&
+            this.sequenceIndex === this.currentSequence.length - 1 &&
+            c !== CharCodes.Gt
+        ) {
+            this.sequenceIndex = Number(c === CharCodes.Dash);
+        } else if (c === this.currentSequence[this.sequenceIndex]) {
+            if (++this.sequenceIndex === this.currentSequence.length) {
+                if (this.currentSequence === Sequences.CdataEnd) {
                     this.cbs.oncdata(this.sectionStart, this.index, 2);
-                    this.sequenceIndex = 0;
-                    this.sectionStart = this.index + 1;
-                    this.state = State.Text;
+                } else {
+                    this.cbs.oncomment(this.sectionStart, this.index, 3);
                 }
-                return;
+                this.sequenceIndex = 0;
+                this.sectionStart = this.index + 1;
+                this.state = State.Text;
             }
-            if (
-                isComment &&
-                next === CharCodes.ExclamationMark &&
-                buffer.charCodeAt(hit + 3) === CharCodes.Gt
-            ) {
-                // `--!>` also closes a comment.
-                this.index = hit + 3 + offset;
-                this.emitComment(3);
-                return;
+        } else if (this.sequenceIndex === 0) {
+            // Fast-forward to the first character of the sequence.
+            if (this.fastForwardTo(this.currentSequence[0])) {
+                this.sequenceIndex = 1;
             }
-            from = hit + 1;
+        } else if (c !== this.currentSequence[this.sequenceIndex - 1]) {
+            // Allow long sequences, eg. `--->`, `]]]>`.
+            this.sequenceIndex = 0;
         }
-
-        // Remember how much of the terminator is already at the end of the input.
-        if (isComment) {
-            this.sequenceIndex = buffer.endsWith("--!")
-                ? 3
-                : buffer.endsWith("--")
-                  ? 2
-                  : buffer.endsWith("-")
-                    ? 1
-                    : 0;
-        } else {
-            this.sequenceIndex = buffer.endsWith("]]")
-                ? 2
-                : buffer.endsWith("]")
-                  ? 1
-                  : 0;
-        }
-        this.index = buffer.length + offset - 1;
     }
 
     /**
@@ -729,14 +707,17 @@ export default class Tokenizer {
                 this.startEntity();
                 return;
             }
-            // Skip to the next quote or `&`, or the end of the buffer.
+            // Skip to the next quote or `&`, or the end of the buffer. A
+            // single forward scan charges every character to this value once;
+            // searching for the closing quote with `indexOf` on every entity
+            // made entity-dense attributes quadratic.
             const { buffer, offset } = this;
-            const from = this.index - offset + 1;
-            const quoteAt = buffer.indexOf(quote === CharCodes.DoubleQuote ? '"' : "'", from);
-            const ampAt = buffer.indexOf("&", from);
-            let index = buffer.length;
-            if (quoteAt >= 0) index = quoteAt;
-            if (ampAt >= 0 && ampAt < index) index = ampAt;
+            let index = this.index - offset + 1;
+            while (index < buffer.length) {
+                const next = buffer.charCodeAt(index);
+                if (next === quote || next === CharCodes.Amp) break;
+                index++;
+            }
             this.index = index + offset - 1;
         }
     }
@@ -1212,29 +1193,14 @@ export default class Tokenizer {
     }
 
     write(chunk: string): void {
-        const end = this.buffer.length + this.offset;
-        if (this.sectionStart < end && this.isKeptSection()) {
-            /*
-             * Comments, CDATA and quoted attribute values are matched on
-             * their terminator, which may straddle the chunk boundary.
-             */
-            this.buffer =
-                this.buffer.slice(this.sectionStart - this.offset) + chunk;
-            this.offset = this.sectionStart;
-            this.index = Math.max(this.sectionStart, end - 2);
-        } else {
-            this.offset += this.buffer.length;
-            this.buffer = chunk;
-        }
+        // `index`/`sectionStart`/`offset` are global positions over the whole
+        // stream: the previous buffer's origin plus its length is the new
+        // buffer's origin. All cross-chunk state (the current state and the
+        // terminator match index) lives in fields, so a terminator or entity
+        // straddling a write boundary is continued on the next chunk.
+        this.offset += this.buffer.length;
+        this.buffer = chunk;
         this.parse();
-    }
-
-    private isKeptSection(): boolean {
-        return (
-            this.state === State.InCommentLike ||
-            this.state === State.InAttributeValueDq ||
-            this.state === State.InAttributeValueSq
-        );
     }
 
     end(): void {
