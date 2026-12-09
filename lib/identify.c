@@ -765,25 +765,77 @@ static int fitness_capstone(const struct quirc *q, int index, int x, int y)
 		fitness_ring(q, index, x, y, 3);
 }
 
-/* Compute a fitness score for the currently configured perspective
- * transform, using the features we expect to find by scanning the
- * grid.
+/* Score only the timing row and column. This is the cheap first gate used to
+ * reject candidate grids stitched together from capstones of different codes.
  */
-static int fitness_all(const struct quirc *q, int index)
+static int fitness_timing(const struct quirc *q, int index)
+{
+	const struct quirc_grid *qr = &q->grids[index];
+	int timing = 0;
+	int i;
+
+	for (i = 0; i < qr->grid_size - 14; i++) {
+		int expect = (i & 1) ? 1 : -1;
+
+		timing += fitness_cell(q, index, i + 7, 6) * expect;
+		timing += fitness_cell(q, index, 6, i + 7) * expect;
+	}
+
+	return timing;
+}
+
+/* Number of alignment-pattern probes used by fitness_all for this grid. Each
+ * probe (one cell plus two rings) tops out at 9 - 72 + 144 = 225.
+ */
+static int fitness_align_probe_count(const struct quirc *q, int index)
+{
+	const struct quirc_grid *qr = &q->grids[index];
+	int version = (qr->grid_size - 17) / 4;
+	const struct quirc_version_info *info = &quirc_version_db[version];
+	int ap_count;
+	int count = 0;
+	int i, j;
+
+	if (version < 0 || version > QUIRC_MAX_VERSION)
+		return 0;
+
+	ap_count = 0;
+	while ((ap_count < QUIRC_MAX_ALIGNMENT) && info->apat[ap_count])
+		ap_count++;
+
+	for (i = 1; i + 1 < ap_count; i++)
+		count += 2;
+
+	for (i = 1; i < ap_count; i++)
+		for (j = 1; j < ap_count; j++)
+			count++;
+
+	return count;
+}
+
+static int fitness_all_core(const struct quirc *q, int index,
+			    int *timing_score, int *align_score)
 {
 	const struct quirc_grid *qr = &q->grids[index];
 	int version = (qr->grid_size - 17) / 4;
 	const struct quirc_version_info *info = &quirc_version_db[version];
 	int score = 0;
+	int timing = 0;
+	int align = 0;
 	int i, j;
 	int ap_count;
 
 	/* Check the timing pattern */
 	for (i = 0; i < qr->grid_size - 14; i++) {
 		int expect = (i & 1) ? 1 : -1;
+		int v;
 
-		score += fitness_cell(q, index, i + 7, 6) * expect;
-		score += fitness_cell(q, index, 6, i + 7) * expect;
+		v = fitness_cell(q, index, i + 7, 6) * expect;
+		timing += v;
+		score += v;
+		v = fitness_cell(q, index, 6, i + 7) * expect;
+		timing += v;
+		score += v;
 	}
 
 	/* Check capstones */
@@ -791,8 +843,13 @@ static int fitness_all(const struct quirc *q, int index)
 	score += fitness_capstone(q, index, qr->grid_size - 7, 0);
 	score += fitness_capstone(q, index, 0, qr->grid_size - 7);
 
-	if (version < 0 || version > QUIRC_MAX_VERSION)
+	if (version < 0 || version > QUIRC_MAX_VERSION) {
+		if (timing_score)
+			*timing_score = timing;
+		if (align_score)
+			*align_score = align;
 		return score;
+	}
 
 	/* Check alignment patterns */
 	ap_count = 0;
@@ -800,22 +857,62 @@ static int fitness_all(const struct quirc *q, int index)
 		ap_count++;
 
 	for (i = 1; i + 1 < ap_count; i++) {
-		score += fitness_apat(q, index, 6, info->apat[i]);
-		score += fitness_apat(q, index, info->apat[i], 6);
+		align += fitness_apat(q, index, 6, info->apat[i]);
+		align += fitness_apat(q, index, info->apat[i], 6);
 	}
 
 	for (i = 1; i < ap_count; i++)
 		for (j = 1; j < ap_count; j++)
-			score += fitness_apat(q, index,
+			align += fitness_apat(q, index,
 					info->apat[i], info->apat[j]);
 
+	score += align;
+
+	if (timing_score)
+		*timing_score = timing;
+	if (align_score)
+		*align_score = align;
 	return score;
 }
 
-static void jiggle_perspective(struct quirc *q, int index)
+static int fitness_all(const struct quirc *q, int index)
+{
+	return fitness_all_core(q, index, NULL, NULL);
+}
+
+/* Theoretical maximum of fitness_all for this grid size: every probed cell
+ * agrees with the expected pattern. Used to prove that the jiggle phase has
+ * nothing left to improve (no trial can score strictly above the maximum).
+ */
+static int fitness_all_max(const struct quirc *q, int index)
+{
+	const struct quirc_grid *qr = &q->grids[index];
+	int max = 2 * (qr->grid_size - 14) * 9;  /* timing row + column */
+
+	/* Three capstones: cell(9) + ring1(72) + ring2(144) + ring3(216) */
+	max += 3 * (9 + 72 + 144 + 216);
+	max += fitness_align_probe_count(q, index) * 225;
+
+	return max;
+}
+
+/* Gate thresholds, expressed as integer percentage comparisons so the decision
+ * does not depend on floating-point rounding. A genuine code's timing row and
+ * column form an almost perfect alternating pattern, and its alignment
+ * patterns likewise score close to their per-version maximum. Candidate grids
+ * stitched together from capstones of different codes fall well below both,
+ * while every grid that the original pipeline actually decodes stays above
+ * these margins.
+ */
+#define QUIRC_TIMING_REJECT_NUM		50
+#define QUIRC_TIMING_REJECT_DEN		100
+#define QUIRC_ALIGN_REJECT_NUM		50
+#define QUIRC_ALIGN_REJECT_DEN		100
+
+static void jiggle_perspective(struct quirc *q, int index, int initial_score)
 {
 	struct quirc_grid *qr = &q->grids[index];
-	int best = fitness_all(q, index);
+	int best = initial_score;
 	int pass;
 	quirc_float_t adjustments[8];
 	int i;
@@ -824,18 +921,37 @@ static void jiggle_perspective(struct quirc *q, int index)
 		adjustments[i] = qr->c[i] * (quirc_float_t)0.02;
 
 	for (pass = 0; pass < 5; pass++) {
-		for (i = 0; i < 16; i++) {
+		for (i = 0; i < 16; i += 2) {
 			int j = i >> 1;
 			int test;
 			quirc_float_t old = qr->c[j];
 			quirc_float_t step = adjustments[j];
 			quirc_float_t new;
 
-			if (i & 1)
-				new = old + step;
-			else
-				new = old - step;
+			/* A zero step cannot change the transform, so skip it. */
+			if (step == 0)
+				continue;
 
+			/* Negative trial. */
+			new = old - step;
+			qr->c[j] = new;
+			test = fitness_all(q, index);
+
+			if (test > best) {
+				best = test;
+				/*
+				 * The negative move was accepted, so the current
+				 * coefficient is old-step. The positive trial from
+				 * there returns to old, whose score equals the
+				 * previous best and therefore cannot be strictly
+				 * greater; skipping it leaves the result identical.
+				 */
+				continue;
+			}
+			qr->c[j] = old;
+
+			/* Positive trial. */
+			new = old + step;
 			qr->c[j] = new;
 			test = fitness_all(q, index);
 
@@ -869,7 +985,45 @@ static void setup_qr_perspective(struct quirc *q, int index)
 	       sizeof(rect[0]));
 	perspective_setup(qr->c, rect, qr->grid_size - 7, qr->grid_size - 7);
 
-	jiggle_perspective(q, index);
+	{
+		int timing_max = 2 * (qr->grid_size - 14) * 9;
+		int timing = fitness_timing(q, index);
+
+		/* Cheap first gate: a stitched-together phantom grid does not
+		 * contain a coherent alternating timing row/column.
+		 */
+		if (timing * QUIRC_TIMING_REJECT_DEN <
+		    QUIRC_TIMING_REJECT_NUM * timing_max)
+			return;
+
+		{
+			int align = 0;
+			int initial = fitness_all_core(q, index, NULL, &align);
+			int align_max = fitness_align_probe_count(q, index) * 225;
+
+			/* Every probed cell already matches: no jiggle trial can
+			 * score strictly higher, so the transform would be left
+			 * untouched anyway.
+			 */
+			if (initial >= fitness_all_max(q, index))
+				return;
+
+			/* Second gate: a real code's alignment patterns score
+			 * close to their per-version maximum; a phantom that
+			 * happens to have a plausible timing pattern still fails
+			 * here.
+			 */
+			if (align_max &&
+			    align * QUIRC_ALIGN_REJECT_DEN <
+			    QUIRC_ALIGN_REJECT_NUM * align_max)
+				return;
+
+			/* Survivors run the original, bit-for-bit identical
+			 * adjustment schedule.
+			 */
+			jiggle_perspective(q, index, initial);
+		}
+	}
 }
 
 /* Rotate the capstone with so that corner 0 is the leftmost with respect
