@@ -1,0 +1,19 @@
+# 文件	期望	应交给调用方的字节数（error 行只算损坏块之前的完好块）
+notes-a.bz2	ok	200000
+export-b.bz2	ok	362147
+blank-c.bz2	ok	8000000
+notes-a-crc0.bz2	error	0
+notes-a-ptr0.bz2	error	0
+notes-a-flip0_0.bz2	error	0
+export-b-crc0.bz2	error	0
+export-b-ptr0.bz2	error	0
+export-b-flip0_0.bz2	error	0
+export-b-crc1.bz2	error	99895
+export-b-ptr1.bz2	error	99895
+export-b-flip1_0.bz2	error	99895
+export-b-crc3.bz2	error	299855
+export-b-ptr3.bz2	error	299855
+export-b-flip3_0.bz2	error	299855
+blank-c-crc0.bz2	error	0
+blank-c-ptr0.bz2	error	0
+blank-c-flip0_0.bz2	error	0
