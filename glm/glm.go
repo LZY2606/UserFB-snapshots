@@ -726,31 +726,70 @@ func (model *GLM) Hessian(param statmodel.Parameter, ht statmodel.HessType, hess
 func (model *GLM) hessXprod(xdat [][]statmodel.Dtype, fac []float64, wgts []statmodel.Dtype, hess []float64) {
 
 	nvar := len(xdat)
+	nobs := 0
+	if nvar > 0 {
+		nobs = len(xdat[0])
+	}
 
-	var wg sync.WaitGroup
+	// Accumulate over the same deterministic chunks used for the
+	// moment matrices.  Reducing the partial matrices in a fixed
+	// order makes the result independent of the number of CPUs.
+	plan := newChunkPlan(nobs, nvar)
+	nchunk := plan.nchunk
+	ph := make([]float64, nchunk*nvar*nvar)
+	rows := make([]float64, nchunk*nvar)
 
-	for j1 := range model.xpos {
-		for j2 := 0; j2 <= j1; j2++ {
-
-			wg.Add(1)
-			go func(j1, j2 int) {
-				x1 := xdat[j1]
-				x2 := xdat[j2]
-				if wgts == nil {
-					for i := range x1 {
-						hess[j1*nvar+j2] -= fac[i] * float64(x1[i]*x2[i])
-					}
-				} else {
-					for i := range x1 {
-						hess[j1*nvar+j2] -= fac[i] * float64(x1[i]*x2[i]*wgts[i])
+	work := func(c int) {
+		blo, bhi := plan.blocks(c)
+		px := ph[c*nvar*nvar : (c+1)*nvar*nvar]
+		row := rows[c*nvar : (c+1)*nvar]
+		for b := blo; b < bhi; b++ {
+			lo, hi := blockBounds(nobs, b)
+			for i := lo; i < hi; i++ {
+				for j := 0; j < nvar; j++ {
+					row[j] = float64(xdat[j][i])
+				}
+				f := fac[i]
+				if wgts != nil {
+					f *= float64(wgts[i])
+				}
+				for j1 := 0; j1 < nvar; j1++ {
+					fx := f * row[j1]
+					o := j1 * nvar
+					for j2 := 0; j2 <= j1; j2++ {
+						px[o+j2] += fx * row[j2]
 					}
 				}
-				wg.Done()
-			}(j1, j2)
+			}
 		}
 	}
 
-	wg.Wait()
+	nworker := workers(nchunk, model.concurrentIRLS, nobs)
+	if nworker == 1 {
+		for c := 0; c < nchunk; c++ {
+			work(c)
+		}
+	} else {
+		var wg sync.WaitGroup
+		for w := 0; w < nworker; w++ {
+			lo := w * nchunk / nworker
+			hi := (w + 1) * nchunk / nworker
+			wg.Add(1)
+			go func(lo, hi int) {
+				defer wg.Done()
+				for c := lo; c < hi; c++ {
+					work(c)
+				}
+			}(lo, hi)
+		}
+		wg.Wait()
+	}
+	for c := 0; c < nchunk; c++ {
+		px := ph[c*nvar*nvar : (c+1)*nvar*nvar]
+		for j := range hess {
+			hess[j] -= px[j]
+		}
+	}
 }
 
 // Focus returns a new GLM instance with a single variable, which is variable j in the
@@ -875,7 +914,7 @@ func (model *GLM) Fit() *GLMResults {
 	}
 
 	nvar := model.NumParams()
-	maxiter := 20
+	maxiter := irlsMaxIter
 
 	var start []float64
 	if model.start != nil {

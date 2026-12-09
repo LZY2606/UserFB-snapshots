@@ -11,10 +11,24 @@ import (
 	"gonum.org/v1/gonum/mat"
 )
 
-func (glm *GLM) fitIRLS(start []float64, maxiter int) []float64 {
+const (
+	// Maximum number of IRLS iterations.  IRLS is quadratically
+	// convergent near the solution, so this is ample for any
+	// well-conditioned data set.
+	irlsMaxIter = 100
 
-	// TODO make this configurable
-	dtol := 1e-8
+	// Relative tolerance on the IRLS parameter update.  A smaller
+	// value gives a more precise solution but costs iterations.
+	irlsTol = 1e-10
+
+	// Observations are processed in blocks of this size when
+	// accumulating the weighted moment matrices.  The block size is
+	// a fixed constant so that the result does not depend on the
+	// number of available CPUs.
+	irlsBlock = 1024
+)
+
+func (glm *GLM) fitIRLS(start []float64, maxiter int) []float64 {
 
 	linpred := glm.getNslice()
 	mn := glm.getNslice()
@@ -23,9 +37,19 @@ func (glm *GLM) fitIRLS(start []float64, maxiter int) []float64 {
 	irlsw := glm.getNslice()
 	adjy := glm.getNslice()
 
-	var nparam mat.VecDense
-
 	nvar := glm.NumParams()
+	nobs := glm.NumObs()
+
+	xdat := make([][]statmodel.Dtype, len(glm.xpos))
+	for j, k := range glm.xpos {
+		xdat[j] = glm.data[k]
+	}
+
+	// The moment matrices are accumulated into deterministic chunks
+	// (see chunkPlan) and then reduced in a fixed order.  This keeps
+	// the floating point result identical regardless of how many CPUs
+	// are used.
+	xp := newXprodWorkspace(nvar, nobs)
 
 	xty := make([]float64, nvar)
 	xtx := make([]float64, nvar*nvar)
@@ -34,42 +58,35 @@ func (glm *GLM) fitIRLS(start []float64, maxiter int) []float64 {
 	if start == nil {
 		params = make([]float64, nvar)
 	} else {
-		params = start
+		params = make([]float64, nvar)
+		copy(params, start)
 	}
+	next := make([]float64, nvar)
 
-	var dev []float64
+	yda := glm.data[glm.ypos]
 
-	xdat := make([][]statmodel.Dtype, len(glm.xpos))
-	for j, k := range glm.xpos {
-		xdat[j] = glm.data[k]
+	var wgt, off []statmodel.Dtype
+	if glm.weightpos != -1 {
+		wgt = glm.data[glm.weightpos]
+	}
+	if glm.offsetpos != -1 {
+		off = glm.data[glm.offsetpos]
 	}
 
 	// IRLS iterations
 	for iter := 0; iter < maxiter; iter++ {
 
-		zero(xtx)
 		zero(xty)
-		var devi float64
-
-		// Loop over data chunks
-		var wgt, off []statmodel.Dtype
-
-		yda := glm.data[glm.ypos]
-
-		if glm.weightpos != -1 {
-			wgt = glm.data[glm.weightpos]
-		}
-		if glm.offsetpos != -1 {
-			off = glm.data[glm.offsetpos]
-		}
+		zero(xtx)
 
 		zero(linpred)
-		for j := range glm.xpos {
+		for j := range xdat {
+			xda := xdat[j]
+			pj := params[j]
 			for i := range linpred {
-				linpred[i] += float64(xdat[j][i]) * params[j]
+				linpred[i] += float64(xda[i]) * pj
 			}
 		}
-
 		if off != nil {
 			for i := range linpred {
 				linpred[i] += float64(off[i])
@@ -85,7 +102,7 @@ func (glm *GLM) fitIRLS(start []float64, maxiter int) []float64 {
 		glm.link.Deriv(mn, lderiv)
 		glm.vari.Var(mn, va)
 
-		devi += glm.fam.Deviance(yda, mn, wgt, 1)
+		devi := glm.fam.Deviance(yda, mn, wgt, 1)
 
 		// Create weights for WLS
 		if wgt != nil {
@@ -111,30 +128,45 @@ func (glm *GLM) fitIRLS(start []float64, maxiter int) []float64 {
 
 		// Update the weighted moment matrices.  For large data sets, this is by far the
 		// most expensive step.
-		glm.irlsXprod(xdat, adjy, irlsw, xty, xtx)
+		glm.xprod(xp, xdat, adjy, irlsw, xty, xtx)
 
 		// Fill in the unfilled triangle of xtx
-		for j1 := range glm.xpos {
+		for j1 := range xdat {
 			for j2 := j1 + 1; j2 < nvar; j2++ {
 				xtx[j1*nvar+j2] = xtx[j2*nvar+j1]
 			}
 		}
 
-		// Update the parameters
+		// Solve the weighted least squares problem into the next
+		// parameter vector.  Keeping the current and next
+		// parameter vectors separate lets us measure the size of
+		// the update before deciding whether to stop.
 		xtxm := mat.NewDense(nvar, nvar, xtx)
 		xtyv := mat.NewVecDense(nvar, xty)
-		err := nparam.SolveVec(xtxm, xtyv)
-		if err != nil {
+		nparam := mat.NewVecDense(nvar, next)
+		if err := nparam.SolveVec(xtxm, xtyv); err != nil {
 			for j := 0; j < nvar; j++ {
 				fmt.Printf("%8d %12.4f %12.4f\n", j, xty[j], xtx[j*nvar+j])
 			}
 			panic(err)
 		}
-		params = nparam.RawVector().Data
 
-		// Check convergence
-		dev = append(dev, devi)
-		if len(dev) > 3 && math.Abs(dev[len(dev)-1]-dev[len(dev)-2]) < dtol {
+		// The relative size of the step.  The scale of the
+		// denominator makes the test invariant to both the
+		// overall scale of the parameters and the scale of the
+		// weights.
+		var step float64
+		for j := 0; j < nvar; j++ {
+			d := math.Abs(next[j] - params[j])
+			d /= 1 + math.Abs(next[j])
+			if d > step {
+				step = d
+			}
+		}
+
+		params, next = next, params
+
+		if iter > 0 && step < irlsTol {
 			break
 		}
 
@@ -158,80 +190,196 @@ func (glm *GLM) fitIRLS(start []float64, maxiter int) []float64 {
 	return params
 }
 
-func (glm *GLM) irlsXprod(xdat [][]statmodel.Dtype, adjy, irlsw, xty, xtx []float64) {
-
-	cols := make([]int, len(xdat))
-	for j := range cols {
-		cols[j] = j
-	}
-	rows := statmodel.Rows(xdat, cols)
-
-	if len(adjy) >= glm.concurrentIRLS {
-		glm.irlsXprodConcurrent(rows, adjy, irlsw, xty, xtx)
-		return
-	}
-
-	rowXprod(rows, adjy, irlsw, xty, xtx)
+// xprodWorkspace holds the deterministic chunk decomposition used by
+// xprod and hessXprod, along with the partial moment matrices and row
+// buffers.  The workspace is allocated once per fit and reused across
+// iterations.
+type xprodWorkspace struct {
+	nvar   int
+	nchunk int
+	plan   chunkPlan
+	// Partial x'y values, nchunk×nvar.
+	pxty []float64
+	// Partial x'x values (lower triangle), nchunk×nvar×nvar.
+	pxtx []float64
+	// Row buffers, nchunk×nvar.
+	rowbuf []float64
 }
 
-// rowXprod adds the contributions of the given observation rows to the
-// weighted moment matrices x' w z and x' w x (lower triangle).
-func rowXprod(rows [][]float64, adjy, irlsw, xty, xtx []float64) {
+// numBlocks returns the number of fixed-size observation blocks
+// needed to cover nobs observations.
+func numBlocks(nobs int) int {
+	if nobs <= 0 {
+		return 1
+	}
+	return (nobs + irlsBlock - 1) / irlsBlock
+}
 
-	nvar := len(xty)
+// blockBounds returns the half-open observation range [lo, hi) covered
+// by block b.
+func blockBounds(nobs, b int) (int, int) {
+	lo := b * irlsBlock
+	hi := lo + irlsBlock
+	if hi > nobs {
+		hi = nobs
+	}
+	return lo, hi
+}
 
-	for i, r := range rows {
-		w := irlsw[i]
-		wz := w * adjy[i]
-		for j1 := 0; j1 < nvar; j1++ {
-			xty[j1] += wz * r[j1]
-			wx := w * r[j1]
-			for j2 := 0; j2 <= j1; j2++ {
-				xtx[j1*nvar+j2] += wx * r[j2]
-			}
+// chunkPlan maps the fixed-size observation blocks onto a bounded
+// number of accumulation chunks.  The plan depends only on the number
+// of observations and the number of covariates, never on the number of
+// CPUs, so the floating point reduction is reproducible.
+type chunkPlan struct {
+	nblock int
+	nchunk int
+}
+
+// irlsChunkBytes bounds the memory used by the partial moment matrices.
+const irlsChunkBytes = 4 << 20
+
+func newChunkPlan(nobs, nvar int) chunkPlan {
+
+	nblock := numBlocks(nobs)
+
+	if nvar < 1 {
+		return chunkPlan{nblock: nblock, nchunk: 1}
+	}
+
+	// Cap the size of the partial matrices.
+	budget := int64(irlsChunkBytes) / (8 * int64(nvar) * int64(nvar))
+	nchunk := nblock
+	if int64(nchunk) > budget {
+		nchunk = int(budget)
+	}
+	if nchunk < 1 {
+		nchunk = 1
+	}
+
+	return chunkPlan{nblock: nblock, nchunk: nchunk}
+}
+
+// blocks returns the half-open range [lo, hi) of observation blocks
+// that make up chunk c.
+func (p chunkPlan) blocks(c int) (int, int) {
+	return c * p.nblock / p.nchunk, (c + 1) * p.nblock / p.nchunk
+}
+
+// workers returns the number of worker goroutines to use.  This
+// affects only how the work is scheduled, not the numerical result.
+// The number of chunks has a fixed upper bound (see irlsChunkBytes), so
+// the amount of parallelism is bounded even when the machine has many
+// CPUs.
+func workers(nchunk, minObs, nobs int) int {
+	if nobs < minObs || nchunk < 2 {
+		return 1
+	}
+	n := runtime.GOMAXPROCS(0)
+	if n > nchunk {
+		n = nchunk
+	}
+	if n < 1 {
+		n = 1
+	}
+	return n
+}
+
+func newXprodWorkspace(nvar, nobs int) *xprodWorkspace {
+	plan := newChunkPlan(nobs, nvar)
+	nchunk := plan.nchunk
+	return &xprodWorkspace{
+		nvar:   nvar,
+		nchunk: nchunk,
+		plan:   plan,
+		pxty:   make([]float64, nchunk*nvar),
+		pxtx:   make([]float64, nchunk*nvar*nvar),
+		rowbuf: make([]float64, nchunk*nvar),
+	}
+}
+
+// xprod accumulates x'wz into xty and the lower triangle of x'wx into
+// xtx.  The observations are split according to a deterministic plan
+// and the partial results are reduced in a fixed order, so the result
+// is independent of how much parallelism was used.
+func (glm *GLM) xprod(xp *xprodWorkspace, xdat [][]statmodel.Dtype, adjy, irlsw, xty, xtx []float64) {
+
+	nchunk := xp.nchunk
+	nworker := workers(nchunk, glm.concurrentIRLS, len(adjy))
+
+	if nworker == 1 {
+		for c := 0; c < nchunk; c++ {
+			glm.xprodChunk(xp, c, xdat, adjy, irlsw)
+		}
+	} else {
+		var wg sync.WaitGroup
+		for w := 0; w < nworker; w++ {
+			lo := w * nchunk / nworker
+			hi := (w + 1) * nchunk / nworker
+			wg.Add(1)
+			go func(lo, hi int) {
+				defer wg.Done()
+				for c := lo; c < hi; c++ {
+					glm.xprodChunk(xp, c, xdat, adjy, irlsw)
+				}
+			}(lo, hi)
+		}
+		wg.Wait()
+	}
+
+	// Reduce the chunk contributions in a fixed order.
+	nvar := xp.nvar
+	for c := 0; c < nchunk; c++ {
+		py := xp.pxty[c*nvar : (c+1)*nvar]
+		for j := range xty {
+			xty[j] += py[j]
+		}
+	}
+	for c := 0; c < nchunk; c++ {
+		px := xp.pxtx[c*nvar*nvar : (c+1)*nvar*nvar]
+		for j := range xtx {
+			xtx[j] += px[j]
 		}
 	}
 }
 
-// irlsXprodConcurrent is a concurrent version of irlsXprod.  The
-// observations are split into contiguous blocks, one block per worker,
-// and the per-block moment matrices are summed once all workers are done.
-func (glm *GLM) irlsXprodConcurrent(rows [][]float64, adjy, irlsw, xty, xtx []float64) {
+// xprodChunk accumulates the contribution of chunk c.  Each chunk owns
+// its partial matrix and row buffer, so chunks can be processed
+// concurrently without synchronization.
+func (glm *GLM) xprodChunk(xp *xprodWorkspace, c int, xdat [][]statmodel.Dtype, adjy, irlsw []float64) {
 
-	nvar := len(xty)
+	nvar := xp.nvar
 	nobs := len(adjy)
 
-	nworker := runtime.GOMAXPROCS(0)
-	if nworker > nobs {
-		nworker = nobs
+	blo, bhi := xp.plan.blocks(c)
+
+	pxy := xp.pxty[c*nvar : (c+1)*nvar]
+	pxx := xp.pxtx[c*nvar*nvar : (c+1)*nvar*nvar]
+	row := xp.rowbuf[c*nvar : (c+1)*nvar]
+
+	for j := range pxy {
+		pxy[j] = 0
 	}
-	bsize := nobs / nworker
-
-	pxty := make([][]float64, nworker)
-	pxtx := make([][]float64, nworker)
-
-	var wg sync.WaitGroup
-	for w := 0; w < nworker; w++ {
-		wg.Add(1)
-		go func(w int) {
-			defer wg.Done()
-			lo := w * bsize
-			hi := lo + bsize
-			ty := make([]float64, nvar)
-			tx := make([]float64, nvar*nvar)
-			rowXprod(rows[lo:hi], adjy[lo:hi], irlsw[lo:hi], ty, tx)
-			pxty[w] = ty
-			pxtx[w] = tx
-		}(w)
+	for j := range pxx {
+		pxx[j] = 0
 	}
-	wg.Wait()
 
-	for w := 0; w < nworker; w++ {
-		for j := range xty {
-			xty[j] += pxty[w][j]
-		}
-		for j := range xtx {
-			xtx[j] += pxtx[w][j]
+	for b := blo; b < bhi; b++ {
+		lo, hi := blockBounds(nobs, b)
+		for i := lo; i < hi; i++ {
+			for j := 0; j < nvar; j++ {
+				row[j] = float64(xdat[j][i])
+			}
+			w := irlsw[i]
+			wz := w * adjy[i]
+			for j1 := 0; j1 < nvar; j1++ {
+				x1 := row[j1]
+				pxy[j1] += wz * x1
+				wx := w * x1
+				o := j1 * nvar
+				for j2 := 0; j2 <= j1; j2++ {
+					pxx[o+j2] += wx * row[j2]
+				}
+			}
 		}
 	}
 }
