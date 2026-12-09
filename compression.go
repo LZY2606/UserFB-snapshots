@@ -150,3 +150,102 @@ func (r *flateReadWrapper) Close() error {
 	r.fr = nil
 	return err
 }
+
+// deflateTail is the byte sequence appended to a compressed message payload
+// when decompressing with no context takeover. The first four bytes restore
+// the sync marker stripped by truncWriter on the write side; the remaining
+// bytes add a final empty stored block so that the flate reader reaches EOF
+// instead of reporting an unexpected end of stream.
+var deflateTail = []byte{
+	0x00, 0x00, 0xff, 0xff, // sync marker
+	0x01, 0x00, 0x00, 0xff, 0xff, // final empty stored block
+}
+
+// deflateSource is the io.Reader fed to the flate decompressor by the
+// allocation-free ReadMessage path. It concatenates the frame payloads
+// returned by a messageReader with the fixed deflateTail. A single instance
+// is reused across messages and reset with reset.
+type deflateSource struct {
+	r       *messageReader
+	tailPos int
+	inTail  bool
+}
+
+func (s *deflateSource) reset(r *messageReader) {
+	s.r = r
+	s.tailPos = 0
+	s.inTail = false
+}
+
+func (s *deflateSource) Read(p []byte) (int, error) {
+	if !s.inTail {
+		n, err := s.r.Read(p)
+		if err != io.EOF {
+			return n, err
+		}
+		// The message frames are exhausted. Move on to the fixed tail. A
+		// reader may return data together with io.EOF; hand that data to the
+		// caller first and serve the tail on the next call.
+		s.inTail = true
+		if n > 0 {
+			return n, nil
+		}
+	}
+	if s.tailPos >= len(deflateTail) {
+		return 0, io.EOF
+	}
+	n := copy(p, deflateTail[s.tailPos:])
+	s.tailPos += n
+	return n, nil
+}
+
+// messageDecompReader is a reusable decompressing reader for the ReadMessage
+// fast path. It borrows the pooled flate reader just like
+// decompressNoContextTakeover, but keeps the MultiReader, tail reader and
+// wrapper objects alive on the Conn so that reading a small message does not
+// allocate a fresh reader chain.
+type messageDecompReader struct {
+	fr     io.ReadCloser
+	source deflateSource
+}
+
+func (d *messageDecompReader) reset(r *messageReader) {
+	d.source.reset(r)
+	fr, _ := flateReaderPool.Get().(io.ReadCloser)
+	if fr == nil {
+		fr = flate.NewReader(&d.source)
+	} else if rr, ok := fr.(flate.Resetter); ok {
+		if err := rr.Reset(&d.source, nil); err != nil {
+			// Reset never fails for a valid source, but fall back to a fresh
+			// reader if it ever does.
+			fr = flate.NewReader(&d.source)
+		}
+	} else {
+		fr = flate.NewReader(&d.source)
+	}
+	d.fr = fr
+}
+
+func (d *messageDecompReader) Read(p []byte) (int, error) {
+	if d.fr == nil {
+		return 0, io.ErrClosedPipe
+	}
+	n, err := d.fr.Read(p)
+	if err == io.EOF {
+		d.close()
+	}
+	return n, err
+}
+
+func (d *messageDecompReader) Close() error {
+	d.close()
+	return nil
+}
+
+func (d *messageDecompReader) close() {
+	if d.fr != nil {
+		_ = d.fr.Close()
+		flateReaderPool.Put(d.fr)
+		d.fr = nil
+	}
+}

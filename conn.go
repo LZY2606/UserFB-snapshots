@@ -180,6 +180,16 @@ var (
 	errInvalidControlFrame = errors.New("websocket: invalid control frame")
 )
 
+// controlBufPool pools the small frame buffers allocated by WriteControl.
+// A control frame payload is at most maxControlFramePayloadSize bytes and the
+// header plus optional mask fits in maxFrameHeaderSize bytes, so every pooled
+// buffer has enough capacity for any control frame.
+var controlBufPool = sync.Pool{
+	New: func() interface{} {
+		return make([]byte, 0, maxFrameHeaderSize+maxControlFramePayloadSize)
+	},
+}
+
 // maskRand is an io.Reader for generating mask bytes. The reader is initialized
 // to crypto/rand Reader. Tests swap the reader to a math/rand reader for
 // reproducible results.
@@ -279,6 +289,14 @@ type Conn struct {
 
 	readDecompress         bool // whether last read frame had RSV1 set
 	newDecompressionReader func(io.Reader) io.ReadCloser
+
+	// Reusable state for the ReadMessage fast path. The reader chain and
+	// accumulation buffer are kept on the connection and reset per message
+	// so that reading a stream of small messages only allocates the
+	// returned payload slice.
+	fastMessageReader *messageReader
+	fastDecompReader  *messageDecompReader
+	readScratch       []byte
 }
 
 func newConn(conn net.Conn, isServer bool, readBufferSize, writeBufferSize int, writeBufferPool BufferPool, br *bufio.Reader, writeBuf []byte) *Conn {
@@ -426,7 +444,8 @@ func (c *Conn) WriteControl(messageType int, data []byte, deadline time.Time) er
 		b1 |= maskBit
 	}
 
-	buf := make([]byte, 0, maxFrameHeaderSize+maxControlFramePayloadSize)
+	buf := controlBufPool.Get().([]byte)
+	buf = buf[:0]
 	buf = append(buf, b0, b1)
 
 	if c.isServer {
@@ -444,6 +463,7 @@ func (c *Conn) WriteControl(messageType int, data []byte, deadline time.Time) er
 	} else {
 		d := time.Until(deadline)
 		if d < 0 {
+			controlBufPool.Put(buf)
 			return errWriteTimeout
 		}
 		select {
@@ -454,12 +474,18 @@ func (c *Conn) WriteControl(messageType int, data []byte, deadline time.Time) er
 			case <-c.mu:
 				timer.Stop()
 			case <-timer.C:
+				controlBufPool.Put(buf)
 				return errWriteTimeout
 			}
 		}
 	}
 
-	defer func() { c.mu <- struct{}{} }()
+	// Release the write mutex and return the frame buffer to the pool. The
+	// buffer is only reused after c.conn.Write has returned.
+	defer func() {
+		c.mu <- struct{}{}
+		controlBufPool.Put(buf)
+	}()
 
 	c.writeErrMu.Lock()
 	err := c.writeErr
@@ -830,10 +856,19 @@ func (c *Conn) advanceFrame() (int, error) {
 
 	c.readDecompress = false
 	if rsv1 {
-		if c.newDecompressionReader != nil {
-			c.readDecompress = true
-		} else {
+		// RFC 7692 permits the RSV1 bit only on the first frame of a
+		// compressed data message. The bit on a control frame or on a
+		// continuation frame is a protocol error. When compression was not
+		// negotiated, RSV1 on any frame is a protocol error per RFC 6455.
+		switch {
+		case isControl(frameType):
+			errors = append(errors, "RSV1 set on control frame")
+		case frameType == continuationFrame:
+			errors = append(errors, "RSV1 set on continuation frame")
+		case c.newDecompressionReader == nil:
 			errors = append(errors, "RSV1 set")
+		default:
+			c.readDecompress = true
 		}
 	}
 
@@ -1100,13 +1135,96 @@ func (r *messageReader) Close() error {
 // ReadMessage is a helper method for getting a reader using NextReader and
 // reading from that reader to a buffer.
 func (c *Conn) ReadMessage() (messageType int, p []byte, err error) {
-	var r io.Reader
-	messageType, r, err = c.NextReader()
-	if err != nil {
-		return messageType, nil, err
+	// Close a reader left open by a previous ReadMessage or NextReader
+	// call. Closing a decompression reader returns its flate reader to the
+	// shared pool.
+	if c.reader != nil {
+		_ = c.reader.Close()
+		c.reader = nil
 	}
-	p, err = io.ReadAll(r)
-	return messageType, p, err
+	c.messageReader = nil
+	c.readLength = 0
+
+	// A read error is permanent. Replicate NextReader's behavior of
+	// panicking after repeated calls on a failed connection.
+	if c.readErr != nil {
+		c.readErrCount++
+		if c.readErrCount >= 1000 {
+			panic("repeated read on failed websocket connection")
+		}
+		return noFrame, nil, c.readErr
+	}
+
+	// Advance through control frames (ping/pong/close are handled inside
+	// advanceFrame) until the next data message.
+	for c.readErr == nil {
+		frameType, advanceErr := c.advanceFrame()
+		if advanceErr != nil {
+			c.readErr = advanceErr
+			c.readErrCount++
+			if c.readErrCount >= 1000 {
+				panic("repeated read on failed websocket connection")
+			}
+			return noFrame, nil, c.readErr
+		}
+		if frameType == TextMessage || frameType == BinaryMessage {
+			messageType = frameType
+			break
+		}
+	}
+	if c.readErr != nil {
+		return noFrame, nil, c.readErr
+	}
+
+	// Reuse the low-level frame reader instead of allocating one per
+	// message. Its identity check is satisfied because c.messageReader
+	// points at the same instance.
+	if c.fastMessageReader == nil {
+		c.fastMessageReader = &messageReader{c: c}
+	}
+	c.messageReader = c.fastMessageReader
+
+	var r io.Reader = c.fastMessageReader
+	if c.readDecompress {
+		if c.fastDecompReader == nil {
+			c.fastDecompReader = &messageDecompReader{}
+		}
+		c.fastDecompReader.reset(c.fastMessageReader)
+		c.reader = c.fastDecompReader
+		r = c.fastDecompReader
+	} else {
+		c.reader = c.fastMessageReader
+	}
+
+	// Read the complete message into the reused scratch buffer. The buffer
+	// grows to the largest message seen and is retained on the connection;
+	// the only allocation per successful call is the exact-sized payload
+	// slice returned to the caller.
+	buf := c.readScratch[:0]
+	for {
+		if len(buf) == cap(buf) {
+			newCap := cap(buf) * 2
+			if newCap < 128 {
+				newCap = 128
+			}
+			grown := make([]byte, len(buf), newCap)
+			copy(grown, buf)
+			buf = grown
+		}
+		n, readErr := r.Read(buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+n]
+		if readErr != nil {
+			if readErr == io.EOF {
+				readErr = nil
+			}
+			c.readScratch = buf
+			// Return a private copy so that the retained scratch buffer can
+			// be reused by the next ReadMessage call.
+			p = make([]byte, len(buf))
+			copy(p, buf)
+			return messageType, p, readErr
+		}
+	}
 }
 
 // SetReadDeadline sets the read deadline on the underlying network connection.
