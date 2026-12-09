@@ -114,3 +114,7 @@ coverage
 /*.gmo
 
 /.vscode/
+
+# Local build trees and QA artifacts for the extra/xzseek helper library
+/extra/xzseek/build/
+__pycache__/
