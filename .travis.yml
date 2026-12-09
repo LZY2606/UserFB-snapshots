@@ -1,0 +1,22 @@
+language: go
+
+go:
+ - 1.14.x
+ - master
+
+script:
+  - go test ./... -race -coverprofile=coverage.txt -covermode=atomic
+
+notifications:
+ email: false
+
+before_install:
+ - go get gonum.org/v1/gonum/floats
+ - go get gonum.org/v1/gonum/optimize
+ - go get github.com/kshedden/statmodel/statmodel
+ - go get github.com/kshedden/statmodel/glm
+ - go get github.com/kshedden/statmodel/duration
+
+after_success:
+  - bash <(curl -s https://codecov.io/bash)
+
