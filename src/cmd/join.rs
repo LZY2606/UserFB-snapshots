@@ -1,16 +1,12 @@
-use std::collections::hash_map::{HashMap, Entry};
-use std::fmt;
 use std::fs;
 use std::io;
 use std::iter::repeat;
 use std::str;
 
-use byteorder::{WriteBytesExt, BigEndian};
 use csv;
 
 use CliResult;
 use config::{Config, Delimiter};
-use index::Indexed;
 use select::{SelectColumns, Selection};
 use util;
 
@@ -55,7 +51,7 @@ join options:
                            This returns the cartesian product of the CSV
                            data sets given. The number of rows return is
                            equal to N * M, where N and M correspond to the
-                           number of rows in the given data sets, respectively.
+                           number of records in the given data sets, respectively.
     --nulls                When set, joins will work on empty fields.
                            Otherwise, empty fields are completely ignored.
                            (In fact, any row that has an empty field in the
@@ -71,7 +67,8 @@ Common options:
                            Must be a single character. (default: ,)
 ";
 
-type ByteString = Vec<u8>;
+/// Sentinel marking an unset row link or an unoccupied hash table slot.
+const NONE: u32 = ::std::u32::MAX;
 
 #[derive(Deserialize)]
 struct Args {
@@ -145,23 +142,18 @@ impl<R: io::Read + io::Seek, W: io::Write> IoState<R, W> {
     }
 
     fn inner_join(mut self) -> CliResult<()> {
-        let mut scratch = csv::ByteRecord::new();
-        let mut validx = ValueIndex::new(
-            self.rdr2, &self.sel2, self.casei, self.nulls)?;
+        let catalog = Catalog::new(
+            &mut self.rdr2, &self.sel2, self.casei, self.nulls)?;
+        let mut key = KeyBuf::new();
         for row in self.rdr1.byte_records() {
             let row = row?;
-            let key = get_row_key(&self.sel1, &row, self.casei);
-            match validx.values.get(&key) {
-                None => continue,
-                Some(rows) => {
-                    for &rowi in rows.iter() {
-                        validx.idx.seek(rowi as u64)?;
-
-                        validx.idx.read_byte_record(&mut scratch)?;
-                        let combined = row.iter().chain(scratch.iter());
-                        self.wtr.write_record(combined)?;
-                    }
-                }
+            if !key.build(&self.sel1, &row, self.casei, self.nulls) {
+                continue;
+            }
+            for rowi in catalog.lookup(&key) {
+                let m = &catalog.meta[rowi as usize];
+                let combined = row.iter().chain(catalog.row_fields(m));
+                self.wtr.write_record(combined)?;
             }
         }
         Ok(())
@@ -173,31 +165,35 @@ impl<R: io::Read + io::Seek, W: io::Write> IoState<R, W> {
             ::std::mem::swap(&mut self.sel1, &mut self.sel2);
         }
 
-        let mut scratch = csv::ByteRecord::new();
         let (_, pad2) = self.get_padding()?;
-        let mut validx = ValueIndex::new(
-            self.rdr2, &self.sel2, self.casei, self.nulls)?;
+        let catalog = Catalog::new(
+            &mut self.rdr2, &self.sel2, self.casei, self.nulls)?;
+        let mut key = KeyBuf::new();
         for row in self.rdr1.byte_records() {
             let row = row?;
-            let key = get_row_key(&self.sel1, &row, self.casei);
-            match validx.values.get(&key) {
-                None => {
-                    if right {
-                        self.wtr.write_record(pad2.iter().chain(&row))?;
-                    } else {
-                        self.wtr.write_record(row.iter().chain(&pad2))?;
-                    }
+            let valid = key.build(&self.sel1, &row, self.casei, self.nulls);
+            // An ineligible key (empty field without --nulls) can never be
+            // present in the index, so skip the lookup entirely.
+            let mut matches = if valid {
+                catalog.lookup(&key)
+            } else {
+                MatchIter { catalog: &catalog, cur: NONE }
+            };
+            if matches.is_empty() {
+                if right {
+                    self.wtr.write_record(pad2.iter().chain(&row))?;
+                } else {
+                    self.wtr.write_record(row.iter().chain(&pad2))?;
                 }
-                Some(rows) => {
-                    for &rowi in rows.iter() {
-                        validx.idx.seek(rowi as u64)?;
-                        let row1 = row.iter();
-                        validx.idx.read_byte_record(&mut scratch)?;
-                        if right {
-                            self.wtr.write_record(scratch.iter().chain(row1))?;
-                        } else {
-                            self.wtr.write_record(row1.chain(&scratch))?;
-                        }
+            } else {
+                for rowi in &mut matches {
+                    let m = &catalog.meta[rowi as usize];
+                    if right {
+                        self.wtr.write_record(
+                            catalog.row_fields(m).chain(row.iter()))?;
+                    } else {
+                        self.wtr.write_record(
+                            row.iter().chain(catalog.row_fields(m)))?;
                     }
                 }
             }
@@ -206,40 +202,40 @@ impl<R: io::Read + io::Seek, W: io::Write> IoState<R, W> {
     }
 
     fn full_outer_join(mut self) -> CliResult<()> {
-        let mut scratch = csv::ByteRecord::new();
         let (pad1, pad2) = self.get_padding()?;
-        let mut validx = ValueIndex::new(
-            self.rdr2, &self.sel2, self.casei, self.nulls)?;
+        let catalog = Catalog::new(
+            &mut self.rdr2, &self.sel2, self.casei, self.nulls)?;
 
         // Keep track of which rows we've written from rdr2.
-        let mut rdr2_written: Vec<_> =
-            repeat(false).take(validx.num_rows).collect();
+        let mut matched: Vec<bool> =
+            repeat(false).take(catalog.meta.len()).collect();
+        let mut key = KeyBuf::new();
         for row1 in self.rdr1.byte_records() {
             let row1 = row1?;
-            let key = get_row_key(&self.sel1, &row1, self.casei);
-            match validx.values.get(&key) {
-                None => {
-                    self.wtr.write_record(row1.iter().chain(&pad2))?;
-                }
-                Some(rows) => {
-                    for &rowi in rows.iter() {
-                        rdr2_written[rowi] = true;
-
-                        validx.idx.seek(rowi as u64)?;
-                        validx.idx.read_byte_record(&mut scratch)?;
-                        self.wtr.write_record(row1.iter().chain(&scratch))?;
-                    }
+            let valid = key.build(&self.sel1, &row1, self.casei, self.nulls);
+            let mut matches = if valid {
+                catalog.lookup(&key)
+            } else {
+                MatchIter { catalog: &catalog, cur: NONE }
+            };
+            if matches.is_empty() {
+                self.wtr.write_record(row1.iter().chain(&pad2))?;
+            } else {
+                for rowi in &mut matches {
+                    matched[rowi as usize] = true;
+                    let m = &catalog.meta[rowi as usize];
+                    self.wtr.write_record(
+                        row1.iter().chain(catalog.row_fields(m)))?;
                 }
             }
         }
 
         // OK, now write any row from rdr2 that didn't get joined with a row
         // from rdr1.
-        for (i, &written) in rdr2_written.iter().enumerate() {
-            if !written {
-                validx.idx.seek(i as u64)?;
-                validx.idx.read_byte_record(&mut scratch)?;
-                self.wtr.write_record(pad1.iter().chain(&scratch))?;
+        for (i, m) in catalog.meta.iter().enumerate() {
+            if !matched[i] {
+                self.wtr.write_record(
+                    pad1.iter().chain(catalog.row_fields(m)))?;
             }
         }
         Ok(())
@@ -323,114 +319,576 @@ impl Args {
     }
 }
 
-struct ValueIndex<R> {
-    // This maps tuples of values to corresponding rows.
-    values: HashMap<Vec<ByteString>, Vec<usize>>,
-    idx: Indexed<R, io::Cursor<Vec<u8>>>,
-    num_rows: usize,
+/// Metadata for one catalog (second input) record.
+///
+/// The record's bytes live contiguously in `Catalog::arena`. The arena
+/// region is laid out as:
+///
+/// ```text
+/// [end offset of each field, native-endian u32 absolute arena positions]
+/// [raw field bytes, back to back]
+/// [transformed join key region; see `write_key_region`]
+/// ```
+struct RowMeta {
+    /// Arena offset of the field offset table (start of the row region).
+    start: u32,
+    /// Arena offset where the transformed key region begins. This is also
+    /// one byte past the last raw field.
+    key_start: u32,
+    /// Index of the next catalog row sharing the same key, or `NONE`.
+    next: u32,
+    /// Number of fields in this row.
+    nfields: u32,
+    /// Whether the row's key is eligible for indexing under the `--nulls`
+    /// rule. Ineligible rows are still materialized (for full outer joins)
+    /// but never inserted into the hash table.
+    indexed: bool,
 }
 
-impl<R: io::Read + io::Seek> ValueIndex<R> {
-    fn new(
-        mut rdr: csv::Reader<R>,
+/// A fully materialized copy of the join's second input.
+///
+/// Field bytes for every catalog row live in one contiguous arena, all
+/// per-row metadata lives in one contiguous vector, and joined keys point
+/// into the same arena. Neither key storage nor row lookups allocate after
+/// construction, and lookups never touch the underlying reader or re-parse
+/// CSV data.
+struct Catalog {
+    arena: Vec<u8>,
+    meta: Vec<RowMeta>,
+    map: KeyMap,
+}
+
+impl Catalog {
+    fn new<R: io::Read + io::Seek>(
+        rdr: &mut csv::Reader<R>,
         sel: &Selection,
         casei: bool,
         nulls: bool,
-    ) -> CliResult<ValueIndex<R>> {
-        let mut val_idx = HashMap::with_capacity(10000);
-        let mut row_idx = io::Cursor::new(Vec::with_capacity(8 * 10000));
-        let (mut rowi, mut count) = (0usize, 0usize);
-
-        // This logic is kind of tricky. Basically, we want to include
-        // the header row in the line index (because that's what csv::index
-        // does), but we don't want to include header values in the ValueIndex.
-        if !rdr.has_headers() {
-            // ... so if there are no headers, we seek to the beginning and
-            // index everything.
-            let mut pos = csv::Position::new();
-            pos.set_byte(0);
-            rdr.seek(pos)?;
-        } else {
-            // ... and if there are headers, we make sure that we've parsed
-            // them, and write the offset of the header row to the index.
-            rdr.byte_headers()?;
-            row_idx.write_u64::<BigEndian>(0)?;
-            count += 1;
-        }
-
+    ) -> CliResult<Catalog> {
+        // Phase 1: materialize every row and its transformed key.
+        let mut arena = Vec::new();
+        let mut meta = Vec::new();
+        let mut key = KeyBuf::new();
         let mut row = csv::ByteRecord::new();
         while rdr.read_byte_record(&mut row)? {
-            // This is a bit hokey. We're doing this manually instead of using
-            // the `csv-index` crate directly so that we can create both
-            // indexes in one pass.
-            row_idx.write_u64::<BigEndian>(row.position().unwrap().byte())?;
+            let start = arena_u32(arena.len())?;
 
-            let fields: Vec<_> = sel
-                .select(&row)
-                .map(|v| transform(v, casei))
-                .collect();
-            if nulls || !fields.iter().any(|f| f.is_empty()) {
-                match val_idx.entry(fields) {
-                    Entry::Vacant(v) => {
-                        let mut rows = Vec::with_capacity(4);
-                        rows.push(rowi);
-                        v.insert(rows);
-                    }
-                    Entry::Occupied(mut v) => {
-                        v.get_mut().push(rowi);
-                    }
-                }
+            // Field offset table: one absolute arena position per field.
+            let table_bytes = row.len() * 4;
+            arena.resize(arena.len() + table_bytes, 0u8);
+            for (j, field) in row.iter().enumerate() {
+                arena.extend_from_slice(field);
+                let end = arena_u32(arena.len())?;
+                let slot = start as usize + j * 4;
+                arena[slot..slot + 4].copy_from_slice(&end.to_ne_bytes());
             }
-            rowi += 1;
-            count += 1;
+
+            let indexed = key.build(sel, &row, casei, nulls);
+            let key_start = arena_u32(arena.len())?;
+            write_key_region(&mut arena, &key);
+
+            meta.push(RowMeta {
+                start: start,
+                key_start: key_start,
+                next: NONE,
+                nfields: row.len() as u32,
+                indexed: indexed,
+            });
         }
 
-        row_idx.write_u64::<BigEndian>(count as u64)?;
-        let idx = Indexed::open(rdr, io::Cursor::new(row_idx.into_inner()))?;
-        Ok(ValueIndex {
-            values: val_idx,
-            idx: idx,
-            num_rows: rowi,
+        // Phase 2: build the hash table sized up front, so it never rehashes.
+        if meta.len() > ::std::u32::MAX as usize - 1 {
+            return fail!(
+                "join input has too many records: the catalog exceeds \
+                 the maximum supported number of rows.");
+        }
+        let mut map = KeyMap::with_capacity(meta.len());
+        for row_index in 0..meta.len() as u32 {
+            if !meta[row_index as usize].indexed {
+                continue;
+            }
+            let key_start = meta[row_index as usize].key_start;
+            match map.insert(key_start, row_index, &arena) {
+                InsertOutcome::NewEntry => {}
+                InsertOutcome::Duplicate(prev_tail) => {
+                    meta[prev_tail as usize].next = row_index;
+                }
+            }
+        }
+
+        Ok(Catalog {
+            arena: arena,
+            meta: meta,
+            map: map,
         })
     }
 }
 
-impl<R> fmt::Debug for ValueIndex<R> {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        // Sort the values by order of first appearance.
-        let mut kvs = self.values.iter().collect::<Vec<_>>();
-        kvs.sort_by(|&(_, v1), &(_, v2)| v1[0].cmp(&v2[0]));
-        for (keys, rows) in kvs.into_iter() {
-            // This is just for debugging, so assume Unicode for now.
-            let keys = keys.iter()
-                           .map(|k| String::from_utf8(k.to_vec()).unwrap())
-                           .collect::<Vec<_>>();
-            writeln!(f, "({}) => {:?}", keys.join(", "), rows)?
+impl Catalog {
+    /// Return the indices of every catalog row whose key equals `key`, in
+    /// catalog (first appearance) order.
+    fn lookup<'a>(&'a self, key: &KeyBuf) -> MatchIter<'a> {
+        let head = if key.comps.len() == 1 {
+            self.map.get_one(key.only_comp(), &self.arena)
+        } else {
+            self.map.get(key, &self.arena)
+        };
+        MatchIter {
+            catalog: self,
+            cur: head.unwrap_or(NONE),
         }
-        Ok(())
+    }
+
+    /// Iterate over the raw (untransformed) fields of a catalog row.
+    fn row_fields<'a>(&'a self, m: &'a RowMeta) -> RowFields<'a> {
+        RowFields {
+            arena: &self.arena,
+            meta: m,
+            idx: 0,
+            pos: m.start + m.nfields * 4,
+        }
     }
 }
 
-fn get_row_key(
-    sel: &Selection,
-    row: &csv::ByteRecord,
-    casei: bool,
-) -> Vec<ByteString> {
-    sel.select(row).map(|v| transform(&v, casei)).collect()
+struct MatchIter<'a> {
+    catalog: &'a Catalog,
+    cur: u32,
 }
 
-fn transform(bs: &[u8], casei: bool) -> ByteString {
-    match str::from_utf8(bs) {
-        Err(_) => bs.to_vec(),
-        Ok(s) => {
-            if !casei {
-                s.trim().as_bytes().to_vec()
-            } else {
-                let norm: String =
-                    s.trim().chars()
-                     .map(|c| c.to_lowercase().next().unwrap()).collect();
-                norm.into_bytes()
+impl<'a> MatchIter<'a> {
+    fn is_empty(&self) -> bool {
+        self.cur == NONE
+    }
+}
+
+impl<'a> Iterator for MatchIter<'a> {
+    type Item = u32;
+
+    fn next(&mut self) -> Option<u32> {
+        if self.cur == NONE {
+            return None;
+        }
+        let rowi = self.cur;
+        self.cur = self.catalog.meta[rowi as usize].next;
+        Some(rowi)
+    }
+}
+
+struct RowFields<'a> {
+    arena: &'a [u8],
+    meta: &'a RowMeta,
+    idx: u32,
+    pos: u32,
+}
+
+impl<'a> Iterator for RowFields<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<&'a [u8]> {
+        if self.idx >= self.meta.nfields {
+            return None;
+        }
+        let start = self.pos;
+        let end = if self.idx + 1 == self.meta.nfields {
+            self.meta.key_start
+        } else {
+            let table = self.meta.start as usize + self.idx as usize * 4;
+            read_ne_u32(&self.arena[table..table + 4])
+        };
+        self.pos = end;
+        self.idx += 1;
+        Some(&self.arena[start as usize..end as usize])
+    }
+}
+
+/// Append a self-describing key region to the arena:
+///
+/// ```text
+/// [component count, native-endian u32]
+/// [length of each component, native-endian u32]
+/// [component bytes, back to back]
+/// ```
+///
+/// Keeping the components separate (instead of concatenating) preserves the
+/// exact equality semantics of comparing the old per-column `Vec<Vec<u8>>`
+/// keys element by element. The arena is a purely in-memory structure that
+/// never leaves the process, so native endianness is fine.
+fn write_key_region(arena: &mut Vec<u8>, key: &KeyBuf) {
+    arena.extend_from_slice(&(key.comps.len() as u32).to_ne_bytes());
+    for &(_, len) in &key.comps {
+        arena.extend_from_slice(&len.to_ne_bytes());
+    }
+    for &(start, len) in &key.comps {
+        arena.extend_from_slice(
+            &key.bytes[start as usize..(start + len) as usize]);
+    }
+}
+
+/// Iterate over the components of a key region previously written by
+/// `write_key_region`.
+struct ArenaKeyComps<'a> {
+    arena: &'a [u8],
+    lens_off: u32,
+    data_off: u32,
+    n: u32,
+    idx: u32,
+    pos: u32,
+}
+
+impl<'a> ArenaKeyComps<'a> {
+    fn new(arena: &'a [u8], key_start: u32) -> ArenaKeyComps<'a> {
+        let n = read_ne_u32(
+            &arena[key_start as usize..key_start as usize + 4]);
+        ArenaKeyComps {
+            arena: arena,
+            lens_off: key_start + 4,
+            data_off: key_start + 4 + n * 4,
+            n: n,
+            idx: 0,
+            pos: 0,
+        }
+    }
+}
+
+impl<'a> Iterator for ArenaKeyComps<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<&'a [u8]> {
+        if self.idx >= self.n {
+            return None;
+        }
+        let lslot = self.lens_off as usize + self.idx as usize * 4;
+        let len = read_ne_u32(&self.arena[lslot..lslot + 4]);
+        let start = self.data_off + self.pos;
+        let comp = &self.arena[start as usize..(start + len) as usize];
+        self.pos += len;
+        self.idx += 1;
+        Some(comp)
+    }
+}
+
+/// A growable open-addressing hash table whose byte-slice keys live in the
+/// catalog arena. The table stores only arena offsets and row indices, so it
+/// performs no per-key allocation.
+///
+/// Each slot packs the head and tail of the duplicate-row chain in one u64:
+/// the low 32 bits hold the head row index and the high 32 bits hold the
+/// tail row index.
+struct KeyMap {
+    slots: Vec<Slot>,
+    mask: u64,
+    len: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Slot {
+    /// Arena offset of the key region; `NONE` marks an unoccupied slot.
+    key_start: u32,
+    /// Packed head (low 32) and tail (high 32) row indices.
+    value: u64,
+}
+
+enum InsertOutcome {
+    NewEntry,
+    /// The inserted row duplicates an existing key; this is the previous
+    /// chain tail that must be linked to the new row.
+    Duplicate(u32),
+}
+
+impl KeyMap {
+    fn with_capacity(cap: usize) -> KeyMap {
+        // Keep the load factor below 3/4.
+        let wanted = ((cap as u64).saturating_mul(4) / 3) + 8;
+        let size = ::std::cmp::max(8, wanted.next_power_of_two()) as usize;
+        KeyMap {
+            slots: vec![Slot { key_start: NONE, value: 0 }; size],
+            mask: size as u64 - 1,
+            len: 0,
+        }
+    }
+
+    /// Return the head row index of the chain for the streamed `key`, if
+    /// present.
+    fn get(&self, key: &KeyBuf, arena: &[u8]) -> Option<u32> {
+        let mut idx = key.hash() & self.mask;
+        loop {
+            let slot = self.slots[idx as usize];
+            if slot.key_start == NONE {
+                return None;
+            }
+            if arena_key_eq(arena, slot.key_start, key) {
+                return Some(slot.value as u32);
+            }
+            idx = (idx + 1) & self.mask;
+        }
+    }
+
+    /// Fast path for the common one-column key case: compares the sole
+    /// component directly instead of building a component iterator.
+    fn get_one(&self, comp: &[u8], arena: &[u8]) -> Option<u32> {
+        let mut idx = hash_comps(1, ::std::iter::once(comp)) & self.mask;
+        loop {
+            let slot = self.slots[idx as usize];
+            if slot.key_start == NONE {
+                return None;
+            }
+            let ks = slot.key_start as usize;
+            // A one-component region is [n=1][len][bytes ...].
+            let len = read_ne_u32(&arena[ks + 4..ks + 8]) as usize;
+            if len == comp.len()
+                && arena[ks + 8..ks + 8 + len] == *comp
+            {
+                return Some(slot.value as u32);
+            }
+            idx = (idx + 1) & self.mask;
+        }
+    }
+
+    /// Insert a catalog row whose key region is already in the arena,
+    /// preserving first-appearance order within each duplicate chain.
+    fn insert(
+        &mut self,
+        key_start: u32,
+        row_index: u32,
+        arena: &[u8],
+    ) -> InsertOutcome {
+        if (self.len as u64 + 1) * 4 > (self.slots.len() as u64) * 3 {
+            self.grow(arena);
+        }
+        let hash = hash_arena_key(arena, key_start);
+        let mut idx = hash & self.mask;
+        loop {
+            let slot = &mut self.slots[idx as usize];
+            if slot.key_start == NONE {
+                slot.key_start = key_start;
+                slot.value = pack(row_index, row_index);
+                self.len += 1;
+                return InsertOutcome::NewEntry;
+            }
+            if arena_key_eq_arena(arena, slot.key_start, key_start) {
+                let (head, tail) = unpack(slot.value);
+                slot.value = pack(head, row_index);
+                return InsertOutcome::Duplicate(tail);
+            }
+            idx = (idx + 1) & self.mask;
+        }
+    }
+
+    fn grow(&mut self, arena: &[u8]) {
+        let new_size = self.slots.len() * 2;
+        let old = ::std::mem::replace(
+            &mut self.slots,
+            vec![Slot { key_start: NONE, value: 0 }; new_size]);
+        self.mask = self.slots.len() as u64 - 1;
+        self.len = 0;
+        for slot in old {
+            if slot.key_start == NONE {
+                continue;
+            }
+            let hash = hash_arena_key(arena, slot.key_start);
+            let mut idx = hash & self.mask;
+            loop {
+                let s = &mut self.slots[idx as usize];
+                if s.key_start == NONE {
+                    *s = slot;
+                    self.len += 1;
+                    break;
+                }
+                idx = (idx + 1) & self.mask;
             }
         }
     }
 }
+
+/// Component-wise equality between an arena-resident key and a streamed key.
+fn arena_key_eq(arena: &[u8], arena_start: u32, key: &KeyBuf) -> bool {
+    let stored = ArenaKeyComps::new(arena, arena_start);
+    if stored.n as usize != key.comps.len() {
+        return false;
+    }
+    stored.enumerate().all(|(i, a)| a == key.comp(i))
+}
+
+/// Component-wise equality between two arena-resident keys.
+fn arena_key_eq_arena(
+    arena: &[u8],
+    a_start: u32,
+    b_start: u32,
+) -> bool {
+    let a = ArenaKeyComps::new(arena, a_start);
+    let b = ArenaKeyComps::new(arena, b_start);
+    a.n == b.n && a.zip(b).all(|(x, y)| x == y)
+}
+
+/// Hash an arena-resident key the same way `KeyBuf::hash` hashes streamed
+/// keys.
+fn hash_arena_key(arena: &[u8], key_start: u32) -> u64 {
+    let comps = ArenaKeyComps::new(arena, key_start);
+    let n = comps.n;
+    hash_comps(n, comps)
+}
+
+fn pack(head: u32, tail: u32) -> u64 {
+    (head as u64) | ((tail as u64) << 32)
+}
+
+fn unpack(value: u64) -> (u32, u32) {
+    (value as u32, (value >> 32) as u32)
+}
+
+fn read_ne_u32(bytes: &[u8]) -> u32 {
+    let mut buf = [0u8; 4];
+    buf.copy_from_slice(bytes);
+    u32::from_ne_bytes(buf)
+}
+
+/// Convert an arena byte length to a u32 offset, failing loudly instead of
+/// silently truncating if the materialized catalog ever exceeds 4 GiB.
+fn arena_u32(len: usize) -> CliResult<u32> {
+    if len > ::std::u32::MAX as usize {
+        return fail!(
+            "join input is too large: the materialized catalog exceeds \
+             4 GiB, which is the maximum supported size.");
+    }
+    Ok(len as u32)
+}
+
+/// A reusable buffer holding the transformed key of a streamed row, split
+/// into its component columns.
+struct KeyBuf {
+    bytes: Vec<u8>,
+    /// (start, length) of each key component inside `bytes`.
+    comps: Vec<(u32, u32)>,
+}
+
+impl KeyBuf {
+    fn new() -> KeyBuf {
+        KeyBuf {
+            bytes: Vec::new(),
+            comps: Vec::new(),
+        }
+    }
+
+    /// Build the transformed key. Returns false when the row must be ignored
+    /// because it contains an empty key field while `--nulls` is off.
+    fn build(
+        &mut self,
+        sel: &Selection,
+        row: &csv::ByteRecord,
+        casei: bool,
+        nulls: bool,
+    ) -> bool {
+        self.bytes.clear();
+        self.comps.clear();
+        let mut has_empty = false;
+        for &i in sel.iter() {
+            let start = self.bytes.len() as u32;
+            transform_into(&mut self.bytes, &row[i], casei);
+            let len = (self.bytes.len() as u32) - start;
+            if len == 0 {
+                has_empty = true;
+            }
+            self.comps.push((start, len));
+        }
+        nulls || !has_empty
+    }
+
+    fn comp(&self, i: usize) -> &[u8] {
+        let (start, len) = self.comps[i];
+        &self.bytes[start as usize..(start + len) as usize]
+    }
+
+    /// The single component of a one-column key.
+    fn only_comp(&self) -> &[u8] {
+        let (start, len) = self.comps[0];
+        &self.bytes[start as usize..(start + len) as usize]
+    }
+
+    fn hash(&self) -> u64 {
+        hash_comps(
+            self.comps.len() as u32,
+            (0..self.comps.len()).map(|i| self.comp(i)))
+    }
+}
+
+/// FxHash-style mixing over key components, finished with MurmurHash3's
+/// fmix64 avalanche step.
+///
+/// The component count and each component's length are mixed in, so
+/// multi-column keys with ambiguous concatenations (e.g. `["ab", "c"]` vs
+/// `["a", "bc"]`) stay distinct. The plain Fx multiply leaves the low bits
+/// poorly mixed for same-prefix, equal-length structured keys (which made
+/// linear probing collapse into long chains), so fmix64 is applied to spread
+/// the entropy across all bits before masking. Collisions are still resolved
+/// by exact component-wise comparison.
+fn hash_comps<'a, I>(ncomp: u32, comps: I) -> u64
+    where I: Iterator<Item = &'a [u8]>
+{
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let mut hash = (ncomp as u64).wrapping_mul(K);
+    for comp in comps {
+        hash = fx_mix(hash, comp);
+        hash = (hash.rotate_left(5) ^ (comp.len() as u64))
+                   .wrapping_mul(K);
+    }
+    fmix64(hash)
+}
+
+/// MurmurHash3's 64-bit finalizer: forces full avalanche so the low bits are
+/// usable for table indexing.
+fn fmix64(mut h: u64) -> u64 {
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    h ^= h >> 33;
+    h
+}
+
+fn fx_mix(mut hash: u64, bytes: &[u8]) -> u64 {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+    let (chunks, tail) = bytes.split_at(bytes.len() / 8 * 8);
+    for chunk in chunks.chunks(8) {
+        let mut buf = [0u8; 8];
+        buf.copy_from_slice(chunk);
+        let n = u64::from_ne_bytes(buf);
+        hash = hash.rotate_left(5) ^ n;
+        hash = hash.wrapping_mul(K);
+    }
+    if !tail.is_empty() {
+        let mut n = 0u64;
+        for (i, &b) in tail.iter().enumerate() {
+            n |= (b as u64) << (8 * i);
+        }
+        hash = hash.rotate_left(5) ^ n;
+        hash = hash.wrapping_mul(K);
+    }
+    hash
+}
+
+/// Append the transformed form of `bs` to `out`, reusing the destination's
+/// allocation so streamed rows do not allocate a new `Vec` per key field:
+///
+/// * non-UTF-8 bytes are copied verbatim,
+/// * otherwise leading/trailing whitespace is trimmed,
+/// * with `--no-case`, each `char` is replaced by the first character of its
+///   lowercase expansion (matching the historical
+///   `c.to_lowercase().next().unwrap()` behavior).
+fn transform_into(out: &mut Vec<u8>, bs: &[u8], casei: bool) {
+    match str::from_utf8(bs) {
+        Err(_) => out.extend_from_slice(bs),
+        Ok(s) => {
+            let s = s.trim();
+            if !casei {
+                out.extend_from_slice(s.as_bytes());
+            } else {
+                for c in s.chars() {
+                    let lower = c.to_lowercase().next().unwrap();
+                    let mut buf = [0u8; 4];
+                    out.extend_from_slice(lower.encode_utf8(&mut buf).as_bytes());
+                }
+            }
+        }
+    }
+}
+
