@@ -187,18 +187,18 @@ bool ScreamRx::Stream::getStandardizedFeedback(uint32_t time_ntp,
 
 
 	for (uint16_t k = 0; k < nReportedRtpPackets; k++) {
-		uint16_t sn = sn_lo + k;		
+		uint16_t sn = sn_lo + k;
 		uint16_t ix = sn % kRxHistorySize;
 		uint32_t ato = (time_ntp - rxTimeHist[ix]);
 		ato = ato >> 6; // Q16->Q10
 		if (ato > 8189)
 			ato = 0x1FFE;
-		tmp_s = 0x0000;
+		uint16_t word = 0x0000;
 		if (seqNrHist[ix] == sn && rxTimeHist[ix] != 0) {
-			tmp_s = 0x8000 | ((ceBitsHist[ix] & 0x03) << 13) | (ato & 0x01FFF);;
+			word = 0x8000 | ((ceBitsHist[ix] & 0x03) << 13) | (ato & 0x01FFF);;
 			if (isOooHist[ix]) {
 				/*
-				* Clear OOO flag if set att decrement number of OOO packets as the 
+				* Clear OOO flag if set att decrement number of OOO packets as the
 				* particular OOO packet is indeed ACKed here
 				*/
 				isOooHist[ix] = false;
@@ -206,8 +206,13 @@ bool ScreamRx::Stream::getStandardizedFeedback(uint32_t time_ntp,
 			}
 		}
 
-		tmp_s = htons(tmp_s);
-		memcpy(buf + ptr, &tmp_s, 2);
+		/*
+		* Store the 16 bit report element in network (big-endian) order
+		* directly; this is equivalent to htons()+memcpy() but avoids the
+		* per-report byte swap and copy in the hot feedback encoding loop.
+		*/
+		buf[ptr] = (unsigned char)(word >> 8);
+		buf[ptr + 1] = (unsigned char)(word & 0xFF);
 		size += 2;
 		ptr += 2;
 	}
@@ -318,13 +323,14 @@ bool ScreamRx::Stream::getStandardizedFeedbackOoo(uint32_t time_ntp,
 			if (ato > 8189)
 				ato = 0x1FFE;
 
-			tmp_s = 0x0000;
+			uint16_t word = 0x0000;
 			if (seqNrHist[ix] == sn && rxTimeHist[ix] != 0) {
-				tmp_s = 0x8000 | ((ceBitsHist[ix] & 0x03) << 13) | (ato & 0x01FFF);;
+				word = 0x8000 | ((ceBitsHist[ix] & 0x03) << 13) | (ato & 0x01FFF);;
 			}
 
-			tmp_s = htons(tmp_s);
-			memcpy(buf + ptr, &tmp_s, 2);
+			/* Store report element in network (big-endian) order directly. */
+			buf[ptr] = (unsigned char)(word >> 8);
+			buf[ptr + 1] = (unsigned char)(word & 0xFF);
 			size += 2;
 			ptr += 2;
 			isOooHist[ix] = false;
@@ -335,8 +341,8 @@ bool ScreamRx::Stream::getStandardizedFeedbackOoo(uint32_t time_ntp,
 		* Zero pad with two extra octets if the number of reported packets is odd
 		*/
 		if (nReportedPackets % 2 == 1) {
-			tmp_s = 0x0000;
-			memcpy(buf + ptr, &tmp_s, 2);
+			buf[ptr] = 0x00;
+			buf[ptr + 1] = 0x00;
 			size += 2;
 			ptr += 2;
 		}

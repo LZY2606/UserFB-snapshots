@@ -666,6 +666,14 @@ extern "C" {
             uint32_t lastFullWindowT_ntp;
 
             Transmitted txPackets[kMaxTxPackets];
+            /*
+            * Bit i is set iff txPackets[i].isUsed is set. It is maintained in
+            * lock-step with isUsed so that detectLoss can walk only the packets
+            * actually in flight instead of scanning the whole ~512-slot
+            * reorder window on every feedback. The scan order and all per
+            * packet state updates are unchanged.
+            */
+            uint64_t txUsedBits[(kMaxTxPackets + 63) / 64];
             int txPacketsPtr;
             bool lossEpoch;
             uint64_t cleared;

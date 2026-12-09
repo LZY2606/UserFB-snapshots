@@ -88,6 +88,7 @@ ScreamV2Tx::Stream::Stream(ScreamV2Tx* parent_,
 	repairLoss = false;
 	for (int n = 0; n < kMaxTxPackets; n++)
 		txPackets[n].isUsed = false;
+	memset(txUsedBits, 0, sizeof(txUsedBits));
 	txPacketsPtr = 0;
 	lossEpoch = false;
 	frameSize = 0;
@@ -272,15 +273,11 @@ void ScreamV2Tx::Stream::updateTargetBitrate(uint32_t time_ntp) {
 		* RTP queue is cleared as it is becoming too large,
 		* Function is however disabled initially as there is no reliable estimate of the
 		* throughput in the initial phase.
+		* The unconditional stderr diagnostic that used to be printed here is removed:
+		* this discard path is hot at low bitrate and the iostream/flush cost (and its
+		* perturbation of CPU instruction measurements) is not part of the CC behaviour.
 		*/
-		int seqNrOfNextRtp = rtpQueue->seqNrOfNextRtp();
-		int seqNrOfLastRtp = rtpQueue->seqNrOfLastRtp();
-		int pak_diff = (seqNrOfLastRtp == -1) ? -1 : ((seqNrOfLastRtp >= hiSeqTx) ? (seqNrOfLastRtp - hiSeqTx) : seqNrOfLastRtp + 0xffff - hiSeqTx);
-
 		int cur_cleared = rtpQueue->clear();
-		std::cerr << parent->logTag << " rtpQueueDelay " << rtpQueueDelay << " too large 1 " << time_ntp / 65536.0f << " RTP queue " << cur_cleared <<
-			" packets discarded for SSRC " << ssrc << " hiSeqTx " << hiSeqTx << " hiSeqAckendl " << hiSeqAck <<
-			" seqNrOfNextRtp " << seqNrOfNextRtp << " seqNrOfLastRtp " << seqNrOfLastRtp << " diff " << pak_diff << std::endl;
 		cleared += cur_cleared;
 		rtpQueueDiscard = true;
 		lossEpoch = true;

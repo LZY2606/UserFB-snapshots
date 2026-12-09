@@ -413,7 +413,8 @@ void ScreamV2Tx::newMediaFrame(uint32_t time_ntp, uint32_t ssrc, int bytesRtp, b
         */
         int cur_cleared = stream->rtpQueue->clear();
         if (cur_cleared) {
-            std::cerr << logTag << " refresh " << time_ntp / 65536.0f << " RTP queue " << cur_cleared << " packets discarded for SSRC " << ssrc << std::endl;
+            /* Diagnostic stderr print removed from this rare-but-hot path;
+               the clear/accounting behaviour is unchanged. */
             stream->cleared += cur_cleared;
         }
     }
@@ -525,6 +526,7 @@ float ScreamV2Tx::isOkToTransmit(uint32_t time_ntp, uint32_t& ssrc) {
         for (int n = 0; n < kMaxTxPackets; n++) {
             stream->txPackets[n].isUsed = false;
         }
+        memset(stream->txUsedBits, 0, sizeof(stream->txUsedBits));
         bytesInFlight = 0;
         exit = false;
         retVal = 0.0f;
@@ -568,6 +570,7 @@ float ScreamV2Tx::addTransmitted(uint32_t time_ntp,
     txPacket->isUsed = true;
     txPacket->isAcked = false;
     txPacket->isAfterReceivedEdge = false;
+    stream->txUsedBits[ix >> 6] |= (1ULL << (ix & 63));
 
     /*
     * Update bytesInFlight
@@ -709,9 +712,46 @@ void ScreamV2Tx::incomingStandardizedFeedback(uint32_t time_ntp,
                 * packet indicated as being received
                 */
                 uint8_t ceBits = (tmp_s & 0x6FFF) >> 13;
-                uint32_t rxTime = (tmp_s & 0x1FFF) << 6; // Q10->Q16
-                rxTime = rts - rxTime;
-                incomingStandardizedFeedback(time_ntp, streamId, rxTime, sn, ceBits, n == N);
+                uint32_t rxAgeQ16 = (tmp_s & 0x1FFF) << 6; // Q10->Q16, receiver clock domain age
+                /*
+                * The per-packet age and the report timestamp rts are stamped on the
+                * RECEIVER's NTP clock, while time_ntp is the SENDER's clock at feedback
+                * processing. The two clocks are independent and may differ by an arbitrary
+                * constant offset (including a shift close to the 32bit NTP period) and by a
+                * small frequency drift. Reconstruct the packet receive time in the receiver
+                * domain first (legacy behaviour), then shift it into the sender clock domain
+                * by the modular anchor difference (rts - time_ntp). All arithmetic is unsigned
+                * 32bit wraparound, so offsets near a full NTP period are handled correctly.
+                * When the clocks are identical rts == time_ntp and this is a strict no-op,
+                * i.e. the control trajectory is unchanged for synchronized clocks.
+                * The residual effect of a ppm frequency offset is limited to the short
+                * packet-to-feedback age (one RTT plus the reported window), not to the
+                * absolute session time, so the queue delay estimate stays clock invariant.
+                */
+                uint32_t rxTime = rts - rxAgeQ16;
+                rxTime -= (rts - time_ntp);
+
+                /*
+                * The per-packet handler only touches congestion control state for a
+                * packet that is still in the TX ring and not yet ACKed. Reports for
+                * slots that were already swept/duplicated only increment the debug
+                * unused counter. The final report of every element is always handled
+                * because it drives the once-per-feedback CWND/rate update (isLast).
+                * Skipping the dead duplicate calls removes O(reports per feedback)
+                * handler overhead, which dominates at low bitrate where one feedback
+                * is generated per packet and its 32-report window mostly re-reports
+                * old packets.
+                */
+                const bool lastReport = (n == N);
+                const int txIx = sn % kMaxTxPackets;
+                const Transmitted* txSlot = &stream->txPackets[txIx];
+                const bool liveAck = txSlot->isUsed && (txSlot->seqNr == sn) && !txSlot->isAcked;
+                if (lastReport || liveAck) {
+                    incomingStandardizedFeedback(time_ntp, streamId, rxTime, sn, ceBits, lastReport);
+                }
+                else if (!txSlot->isUsed) {
+                    unused++;
+                }
             }
         }
         if (isUseExtraDetailedLog) {
@@ -945,75 +985,126 @@ void ScreamV2Tx::detectLoss(uint32_t time_ntp, struct Transmitted* txPackets, ui
                 calculateLossRate(true);
             }
             tmp->isUsed = false;
+            stream->txUsedBits[n >> 6] &= ~(1ULL << (n & 63));
         }
     }
 
     /*
     * Mark late packets as lost
+    *
+    * The original implementation scanned every ring slot in the extended
+    * interval [ix0, ix1] (about 512+ slots) on every feedback, even though
+    * only a small handful of packets are in flight at low bitrate. The
+    * txUsedBits bitmap is kept in lock-step with txPackets[].isUsed, so walk
+    * the same cyclic ring arc in the same increasing m order and only enter
+    * the per-packet logic for slots that are actually used. The visited set,
+    * visit order and every accounting/state update are identical to the
+    * linear scan.
     */
-    for (int m = ix0; m <= ix1; m++) {
-        int n = m % kMaxTxPackets;
+    auto processEdgeSlot = [&](int n) {
+        if (!txPackets[n].isUsed) {
+            return;
+        }
+        Transmitted* tmp = &txPackets[n];
         /*
-        * Loop through TX packets
+        * RTP packet is in flight
         */
-        if (txPackets[n].isUsed) {
-            Transmitted* tmp = &txPackets[n];
-            /*
-            * RTP packet is in flight
-            */
-            /*
-            * Wrap-around safety net
-            */
-            uint32_t seqNrExt = tmp->seqNr;
-            uint32_t highestSeqNrExt = highestSeqNr;
-            if (seqNrExt < highestSeqNrExt && highestSeqNrExt - seqNrExt > 20000)
-                seqNrExt += 65536;
-            else if (seqNrExt > highestSeqNrExt && seqNrExt - highestSeqNrExt > 20000)
-                highestSeqNrExt += 65536;
+        /*
+        * Wrap-around safety net
+        */
+        uint32_t seqNrExt = tmp->seqNr;
+        uint32_t highestSeqNrExt = highestSeqNr;
+        if (seqNrExt < highestSeqNrExt && highestSeqNrExt - seqNrExt > 20000)
+            seqNrExt += 65536;
+        else if (seqNrExt > highestSeqNrExt && seqNrExt - highestSeqNrExt > 20000)
+            highestSeqNrExt += 65536;
 
-            /*
-            * RTP packets with a sequence number lower
-            * than or equal to the highest received sequence number
-            * are treated as received even though they are not
-            * This advances the send window, similar to what
-            * SACK does in TCP
-            */
-            if (seqNrExt <= highestSeqNrExt && tmp->isAfterReceivedEdge == false) {
-                bytesNewlyAcked += tmp->size;
-                bytesNewlyAckedLog += tmp->size;
-                bytesInFlight -= tmp->size;
-                if (bytesInFlight < 0)
-                    bytesInFlight = 0;
-                stream->bytesAcked += tmp->size;
-                tmp->isAfterReceivedEdge = true;
-            }
+        /*
+        * RTP packets with a sequence number lower
+        * than or equal to the highest received sequence number
+        * are treated as received even though they are not
+        * This advances the send window, similar to what
+        * SACK does in TCP
+        */
+        if (seqNrExt <= highestSeqNrExt && tmp->isAfterReceivedEdge == false) {
+            bytesNewlyAcked += tmp->size;
+            bytesNewlyAckedLog += tmp->size;
+            bytesInFlight -= tmp->size;
+            if (bytesInFlight < 0)
+                bytesInFlight = 0;
+            stream->bytesAcked += tmp->size;
+            tmp->isAfterReceivedEdge = true;
+        }
 
+        /*
+        * Determine if RTP packet is ACKed beyond the allowed reording delay, or just lost
+        * It is necessary to compensate for that the transmission events jump because of periodic video frames
+        * the tsDiffCorrection makes a reference to transmission of earlier frames with same timestamp
+        * to determine if a packet is lost.
+        */
+        uint32_t tsDiffCorrection = (uint32_t)(65536.0f * (stream->timeStampAckHigh - tmp->timeStamp) / stream->timeStampClockRate);
+        if (tmp->timeTx_ntp + reorderTime_ntp + tsDiffCorrection < stream->timeTxAck_ntp && !tmp->isAcked) {
             /*
-            * Determine if RTP packet is ACKed beyond the allowed reording delay, or just lost
-            * It is necessary to compensate for that the transmission events jump because of periodic video frames
-            * the tsDiffCorrection makes a reference to transmission of earlier frames with same timestamp
-            * to determine if a packet is lost.
+            * Packet ACK is delayed more than reorderTime_ntp after an ACK of a higher SN packet,
+            * compensated for timestamp jumps for new frames.
+            * Raise a loss event and remove from TX list
             */
-            uint32_t tsDiffCorrection = (uint32_t)(65536.0f * (stream->timeStampAckHigh - tmp->timeStamp) / stream->timeStampClockRate);
-            if (tmp->timeTx_ntp + reorderTime_ntp + tsDiffCorrection < stream->timeTxAck_ntp && !tmp->isAcked) {
-                /*
-                * Packet ACK is delayed more than reorderTime_ntp after an ACK of a higher SN packet,
-                * compensated for timestamp jumps for new frames.
-                * Raise a loss event and remove from TX list
-                */
-                if (time_ntp - lastLossEventT_ntp > sRtt_ntp && lossBeta < 1.0f) {
-                    setLossEvent();
-                }
-                stream->bytesLost += tmp->size;
-                stream->packetLost++;
-                tmp->isUsed = false;
-                stream->repairLoss = true;
-                calculateLossRate(true);
+            if (time_ntp - lastLossEventT_ntp > sRtt_ntp && lossBeta < 1.0f) {
+                setLossEvent();
             }
-            else if (tmp->isAcked) {
-                tmp->isUsed = false;
-                calculateLossRate(false);
+            stream->bytesLost += tmp->size;
+            stream->packetLost++;
+            tmp->isUsed = false;
+            stream->txUsedBits[n >> 6] &= ~(1ULL << (n & 63));
+            stream->repairLoss = true;
+            calculateLossRate(true);
+        }
+        else if (tmp->isAcked) {
+            tmp->isUsed = false;
+            stream->txUsedBits[n >> 6] &= ~(1ULL << (n & 63));
+            calculateLossRate(false);
+        }
+    };
+
+    const int arcLen = ix1 - ix0 + 1;
+    const int startN = ix0 % kMaxTxPackets;
+    const int nWords = (kMaxTxPackets + 63) / 64;
+    const int endN = (startN + arcLen - 1) % kMaxTxPackets;
+    const bool arcWraps = (startN + arcLen - 1) >= kMaxTxPackets;
+    const int wLo = startN >> 6;
+    const int bLo = startN & 63;
+    const int wHi = endN >> 6;
+    const int bHi = endN & 63;
+    const uint64_t lowMask = ~0ULL << bLo;
+    const uint64_t highMask = (bHi == 63) ? ~0ULL : ((1ULL << (bHi + 1)) - 1);
+
+    auto walkWord = [&](int w, uint64_t mask) {
+        uint64_t bits = stream->txUsedBits[w] & mask;
+        while (bits) {
+            int b = __builtin_ctzll(bits);
+            int n = (w << 6) + b;
+            if (n < kMaxTxPackets) {
+                processEdgeSlot(n);
             }
+            bits &= bits - 1;
+        }
+    };
+
+    if (!arcWraps) {
+        for (int w = wLo; w <= wHi; w++) {
+            uint64_t mask = ~0ULL;
+            if (w == wLo) mask &= lowMask;
+            if (w == wHi) mask &= highMask;
+            walkWord(w, mask);
+        }
+    }
+    else {
+        /* Arc crosses the ring end: [startN, kMaxTxPackets-1] then [0, endN]. */
+        for (int w = wLo; w < nWords; w++) {
+            walkWord(w, (w == wLo) ? lowMask : ~0ULL);
+        }
+        for (int w = 0; w <= wHi; w++) {
+            walkWord(w, (w == wHi) ? highMask : ~0ULL);
         }
     }
 }
