@@ -337,12 +337,22 @@ func Open(opt Options) (*DB, error) {
 	if db.registry, err = OpenKeyRegistry(krOpt); err != nil {
 		return db, err
 	}
+
+	// Two-phase recovery. Validate every WAL and the value log read-only before
+	// truncating, creating, or deleting anything. If the logs were damaged in the
+	// middle (an intact record follows a damaged one) this returns ErrLogCorrupt
+	// and the directory is left byte-for-byte untouched for manual repair. A torn
+	// tail passes here and is trimmed in the mutating phase below.
+	if err = db.validateLogs(); err != nil {
+		return nil, err
+	}
+
 	db.calculateSize()
 	db.closers.updateSize = z.NewCloser(1)
 	go db.updateSize(db.closers.updateSize)
 
 	if err := db.openMemTables(db.opt); err != nil {
-		return nil, y.Wrapf(err, "while opening memtables")
+		return nil, fmt.Errorf("while opening memtables: %w", err)
 	}
 
 	if !db.opt.ReadOnly {
@@ -377,7 +387,7 @@ func Open(opt Options) (*DB, error) {
 	db.opt.Infof("Set nextTxnTs to %d", db.orc.nextTxnTs)
 
 	if err = db.vlog.open(db); err != nil {
-		return db, y.Wrapf(err, "During db.vlog.open")
+		return db, fmt.Errorf("During db.vlog.open: %w", err)
 	}
 
 	// Let's advance nextTxnTs to one more than whatever we observed via
@@ -409,6 +419,29 @@ func Open(opt Options) (*DB, error) {
 	dirLockGuard = nil
 	manifestFile = nil
 	return db, nil
+}
+
+// validateLogs runs the read-only, non-mutating recovery checks over every WAL
+// and the value log. It must finish successfully before Open truncates a torn
+// tail or creates new files, so a directory with mid-log corruption is rejected
+// with ErrLogCorrupt while its on-disk contents stay byte-for-byte untouched.
+func (db *DB) validateLogs() error {
+	if db.opt.InMemory {
+		return nil
+	}
+	if err := db.validateMemTables(); err != nil {
+		return fmt.Errorf("while validating memtables: %w", err)
+	}
+
+	// Reuse the valueLog struct that init() will later populate. Set only the
+	// fields validate() needs; it performs no writes and starts no goroutines.
+	db.vlog.opt = db.opt
+	db.vlog.db = db
+	db.vlog.dirPath = db.opt.ValueDir
+	if err := db.vlog.validate(db); err != nil {
+		return fmt.Errorf("while validating value log: %w", err)
+	}
+	return nil
 }
 
 // initBannedNamespaces retrieves the banned namespaces from the DB and updates in-memory structure.

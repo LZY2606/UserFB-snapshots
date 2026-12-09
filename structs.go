@@ -8,6 +8,7 @@ package badger
 import (
 	"encoding/binary"
 	"fmt"
+	"io"
 	"time"
 	"unsafe"
 )
@@ -82,17 +83,45 @@ func (h header) Encode(out []byte) int {
 
 // Decode decodes the given header from the provided byte slice.
 // Returns the number of bytes read.
+//
+// Decode assumes the buffer holds a complete, well-formed header; it is used on
+// data that has already been checksum-verified. Use DecodeCheck when decoding
+// data read from a log file that may be torn or corrupted.
 func (h *header) Decode(buf []byte) int {
+	n, err := h.DecodeCheck(buf)
+	if err != nil {
+		panic(err)
+	}
+	return n
+}
+
+// DecodeCheck decodes the header from buf without reading past its end. A
+// truncated buffer or a malformed varint returns an error instead of panicking
+// with a slice out of range, so a corrupted log record can be reported as a
+// recoverable error.
+func (h *header) DecodeCheck(buf []byte) (int, error) {
+	if len(buf) < 2 {
+		return 0, io.ErrUnexpectedEOF
+	}
 	h.meta, h.userMeta = buf[0], buf[1]
 	index := 2
 	klen, count := binary.Uvarint(buf[index:])
+	if count <= 0 {
+		return 0, io.ErrUnexpectedEOF
+	}
 	h.klen = uint32(klen)
 	index += count
 	vlen, count := binary.Uvarint(buf[index:])
+	if count <= 0 {
+		return 0, io.ErrUnexpectedEOF
+	}
 	h.vlen = uint32(vlen)
 	index += count
 	h.expiresAt, count = binary.Uvarint(buf[index:])
-	return index + count
+	if count <= 0 {
+		return 0, io.ErrUnexpectedEOF
+	}
+	return index + count, nil
 }
 
 // DecodeFrom reads the header from the hashReader.

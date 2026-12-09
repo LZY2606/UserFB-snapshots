@@ -6,7 +6,6 @@
 package badger
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/aes"
 	cryptorand "crypto/rand"
@@ -74,7 +73,7 @@ func (db *DB) openMemTables(opt Options) error {
 		}
 		mt, err := db.openMemTable(fid, flags)
 		if err != nil {
-			return y.Wrapf(err, "while opening fid: %d", fid)
+			return fmt.Errorf("while opening fid: %d: %w", fid, err)
 		}
 		// If this memtable is empty we don't need to add it. This is a
 		// memtable that was completely truncated.
@@ -93,6 +92,63 @@ func (db *DB) openMemTables(opt Options) error {
 }
 
 const memFileExt string = ".mem"
+
+// validateMemTables scans every WAL read-only and confirms that any damaged
+// record is a torn tail (nothing but zeroes after it) rather than mid-log
+// damage followed by intact records. It never truncates, creates, or deletes a
+// file, so a directory that fails validation is left byte-for-byte untouched and
+// can be handed to manual repair. ErrLogCorrupt is returned (and remains
+// discoverable through errors.Is) when an intact record follows damage.
+func (db *DB) validateMemTables() error {
+	if db.opt.InMemory {
+		return nil
+	}
+	files, err := os.ReadDir(db.opt.Dir)
+	if err != nil {
+		return errFile(err, db.opt.Dir, "Unable to open mem dir.")
+	}
+
+	var fids []int
+	for _, file := range files {
+		if !strings.HasSuffix(file.Name(), memFileExt) {
+			continue
+		}
+		fsz := len(file.Name())
+		fid, err := strconv.ParseInt(file.Name()[:fsz-len(memFileExt)], 10, 64)
+		if err != nil {
+			return errFile(err, file.Name(), "Unable to parse log id.")
+		}
+		fids = append(fids, int(fid))
+	}
+	sort.Ints(fids)
+
+	for _, fid := range fids {
+		path := db.mtFilePath(fid)
+		lf := &logFile{
+			fid:      uint32(fid),
+			path:     path,
+			registry: db.registry,
+			writeAt:  vlogHeaderSize,
+			opt:      db.opt,
+		}
+		if err := lf.open(path, os.O_RDONLY, 2*db.opt.MemTableSize); err != nil {
+			if err == z.NewFile {
+				continue
+			}
+			return fmt.Errorf("while opening wal for validation: %s: %w", path, err)
+		}
+		// A no-op replay still walks every record and runs the torn-tail vs.
+		// mid-log-corruption check inside iterate.
+		_, ierr := lf.iterate(true, 0, func(_ Entry, _ valuePointer) error { return nil })
+		if cerr := lf.Close(-1); cerr != nil && ierr == nil {
+			ierr = cerr
+		}
+		if ierr != nil {
+			return fmt.Errorf("while validating wal: %s: %w", path, ierr)
+		}
+	}
+	return nil
+}
 
 func (db *DB) openMemTable(fid, flags int) (*memTable, error) {
 	filepath := db.mtFilePath(fid)
@@ -131,7 +187,10 @@ func (db *DB) openMemTable(fid, flags int) (*memTable, error) {
 		return mt, lerr
 	}
 	err := mt.UpdateSkipList()
-	return mt, y.Wrapf(err, "while updating skiplist")
+	if err != nil {
+		return mt, fmt.Errorf("while updating skiplist: %w", err)
+	}
+	return mt, nil
 }
 
 func (db *DB) newMemTable() (*memTable, error) {
@@ -204,14 +263,16 @@ func (mt *memTable) UpdateSkipList() error {
 	}
 	endOff, err := mt.wal.iterate(true, 0, mt.replayFunction(mt.opt))
 	if err != nil {
-		return y.Wrapf(err, "while iterating wal: %s", mt.wal.Fd.Name())
+		return fmt.Errorf("while iterating wal: %s: %w", mt.wal.Fd.Name(), err)
 	}
-	if err := mt.wal.checkTail(); err != nil {
-		return err
-	}
+	// iterate already distinguishes a torn tail from mid-log corruption. In
+	// read-only mode the file cannot be truncated, so report the need to do so.
 	if endOff < mt.wal.size.Load() && mt.opt.ReadOnly {
 		return y.Wrapf(ErrTruncateNeeded, "end offset: %d < size: %d", endOff, mt.wal.size.Load())
 	}
+	// Advance the write position to the end of the valid region so post-recovery
+	// writes overwrite the torn tail instead of appending past it.
+	mt.wal.writeAt = endOff
 	return mt.wal.Truncate(int64(endOff))
 }
 
@@ -265,9 +326,6 @@ type logFile struct {
 	registry *KeyRegistry
 	writeAt  uint32
 	opt      Options
-
-	// stopAt is the offset at which the last call to iterate stopped reading.
-	stopAt uint32
 }
 
 func (lf *logFile) Truncate(end int64) error {
@@ -342,10 +400,17 @@ func (lf *logFile) writeEntry(buf *bytes.Buffer, e *Entry, opt Options) error {
 
 func (lf *logFile) decodeEntry(buf []byte, offset uint32) (*Entry, error) {
 	var h header
-	hlen := h.Decode(buf)
+	hlen, err := h.DecodeCheck(buf)
+	if err != nil {
+		return nil, y.Wrapf(err, "while decoding entry header at offset %d", offset)
+	}
+	if uint64(hlen)+uint64(h.klen)+uint64(h.vlen) > uint64(len(buf)) {
+		return nil, y.Wrapf(errTruncate,
+			"entry at offset %d declares %d key/value bytes but the record is only %d bytes",
+			offset, h.klen+h.vlen, len(buf)-hlen)
+	}
 	kv := buf[hlen:]
 	if lf.encryptionEnabled() {
-		var err error
 		// No need to worry about mmap. because, XORBlock allocates a byte array to do the
 		// xor. So, the given slice is not being mutated.
 		if kv, err = lf.decryptKV(kv, offset); err != nil {
@@ -434,7 +499,18 @@ func (lf *logFile) doneWriting(offset uint32) error {
 	return nil
 }
 
-// iterate iterates over log file. It doesn't not allocate new memory for every kv pair.
+// iterate walks the log file sequentially, invoking fn for every fully committed
+// record, and returns the offset just past the last valid record.
+//
+// The scan is a single linear pass over the memory-mapped file, so it never
+// re-reads the same bytes and runs in O(file size). A record that cannot be
+// fully decoded (torn write, zeroed region, bad checksum or length field) ends
+// the scan. If nothing but zero bytes follows it, the damage is a torn tail and
+// the caller may truncate to the returned offset. If a checksum-valid record
+// follows it, the log was damaged in the middle and iterate returns
+// ErrLogCorrupt; the file must not be truncated, because data past the damage
+// was already acknowledged.
+//
 // Therefore, the kv pair is only valid for the duration of fn call.
 func (lf *logFile) iterate(readOnly bool, offset uint32, fn logEntry) (uint32, error) {
 	if offset == 0 {
@@ -442,44 +518,32 @@ func (lf *logFile) iterate(readOnly bool, offset uint32, fn logEntry) (uint32, e
 		offset = vlogHeaderSize
 	}
 
-	// For now, read directly from file, because it allows
-	reader := bufio.NewReader(lf.NewReader(int(offset)))
-	read := &safeRead{
-		k:            make([]byte, 10),
-		v:            make([]byte, 10),
-		recordOffset: offset,
-		lf:           lf,
-	}
-
 	var lastCommit uint64
+	// validEndOffset is the end of the last fully committed record (or the start
+	// of the scan for an empty log).
 	var validEndOffset uint32 = offset
 
 	var entries []*Entry
 	var vptrs []valuePointer
 
-loop:
-	for {
-		e, err := read.Entry(reader)
-		switch {
-		// We have not reached the end of the file but the entry we read is
-		// zero. This happens because we have truncated the file and
-		// zero'ed it out.
-		case err == io.EOF:
-			break loop
-		case err == io.ErrUnexpectedEOF || err == errTruncate:
-			break loop
-		case err != nil:
-			return 0, err
-		case e == nil:
-			continue
-		case e.isZero():
-			break loop
+	data := lf.Data
+	pos := int(offset)
+	for pos < len(data) {
+		e, recLen, err := lf.readRecord(data, uint32(pos))
+		if err != nil {
+			// Truncation, a bad checksum, or an unparseable header: this record
+			// is damaged. Decide once whether the damage is a torn tail or
+			// mid-log corruption, then stop the scan at this offset.
+			if cerr := lf.checkTail(data, uint32(pos)); cerr != nil {
+				return 0, cerr
+			}
+			return validEndOffset, nil
 		}
 
-		var vp valuePointer
-		vp.Len = uint32(e.hlen + len(e.Key) + len(e.Value) + crc32.Size)
-		read.recordOffset += vp.Len
+		nextPos := pos + recLen
 
+		var vp valuePointer
+		vp.Len = uint32(recLen)
 		vp.Offset = e.offset
 		vp.Fid = lf.fid
 
@@ -490,27 +554,36 @@ loop:
 				lastCommit = txnTs
 			}
 			if lastCommit != txnTs {
-				break loop
+				// A transaction boundary without its finish marker: the rest of
+				// this transaction was never committed. Stop replay here.
+				if cerr := lf.checkTail(data, uint32(nextPos)); cerr != nil {
+					return 0, cerr
+				}
+				return validEndOffset, nil
 			}
 			entries = append(entries, e)
 			vptrs = append(vptrs, vp)
 
 		case e.meta&bitFinTxn > 0:
-			txnTs, err := strconv.ParseUint(string(e.Value), 10, 64)
-			if err != nil || lastCommit != txnTs {
-				break loop
+			txnTs, perr := strconv.ParseUint(string(e.Value), 10, 64)
+			if perr != nil || lastCommit != txnTs {
+				// Orphaned finish marker. Stop replay here.
+				if cerr := lf.checkTail(data, uint32(nextPos)); cerr != nil {
+					return 0, cerr
+				}
+				return validEndOffset, nil
 			}
 			// Got the end of txn. Now we can store them.
 			lastCommit = 0
-			validEndOffset = read.recordOffset
+			validEndOffset = uint32(nextPos)
 
 			for i, e := range entries {
 				vp := vptrs[i]
-				if err := fn(*e, vp); err != nil {
-					if err == errStop {
+				if ferr := fn(*e, vp); ferr != nil {
+					if ferr == errStop {
 						break
 					}
-					return 0, errFile(err, lf.path, "Iteration function")
+					return 0, errFile(ferr, lf.path, "Iteration function")
 				}
 			}
 			entries = entries[:0]
@@ -520,40 +593,127 @@ loop:
 			if lastCommit != 0 {
 				// This is most likely an entry which was moved as part of GC.
 				// We shouldn't get this entry in the middle of a transaction.
-				break loop
+				if cerr := lf.checkTail(data, uint32(nextPos)); cerr != nil {
+					return 0, cerr
+				}
+				return validEndOffset, nil
 			}
-			validEndOffset = read.recordOffset
+			validEndOffset = uint32(nextPos)
 
-			if err := fn(*e, vp); err != nil {
-				if err == errStop {
+			if ferr := fn(*e, vp); ferr != nil {
+				if ferr == errStop {
 					break
 				}
-				return 0, errFile(err, lf.path, "Iteration function")
+				return 0, errFile(ferr, lf.path, "Iteration function")
 			}
 		}
+		pos = nextPos
 	}
-	lf.stopAt = read.recordOffset
+
+	// The scan reached the end of the file without hitting a damaged record.
+	// Any transaction still open was never committed, so its buffered entries
+	// are simply dropped.
 	return validEndOffset, nil
 }
 
-// checkTail is called after iterate during recovery. Everything past the point where iterate
-// stopped is expected to be a torn write or unused space. If an intact entry can still be
-// decoded somewhere after it, the log was damaged in the middle and must not be truncated.
-func (lf *logFile) checkTail() error {
-	end := uint32(len(lf.Data))
-	for pos := lf.stopAt + 1; pos < end; pos++ {
-		read := &safeRead{
-			k:            make([]byte, 10),
-			v:            make([]byte, 10),
-			recordOffset: pos,
-			lf:           lf,
+// readRecord decodes a single log record directly from the mapped bytes at
+// pos. It returns the entry, the record's total length in bytes, and an error
+// (io.ErrUnexpectedEOF or errTruncate) when the region is torn, fails its
+// checksum, or declares lengths that do not fit the file. All bounds are
+// checked against the mapped slice, so a corrupted length field can never
+// trigger an out-of-range slice or an oversized allocation.
+func (lf *logFile) readRecord(data []byte, pos uint32) (*Entry, int, error) {
+	if int(pos) >= len(data) {
+		return nil, 0, io.ErrUnexpectedEOF
+	}
+	region := data[pos:]
+
+	var h header
+	hlen, err := h.DecodeCheck(region)
+	if err != nil {
+		return nil, 0, err
+	}
+	if h.klen > uint32(maxLogKeyLen) {
+		return nil, 0, errTruncate
+	}
+	recLen := uint64(hlen) + uint64(h.klen) + uint64(h.vlen) + uint64(crc32.Size)
+	if recLen > uint64(len(region)) {
+		return nil, 0, io.ErrUnexpectedEOF
+	}
+
+	kvEnd := uint64(hlen) + uint64(h.klen) + uint64(h.vlen)
+	// The CRC is computed over the header and the (possibly encrypted) key/value
+	// bytes. Verify it on the raw mapped bytes before any decryption so probing a
+	// damaged log for the next intact record never pays an AES cost per offset.
+	storedCRC := y.BytesToU32(region[kvEnd : kvEnd+uint64(crc32.Size)])
+	hash := crc32.New(y.CastagnoliCrcTable)
+	hash.Write(region[:kvEnd])
+	if storedCRC != hash.Sum32() {
+		return nil, 0, errTruncate
+	}
+
+	kv := region[hlen:kvEnd]
+	if lf.encryptionEnabled() {
+		// The checksum already passed, so this is an intact record; only now pay
+		// for decryption. A decrypt failure still means the record is unusable.
+		kv, err = lf.decryptKV(kv, pos)
+		if err != nil {
+			return nil, 0, errTruncate
 		}
-		e, err := read.Entry(lf.NewReader(int(pos)))
-		if err != nil || e == nil || e.isZero() {
+	}
+
+	e := &Entry{
+		meta:      h.meta,
+		UserMeta:  h.userMeta,
+		ExpiresAt: h.expiresAt,
+		offset:    pos,
+		hlen:      hlen,
+		Key:       kv[:h.klen],
+		Value:     kv[h.klen : h.klen+h.vlen],
+	}
+	return e, int(recLen), nil
+}
+
+// checkTail verifies that everything after a damaged record is unused space
+// (zero bytes) rather than intact, checksum-valid records. It is invoked at most
+// once per iterate, at the first damaged record, so a torn tail costs only
+// linear work while a healthy log costs none. If an intact record is found, the
+// log was damaged in the middle and the wrapped ErrLogCorrupt is returned; such
+// a file must not be truncated because the later records were already
+// acknowledged.
+func (lf *logFile) checkTail(data []byte, from uint32) error {
+	pos := int(from)
+	for pos < len(data) {
+		if data[pos] != 0 {
+			// Nonzero byte: attempt to decode a record starting here. A valid
+			// record proves mid-log corruption.
+			e, _, err := lf.readRecord(data, uint32(pos))
+			if err == nil && e != nil && !e.isZero() {
+				return fmt.Errorf(
+					"%s: damaged record at offset %d, intact entry at offset %d: %w",
+					lf.path, from, pos, ErrLogCorrupt)
+			}
+			pos++
 			continue
 		}
-		return y.Wrapf(ErrLogCorrupt, "%s: reading stopped at offset %d, intact entry at offset %d",
-			lf.path, lf.stopAt, pos)
+
+		// Bulk-skip a run of zeroes. Unused space is zeroed all the way to EOF,
+		// so a run reaching the end confirms a torn tail. A short run, however,
+		// may be the leading meta/userMeta bytes of an intact record whose meta
+		// byte is legitimately zero, so try decoding at the run's start first.
+		runStart := pos
+		for pos < len(data) && data[pos] == 0 {
+			pos++
+		}
+		if pos == len(data) {
+			return nil
+		}
+		e, _, err := lf.readRecord(data, uint32(runStart))
+		if err == nil && e != nil && !e.isZero() {
+			return fmt.Errorf(
+				"%s: damaged record at offset %d, intact entry at offset %d: %w",
+				lf.path, from, runStart, ErrLogCorrupt)
+		}
 	}
 	return nil
 }

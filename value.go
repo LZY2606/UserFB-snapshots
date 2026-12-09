@@ -58,6 +58,11 @@ var errTruncate = errors.New("Do truncate")
 
 type logEntry func(e Entry, vp valuePointer) error
 
+// maxLogKeyLen is the largest key length Badger ever writes to a log file.
+// Writes larger than uint16 are rejected up front, so a length field beyond this
+// on an existing file can only come from corruption.
+const maxLogKeyLen = 1 << 16
+
 type safeRead struct {
 	k []byte
 	v []byte
@@ -106,6 +111,13 @@ func (t *hashReader) Sum32() uint32 {
 
 // Entry reads an entry from the provided reader. It also validates the checksum for every entry
 // read. Returns error on failure.
+//
+// A record that is truncated, fails its checksum, declares lengths beyond the
+// underlying file, or cannot be decrypted returns errTruncate (or
+// io.ErrUnexpectedEOF when the reader ran dry): such a record is treated as the
+// torn tail of the log rather than being replayed. Malformed length fields are
+// rejected up front, so a corrupted record can never trigger a giant allocation
+// or an out-of-range slice.
 func (r *safeRead) Entry(reader io.Reader) (*Entry, error) {
 	tee := newHashReader(reader)
 	var h header
@@ -113,8 +125,24 @@ func (r *safeRead) Entry(reader io.Reader) (*Entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	if h.klen > uint32(1<<16) { // Key length must be below uint16.
+	if h.klen > uint32(maxLogKeyLen) { // Key length must be below uint16.
 		return nil, errTruncate
+	}
+	// A logFile without a mapped file (synthetic readers in tests) has no
+	// bounded backing store, so only enforce in-file length bounds when one is
+	// present.
+	if r.lf != nil && r.lf.MmapFile != nil && len(r.lf.Data) > 0 {
+		// Reject the record before allocating its key/value buffer if the
+		// declared length cannot fit in the mapped file. A torn or corrupted
+		// length field can name gigabytes of data that do not exist, which
+		// would otherwise OOM or panic on the slice below.
+		if int(r.recordOffset) >= len(r.lf.Data) {
+			return nil, errTruncate
+		}
+		remaining := uint64(len(r.lf.Data)) - uint64(r.recordOffset)
+		if uint64(hlen)+uint64(h.klen)+uint64(h.vlen)+uint64(crc32.Size) > remaining {
+			return nil, errTruncate
+		}
 	}
 	kl := int(h.klen)
 	if cap(r.k) < kl {
@@ -137,7 +165,10 @@ func (r *safeRead) Entry(reader io.Reader) (*Entry, error) {
 	}
 	if r.lf.encryptionEnabled() {
 		if buf, err = r.lf.decryptKV(buf[:], r.recordOffset); err != nil {
-			return nil, err
+			// A full-length but garbled region (torn write or bit flip) fails
+			// to decrypt. Treat it like a checksum failure: stop at this record
+			// and let the caller decide torn-tail vs. mid-log corruption.
+			return nil, errTruncate
 		}
 	}
 	e.Key = buf[:h.klen]
@@ -580,6 +611,58 @@ func (vlog *valueLog) init(db *DB) {
 	db.logToSyncChan(endVLogInitMsg)
 }
 
+// validate opens the value log files read-only and scans the active (highest
+// fid) file to confirm any damaged record is a torn tail rather than mid-log
+// damage followed by intact records. It closes every file it opened and never
+// truncates, creates, or deletes anything, so a directory that fails validation
+// is left byte-for-byte untouched. The normal open() re-opens the files in
+// read-write mode only after validation succeeds.
+func (vlog *valueLog) validate(db *DB) error {
+	if db.opt.InMemory {
+		return nil
+	}
+
+	vlog.dirPath = vlog.opt.ValueDir
+	if err := vlog.populateFilesMap(); err != nil {
+		return err
+	}
+	if len(vlog.filesMap) == 0 {
+		// Nothing to validate; open() will create the first file.
+		return nil
+	}
+
+	fids := vlog.sortedFids()
+	opened := make([]*logFile, 0, len(fids))
+	for _, fid := range fids {
+		lf, ok := vlog.filesMap[fid]
+		y.AssertTrue(ok)
+		lf.opt = vlog.opt
+		if err := lf.open(vlog.fpath(fid), os.O_RDONLY,
+			2*vlog.opt.ValueLogFileSize); err != nil {
+			return fmt.Errorf("open existing file: %q: %w", lf.path, err)
+		}
+		opened = append(opened, lf)
+	}
+	// Release every read-only mapping now that the scan is done. open() will
+	// re-open the same files read-write afterwards.
+	defer func() {
+		for _, lf := range opened {
+			_ = lf.Close(-1)
+		}
+	}()
+
+	// Only the file still being appended to can carry a torn tail. Older files
+	// were frozen via doneWriting, so any decode error there is genuine
+	// corruption; iterate's checkTail reports it as ErrLogCorrupt.
+	last, ok := vlog.filesMap[vlog.maxFid]
+	y.AssertTrue(ok)
+	if _, err := last.iterate(true, vlogHeaderSize,
+		func(_ Entry, _ valuePointer) error { return nil }); err != nil {
+		return fmt.Errorf("while validating value log: %s: %w", last.path, err)
+	}
+	return nil
+}
+
 func (vlog *valueLog) open(db *DB) error {
 	// We don't need to open any vlog files or collect stats for GC if DB is opened
 	// in InMemory mode. InMemory mode doesn't create any files/directories on disk.
@@ -635,11 +718,12 @@ func (vlog *valueLog) open(db *DB) error {
 			return nil
 		})
 	if err != nil {
-		return y.Wrapf(err, "while iterating over: %s", last.path)
+		return fmt.Errorf("while iterating over: %s: %w", last.path, err)
 	}
-	if err := last.checkTail(); err != nil {
-		return err
-	}
+	// Advance the write position to the end of the valid region so post-recovery
+	// writes overwrite the torn tail instead of appending past it. iterate
+	// returns ErrLogCorrupt itself when an intact record follows the damage.
+	last.writeAt = lastOff
 	if err := last.Truncate(int64(lastOff)); err != nil {
 		return y.Wrapf(err, "while truncating last value log file: %s", last.path)
 	}
