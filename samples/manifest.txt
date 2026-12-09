@@ -1,0 +1,7 @@
+order_ok.chameleon chameleon 900
+session_ok.cheetah cheetah 1500
+cut_at_signature.chameleon chameleon 700
+short_target.cheetah cheetah 1997
+trailing_bytes.lion lion 1200
+flipped_header.lion lion 333
+half_record.cheetah cheetah 800
