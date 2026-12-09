@@ -122,8 +122,16 @@ func VerifyMetadataKeys(buffer []byte) error {
 // each pointer in the container without the recorded targets. This work has
 // its own budget for each such container, and the container is at least
 // containerPreflightValueCount bytes long.
+//
+// The map form is retained for direct callers and tests; the Reader uses
+// [VerifyDataSectionIndex] with a compact bitset.
 func (d *ReflectionDecoder) VerifyDataSection(offsets map[uint]struct{}) error {
-	pointerCount := len(offsets)
+	return d.VerifyDataSectionIndex(NewOffsetIndexFromMap(offsets))
+}
+
+// VerifyDataSectionIndex is the bitset-backed form of [VerifyDataSection].
+func (d *ReflectionDecoder) VerifyDataSectionIndex(offsets *OffsetIndex) error {
+	pointerCount := offsets.Len()
 	verifier := dataVerifier{decoder: d, targets: map[uint32]verifiedTarget{}}
 
 	var offset uint
@@ -140,7 +148,7 @@ func (d *ReflectionDecoder) VerifyDataSection(offsets map[uint]struct{}) error {
 				newOffset,
 			)
 		}
-		if _, ok := offsets[offset]; !ok {
+		if !offsets.Has(offset) {
 			// Decode the value to show it in the error.
 			var data any
 			rv := addressableValue{Value: reflect.ValueOf(&data).Elem()}
@@ -172,7 +180,7 @@ func (d *ReflectionDecoder) VerifyDataSection(offsets map[uint]struct{}) error {
 	// Report the lowest bad target, so that the error is the same on each run.
 	var missing int
 	bad := bufferLen
-	for target := range offsets {
+	offsets.ForEach(func(target uint) {
 		if target >= bufferLen {
 			// Reader.Verify cannot reach this, because resolveDataPointer
 			// rejects a target at or past the end of the data section. It
@@ -181,7 +189,7 @@ func (d *ReflectionDecoder) VerifyDataSection(offsets map[uint]struct{}) error {
 		} else if !starts.has(target) && target < bad {
 			bad = target
 		}
-	}
+	})
 	if bad != bufferLen {
 		record, err := d.recordStart(bad)
 		if err != nil {
@@ -283,6 +291,19 @@ func (v *dataVerifier) value(offset uint, depth int) (uint, error) {
 		pointer, next, err := d.decodePointer(size, dataOffset)
 		if err != nil {
 			return 0, err
+		}
+		// The reflection decoder rejects a pointer whose target is itself a
+		// pointer (see unmarshalPointer). Enforce the same rule here so that
+		// a database Verify accepts is guaranteed to decode.
+		targetKind, _, _, err := d.decodeCtrlData(pointer)
+		if err != nil {
+			return 0, err
+		}
+		if targetKind == KindPointer {
+			return 0, mmdberrors.NewInvalidDatabaseError(
+				"invalid pointer to pointer at offset %d",
+				pointer,
+			)
 		}
 		return next, v.target(pointer, depth+1)
 	case KindMap, KindSlice:

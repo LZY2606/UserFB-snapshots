@@ -16,7 +16,7 @@ type verifier struct {
 
 type searchTreeWalker struct {
 	reader     *Reader
-	offsets    map[uint]struct{}
+	offsets    *decoder.OffsetIndex
 	nodeStates []uint8
 	stateCount uint
 }
@@ -87,7 +87,7 @@ func (w *searchTreeWalker) verifyPointer(pointer, bitDepth uint) (uint8, error) 
 	if err != nil {
 		return 0, err
 	}
-	w.offsets[uint(offset)] = struct{}{}
+	w.offsets.Add(uint(offset))
 	return 0, nil
 }
 
@@ -237,16 +237,19 @@ func (v *verifier) verifyDatabase() error {
 		return err
 	}
 
-	return v.reader.decoder.VerifyDataSection(offsets)
+	return v.reader.decoder.VerifyDataSectionIndex(offsets)
 }
 
-func (v *verifier) verifySearchTree() (map[uint]struct{}, error) {
+func (v *verifier) verifySearchTree() (*decoder.OffsetIndex, error) {
 	offsets, _, err := v.verifySearchTreeWithStateCount()
 	return offsets, err
 }
 
-func (v *verifier) verifySearchTreeWithStateCount() (map[uint]struct{}, uint, error) {
-	offsets := make(map[uint]struct{})
+func (v *verifier) verifySearchTreeWithStateCount() (*decoder.OffsetIndex, uint, error) {
+	// The index is sized to the data section so every resolved pointer offset
+	// has a bit. Add grows if a directly-constructed Reader supplies an offset
+	// outside the declared size.
+	offsets := decoder.NewOffsetIndex(v.reader.dataSectionSize)
 	reader := v.reader
 	nodeCount := reader.Metadata.NodeCount
 	if reader.Metadata.RecordSize != 24 &&

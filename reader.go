@@ -345,8 +345,35 @@ func (r *Reader) Close() error {
 // OpenBytes returns an InvalidDatabaseError if the metadata has an unsupported
 // binary format major version, IP version or record size, a node count too
 // large for the buffer, or a repeated key in the metadata map or its
-// description map.
+// description map. Every malformed database rejected at open time is reported
+// as an InvalidDatabaseError; metadata type mismatches are normalized to that
+// error type while keeping the decoder's detailed message.
 func OpenBytes(buffer []byte, options ...ReaderOption) (*Reader, error) {
+	reader, err := openBytes(buffer, options...)
+	if err != nil {
+		return nil, asInvalidDatabaseError(err)
+	}
+	return reader, nil
+}
+
+// asInvalidDatabaseError ensures that an OpenBytes failure is an
+// InvalidDatabaseError. Decoding the typed Metadata can otherwise surface an
+// UnmarshalTypeError wrapped in contextual offset/path information; the upload
+// contract treats every rejected database as InvalidDatabaseError. Errors that
+// already are InvalidDatabaseError (including through a context wrapper) are
+// returned unchanged.
+func asInvalidDatabaseError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var invalid mmdberrors.InvalidDatabaseError
+	if errors.As(err, &invalid) {
+		return err
+	}
+	return mmdberrors.NewInvalidDatabaseError("%s", err.Error())
+}
+
+func openBytes(buffer []byte, options ...ReaderOption) (*Reader, error) {
 	var opts readerOptions
 	for _, option := range options {
 		option(&opts)
@@ -391,6 +418,15 @@ func OpenBytes(buffer []byte, options ...ReaderOption) (*Reader, error) {
 
 	searchTreeSize := searchTreeSizeBytes(reader.Metadata.NodeCount, reader.Metadata.RecordSize)
 	dataSectionStart := searchTreeSize + dataSectionSeparatorSize
+	// The 16-byte separator and the data section must fit before the metadata
+	// marker. Without this check a truncated file whose marker sits inside or
+	// before the expected separator would make the slice below use an inverted
+	// range and panic with "slice bounds out of range".
+	if dataSectionStart > dataSectionEnd {
+		return nil, mmdberrors.NewInvalidDatabaseError(
+			"the MaxMind DB search tree does not leave room for the data section separator",
+		)
+	}
 	dataSection := buffer[dataSectionStart:dataSectionEnd]
 	var d decoder.ReflectionDecoder
 	if opts.disableStringCache {

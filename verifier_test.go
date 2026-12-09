@@ -11,9 +11,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/oschwald/maxminddb-golang/v2/internal/decoder"
 )
 
-var verifiedOffsetsSink map[uint]struct{}
+var verifiedOffsetsSink *decoder.OffsetIndex
 
 func BenchmarkVerify(b *testing.B) {
 	for _, name := range []string{"GeoIP2-City-Test.mmdb", "GeoIP2-Country-Test.mmdb"} {
@@ -77,7 +79,8 @@ func TestVerifySearchTreeBoundsDAGTraversal(t *testing.T) {
 	}}
 	offsets, stateCount, err := v.verifySearchTreeWithStateCount()
 	require.NoError(t, err)
-	assert.Equal(t, map[uint]struct{}{0: {}}, offsets)
+	assert.True(t, offsets.Has(0))
+	assert.Equal(t, 1, offsets.Len())
 	assert.Equal(t, nodeCount, stateCount)
 }
 
@@ -162,7 +165,8 @@ func TestVerifySearchTreeChecksMemoizedSubtreeHeight(t *testing.T) {
 				require.ErrorContains(t, err, "path exceeds 128 bits")
 			} else {
 				require.NoError(t, err)
-				assert.Equal(t, map[uint]struct{}{0: {}}, offsets)
+				assert.True(t, offsets.Has(0))
+				assert.Equal(t, 1, offsets.Len())
 			}
 			assert.Equal(t, test.nodeCount, stateCount)
 		})
@@ -608,4 +612,61 @@ func TestSearchTreeSizeBytesUsesSafeMultiplicationOrder(t *testing.T) {
 
 	assert.Equal(t, nodeCount*8, searchTreeSizeBytes(nodeCount, 32))
 	assert.NotEqual(t, (nodeCount*32)/4, searchTreeSizeBytes(nodeCount, 32))
+}
+
+// TestVerifyUploadIncidentSamples replays the customer upload fixtures that
+// motivated the verifier hardening. The three malformed uploads must be
+// rejected by OpenBytes or Verify with an InvalidDatabaseError (never a panic
+// or a Verify-accepted file that fails to decode), while the valid samples
+// must still verify and every network must decode.
+func TestVerifyUploadIncidentSamples(t *testing.T) {
+	cases := []struct {
+		name        string
+		rejectAt    string // "open" or "verify"; empty means the file is valid
+		errContains string
+	}{
+		{name: "upload-0412.mmdb", rejectAt: "open", errContains: "data section separator"},
+		{name: "upload-0587.mmdb", rejectAt: "verify", errContains: "unexpected end of database"},
+		{name: "upload-0733.mmdb", rejectAt: "verify", errContains: "invalid pointer to pointer"},
+		{name: "asn-sample.mmdb"},
+		{name: "city-sample.mmdb"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := os.ReadFile(filepath.Join("internal", "uploadcheck", "samples", tc.name))
+			if err != nil {
+				t.Skipf("upload sample fixture is not present: %v", err)
+			}
+
+			reader, err := OpenBytes(data)
+			if tc.rejectAt == "open" {
+				require.Error(t, err)
+				var invalidErr InvalidDatabaseError
+				require.ErrorAs(t, err, &invalidErr)
+				require.ErrorContains(t, err, tc.errContains)
+				return
+			}
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, reader.Close()) })
+
+			verifyErr := reader.Verify()
+			if tc.rejectAt == "verify" {
+				require.Error(t, verifyErr)
+				var invalidErr InvalidDatabaseError
+				require.ErrorAs(t, verifyErr, &invalidErr)
+				require.ErrorContains(t, verifyErr, tc.errContains)
+				return
+			}
+			require.NoError(t, verifyErr)
+
+			networks := 0
+			for result := range reader.Networks() {
+				networks++
+				require.NoError(t, result.Err())
+				var record any
+				require.NoError(t, result.Decode(&record))
+			}
+			require.Greater(t, networks, 0)
+		})
+	}
 }

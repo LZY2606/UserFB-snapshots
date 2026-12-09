@@ -193,21 +193,24 @@ func (d *DataDecoder) decodeCtrlData(offset uint) (Kind, uint, uint, error) {
 		return kindNum, size, newOffset, nil
 	}
 
-	if newOffset >= bufferLen {
+	// The size markers 29, 30 and 31 are followed by one, two or three
+	// big-endian size bytes. Check the complete header before indexing them;
+	// a truncated header must return an offset error rather than panic.
+	extraBytes := uint(size - 28)
+	if !hasBufferRange(bufferLen, newOffset, extraBytes) {
 		return 0, 0, 0, mmdberrors.NewOffsetError()
 	}
-	endOffset := newOffset + size - 28
 	switch size {
 	case 29:
 		return kindNum, 29 + uint(d.buffer[newOffset]), newOffset + 1, nil
 	case 30:
 		value := uint(d.buffer[newOffset])<<8 | uint(d.buffer[newOffset+1])
-		return kindNum, 285 + value, endOffset, nil
+		return kindNum, 285 + value, newOffset + 2, nil
 	default: // size == 31
 		value := uint(d.buffer[newOffset])<<16 |
 			uint(d.buffer[newOffset+1])<<8 |
 			uint(d.buffer[newOffset+2])
-		return kindNum, 65821 + value, endOffset, nil
+		return kindNum, 65821 + value, newOffset + 3, nil
 	}
 }
 
