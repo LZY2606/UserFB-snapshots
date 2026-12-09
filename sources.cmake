@@ -146,6 +146,7 @@ s_mp_mul_comba.c
 s_mp_mul_high.c
 s_mp_mul_high_comba.c
 s_mp_mul_karatsuba.c
+s_mp_mul_small.c
 s_mp_mul_toom.c
 s_mp_prime_is_divisible.c
 s_mp_prime_tab.c

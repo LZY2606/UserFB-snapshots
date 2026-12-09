@@ -889,6 +889,10 @@
 			>
 		</File>
 		<File
+			RelativePath="s_mp_mul_small.c"
+			>
+		</File>
+		<File
 			RelativePath="s_mp_mul_toom.c"
 			>
 		</File>

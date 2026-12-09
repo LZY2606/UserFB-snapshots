@@ -155,6 +155,7 @@
 #   define S_MP_MUL_HIGH_C
 #   define S_MP_MUL_HIGH_COMBA_C
 #   define S_MP_MUL_KARATSUBA_C
+#   define S_MP_MUL_SMALL_C
 #   define S_MP_MUL_TOOM_C
 #   define S_MP_PRIME_IS_DIVISIBLE_C
 #   define S_MP_PRIME_TAB_C
@@ -558,6 +559,7 @@
 #   define S_MP_MUL_C
 #   define S_MP_MUL_COMBA_C
 #   define S_MP_MUL_KARATSUBA_C
+#   define S_MP_MUL_SMALL_C
 #   define S_MP_MUL_TOOM_C
 #   define S_MP_SQR_C
 #   define S_MP_SQR_COMBA_C
@@ -1210,6 +1212,14 @@
 #   define S_MP_SUB_C
 #endif
 
+#if defined(S_MP_MUL_SMALL_C)
+#   define MP_CLAMP_C
+#   define MP_CLEAR_C
+#   define MP_EXCH_C
+#   define MP_INIT_SIZE_C
+#   define S_MP_MUL_C
+#endif
+
 #if defined(S_MP_MUL_TOOM_C)
 #   define MP_ADD_C
 #   define MP_CLAMP_C
@@ -1248,6 +1258,7 @@
 #endif
 
 #if defined(S_MP_RAND_PLATFORM_C)
+#   define MP_DPROTECTED_NP_C
 #endif
 
 #if defined(S_MP_RAND_SOURCE_C)
