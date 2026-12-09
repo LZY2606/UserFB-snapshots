@@ -33,12 +33,17 @@ type Tachymeter struct {
 	times    []atomic.Int64 // Ring buffer of event durations.
 	count    atomic.Uint64
 	wallTime atomic.Int64
+	epoch    atomic.Uint64 // Bumped by every Reset; stale writes use it to self-discard.
 	hBins    int
-	mu       sync.Mutex // Serializes Calc and Reset.
+	mu       sync.RWMutex // Guards times against Reset; snapshots and AddTime take RLock.
+	calcMu   sync.Mutex   // Serializes Calc so its scratch buffers can be reused.
+	scratch  []int64      // Reused sample snapshot buffer.
+	hCounts  []uint64     // Reused histogram tally.
 }
 
-// timeSlice holds time.Duration values.
-type timeSlice []time.Duration
+// timeSlice holds event durations as
+// nanoseconds, sortable without allocation.
+type timeSlice []int64
 
 // Histogram is an ordered list of bins, where each bin is a
 // map["low - high duration"]count of events that fall within
@@ -100,15 +105,35 @@ func New(c *Config) *Tachymeter {
 // clearing the event count and any wall time set
 // with SetWallTime.
 func (m *Tachymeter) Reset() {
+	// calcMu keeps an in-flight Calc from snapshotting
+	// while the ring is being cleared; the write lock
+	// keeps AddTime from writing into the cleared ring.
+	m.calcMu.Lock()
 	m.mu.Lock()
 	m.count.Store(0)
 	m.wallTime.Store(0)
+	for i := range m.times {
+		m.times[i].Store(0)
+	}
+	// A new generation: AddTime calls that reserved a
+	// slot before the Reset see the bumped epoch and
+	// discard their now-stale value.
+	m.epoch.Add(1)
 	m.mu.Unlock()
+	m.calcMu.Unlock()
 }
 
 // AddTime adds a time.Duration to Tachymeter.
 func (m *Tachymeter) AddTime(t time.Duration) {
-	m.times[(m.count.Add(1)-1)%m.size].Store(int64(t))
+	gen := m.epoch.Load()
+	seq := m.count.Add(1) - 1
+	m.mu.RLock()
+	// Drop the write if a Reset happened between
+	// reserving the slot and taking the lock.
+	if m.epoch.Load() == gen {
+		m.times[seq%m.size].Store(int64(t))
+	}
+	m.mu.RUnlock()
 }
 
 // SetWallTime optionally sets an elapsed wall time duration.
