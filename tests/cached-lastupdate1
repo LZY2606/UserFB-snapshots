@@ -1,0 +1,94 @@
+#!/bin/bash
+
+# rrdtool lastupdate --daemon reads the file on the daemon side and sees
+# values the daemon still caches (#1293).
+
+. $(dirname $0)/functions
+
+if [ -n "$MSYSTEM" ]; then
+	echo "no rrdcached tests on Windows"
+	exit 77
+fi
+
+# this test runs its own daemon: stop the one of the rrdcached-tcp/-unix
+# test style and bypass its rrdtool wrapper
+stop_cached
+unset RRDCACHED_ADDRESS RRDCACHED_STRIPPATH
+if [ "$RRDTOOL" = RRDTOOLCOMPAT ]; then
+	RRDTOOL=$TOP_BUILDDIR/src/rrdtool
+fi
+RRDCACHED="${RRDCACHED:-$TOP_BUILDDIR/src/rrdcached}"
+
+W=$BUILDDIR/`basename $0`_dir
+rm -rf "$W"
+mkdir -p "$W/base/sub" "$W/elsewhere" || fail 1 "mkdir $W"
+W=$(readlink -f -- "$W")
+
+port=$(python3 -S << HERE
+import socketserver
+s = socketserver.TCPServer(("localhost", 0), None)
+print(s.server_address[1])
+s.server_close()
+HERE
+)
+ADDR="localhost:$port"
+PIDFILE="$W/rrdcached.pid"
+
+# -w 3600: nothing gets written to disk unless a client asks for a flush
+$RRDCACHED -p "$PIDFILE" -l "$ADDR" -b "$W/base" -B -w 3600 -z 1
+report "start rrdcached"
+trap 'RC=$?; stop_own_cached "$PIDFILE"; rm -rf "$W"; exit_checking_valgrind $RC' EXIT
+sleep 1
+
+$RRDTOOL create "$W/base/sub/c.rrd" --start 1699999990 --step 10 DS:a:GAUGE:20:U:U DS:b:GAUGE:20:U:U RRA:LAST:0.5:1:10
+report create
+
+$RRDTOOL update -d "$ADDR" sub/c.rrd 1700000010:1:2 1700000020:3:4.5
+report "update via daemon"
+
+# sub/c.rrd does not exist relative to the current directory
+cd "$W/elsewhere"
+out=`$RRDTOOL lastupdate -d "$ADDR" sub/c.rrd | tr '\n' '|'`
+test "$out" = " a b||1700000020: 3 4.5|"
+report "lastupdate via daemon (got '$out')"
+
+out=`RRDCACHED_ADDRESS="$ADDR" $RRDTOOL lastupdate sub/c.rrd | tr '\n' '|'`
+test "$out" = " a b||1700000020: 3 4.5|"
+report "lastupdate via RRDCACHED_ADDRESS (got '$out')"
+
+! $RRDTOOL lastupdate -d "$ADDR" sub/missing.rrd 2>/dev/null
+report "lastupdate via daemon fails for a missing file"
+
+# the library call rrd_lastupdate_v() parses the same options and returns
+# the values instead of printing them
+LUV=$TOP_BUILDDIR/tests/lastupdate-v
+out=`$LUV -d "$ADDR" sub/c.rrd`
+test "$out" = "1700000020 a=3 b=4.5"
+report "rrd_lastupdate_v via daemon (got '$out')"
+
+out=`$LUV sub/c.rrd --daemon "$ADDR"`
+test "$out" = "1700000020 a=3 b=4.5"
+report "rrd_lastupdate_v with option after the file (got '$out')"
+
+out=`RRDCACHED_ADDRESS="$ADDR" $LUV sub/c.rrd`
+test "$out" = "1700000020 a=3 b=4.5"
+report "rrd_lastupdate_v via RRDCACHED_ADDRESS (got '$out')"
+
+$LUV -d "$ADDR" sub/missing.rrd 2>/dev/null
+test $? = 1
+report "rrd_lastupdate_v via daemon fails for a missing file"
+
+$LUV --bogus sub/c.rrd 2>/dev/null
+test $? = 1
+report "rrd_lastupdate_v rejects an unknown option"
+
+$LUV sub/c.rrd sub/c.rrd 2>/dev/null
+test $? = 1
+report "rrd_lastupdate_v rejects a second file"
+
+# without a daemon it reads the file itself
+$RRDTOOL flushcached --daemon "$ADDR" sub/c.rrd
+report "flush"
+out=`$LUV "$W/base/sub/c.rrd"`
+test "$out" = "1700000020 a=3 b=4.5"
+report "rrd_lastupdate_v without daemon (got '$out')"

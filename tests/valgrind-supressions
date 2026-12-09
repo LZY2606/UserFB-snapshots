@@ -1,0 +1,109 @@
+{
+   pixman_constructor
+   Memcheck:Leak
+   ...
+   fun:pixman_constructor
+   ...
+}
+{
+   g_regex_new
+   Memcheck:Leak
+   ...
+   fun:g_once_init_enter
+   ...
+}
+{
+   g_regex_new
+   Memcheck:Leak
+   ...
+   fun:g_once_init_leave
+   ...
+}
+{
+   g_type_register
+   Memcheck:Leak
+   fun:*alloc
+   ...
+   fun:g_type_register_*
+}
+{
+    gobject_early_calloc
+    Memcheck:Leak
+    fun:calloc
+    fun:g_malloc0
+    ...
+    obj:*/libgobject-*
+    ...
+    fun:_dl_init
+    ...
+}
+{
+    gobject_early_calloc
+    Memcheck:Leak
+    fun:calloc
+    fun:g_malloc0
+    ...
+    obj:*/libgobject-*
+    ...
+    fun:_dl_init
+    ...
+}
+{
+    fontmap_cache
+    Memcheck:Leak
+    fun:calloc
+    ...
+    fun:pango_font_map_create_context
+    fun:rrd_graph_init
+    ...
+}
+{
+    rrdcached_daemonize_listen_socket
+    CoreError:FdNotClosed
+    ...
+    fun:open_listen_socket_unix
+    ...
+    fun:daemonize
+    ...
+}
+{
+    rrdcached_daemonize_pidfile
+    CoreError:FdNotClosed
+    ...
+    fun:open_pidfile
+    fun:daemonize
+    ...
+}
+{
+    rrdcached_daemonize_devnull_stdin
+    CoreError:FdNotClosed
+    fun:open*
+    fun:daemonize
+    ...
+}
+{
+    rrdcached_daemonize_devnull_stdin_fortified
+    CoreError:FdNotClosed
+    fun:open*
+    fun:open*
+    fun:daemonize
+    ...
+}
+{
+    rrdcached_daemonize_devnull_stdout_stderr
+    CoreError:FdNotClosed
+    fun:dup
+    fun:daemonize
+    ...
+}
+{
+    rrdcached_signal_receiver_thread_tls
+    Memcheck:Leak
+    match-leak-kinds: possible
+    fun:calloc
+    ...
+    fun:pthread_create*
+    fun:install_signal_receiver
+    fun:daemonize
+    ...
+}
