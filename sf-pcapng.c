@@ -30,6 +30,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
+#include <sys/stat.h>
 
 #include "pcap-int.h"
 #include "pcap-util.h"
@@ -229,6 +231,7 @@ struct pcap_ng_sf {
 	bpf_u_int32 ifcount;		/* number of interfaces seen in this capture */
 	bpf_u_int32 ifaces_size;	/* size of array below */
 	struct pcap_ng_if *ifaces;	/* array of interface information */
+	uint64_t file_size;		/* total size of the file, if known (0 if unknown) */
 };
 
 /*
@@ -236,6 +239,13 @@ struct pcap_ng_sf {
  * 16 MiB.
  */
 #define INITIAL_MAX_BLOCKSIZE	(16*1024*1024)
+
+/*
+ * The smallest legal block: block header (type + total length) plus the
+ * trailing total length.
+ */
+#define MIN_BLOCKSIZE		(sizeof (struct block_header) + \
+				 sizeof (struct block_trailer))
 
 /*
  * Maximum block size for a given maximum snapshot length; we define it
@@ -275,6 +285,57 @@ read_bytes(FILE *fp, void *buf, size_t bytes_to_read, int fail_on_eof,
 	return (1);
 }
 
+/*
+ * Get the current offset in the file.
+ * Returns 1 on success, 0 if the offset can't be determined (in which
+ * case the caller must behave as it did before this check existed).
+ */
+static int
+get_current_file_pos(FILE *fp, uint64_t *posp)
+{
+#if defined(HAVE_FSEEKO)
+	off_t pos;
+
+	pos = ftello(fp);
+	if (pos < 0)
+		return (0);
+	*posp = (uint64_t)pos;
+	return (1);
+#elif defined(_MSC_VER)
+	__int64 pos;
+
+	pos = _ftelli64(fp);
+	if (pos < 0)
+		return (0);
+	*posp = (uint64_t)pos;
+	return (1);
+#else
+	long pos;
+
+	pos = ftell(fp);
+	if (pos < 0)
+		return (0);
+	*posp = (uint64_t)pos;
+	return (1);
+#endif
+}
+
+/*
+ * Refresh the cached file size.  A regular file may still be getting
+ * appended to, so re-checking its size keeps a newly written block from
+ * being mistaken for a length that runs past EOF.  Non-regular files
+ * (pipes, etc.) have no meaningful size, so the cache is left at 0.
+ */
+static void
+refresh_file_size(FILE *fp, struct pcap_ng_sf *ps)
+{
+	struct stat statbuf;
+
+	if (fstat(fileno(fp), &statbuf) == 0 &&
+	    (statbuf.st_mode & S_IFMT) == S_IFREG && statbuf.st_size >= 0)
+		ps->file_size = (uint64_t)statbuf.st_size;
+}
+
 static int
 read_block(FILE *fp, pcap_t *p, struct block_cursor *cursor, char *errbuf)
 {
@@ -284,8 +345,18 @@ read_block(FILE *fp, pcap_t *p, struct block_cursor *cursor, char *errbuf)
 	struct block_trailer *btrlr;
 	u_char *bdata;
 	size_t data_remaining;
+	uint64_t block_start;
+	int pos_known;
 
 	ps = p->priv;
+
+	/*
+	 * Pick up any data appended since the previous block, and
+	 * remember where this block starts, so we can validate the
+	 * block's total length against the file size before we trust it.
+	 */
+	refresh_file_size(fp, ps);
+	pos_known = get_current_file_pos(fp, &block_start);
 
 	status = read_bytes(fp, &bhdr, sizeof(bhdr), 0, errbuf);
 	if (status <= 0)
@@ -294,6 +365,40 @@ read_block(FILE *fp, pcap_t *p, struct block_cursor *cursor, char *errbuf)
 	if (p->swapped) {
 		bhdr.block_type = PCAP_BSWAP_32(bhdr.block_type);
 		bhdr.total_length = PCAP_BSWAP_32(bhdr.total_length);
+	}
+
+	/*
+	 * Sanity-check the total length before we allocate a buffer or
+	 * try to read the rest of the block.
+	 *
+	 * Every block must contain, at minimum, the common block header
+	 * (block type and total length) and the trailing total length,
+	 * and the pcapng format requires the total length to be a
+	 * multiple of 4.  A smaller or unaligned value would make the
+	 * arithmetic below (and the trailer lookup) underflow or access
+	 * a misaligned address.
+	 */
+	if (bhdr.total_length < MIN_BLOCKSIZE ||
+	    bhdr.total_length % 4 != 0) {
+		snprintf(errbuf, PCAP_ERRBUF_SIZE,
+		    "pcapng block of type %u has invalid total length %u",
+		    bhdr.block_type, bhdr.total_length);
+		return (-1);
+	}
+
+	/*
+	 * The block must fit inside the file.  If we know both the
+	 * current file offset and the file size, reject a block whose
+	 * claimed length runs past the end of the file right away; this
+	 * keeps a corrupt length field from making us allocate a huge
+	 * buffer before the (inevitable) short read.
+	 */
+	if (pos_known && ps->file_size != 0 && block_start <= ps->file_size &&
+	    (uint64_t)bhdr.total_length > ps->file_size - block_start) {
+		snprintf(errbuf, PCAP_ERRBUF_SIZE,
+		    "pcapng block of type %u has total length %u that runs past the end of the file",
+		    bhdr.block_type, bhdr.total_length);
+		return (-1);
 	}
 
 	/*
@@ -421,6 +526,16 @@ get_optvalue_from_block_data(struct block_cursor *cursor,
 	/* Skip the padding to a 4-byte boundary */
 	padded_option_len = opthdr->option_length;
 	padded_option_len = ((padded_option_len + 3)/4)*4;
+	if (padded_option_len - opthdr->option_length >
+	    cursor->data_remaining) {
+		/*
+		 * The option's padding runs past the end of the block.
+		 */
+		snprintf(errbuf, PCAP_ERRBUF_SIZE,
+		    "block of type %u in pcapng dump file is too short",
+		    cursor->block_type);
+		return (NULL);
+	}
 	cursor->data += padded_option_len - opthdr->option_length;
 	cursor->data_remaining -= padded_option_len - opthdr->option_length;
 
@@ -764,6 +879,8 @@ pcap_ng_check_header(const uint8_t *magic, FILE *fp, u_int precision,
 	int status;
 	struct block_cursor cursor;
 	struct interface_description_block *idbp;
+	struct stat statbuf;
+	uint64_t file_size = 0;
 
 	/*
 	 * Assume no read errors.
@@ -857,6 +974,29 @@ pcap_ng_check_header(const uint8_t *magic, FILE *fp, u_int precision,
 	}
 
 	/*
+	 * If this is a regular file, find out how big it is, so that
+	 * block length fields that run past the end of the file can be
+	 * rejected before we trust them enough to allocate memory.
+	 * A failure here (e.g. a pipe) just means the size is unknown.
+	 */
+	if (fstat(fileno(fp), &statbuf) == 0 &&
+	    (statbuf.st_mode & S_IFMT) == S_IFREG && statbuf.st_size >= 0)
+		file_size = (uint64_t)statbuf.st_size;
+
+	/*
+	 * The SHB must fit inside the file; reject a bogus length before
+	 * allocating a buffer for it, so a corrupt length can't make us
+	 * allocate far more memory than the file could ever contain.
+	 */
+	if (file_size != 0 && (uint64_t)total_length > file_size) {
+		snprintf(errbuf, PCAP_ERRBUF_SIZE,
+		    "Section Header Block in pcapng dump file has length %u that runs past the end of the file",
+		    total_length);
+		*err = 1;
+		return (NULL);
+	}
+
+	/*
 	 * OK, this is a good pcapng file.
 	 * Allocate a pcap_t for it.
 	 */
@@ -868,6 +1008,7 @@ pcap_ng_check_header(const uint8_t *magic, FILE *fp, u_int precision,
 	}
 	p->swapped = swapped;
 	ps = p->priv;
+	ps->file_size = file_size;
 
 	/*
 	 * What precision does the user want?
@@ -1341,6 +1482,20 @@ pcap_ng_next_packet(pcap_t *p, struct pcap_pkthdr *hdr, u_char **data)
 	}
 
 found:
+	/*
+	 * Make sure the captured packet data actually fits inside this
+	 * block.  The block cursor already bounds every fetch, but check
+	 * explicitly here, before we resolve the interface and scale the
+	 * time stamp, so a corrupt captured-length field fails fast with
+	 * a clear error instead of relying on the data fetch below.
+	 */
+	if (hdr->caplen > cursor.data_remaining) {
+		snprintf(p->errbuf, PCAP_ERRBUF_SIZE,
+		    "packet capture length %u in block of type %u is bigger than the block's data",
+		    hdr->caplen, cursor.block_type);
+		return (-1);
+	}
+
 	/*
 	 * Is the interface ID an interface we know?
 	 */
