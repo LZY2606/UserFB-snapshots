@@ -50,7 +50,11 @@ impl<S :Sample> Samples for InterleavedSamples<S> {
 		self.samples.len() / self.channel_count
 	}
 	fn truncate(&mut self, limit :usize) {
-		self.samples.truncate(limit * self.channel_count);
+		// A corrupt granule position can make `limit` huge; saturate
+		// the multiplication so that overflow-checks builds do not
+		// panic. `Vec::truncate` treats a length larger than the vec
+		// as a no-op, and `usize::MAX` certainly is.
+		self.samples.truncate(limit.saturating_mul(self.channel_count));
 	}
 	fn from_floats(floats :Vec<Vec<f32>>) -> Self {
 		let channel_count = floats.len();

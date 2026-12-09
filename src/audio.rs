@@ -163,8 +163,17 @@ fn floor_zero_compute_curve(cos_coefficients :&[f32], amplitude :u64,
 		&fl.cached_bark_cos_omega[blockflag as usize];
 	let mut i = 0;
 	let mut output = Vec::with_capacity(n as usize);
+	// floor0_amplitude_bits comes from a 6-bit field (0..=63); shifting a
+	// signed `1` by >= 32 would panic with overflow checks enabled. Use an
+	// unsigned wide shift and fall back to the largest representable
+	// denominator for the (non-existent in practice) very large widths.
+	let amplitude_denominator = if fl.floor0_amplitude_bits >= 64 {
+		u64::MAX as f32
+	} else {
+		((1u64 << fl.floor0_amplitude_bits) - 1) as f32
+	};
 	let lfv_common_term = amplitude as f32 * fl.floor0_amplitude_offset as f32 /
-		((1 << fl.floor0_amplitude_bits) - 1) as f32;
+		amplitude_denominator;
 	while i < n as usize {
 		let cos_omega = cached_bark_cos_omega[i];
 
@@ -234,14 +243,15 @@ fn floor_one_decode(rdr :&mut BitpackCursor, codebooks :&[Codebook],
 		let mut cval = 0;
 		if cbits > 0 {
 			let cbook = fl.floor1_class_masterbooks[uclass] as usize;
-			cval = try!(rdr.read_huffman(&codebooks[cbook].codebook_huffman_tree));
+			let master_tree = codebooks[cbook].huffman();
+			cval = try!(rdr.read_huffman(&master_tree));
 		}
 		for _ in 0 .. cdim {
 			let book = fl.floor1_subclass_books[uclass][(cval & csub) as usize];
 			cval >>= cbits;
 			if book >= 0 {
-				let tree = &codebooks[book as usize].codebook_huffman_tree;
-				floor1_y.push(try!(rdr.read_huffman(tree)));
+				let tree = codebooks[book as usize].huffman();
+				floor1_y.push(try!(rdr.read_huffman(&tree)));
 			} else {
 				floor1_y.push(0);
 			}
@@ -354,15 +364,21 @@ fn test_low_neighbor_panic() {
 fn render_point(x0 :u32, y0 :u32, x1 :u32, y1 :u32, x :u32) -> u32 {
 	// TODO find out whether the type choices in this method are okay
 	// (esp. the i32 choice).
-	let dy = y1 as i32 - y0 as i32;
-	let adx = x1 - x0;
-	let ady = dy.abs() as u32;
-	let err = ady * (x - x0);
-	let off = err / adx;
+	//
+	// Use i64 intermediates: decoded floor values are codebook payloads and
+	// a tampered header/audio packet can make them far larger than the
+	// nominal floor range. The old u32 multiply/subtract could overflow
+	// (and panic with overflow-checks on) or underflow. For well-formed
+	// streams all values are small and the computed result is identical.
+	let dy = y1 as i64 - y0 as i64;
+	let adx = (x1 as i64 - x0 as i64).max(1);
+	let ady = dy.abs();
+	let err = ady * (x as i64 - x0 as i64);
+	let off = (err / adx) as u32;
 	if dy < 0 {
-		return y0 - off;
+		y0.wrapping_sub(off)
 	} else {
-		return y0 + off;
+		y0.wrapping_add(off)
 	}
 }
 
@@ -390,7 +406,7 @@ fn test_render_point() {
 
 fn floor_one_curve_compute_amplitude(floor1_y :&[u32], fl :&FloorTypeOne) -> (Vec<u32>, Vec<bool>) {
 	let v = &[256, 128, 86, 64];
-	let range = v[(fl.floor1_multiplier - 1) as usize] as i32;
+	let range = v[(fl.floor1_multiplier - 1) as usize] as i64;
 	let mut floor1_step2_flag = Vec::new();
 	floor1_step2_flag.push(true);
 	floor1_step2_flag.push(true);
@@ -403,8 +419,8 @@ fn floor_one_curve_compute_amplitude(floor1_y :&[u32], fl :&FloorTypeOne) -> (Ve
 		let cur_high_neighbor = high_neighbor(&fl.floor1_x_list, i);
 		let predicted = render_point(
 			cur_low_neighbor.1, floor1_final_y[cur_low_neighbor.0],
-			cur_high_neighbor.1, floor1_final_y[cur_high_neighbor.0], *el) as i32;
-		let val = floor1_y[i] as i32;
+			cur_high_neighbor.1, floor1_final_y[cur_high_neighbor.0], *el) as i64;
+		let val = floor1_y[i] as i64;
 		let highroom = range - predicted;
 		let lowroom = predicted;
 		let room = min(highroom, lowroom) * 2;
@@ -412,16 +428,26 @@ fn floor_one_curve_compute_amplitude(floor1_y :&[u32], fl :&FloorTypeOne) -> (Ve
 			floor1_step2_flag[cur_low_neighbor.0] = true;
 			floor1_step2_flag[cur_high_neighbor.0] = true;
 			floor1_step2_flag.push(true);
-			floor1_final_y.push(if val >= room {
+			// All arithmetic is done in i64 so that a codebook payload
+			// far outside the nominal floor range cannot overflow under
+			// overflow-checks. For well-formed streams the values are
+			// small and the result is exactly what the old i32 code
+			// produced; the clamp below maps everything into the table.
+			let reconstructed = if val >= room {
 				if highroom > lowroom {
 					predicted + val - lowroom
 				} else {
 					predicted - val + highroom - 1
 				}
 			} else {
-				predicted + (if val % 2 == 1 {
-					- val - 1 } else { val } >> 1)
-			} as u32);
+				let signed_delta = if val % 2 == 1 {
+					- val - 1
+				} else {
+					val
+				};
+				predicted + (signed_delta >> 1)
+			};
+			floor1_final_y.push(reconstructed as u32);
 		} else {
 			floor1_final_y.push(predicted as u32);
 			floor1_step2_flag.push(false);
@@ -617,7 +643,7 @@ fn residue_packet_read_partition(rdr :&mut BitpackCursor, codebook :&Codebook,
 	Ok(())
 }
 
-fn residue_packet_decode_inner(rdr :&mut BitpackCursor, cur_blocksize :u16,
+fn residue_packet_decode_inner(rdr :&mut BitpackCursor, cur_blocksize :usize,
 		do_not_decode_flag :&[bool], resid :&Residue, codebooks :&[Codebook]) -> Result<Vec<f32>, ()> {
 
 	let ch = do_not_decode_flag.len();
@@ -634,7 +660,7 @@ fn residue_packet_decode_inner(rdr :&mut BitpackCursor, cur_blocksize :u16,
 	let classwords_per_codeword = cur_codebook.codebook_dimensions as usize;
 	let n_to_read = limit_residue_end - limit_residue_begin;
 	let partitions_to_read = n_to_read / resid.residue_partition_size as usize;
-	let residue_classbok_ht = &cur_codebook.codebook_huffman_tree;
+	let residue_classbok_ht = cur_codebook.huffman();
 
 	// Allocate and zero all vectors that will be returned
 	let mut vectors = vec![0.; ch * actual_size];
@@ -668,7 +694,7 @@ fn residue_packet_decode_inner(rdr :&mut BitpackCursor, cur_blocksize :u16,
 						if *do_not_decode {
 							continue;
 						}
-						let mut temp = eno!(rdr.read_huffman(residue_classbok_ht));
+						let mut temp = eno!(rdr.read_huffman(&residue_classbok_ht));
 						for i in (0 .. classwords_per_codeword).rev() {
 							classifications[j * cl_stride + i + partition_count] =
 							temp % resid.residue_classifications as u32;
@@ -741,8 +767,14 @@ fn residue_packet_decode(rdr :&mut BitpackCursor, cur_blocksize :u16,
 			// Construct a do_not_decode flag array
 			let c_do_not_decode_flag = [false];
 
+			// Residue type 2 interleaves all channels of the submap into
+			// one stream whose effective block size is `cur_blocksize * ch`.
+			// Do the multiplication in usize: `cur_blocksize` is u16 and a
+			// header claiming many channels could overflow the u16 product
+			// under overflow-checks.
+			let interleaved_blocksize = cur_blocksize as usize * ch;
 			let vectors = try!(residue_packet_decode_inner(rdr,
-				cur_blocksize * ch as u16, &c_do_not_decode_flag,
+				interleaved_blocksize, &c_do_not_decode_flag,
 				resid, codebooks));
 
 			// Post decode step
@@ -754,7 +786,7 @@ fn residue_packet_decode(rdr :&mut BitpackCursor, cur_blocksize :u16,
 			return Ok(vectors_deinterleaved);
 		}
 	} else {
-		return residue_packet_decode_inner(rdr, cur_blocksize,
+		return residue_packet_decode_inner(rdr, cur_blocksize as usize,
 			do_not_decode_flag, resid, codebooks);
 	}
 }
@@ -878,7 +910,10 @@ pub fn get_decoded_sample_count(ident :&IdentHeader, setup :&SetupHeader, packet
 		try!(Err(AudioReadError::AudioIsHeader));
 	}
 	let mode_number = try!(rdr.read_dyn_u8(ilog(setup.modes.len() as u64 - 1)));
-	let mode = &setup.modes[mode_number as usize];
+	let mode = match setup.modes.get(mode_number as usize) {
+		Some(mode) => mode,
+		None => try!(Err(AudioReadError::AudioBadFormat)),
+	};
 	let bs = if mode.mode_blockflag { ident.blocksize_1 } else { ident.blocksize_0 };
 	let n :u16 = 1 << bs;
 	let previous_next_window_flag = if mode.mode_blockflag {
@@ -1082,8 +1117,14 @@ pub fn read_audio_packet_generic<S :Samples>(ident :&IdentHeader, setup :&SetupH
 	let mut future_prev_halves = Vec::with_capacity(ident.audio_channels as usize);
 	if let Some(prev_data) = pwr.data.take() {
 		// TODO maybe check if prev_n matches blocksize_0 or blocksize_1,
-		// and the channel number. Panic if no match of either.
-		assert_eq!(audio_spectri.len(), prev_data.len());
+		// and the channel number.
+		// A mismatch means the PreviousWindowRight state doesn't match the
+		// stream headers (e.g. misuse of the low-level API or a chained
+		// stream edge); reject the packet instead of panicking on the
+		// assert or the zip/slice indexing below.
+		if audio_spectri.len() != prev_data.len() {
+			return Err(AudioReadError::AudioBadFormat);
+		}
 
 		let win_slope = &ident.cached_bs_derived[left_n_use_bs1 as usize].window_slope;
 
@@ -1097,7 +1138,10 @@ pub fn read_audio_packet_generic<S :Samples>(ident :&IdentHeader, setup :&SetupH
 			// Set up iterators for all the variables
 			let range = {
 				let start = left_win_start;
-				let end = left_win_start + plen;
+				let end = match start.checked_add(plen) {
+					Some(end) => end,
+					None => return Err(AudioReadError::AudioBadFormat),
+				};
 				start..end
 			};
 
@@ -1112,6 +1156,15 @@ pub fn read_audio_packet_generic<S :Samples>(ident :&IdentHeader, setup :&SetupH
 				let win_slope = &win_slope[0..plen];
 				(win_slope.iter(), win_slope.iter().rev())
 			};
+
+			// The window ranges must lie inside the IMDCT output buffer.
+			// Header/blocksize invariants guarantee this for well-formed
+			// streams; check anyway so that a tampered combination errors
+			// out instead of panicking on slice indexing.
+			if range.end > chan.len() || right_win_end > chan.len() ||
+					right_win_start < left_win_start {
+				return Err(AudioReadError::AudioBadFormat);
+			}
 
 			for (((v, lhs), prev), rhs) in chan[range].iter_mut().zip(lhs).zip(prev).zip(rhs) {
 				*v = (*v * lhs) + (prev * rhs);

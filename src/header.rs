@@ -20,6 +20,7 @@ huffman tree handling mod. Everything else about the headers is
 decoded in this mod.
 */
 
+use std::cell::RefCell;
 use std::error;
 use std::fmt;
 use std::io::{Cursor, ErrorKind, Read, Error};
@@ -28,6 +29,43 @@ use byteorder::{ReadBytesExt, LittleEndian};
 use header_cached::{CachedBlocksizeDerived, compute_bark_map_cos_omega};
 use bitpacking::BitpackCursor;
 use huffman_tree::{VorbisHuffmanTree, HuffmanError};
+
+/// Lazily built and cached `VorbisHuffmanTree` for a codebook.
+///
+/// Codebooks are parsed before the floor/residue/mapping sections that
+/// reference them, and a setup header may contain very large codebooks
+/// that no section ever uses (the regression set includes such a case:
+/// a ~1M entry Huffman-only book appended solely to inflate the header).
+/// Building their trees eagerly used to dominate both CPU time and heap
+/// traffic. The tree is therefore built on first use; `read_header_setup`
+/// additionally forces construction of every *referenced* codebook before
+/// returning, so malformed trees still surface as `BadHeader` at open.
+#[derive(Clone)]
+pub(crate) struct HuffmanTreeSlot {
+	tree :RefCell<Option<VorbisHuffmanTree>>,
+}
+
+impl HuffmanTreeSlot {
+	fn new() -> Self {
+		HuffmanTreeSlot { tree : RefCell::new(None) }
+	}
+
+	/// Build (and cache) the tree from the codeword lengths if not built yet.
+	pub(crate) fn ensure(&self, lengths :&[u8]) -> Result<(), HuffmanError> {
+		if self.tree.borrow().is_none() {
+			let tree = VorbisHuffmanTree::load_from_array(lengths)?;
+			*self.tree.borrow_mut() = Some(tree);
+		}
+		return Ok(());
+	}
+
+	/// Returns the cached tree. `ensure` must have succeeded first.
+	pub(crate) fn get(&self) -> std::cell::Ref<'_, VorbisHuffmanTree> {
+		std::cell::Ref::map(self.tree.borrow(), |opt| {
+			opt.as_ref().expect("Huffman tree slot was not built")
+		})
+	}
+}
 
 /// Errors that can occur during Header decoding
 #[derive(Debug)]
@@ -276,6 +314,39 @@ fn test_read_header_ident() {
 	assert_eq!(hdr.blocksize_1, 11);
 }
 
+#[test]
+fn test_comment_huge_lengths_rejected_before_allocation() {
+	// A tampered comment header declaring a ~4 GiB vendor string must be
+	// rejected as a bad header instead of driving a huge allocation.
+	let mut pkt = Vec::new();
+	pkt.push(0x03);
+	pkt.extend_from_slice(b"vorbis");
+	pkt.extend_from_slice(&0xffff_ffffu32.to_le_bytes());
+	let res = read_header_comment(&pkt);
+	assert!(matches!(res, Err(HeaderReadError::HeaderBadFormat)),
+		"huge vendor length: {:?}", res);
+
+	// A huge comment count must likewise be rejected before the capacity
+	// allocation.
+	let mut pkt2 = pkt.clone();
+	pkt2.extend_from_slice(&0u32.to_le_bytes()); // vendor length 0
+	pkt2.extend_from_slice(&0xffff_ffffu32.to_le_bytes()); // comment count
+	let res2 = read_header_comment(&pkt2);
+	assert!(matches!(res2, Err(HeaderReadError::HeaderBadFormat)),
+		"huge comment count: {:?}", res2);
+
+	// A comment entry declaring more bytes than the packet holds is rejected.
+	let mut pkt3 = Vec::new();
+	pkt3.push(0x03);
+	pkt3.extend_from_slice(b"vorbis");
+	pkt3.extend_from_slice(&0u32.to_le_bytes()); // vendor
+	pkt3.extend_from_slice(&1u32.to_le_bytes()); // one comment
+	pkt3.extend_from_slice(&0xffff_ffffu32.to_le_bytes()); // comment length
+	let res3 = read_header_comment(&pkt3);
+	assert!(matches!(res3, Err(HeaderReadError::HeaderBadFormat)),
+		"huge comment length: {:?}", res3);
+}
+
 /**
 Representation of the comment header
 
@@ -312,17 +383,32 @@ pub fn read_header_comment(packet :&[u8]) -> Result<CommentHeader, HeaderReadErr
 	if hd_id != 3 {
 		try!(Err(HeaderReadError::HeaderBadType(hd_id)));
 	}
-	// First read the vendor string
+	// A length-prefixed string can never be longer than the packet bytes
+	// still unread. Check before allocating so a tampered u32 length
+	// (e.g. several GiB) cannot trigger a huge heap request / abort.
+	let remaining = |rdr :&Cursor<&[u8]>| packet.len().saturating_sub(rdr.position() as usize);
 	let vendor_length = try!(rdr.read_u32::<LittleEndian>()) as usize;
+	if vendor_length > remaining(&rdr) {
+		try!(Err(HeaderReadError::HeaderBadFormat));
+	}
 	let mut vendor_buf = vec![0; vendor_length]; // TODO fix this, we initialize memory for NOTHING!!! Out of some reason, this is seen as "unsafe" by rustc.
 	try!(rdr.read_exact(&mut vendor_buf));
 	let vendor = try!(String::from_utf8(vendor_buf));
 
 	// Now read the comments
 	let comment_count = try!(rdr.read_u32::<LittleEndian>()) as usize;
+	// Every comment occupies at least its 4-byte length prefix on the wire,
+	// so the count cannot exceed the packet size; cap the Vec capacity up
+	// front against a tampered huge count.
+	if comment_count > packet.len() {
+		try!(Err(HeaderReadError::HeaderBadFormat));
+	}
 	let mut comment_list = Vec::with_capacity(comment_count);
 	for _ in 0 .. comment_count {
 		let comment_length = try!(rdr.read_u32::<LittleEndian>()) as usize;
+		if comment_length > remaining(&rdr) {
+			try!(Err(HeaderReadError::HeaderBadFormat));
+		}
 		let mut comment_buf = vec![0; comment_length]; // TODO fix this, we initialize memory for NOTHING!!! Out of some reason, this is seen as "unsafe" by rustc.
 		try!(rdr.read_exact(&mut comment_buf));
 		let comment = match String::from_utf8(comment_buf) {
@@ -366,7 +452,24 @@ pub(crate) struct Codebook {
 	// None if codebook_lookup_type == 0
 	pub codebook_vq_lookup_vec :Option<Vec<f32>>,
 
-	pub codebook_huffman_tree :VorbisHuffmanTree,
+	// Raw codeword lengths, retained so the Huffman tree can be built
+	// lazily (and so the end-of-header validation pass can build the
+	// trees of all referenced codebooks).
+	pub codebook_codeword_lengths :Vec<u8>,
+
+	pub codebook_huffman_tree :HuffmanTreeSlot,
+}
+
+impl Codebook {
+	/// Build and cache this codebook's Huffman tree if needed.
+	pub(crate) fn ensure_huffman(&self) -> Result<(), HuffmanError> {
+		self.codebook_huffman_tree.ensure(&self.codebook_codeword_lengths)
+	}
+
+	/// Access the cached Huffman tree (after `ensure_huffman` succeeded).
+	pub(crate) fn huffman(&self) -> std::cell::Ref<'_, VorbisHuffmanTree> {
+		self.codebook_huffman_tree.get()
+	}
 }
 
 #[derive(Clone)]
@@ -547,7 +650,11 @@ impl <'a> BitpackCursor <'a> {
 	/// Reads a huffman word using the codebook abstraction via a VQ context
 	pub(crate) fn read_huffman_vq<'b>(&mut self, b :&'b Codebook) -> Result<&'b[f32], HuffmanVqReadErr> {
 
-		let idx = match self.read_huffman(&b.codebook_huffman_tree) {
+		// The tree is guaranteed to be built for every codebook referenced
+		// by a parsed setup header (see the validation pass at the end of
+		// `read_header_setup`).
+		let huffman_tree = b.huffman();
+		let idx = match self.read_huffman(&huffman_tree) {
 			Ok(v) => v as usize,
 			Err(_) => return Err(HuffmanVqReadErr::EndOfPacket),
 		};
@@ -669,6 +776,23 @@ fn test_lookup1_values() {
 	assert_eq!(lookup1_values(400, 0), std::u32::MAX);
 }
 
+// The codebook `entries` field is 24 bits wide, but decoder memory and
+// the regression budget do not allow blindly trusting it: a tampered
+// header can declare millions of entries whose length list / tree /
+// VQ table would demand hundreds of MiB (or, with dimension 0 and
+// lookup type 1, a 16 GiB multiplicand buffer). The largest genuinely
+// unusual but spec-compliant table in the regression set has just under
+// 2^20 entries (a Huffman-only codebook that is not referenced by any
+// section), so this cap leaves ample headroom while turning the absurd
+// values into a clean BadHeader at open time.
+const MAX_CODEBOOK_ENTRIES :u32 = 2_000_000;
+
+// Upper bound on `codebook_entries * codebook_dimensions`, which sizes
+// both the type-2 multiplicand list and the decoded VQ context vector
+// (and, for lookup type 1 with dimension 1, the multiplicand list as
+// well). Real Vorbis codebooks stay in the low thousands here.
+const MAX_CODEBOOK_VQ_ELEMENTS :u64 = 2_000_000;
+
 /// Reads a codebook which is part of the setup header packet.
 fn read_codebook(rdr :&mut BitpackCursor) -> Result<Codebook, HeaderReadError> {
 
@@ -682,6 +806,15 @@ fn read_codebook(rdr :&mut BitpackCursor) -> Result<Codebook, HeaderReadError> {
 	let codebook_dimensions = try!(rdr.read_u16());
 	let codebook_entries = try!(rdr.read_u24());
 	let ordered = try!(rdr.read_bit_flag());
+
+	// A zero dimension makes every VQ vector empty: lookup type 1 then
+	// computes `lookup1_values(entries, 0) == u32::MAX` (a 16 GiB
+	// allocation) and residue type 0 divides the partition size by zero.
+	// The Vorbis format has no meaningful zero-dimensional codebook,
+	// and libvorbis/other decoders reject it.
+	if codebook_dimensions == 0 || codebook_entries > MAX_CODEBOOK_ENTRIES {
+		try!(Err(HeaderReadError::HeaderBadFormat));
+	}
 
 	// 3. Read the codeword lengths
 	let mut codebook_codeword_lengths = Vec::with_capacity(
@@ -707,18 +840,29 @@ fn read_codebook(rdr :&mut BitpackCursor) -> Result<Codebook, HeaderReadError> {
 		}
 	} else {
 		let mut current_entry :u32 = 0;
-		let mut current_length = try!(rdr.read_u5()) + 1;
+		// Kept in u32 so that a malformed stream with many runs cannot
+		// overflow the u8 length counter under overflow-checks. The
+		// Vorbis codeword length field is 5 bits (+1 => 1..=32) and
+		// ordered runs only increment it, so any length above 32 is
+		// rejected before it reaches the tree builder.
+		let mut current_length :u32 = try!(rdr.read_u5()) as u32 + 1;
 		while current_entry < codebook_entries {
+			let remaining = codebook_entries - current_entry;
 			let number = try!(rdr.read_dyn_u32(
-				::ilog((codebook_entries - current_entry) as u64)));
+				::ilog(remaining as u64)));
+			// A run must cover at least one entry and must not run past
+			// the declared entry count. The old code only checked the
+			// overshoot after pushing `number` lengths and advancing,
+			// which allowed oversized allocations and (with number == 0)
+			// a bit-consuming loop until end of packet.
+			if number == 0 || number > remaining || current_length > 32 {
+				try!(Err(HeaderReadError::HeaderBadFormat));
+			}
 			for _ in current_entry .. current_entry + number {
-				codebook_codeword_lengths.push(current_length);
+				codebook_codeword_lengths.push(current_length as u8);
 			}
 			current_entry += number;
 			current_length += 1;
-			if current_entry as u32 > codebook_entries {
-				try!(Err(HeaderReadError::HeaderBadFormat));
-			}
 		}
 	}
 
@@ -741,6 +885,18 @@ fn read_codebook(rdr :&mut BitpackCursor) -> Result<Codebook, HeaderReadError> {
 		} else {
 			codebook_entries as u64 * codebook_dimensions as u64
 		};
+		// The decoded VQ context vector always has
+		// `entries * dimensions` f32 elements; the type-2 multiplicand
+		// list has the same count, and for type 1 with dimension 1 the
+		// multiplicand count equals the entry count as well. Bound the
+		// whole table before allocating.
+		let vq_element_count =
+			(codebook_entries as u64).checked_mul(codebook_dimensions as u64)
+				.ok_or(HeaderReadError::BufferNotAddressable)?;
+		if vq_element_count > MAX_CODEBOOK_VQ_ELEMENTS ||
+				codebook_lookup_values > MAX_CODEBOOK_VQ_ELEMENTS {
+			try!(Err(HeaderReadError::HeaderBadFormat));
+		}
 		let mut codebook_multiplicands = Vec::with_capacity(
 			convert_to_usize!(codebook_lookup_values, u64));
 		for _ in 0 .. codebook_lookup_values {
@@ -762,7 +918,8 @@ fn read_codebook(rdr :&mut BitpackCursor) -> Result<Codebook, HeaderReadError> {
 	return Ok(Codebook {
 		codebook_dimensions,
 		codebook_vq_lookup_vec,
-		codebook_huffman_tree : try!(VorbisHuffmanTree::load_from_array(&codebook_codeword_lengths)),
+		codebook_codeword_lengths : codebook_codeword_lengths,
+		codebook_huffman_tree : HuffmanTreeSlot::new(),
 	});
 }
 
@@ -791,7 +948,10 @@ fn read_floor(rdr :&mut BitpackCursor, codebook_cnt :u16, blocksizes :(u8, u8)) 
 				convert_to_usize!(floor0_number_of_books, u8));
 			for _ in 0 .. floor0_number_of_books {
 				let value = try!(rdr.read_u8());
-				if value as u16 > codebook_cnt {
+				if value as u16 >= codebook_cnt {
+					// Must be a valid codebook index (0 .. codebook_cnt-1).
+					// The previous `>` check let `value == codebook_cnt`
+					// through, which then panicked on `codebooks[idx]`.
 					try!(Err(HeaderReadError::HeaderBadFormat));
 				}
 				floor0_book_list.push(value);
@@ -1135,6 +1295,48 @@ pub fn read_header_setup(packet :&[u8], audio_channels :u8, blocksizes :(u8, u8)
 	let mut modes = Vec::with_capacity(vorbis_mode_count as usize);
 	for _ in 0 .. vorbis_mode_count {
 		modes.push(try!(read_mode_info(& mut rdr, vorbis_mapping_count)));
+	}
+
+	// 7. Build the Huffman trees of every codebook that is actually
+	// referenced by a floor or residue. Codebooks that no section refers
+	// to (e.g. a huge table appended to a header purely as a rarity /
+	// regression case) stay lazy and are never materialized. Building the
+	// referenced trees here means that a malformed referenced tree is
+	// rejected while the header is still being opened, as required, and
+	// every later audio decode finds a cached tree.
+	let mut referenced_codebooks :Vec<u8> = Vec::new();
+	for floor in &floors {
+		match floor {
+			Floor::TypeZero(fl) => {
+				referenced_codebooks.extend(fl.floor0_book_list.iter().copied());
+			},
+			Floor::TypeOne(fl) => {
+				referenced_codebooks.extend(fl.floor1_class_masterbooks.iter().copied());
+				for class_books in &fl.floor1_subclass_books {
+					for &book in class_books {
+						if book >= 0 {
+							referenced_codebooks.push(book as u8);
+						}
+					}
+				}
+			},
+		}
+	}
+	for resid in &residues {
+		referenced_codebooks.push(resid.residue_classbook);
+		for residue_book in &resid.residue_books {
+			for i in 0 .. 8u8 {
+				if let Some(book) = residue_book.get_val(i) {
+					referenced_codebooks.push(book);
+				}
+			}
+		}
+	}
+	for idx in referenced_codebooks {
+		match codebooks.get(idx as usize) {
+			Some(codebook) => try!(codebook.ensure_huffman()),
+			None => try!(Err(HeaderReadError::HeaderBadFormat)),
+		}
 	}
 
 	// Now we only have to make sure the framing bit is set,
