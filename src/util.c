@@ -23,6 +23,18 @@
 
 FILE *out_fd = NULL;
 ag_stats stats;
+
+/* Byte-wise lowercase fold built with tolower() (ag never calls setlocale, so
+ * the C locale is in effect). Lets the hot Boyer-Moore loop fold text bytes
+ * with a table lookup instead of a tolower() call per comparison. */
+uint8_t case_fold[256];
+
+void init_case_fold_table(void) {
+    int i;
+    for (i = 0; i < 256; i++) {
+        case_fold[i] = (uint8_t)tolower(i);
+    }
+}
 void *ag_malloc(size_t size) {
     void *ptr = malloc(size);
     CHECK_AND_RETURN(ptr)
@@ -190,7 +202,7 @@ const char *boyer_moore_strnstr(const char *s, const char *find, const size_t s_
     size_t pos = f_len - 1;
 
     while (pos < s_len) {
-        for (i = f_len - 1; i >= 0 && (case_insensitive ? tolower(s[pos]) : s[pos]) == find[i]; pos--, i--) {
+        for (i = f_len - 1; i >= 0 && (case_insensitive ? case_fold[(unsigned char)s[pos]] : (unsigned char)s[pos]) == (unsigned char)find[i]; pos--, i--) {
         }
         if (i < 0) {
             return s + pos + 1;

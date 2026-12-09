@@ -3,7 +3,7 @@
 CC ?= cc
 PCRE2_CFLAGS := $(shell pkg-config --cflags libpcre2-8)
 PCRE2_LIBS := $(shell pkg-config --libs libpcre2-8)
-CFLAGS ?= -O2 -g
+CFLAGS ?= -O3 -g
 CFLAGS += -std=gnu99 -D_GNU_SOURCE -Isrc -Icompat $(PCRE2_CFLAGS) -Wall -Wno-unused-parameter
 LDLIBS += $(PCRE2_LIBS) -lz -lpthread
 

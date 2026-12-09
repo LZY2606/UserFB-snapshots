@@ -113,6 +113,7 @@ int main(int argc, char **argv) {
     }
 
     if (opts.literal) {
+        init_case_fold_table();
         if (opts.casing == CASE_INSENSITIVE) {
             /* Search routine needs the query to be lowercase */
             char *c = opts.query;

@@ -62,6 +62,8 @@ typedef union {
 void free_strings(char **strs, const size_t strs_len);
 
 void generate_alpha_skip(const char *find, size_t f_len, size_t skip_lookup[], const int case_sensitive);
+void init_case_fold_table(void);
+extern uint8_t case_fold[256];
 int is_prefix(const char *s, const size_t s_len, const size_t pos, const int case_sensitive);
 size_t suffix_len(const char *s, const size_t s_len, const size_t pos, const int case_sensitive);
 void generate_find_skip(const char *find, const size_t f_len, size_t **skip_lookup, const int case_sensitive);

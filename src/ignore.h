@@ -25,6 +25,11 @@ struct ignores {
     char *abs_path;
     size_t abs_path_len;
 
+    /* Lazily-built Aho-Corasick index over `names`, used to evaluate the
+     * component-boundary substring loop in path_ignore_search() cheaply.
+     * Opaque (struct names_ac) so ignore.h stays free of the implementation. */
+    void *names_ac;
+
     struct ignores *parent;
 };
 typedef struct ignores ignores;
