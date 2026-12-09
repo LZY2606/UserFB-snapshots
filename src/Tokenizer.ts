@@ -199,7 +199,14 @@ export default class Tokenizer {
     private baseState = State.Text;
     /** For special parsing behavior inside of script and style tags. */
     private isSpecial = false;
-    /** The offset of the current buffer. */
+    /**
+     * Global stream position of `buffer[0]`. All indices exchanged with the
+     * parser (`index`, `sectionStart`, `entityStart`) are positions in the
+     * logical concatenation of every chunk; the physical `buffer` is a small
+     * flat window (the current chunk, plus a few chars of overlap while
+     * matching a terminator that can straddle a boundary), so string
+     * operations never run on a deep concatenation chain.
+     */
     private offset = 0;
 
     private readonly xmlMode: boolean;
@@ -385,8 +392,8 @@ export default class Tokenizer {
         }
 
         /*
-         * We increment the index at the end of the `parse` loop,
-         * so set it to `buffer.length - 1` here.
+         * We increment the index at the end of the `parse` loop, so set it
+         * to the last character of the window here.
          *
          * TODO: Refactor `parse` to increment index before calling states.
          */
@@ -410,8 +417,10 @@ export default class Tokenizer {
      * Comments and CDATA end with `-->` (or `--!>`) and `]]>`.
      *
      * The body is skipped with a native search for the doubled lead
-     * character; `write` keeps the unfinished section in the buffer, so a
-     * terminator that straddles two chunks is still found here.
+     * character. `write` hands this state a flat window made of the current
+     * chunk plus a small overlap of the previous window and rewinds the scan
+     * to the section start, so a terminator straddling two chunks (including
+     * the `--!>` form) is found exactly as in a whole-document parse.
      * @param c Current character code point.
      */
     private stateInCommentLike(c: number): void {
@@ -419,21 +428,34 @@ export default class Tokenizer {
         const isComment = this.currentSequence === Sequences.CommentEnd;
         const lead = isComment ? "--" : "]]";
 
+        /*
+         * Abruptly closed empty HTML comments: `<!-->` and `<!--->`.
+         *
+         * These close at the very first body character, which a chunk
+         * boundary can leave outside the dispatched cursor window (the scan
+         * below fast-forwards over the window's last character). Check the
+         * section start directly against the flat window so the result is
+         * identical for whole and chunked feeds.
+         */
         if (
             isComment &&
             !this.xmlMode &&
-            this.index === this.sectionStart
+            this.sectionStart >= offset &&
+            this.sectionStart < offset + buffer.length
         ) {
-            // Abruptly closed empty HTML comment: `<!-->` or `<!--->`.
-            if (c === CharCodes.Gt) {
+            const sectionLocal = this.sectionStart - offset;
+            if (buffer.charCodeAt(sectionLocal) === CharCodes.Gt) {
+                // `<!-->`: the `>` itself is the close.
+                this.index = this.sectionStart;
                 this.emitComment(0);
                 return;
             }
             if (
-                c === CharCodes.Dash &&
-                buffer.charCodeAt(this.index - offset + 1) === CharCodes.Gt
+                buffer.charCodeAt(sectionLocal) === CharCodes.Dash &&
+                buffer.charCodeAt(sectionLocal + 1) === CharCodes.Gt
             ) {
-                this.index++;
+                // `<!--->`: the leading `-` is consumed with the close.
+                this.index = this.sectionStart + 1;
                 this.emitComment(1);
                 return;
             }
@@ -469,23 +491,26 @@ export default class Tokenizer {
             from = hit + 1;
         }
 
-        // Remember how much of the terminator is already at the end of the input.
-        if (isComment) {
-            this.sequenceIndex = buffer.endsWith("--!")
-                ? 3
-                : buffer.endsWith("--")
-                  ? 2
-                  : buffer.endsWith("-")
-                    ? 1
-                    : 0;
-        } else {
-            this.sequenceIndex = buffer.endsWith("]]")
-                ? 2
-                : buffer.endsWith("]")
-                  ? 1
-                  : 0;
-        }
+        /*
+         * The pending terminator prefix at the end of the stream is computed
+         * once, at `end()`, from the final window's suffix — doing three
+         * `endsWith` checks per chunk would make comment-heavy, tiny-chunk
+         * feeds quadratic in call overhead.
+         */
         this.index = buffer.length + offset - 1;
+    }
+
+    /**
+     * Number of trailing characters that look like the start of a comment
+     * close (`-`, `--`, or `--!`) at the end of the input. Used when an
+     * unclosed comment is flushed at `end()`.
+     */
+    private trailingCommentOffset(): number {
+        const { buffer } = this;
+        if (buffer.endsWith("--!")) return 3;
+        if (buffer.endsWith("--")) return 2;
+        if (buffer.endsWith("-")) return 1;
+        return 0;
     }
 
     /**
@@ -729,14 +754,20 @@ export default class Tokenizer {
                 this.startEntity();
                 return;
             }
-            // Skip to the next quote or `&`, or the end of the buffer.
+            /*
+             * Skip the literal run up to the next closing quote or `&` in a
+             * single linear pass. Searching for the quote with a full-buffer
+             * `indexOf` on every entity would rescan the whole value (the
+             * quote only occurs at the end) and make entity-dense pages
+             * quadratic.
+             */
             const { buffer, offset } = this;
-            const from = this.index - offset + 1;
-            const quoteAt = buffer.indexOf(quote === CharCodes.DoubleQuote ? '"' : "'", from);
-            const ampAt = buffer.indexOf("&", from);
-            let index = buffer.length;
-            if (quoteAt >= 0) index = quoteAt;
-            if (ampAt >= 0 && ampAt < index) index = ampAt;
+            let index = this.index - offset + 1;
+            while (index < buffer.length) {
+                const next = buffer.charCodeAt(index);
+                if (next === quote || next === CharCodes.Amp) break;
+                index++;
+            }
             this.index = index + offset - 1;
         }
     }
@@ -903,28 +934,8 @@ export default class Tokenizer {
                 return;
             }
 
-            // Mark buffer as consumed.
+            // Mark the window as consumed.
             this.index = this.offset + this.buffer.length - 1;
-        }
-    }
-
-    /**
-     * Remove data that has already been consumed from the buffer.
-     */
-    private cleanup() {
-        // If we are inside of text or attributes, emit what we already have.
-        if (this.running && this.sectionStart !== this.index) {
-            if (
-                this.state === State.Text ||
-                this.state === State.InPlainText ||
-                (this.state === State.InSpecialTag && this.sequenceIndex === 0)
-            ) {
-                this.cbs.ontext(this.sectionStart, this.index);
-                this.sectionStart = this.index;
-            } else if (this.state === State.InAttributeValueNq) {
-                this.cbs.onattribdata(this.sectionStart, this.index);
-                this.sectionStart = this.index;
-            }
         }
     }
 
@@ -946,7 +957,7 @@ export default class Tokenizer {
                     break;
                 }
                 case State.InPlainText: {
-                    // Skip to end of buffer; cleanup() emits the text.
+                    // Skip to end of window; the trailing section is emitted at `end()`.
                     this.index = this.buffer.length + this.offset - 1;
                     break;
                 }
@@ -1049,7 +1060,6 @@ export default class Tokenizer {
             }
             this.index++;
         }
-        this.cleanup();
     }
 
     private finish() {
@@ -1085,9 +1095,7 @@ export default class Tokenizer {
                 this.cbs.oncomment(cdataStart, endIndex, 0);
             }
         } else {
-            const offset = this.xmlMode
-                ? 0
-                : Math.min(this.sequenceIndex, Sequences.CommentEnd.length - 1);
+            const offset = this.xmlMode ? 0 : this.trailingCommentOffset();
             this.cbs.oncomment(this.sectionStart, endIndex, offset);
         }
 
@@ -1211,30 +1219,51 @@ export default class Tokenizer {
         this.offset = 0;
     }
 
-    write(chunk: string): void {
-        const end = this.buffer.length + this.offset;
-        if (this.sectionStart < end && this.isKeptSection()) {
-            /*
-             * Comments, CDATA and quoted attribute values are matched on
-             * their terminator, which may straddle the chunk boundary.
-             */
-            this.buffer =
-                this.buffer.slice(this.sectionStart - this.offset) + chunk;
-            this.offset = this.sectionStart;
-            this.index = Math.max(this.sectionStart, end - 2);
-        } else {
-            this.offset += this.buffer.length;
-            this.buffer = chunk;
-        }
-        this.parse();
-    }
+    /**
+     * Characters of the previous window kept as overlap when a comment or
+     * CDATA terminator is scanned across a chunk boundary. The longest
+     * cross-boundary sequence that must be re-seen is `--!>` (lead `--`
+     * plus two lookahead characters); four characters covers it.
+     */
+    private static readonly WINDOW_OVERLAP = 4;
 
-    private isKeptSection(): boolean {
-        return (
-            this.state === State.InCommentLike ||
-            this.state === State.InAttributeValueDq ||
-            this.state === State.InAttributeValueSq
-        );
+    write(chunk: string): void {
+        if (!this.running) {
+            /*
+             * Paused: append to the current window. `resume` continues from
+             * the retained cursor, so every byte written during backpressure
+             * is parsed exactly once.
+             */
+            this.buffer += chunk;
+            return;
+        }
+
+        const globalEnd = this.offset + this.buffer.length;
+
+        if (this.state === State.InCommentLike && this.buffer.length > 0) {
+            // Flat window = a small tail of the previous window + the chunk.
+            // Rewind the cursor to the overlap start so the scan can match a
+            // terminator whose lead straddles the boundary, but never before
+            // the section start: the `<!--` opener itself contains `--` and
+            // must not be re-scanned as a terminator (matters for XML, where
+            // `<!-->` is an unterminated comment).
+            const overlap = Math.min(
+                Tokenizer.WINDOW_OVERLAP,
+                this.buffer.length,
+            );
+            this.buffer =
+                this.buffer.slice(this.buffer.length - overlap) + chunk;
+            this.offset = globalEnd - overlap;
+            this.index = Math.max(this.offset, this.sectionStart);
+        } else {
+            // Fresh flat window containing exactly this chunk. Indices stay
+            // global so the parser can map them onto its chunk queue.
+            this.offset = globalEnd;
+            this.buffer = chunk;
+            this.index = globalEnd;
+        }
+
+        this.parse();
     }
 
     end(): void {
@@ -1247,7 +1276,10 @@ export default class Tokenizer {
 
     resume(): void {
         this.running = true;
-        if (!this.finished && this.index < this.buffer.length + this.offset) {
+        if (
+            !this.finished &&
+            this.index < this.buffer.length + this.offset
+        ) {
             this.parse();
         }
     }

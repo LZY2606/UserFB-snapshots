@@ -299,10 +299,16 @@ export class Parser implements Callbacks {
     private readonly tokenizer: Tokenizer;
     private readonly options: ParserOptions;
 
+    /**
+     * Written chunks in order. `getSlice` maps tokenizer indices (positions in
+     * the logical concatenation) back onto these flat chunk strings. Keeping
+     * the pieces separate — rather than one string grown with repeated `+=`
+     * — avoids deep cons-string chains whose `slice`/`toLowerCase` calls get
+     * quadratic under tiny chunk sizes. Front chunks are shifted once their
+     * range is behind the current event.
+     */
     private readonly buffers: string[] = [];
     private bufferOffset = 0;
-    /** The index of the last written buffer. Used when resuming after a `pause()`. */
-    private writeIndex = 0;
     /** Indicates whether the parser has finished running / `.end` has been called. */
     private ended = false;
     /** The start index of the last event. */
@@ -525,7 +531,6 @@ export class Parser implements Callbacks {
 
     private shiftBuffer(): void {
         this.bufferOffset += this.buffers[0].length;
-        this.writeIndex--;
         this.buffers.shift();
     }
 
@@ -847,10 +852,9 @@ export class Parser implements Callbacks {
         this.endIndex = 0;
         this.cbs.onparserinit?.(this);
         this.buffers.length = 0;
+        this.bufferOffset = 0;
         this.foreignContext.length = 0;
         this.foreignContext.unshift(ForeignContext.None);
-        this.bufferOffset = 0;
-        this.writeIndex = 0;
         this.ended = false;
     }
 
@@ -866,6 +870,11 @@ export class Parser implements Callbacks {
 
     /**
      * Parses a chunk of data and calls the corresponding callbacks.
+     *
+     * The chunk is recorded in the slice-mapping queue and handed to the
+     * tokenizer. If the parser is paused the tokenizer retains the data but
+     * does not scan it; `resume` continues from the exact cursor, so chunks
+     * written while paused are never lost or replayed.
      * @param chunk Chunk to parse.
      */
     write(chunk: string): void {
@@ -874,28 +883,8 @@ export class Parser implements Callbacks {
             return;
         }
 
-        /*
-         * Sockets can hand us a few bytes at a time. Fold such fragments
-         * into the previous buffer so `getSlice` does not have to walk
-         * thousands of tiny strings.
-         */
-        const last = this.buffers.length - 1;
-        if (
-            last >= 0 &&
-            chunk.length < 64 &&
-            this.buffers[last].length < 2048
-        ) {
-            this.buffers[last] += chunk;
-        } else {
-            this.buffers.push(chunk);
-            if (this.tokenizer.running) {
-                // Count the chunk first, as a callback may call `reset()`.
-                this.writeIndex++;
-            }
-        }
-        if (this.tokenizer.running) {
-            this.tokenizer.write(chunk);
-        }
+        this.buffers.push(chunk);
+        this.tokenizer.write(chunk);
     }
 
     /**
@@ -921,18 +910,13 @@ export class Parser implements Callbacks {
     }
 
     /**
-     * Resumes parsing after `pause` was called.
+     * Resumes parsing after `pause` was called. Any chunks written while
+     * paused are already buffered in the tokenizer and are scanned now.
      */
     resume(): void {
         this.tokenizer.resume();
 
-        while (
-            this.tokenizer.running &&
-            this.writeIndex < this.buffers.length
-        ) {
-            this.tokenizer.write(this.buffers[this.writeIndex++]);
-        }
-
+        // If `end()` arrived while paused, finalize once the cursor drains.
         if (this.ended) this.tokenizer.end();
     }
 }
