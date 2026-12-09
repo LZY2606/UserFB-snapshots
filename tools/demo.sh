@@ -16,10 +16,6 @@ for spec in "--chunk 1" "--chunk 7" "--random 16 --seed 3"; do
 done
 python3 tools/mkbig.py 300000 > build/big.xml
 ls -l build/big.xml | awk '{print "big.xml bytes:", $5}'
-if [ "$(uname)" = Darwin ]; then
-  /usr/bin/time -l $BIN --quiet --chunk 65536 build/big.xml 2> build/time.txt
-  grep "maximum resident" build/time.txt
-else
-  /usr/bin/time -v $BIN --quiet --chunk 65536 build/big.xml 2> build/time.txt
-  grep "Maximum resident" build/time.txt
-fi
+# Peak RSS is measured inside the process via getrusage(), which is portable
+# and does not rely on /usr/bin/time (unavailable in some sandboxes).
+build/mem-rss --chunk 65536 build/big.xml

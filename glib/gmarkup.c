@@ -15,8 +15,8 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
  * Lesser General Public License for more details.
  *
- * You should have received a copy of the GNU Lesser General Public License
- * along with this library; if not, see <http://www.gnu.org/licenses/>.
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, see <http://www.gnu.org/licenses/>.
  */
 
 #include "config.h"
@@ -71,12 +71,50 @@ typedef struct
   gpointer prev_user_data;
 } GMarkupRecursionTracker;
 
+/*
+ * A user callback whose triggering byte was the last byte buffered.  Its
+ * position cannot be finalised until the next byte arrives (it might be a
+ * newline), so the callback is held back until the cursor has settled.  At
+ * genuine end of input there is no next byte, hence no newline to account
+ * for, and the held callback runs with the position as-is.  A draining
+ * consume ends the parse loop, so at most one event is ever held at a time.
+ *
+ * The plain text callback is not listed: it runs while the terminating '<'
+ * is still buffered, so its position is always finalised already.
+ */
+typedef enum
+{
+  DEFERRED_NONE,
+  DEFERRED_START_ELEMENT,
+  DEFERRED_END_ELEMENT,
+  DEFERRED_PASSTHROUGH
+} DeferredEvent;
+
 typedef struct
 {
   size_t lines; /* 1-based, in characters */
   size_t chars; /* 1-based, in characters */
   size_t offset; /* 0-based, in bytes */
 } MarkupLocation;
+
+/*
+ * A contiguous byte queue fed by g_markup_parse_context_parse().
+ *
+ * The whole point of this queue is that the parser always works on a
+ * single contiguous stream with one position cursor, instead of seeing a
+ * succession of independent caller buffers.  Bytes waiting for the rest of
+ * a syntactic token (a tag name split across two network packets, etc.) are
+ * retained here; everything already consumed is discarded.  Its size is
+ * therefore bounded by the largest incomplete token, not by the length of
+ * the document.
+ */
+typedef struct
+{
+  gchar *data;
+  gsize head;  /* index of the next byte to parse */
+  gsize tail;  /* one past the last valid byte */
+  gsize cap;   /* allocated size of data */
+} MarkupQueue;
 
 struct _GMarkupParseContext
 {
@@ -95,16 +133,17 @@ struct _GMarkupParseContext
   gpointer user_data;
   GDestroyNotify dnotify;
 
-  /* A piece of character data or an element that
-   * hasn't "ended" yet so we haven't yet called
-   * the callback for it.
+  /* Bytes not yet formed into a complete token (tag name, attribute
+   * name/value, text, passthrough).  A token that spans several feed
+   * calls is accumulated here until it can be emitted.
    */
   GString *partial_chunk;
-  GSList *spare_chunks;
+
+  /* Contiguous, not-yet-consumed input bytes. */
+  MarkupQueue queue;
 
   GSList *tag_stack;
   GSList *tag_stack_gstr;
-  GSList *spare_list_nodes;
 
   GString **attr_names;
   GString **attr_values;
@@ -113,18 +152,20 @@ struct _GMarkupParseContext
   gint cur_attr;
   gint alloc_attrs;
 
-  const gchar *current_text;
-  gssize       current_text_len;
-  const gchar *current_text_end;
-
-  /* used to save the start of the last interesting thingy */
-  const gchar *start;
-
-  const gchar *iter;
-
   guint document_empty : 1;
   guint parsing : 1;
   guint awaiting_pop : 1;
+  /* TRUE when the last buffered byte has been consumed but the newline
+   * status of the byte after it is not yet known.  Cleared by queue_settle()
+   * when the next feed() supplies that byte.
+   */
+  guint need_settle : 1;
+  /* A user callback held back while need_settle is set; run after settling.
+   * A draining consume ends the parse loop, so at most one is ever pending.
+   */
+  DeferredEvent deferred;
+  /* attr_end slot captured at a draining closing quote; corrected on settle. */
+  gint pending_attr_end;
   gint balance;
 
   /* subparser support */
@@ -132,32 +173,6 @@ struct _GMarkupParseContext
   const char *subparser_element;
   gpointer held_user_data;
 };
-
-/*
- * Helpers to reduce our allocation overhead, we have
- * a well defined allocation lifecycle.
- */
-static GSList *
-get_list_node (GMarkupParseContext *context, gpointer data)
-{
-  GSList *node;
-  if (context->spare_list_nodes != NULL)
-    {
-      node = context->spare_list_nodes;
-      context->spare_list_nodes = g_slist_remove_link (context->spare_list_nodes, node);
-    }
-  else
-    node = g_slist_alloc();
-  node->data = data;
-  return node;
-}
-
-static void
-free_list_node (GMarkupParseContext *context, GSList *node)
-{
-  node->data = NULL;
-  context->spare_list_nodes = g_slist_concat (node, context->spare_list_nodes);
-}
 
 /**
  * g_markup_parse_context_new:
@@ -202,8 +217,11 @@ g_markup_parse_context_new (const GMarkupParser *parser,
   context->tag_start.offset = 0;
 
   context->partial_chunk = NULL;
-  context->spare_chunks = NULL;
-  context->spare_list_nodes = NULL;
+
+  context->queue.data = NULL;
+  context->queue.head = 0;
+  context->queue.tail = 0;
+  context->queue.cap = 0;
 
   context->state = STATE_INITIAL;
   context->tag_stack = NULL;
@@ -215,17 +233,13 @@ g_markup_parse_context_new (const GMarkupParser *parser,
   context->cur_attr = -1;
   context->alloc_attrs = 0;
 
-  context->current_text = NULL;
-  context->current_text_len = -1;
-  context->current_text_end = NULL;
-
-  context->start = NULL;
-  context->iter = NULL;
-
   context->document_empty = TRUE;
   context->parsing = FALSE;
 
   context->awaiting_pop = FALSE;
+  context->need_settle = FALSE;
+  context->deferred = DEFERRED_NONE;
+  context->pending_attr_end = -1;
   context->subparser_stack = NULL;
   context->subparser_element = NULL;
 
@@ -314,11 +328,10 @@ g_markup_parse_context_free (GMarkupParseContext *context)
   g_slist_free_full (context->tag_stack_gstr, string_full_free);
   g_slist_free (context->tag_stack);
 
-  g_slist_free_full (context->spare_chunks, string_full_free);
-  g_slist_free (context->spare_list_nodes);
-
   if (context->partial_chunk)
     g_string_free (context->partial_chunk, TRUE);
+
+  g_free (context->queue.data);
 
   g_free (context);
 }
@@ -764,83 +777,161 @@ unescape_gstring_inplace (GMarkupParseContext  *context,
 }
 
 static inline gboolean
-advance_char (GMarkupParseContext *context)
-{
-  context->iter++;
-  context->pos.chars++;
-  context->pos.offset++;
-
-  if (G_UNLIKELY (context->iter == context->current_text_end))
-      return FALSE;
-
-  else if (G_UNLIKELY (*context->iter == '\n'))
-    {
-      context->pos.lines++;
-      context->pos.chars = 1;
-    }
-
-  return TRUE;
-}
-
-static inline gboolean
 xml_isspace (char c)
 {
   return c == ' ' || c == '\t' || c == '\n' || c == '\r';
 }
 
-static void
-skip_spaces (GMarkupParseContext *context)
+/* ---- Input queue ------------------------------------------------------- */
+
+/* The byte at the queue head, or -1 if the queue has been drained. */
+static inline int
+queue_peek (GMarkupParseContext *context)
 {
-  do
-    {
-      if (!xml_isspace (*context->iter))
-        return;
-    }
-  while (advance_char (context));
+  const MarkupQueue *q = &context->queue;
+
+  if (q->head == q->tail)
+    return -1;
+
+  return (guchar) q->data[q->head];
 }
 
-static void
-advance_to_name_end (GMarkupParseContext *context)
+/*
+ * Finalise the cursor once a byte that was beyond the end of the previous
+ * buffer (so its newline status was unknown) has arrived.
+ *
+ * The original cursor counts a newline when it moves *onto* the '\n' byte.
+ * When the next byte is already buffered, queue_consume() does this inline.
+ * At a feed boundary the next byte does not exist yet, so the decision is
+ * parked in need_settle and reconciled here.  Keeping this correction on a
+ * single contiguous stream makes the result identical for every feed()
+ * chunking, byte-at-a-time feeding included.
+ */
+static inline void
+queue_settle (GMarkupParseContext *context)
 {
-  do
-    {
-      if (IS_COMMON_NAME_END_CHAR (*(context->iter)))
-        return;
-      if (xml_isspace (*(context->iter)))
-        return;
-    }
-  while (advance_char (context));
-}
+  MarkupQueue *q = &context->queue;
 
-static void
-release_chunk (GMarkupParseContext *context, GString *str)
-{
-  GSList *node;
-  if (!str)
+  if (!context->need_settle || q->head == q->tail)
     return;
-  if (str->allocated_len > 256)
-    { /* large strings are unusual and worth freeing */
-      g_string_free (str, TRUE);
-      return;
+
+  if (q->data[q->head] == '\n')
+    {
+      context->pos.lines++;
+      context->pos.chars = 1;
+
+      /* An attribute end position snapshotted at the same boundary needs
+       * the identical correction.
+       */
+      if (context->pending_attr_end >= 0)
+        {
+          context->attr_end[context->pending_attr_end].lines++;
+          context->attr_end[context->pending_attr_end].chars = 1;
+        }
     }
-  g_string_truncate (str, 0);
-  node = get_list_node (context, str);
-  context->spare_chunks = g_slist_concat (node, context->spare_chunks);
+
+  context->pending_attr_end = -1;
+  context->need_settle = FALSE;
 }
+
+/*
+ * Consume the byte at the queue head and advance the document position by
+ * one byte.  There is a single cursor for the whole document, updated once
+ * per consumed byte, so the reported position never depends on how the
+ * caller split the feed() calls.
+ *
+ * If the following byte is already buffered, its newline effect (the
+ * original cursor counts a newline upon moving onto it) is applied here.
+ * Otherwise the decision is parked in need_settle until the next feed().
+ */
+static inline guchar
+queue_consume (GMarkupParseContext *context)
+{
+  MarkupQueue *q = &context->queue;
+  guchar c;
+
+  g_assert (q->head < q->tail);
+  g_assert (!context->need_settle);
+
+  c = (guchar) q->data[q->head++];
+
+  context->pos.offset++;
+  context->pos.chars++;
+
+  if (q->head < q->tail)
+    {
+      if (q->data[q->head] == '\n')
+        {
+          context->pos.lines++;
+          context->pos.chars = 1;
+        }
+    }
+  else
+    {
+      context->need_settle = TRUE;
+    }
+
+  return c;
+}
+
+static void
+queue_append (GMarkupParseContext *context,
+              const gchar         *text,
+              gsize                text_len)
+{
+  MarkupQueue *q = &context->queue;
+  gsize used;
+
+  if (text_len == 0)
+    return;
+
+  /* Reclaim the consumed prefix in place before growing the allocation. */
+  if (q->head > 0)
+    {
+      used = q->tail - q->head;
+
+      if (q->head >= q->cap / 2 || q->tail + text_len > q->cap)
+        {
+          memmove (q->data, q->data + q->head, used);
+          q->tail = used;
+          q->head = 0;
+        }
+    }
+
+  if (q->tail + text_len > q->cap)
+    {
+      gsize new_cap = q->cap ? q->cap : 4096;
+
+      while (new_cap < q->tail + text_len)
+        new_cap *= 2;
+
+      q->data = g_realloc (q->data, new_cap);
+      q->cap = new_cap;
+    }
+
+  memcpy (q->data + q->tail, text, text_len);
+  q->tail += text_len;
+
+  /* Reconcile the cursor if the previous feed ended on a byte boundary,
+   * then run any callback that was waiting for that reconciliation.
+   */
+  queue_settle (context);
+}
+
+/* ---- Partial token accumulation --------------------------------------- */
 
 static void
 add_to_partial (GMarkupParseContext *context,
-                const gchar         *text_start,
-                const gchar         *text_end)
+                gsize                range_start,
+                gsize                range_end)
 {
   if (context->partial_chunk == NULL)
-    { /* allocate a new chunk to parse into */
-      context->partial_chunk = g_string_sized_new (MAX (28, text_end - text_start));
-    }
+    context->partial_chunk = g_string_sized_new (MAX (28, range_end - range_start));
 
-  if (text_start != text_end)
+  if (range_end > range_start)
     g_string_append_len (context->partial_chunk,
-                         text_start, text_end - text_start);
+                         context->queue.data + range_start,
+                         range_end - range_start);
 }
 
 static inline void
@@ -883,8 +974,8 @@ push_partial_as_tag (GMarkupParseContext *context)
   GString *str = context->partial_chunk;
 
   /* sadly, this is exported by gmarkup_get_element_stack as-is */
-  context->tag_stack = g_slist_concat (get_list_node (context, str->str), context->tag_stack);
-  context->tag_stack_gstr = g_slist_concat (get_list_node (context, str), context->tag_stack_gstr);
+  context->tag_stack = g_slist_prepend (context->tag_stack, str->str);
+  context->tag_stack_gstr = g_slist_prepend (context->tag_stack_gstr, str);
 
   context->partial_chunk = NULL;
 }
@@ -896,11 +987,11 @@ pop_tag (GMarkupParseContext *context)
 
   nodea = context->tag_stack;
   nodeb = context->tag_stack_gstr;
-  release_chunk (context, nodeb->data);
-  context->tag_stack = g_slist_remove_link (context->tag_stack, nodea);
-  context->tag_stack_gstr = g_slist_remove_link (context->tag_stack_gstr, nodeb);
-  free_list_node (context, nodea);
-  free_list_node (context, nodeb);
+  g_string_free (nodeb->data, TRUE);
+  context->tag_stack = g_slist_next (nodea);
+  context->tag_stack_gstr = g_slist_next (nodeb);
+  g_slist_free_1 (nodea);
+  g_slist_free_1 (nodeb);
 }
 
 static void
@@ -965,8 +1056,10 @@ clear_attributes (GMarkupParseContext *context)
   for (; context->cur_attr >= 0; context->cur_attr--)
     {
       int pos = context->cur_attr;
-      release_chunk (context, context->attr_names[pos]);
-      release_chunk (context, context->attr_values[pos]);
+      if (context->attr_names[pos])
+        g_string_free (context->attr_names[pos], TRUE);
+      if (context->attr_values[pos])
+        g_string_free (context->attr_values[pos], TRUE);
       context->attr_names[pos] = context->attr_values[pos] = NULL;
     }
   g_assert (context->cur_attr == -1);
@@ -1081,6 +1174,126 @@ emit_end_element (GMarkupParseContext  *context,
   pop_tag (context);
 }
 
+/* Fire the passthrough (or CDATA-as-text) callback for partial_chunk. */
+static void
+emit_passthrough (GMarkupParseContext  *context,
+                  GError              **error)
+{
+  GError *tmp_error = NULL;
+
+  if (context->flags & G_MARKUP_TREAT_CDATA_AS_TEXT &&
+      strncmp (context->partial_chunk->str, "<![CDATA[", 9) == 0)
+    {
+      if (context->parser->text &&
+          text_validate (context,
+                         context->partial_chunk->str + 9,
+                         context->partial_chunk->len - 12,
+                         error))
+        (*context->parser->text) (context,
+                                  context->partial_chunk->str + 9,
+                                  context->partial_chunk->len - 12,
+                                  context->user_data,
+                                  &tmp_error);
+    }
+  else if (context->parser->passthrough &&
+           text_validate (context,
+                          context->partial_chunk->str,
+                          context->partial_chunk->len,
+                          error))
+    (*context->parser->passthrough) (context,
+                                     context->partial_chunk->str,
+                                     context->partial_chunk->len,
+                                     context->user_data,
+                                     &tmp_error);
+
+  truncate_partial (context);
+
+  if (tmp_error)
+    propagate_error (context, error, tmp_error);
+  else
+    context->state = STATE_AFTER_CLOSE_ANGLE;
+}
+
+/*
+ * Run a user callback that was held back because its triggering byte was the
+ * last one buffered.  Called either after queue_settle() (the next byte made
+ * the position final) or from end_parse() at genuine end of input (no next
+ * byte, hence no further newline to account for).
+ */
+static void
+run_deferred_event (GMarkupParseContext  *context,
+                    GError              **error)
+{
+  DeferredEvent event;
+
+  if (context->deferred == DEFERRED_NONE)
+    return;
+
+  event = context->deferred;
+  context->deferred = DEFERRED_NONE;
+  context->need_settle = FALSE;
+  context->pending_attr_end = -1;
+
+  switch (event)
+    {
+    case DEFERRED_START_ELEMENT:
+      emit_start_element (context, error);
+      break;
+
+    case DEFERRED_END_ELEMENT:
+      emit_end_element (context, error);
+      break;
+
+    case DEFERRED_PASSTHROUGH:
+      emit_passthrough (context, error);
+      break;
+
+    case DEFERRED_NONE:
+    default:
+      g_assert_not_reached ();
+      break;
+    }
+}
+
+/*
+ * Emit an element/passthrough event either now (cursor already settled) or
+ * after the next byte arrives (the triggering byte ended the current buffer).
+ */
+static void
+schedule_event (GMarkupParseContext  *context,
+                GError              **error,
+                DeferredEvent         event)
+{
+  context->deferred = event;
+
+  if (!context->need_settle)
+    run_deferred_event (context, error);
+}
+
+/* Skip XML whitespace at the queue head; stop at the first other byte. */
+static void
+skip_spaces (GMarkupParseContext *context)
+{
+  int c;
+
+  while ((c = queue_peek (context)) != -1 && xml_isspace ((char) c))
+    queue_consume (context);
+}
+
+/* Advance over a name (tag or attribute) up to its terminating byte. */
+static void
+advance_to_name_end (GMarkupParseContext *context)
+{
+  int c;
+
+  while ((c = queue_peek (context)) != -1)
+    {
+      if (IS_COMMON_NAME_END_CHAR (c) || xml_isspace ((char) c))
+        return;
+      queue_consume (context);
+    }
+}
+
 /**
  * g_markup_parse_context_parse:
  * @context: a #GMarkupParseContext
@@ -1105,7 +1318,7 @@ gboolean
 g_markup_parse_context_parse (GMarkupParseContext  *context,
                               const gchar          *text,
                               gssize                text_len,
-                              GError              **error)
+                              GError             **error)
 {
   g_return_val_if_fail (context != NULL, FALSE);
   g_return_val_if_fail (text != NULL, FALSE);
@@ -1120,20 +1333,29 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
 
   context->parsing = TRUE;
 
-  context->current_text = text;
-  context->current_text_len = text_len;
-  context->current_text_end = context->current_text + text_len;
-  context->iter = context->current_text;
-  context->start = context->iter;
+  /* Splice this chunk onto the single contiguous stream.  From here on
+   * the parser cannot tell chunk boundaries apart, which is what makes
+   * callback order and every reported position independent of how the
+   * caller chose to split the input.
+   */
+  queue_append (context, text, text_len);
 
-  while (context->iter != context->current_text_end)
+  /* A callback held at the previous feed boundary can run now that the
+   * byte deciding its line/column has arrived and the cursor has settled.
+   */
+  run_deferred_event (context, error);
+
+  while (context->state != STATE_ERROR && queue_peek (context) != -1)
     {
+      /* Queue index where the token currently being scanned starts. */
+      gsize token_start = context->queue.head;
+
       switch (context->state)
         {
         case STATE_INITIAL:
-          if ((guchar) *context->iter == 0xef)
+          if (queue_peek (context) == 0xef)
             {
-              advance_char (context);
+              queue_consume (context);
               context->state = STATE_AFTER_BOM1;
             }
           else
@@ -1143,9 +1365,9 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
           break;
 
         case STATE_AFTER_BOM1:
-          if ((guchar) *context->iter == 0xbb)
+          if (queue_peek (context) == 0xbb)
             {
-              advance_char (context);
+              queue_consume (context);
               context->state = STATE_AFTER_BOM2;
             }
           else
@@ -1158,9 +1380,9 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
           break;
 
         case STATE_AFTER_BOM2:
-          if ((guchar) *context->iter == 0xbf)
+          if (queue_peek (context) == 0xbf)
             {
-              advance_char (context);
+              queue_consume (context);
               context->state = STATE_START;
             }
           else
@@ -1180,17 +1402,20 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
           /* whitespace is ignored outside of any elements */
           skip_spaces (context);
 
-          if (context->iter != context->current_text_end)
+          if (queue_peek (context) != -1)
             {
-              if (*context->iter == '<')
+              if (queue_peek (context) == '<')
                 {
+                  MarkupLocation openangle_loc;
+
+                  /* location of the '<' itself */
+                  openangle_loc = context->pos;
+
                   /* Move after the open angle */
-                  advance_char (context);
+                  queue_consume (context);
 
                   context->state = STATE_AFTER_OPEN_ANGLE;
-
-                  /* this could start a passthrough */
-                  context->start = context->iter;
+                  context->tag_start = openangle_loc;
 
                   /* document is now non-empty */
                   context->document_empty = FALSE;
@@ -1209,47 +1434,47 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
           /* Possible next states: INSIDE_OPEN_TAG_NAME,
            *  AFTER_CLOSE_TAG_SLASH, INSIDE_PASSTHROUGH
            */
-          context->tag_start.lines = context->pos.lines;
-          context->tag_start.chars = context->pos.chars - 1;
-          context->tag_start.offset = context->pos.offset - 1;
+          {
+            int c = queue_peek (context);
 
-          if (*context->iter == '?' ||
-              *context->iter == '!')
-            {
-              /* include < in the passthrough */
-              const gchar *openangle = "<";
-              add_to_partial (context, openangle, openangle + 1);
-              context->start = context->iter;
-              context->balance = 1;
-              context->state = STATE_INSIDE_PASSTHROUGH;
-            }
-          else if (*context->iter == '/')
-            {
-              /* move after it */
-              advance_char (context);
+            if (c == '?' || c == '!')
+              {
+                const gchar *openangle = "<";
 
-              context->state = STATE_AFTER_CLOSE_TAG_SLASH;
-            }
-          else if (!IS_COMMON_NAME_END_CHAR (*(context->iter)))
-            {
-              context->state = STATE_INSIDE_OPEN_TAG_NAME;
+                /* include < in the passthrough */
+                if (context->partial_chunk == NULL)
+                  context->partial_chunk = g_string_sized_new (28);
+                g_string_append_len (context->partial_chunk, openangle, 1);
+                token_start = context->queue.head;
+                context->balance = 1;
+                context->state = STATE_INSIDE_PASSTHROUGH;
+              }
+            else if (c == '/')
+              {
+                /* move after it */
+                queue_consume (context);
 
-              /* start of tag name */
-              context->start = context->iter;
-            }
-          else
-            {
-              gchar buf[8];
+                context->state = STATE_AFTER_CLOSE_TAG_SLASH;
+              }
+            else if (!IS_COMMON_NAME_END_CHAR (c))
+              {
+                context->state = STATE_INSIDE_OPEN_TAG_NAME;
+                /* token_start already points at the first name byte */
+              }
+            else
+              {
+                gchar buf[8];
 
-              set_error (context,
-                         error,
-                         G_MARKUP_ERROR_PARSE,
-                         _("“%s” is not a valid character following "
-                           "a “<” character; it may not begin an "
-                           "element name"),
-                         utf8_str (context->iter,
-                                   context->current_text_end - context->iter, buf));
-            }
+                set_error (context,
+                           error,
+                           G_MARKUP_ERROR_PARSE,
+                           _("“%s” is not a valid character following "
+                             "a “<” character; it may not begin an "
+                             "element name"),
+                           utf8_str (context->queue.data + context->queue.head,
+                                     context->queue.tail - context->queue.head, buf));
+              }
+          }
           break;
 
           /* The AFTER_CLOSE_ANGLE state is actually sort of
@@ -1261,24 +1486,22 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
           /* Possible next states: INSIDE_TEXT, STATE_START */
           if (context->tag_stack == NULL)
             {
-              context->start = NULL;
               context->state = STATE_START;
             }
           else
             {
-              context->start = context->iter;
               context->state = STATE_INSIDE_TEXT;
             }
           break;
 
         case STATE_AFTER_ELISION_SLASH:
           /* Possible next state: AFTER_CLOSE_ANGLE */
-          if (*context->iter == '>')
+          if (queue_peek (context) == '>')
             {
               /* move after the close angle */
-              advance_char (context);
+              queue_consume (context);
               context->state = STATE_AFTER_CLOSE_ANGLE;
-              emit_end_element (context, error);
+              schedule_event (context, error, DEFERRED_END_ELEMENT);
             }
           else
             {
@@ -1289,8 +1512,8 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
                          G_MARKUP_ERROR_PARSE,
                          _("Odd character “%s”, expected a “>” character "
                            "to end the empty-element tag “%s”"),
-                         utf8_str (context->iter,
-                                   context->current_text_end - context->iter, buf),
+                         utf8_str (context->queue.data + context->queue.head,
+                                   context->queue.tail - context->queue.head, buf),
                          current_element (context));
             }
           break;
@@ -1298,47 +1521,32 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
         case STATE_INSIDE_OPEN_TAG_NAME:
           /* Possible next states: BETWEEN_ATTRIBUTES */
 
-          /* if there's a partial chunk then it's the first part of the
-           * tag name. If there's a context->start then it's the start
-           * of the tag name in current_text, the partial chunk goes
-           * before that start though.
+          /* The bytes of the name accumulated so far live in
+           * partial_chunk; token_start marks the new bytes in the queue.
            */
           advance_to_name_end (context);
+          add_to_partial (context, token_start, context->queue.head);
 
-          if (context->iter == context->current_text_end)
+          if (queue_peek (context) != -1)
             {
-              /* The name hasn't necessarily ended. Merge with
-               * partial chunk, leave state unchanged.
-               */
-              add_to_partial (context, context->start, context->iter);
-            }
-          else
-            {
-              /* The name has ended. Combine it with the partial chunk
-               * if any; push it on the stack; enter next state.
-               */
-              add_to_partial (context, context->start, context->iter);
+              /* The name has ended. Push it on the stack; enter next state. */
               push_partial_as_tag (context);
 
               context->state = STATE_BETWEEN_ATTRIBUTES;
-              context->start = NULL;
             }
           break;
 
         case STATE_INSIDE_ATTRIBUTE_NAME:
           /* Possible next states: AFTER_ATTRIBUTE_NAME */
 
-          if (!context->partial_chunk || context->partial_chunk->len == 0)
-            context->attr_start = context->pos;
-
           advance_to_name_end (context);
-          add_to_partial (context, context->start, context->iter);
+          add_to_partial (context, token_start, context->queue.head);
 
           /* read the full name, if we enter the equals sign state
            * then add the attribute to the list (without the value),
-           * otherwise store a partial chunk to be prepended later.
+           * otherwise keep the partial chunk to be prepended later.
            */
-          if (context->iter != context->current_text_end)
+          if (queue_peek (context) != -1)
             context->state = STATE_AFTER_ATTRIBUTE_NAME;
           break;
 
@@ -1347,11 +1555,9 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
 
           skip_spaces (context);
 
-          if (context->iter != context->current_text_end)
+          if (queue_peek (context) != -1)
             {
-              /* The name has ended. Combine it with the partial chunk
-               * if any; push it on the stack; enter next state.
-               */
+              /* The name has ended. */
               if (!name_validate (context, context->partial_chunk->str, error))
                 break;
 
@@ -1366,11 +1572,10 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
                 }
 
               context->partial_chunk = NULL;
-              context->start = NULL;
 
-              if (*context->iter == '=')
+              if (queue_peek (context) == '=')
                 {
-                  advance_char (context);
+                  queue_consume (context);
                   context->state = STATE_AFTER_ATTRIBUTE_EQUALS_SIGN;
                 }
               else
@@ -1382,8 +1587,8 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
                              G_MARKUP_ERROR_PARSE,
                              _("Odd character “%s”, expected a “=” after "
                                "attribute name “%s” of element “%s”"),
-                             utf8_str (context->iter,
-                                       context->current_text_end - context->iter, buf),
+                             utf8_str (context->queue.data + context->queue.head,
+                                       context->queue.tail - context->queue.head, buf),
                              current_attribute (context),
                              current_element (context));
 
@@ -1397,23 +1602,29 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
            */
           skip_spaces (context);
 
-          if (context->iter != context->current_text_end)
+          if (queue_peek (context) != -1)
             {
-              if (*context->iter == '/')
+              int c = queue_peek (context);
+
+              if (c == '/')
                 {
-                  advance_char (context);
+                  queue_consume (context);
                   context->state = STATE_AFTER_ELISION_SLASH;
                 }
-              else if (*context->iter == '>')
+              else if (c == '>')
                 {
-                  advance_char (context);
+                  queue_consume (context);
                   context->state = STATE_AFTER_CLOSE_ANGLE;
                 }
-              else if (!IS_COMMON_NAME_END_CHAR (*(context->iter)))
+              else if (!IS_COMMON_NAME_END_CHAR (c))
                 {
+                  /* First byte of the attribute name; record its
+                   * location exactly once, even if the rest of the
+                   * name arrives in later feed() calls.
+                   */
+                  context->attr_start = context->pos;
                   context->state = STATE_INSIDE_ATTRIBUTE_NAME;
-                  /* start of attribute name */
-                  context->start = context->iter;
+                  /* token_start already points at this byte */
                 }
               else
                 {
@@ -1427,8 +1638,8 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
                                "element “%s”, or optionally an attribute; "
                                "perhaps you used an invalid character in "
                                "an attribute name"),
-                             utf8_str (context->iter,
-                                       context->current_text_end - context->iter, buf),
+                             utf8_str (context->queue.data + context->queue.head,
+                                       context->queue.tail - context->queue.head, buf),
                              current_element (context));
                 }
 
@@ -1437,7 +1648,7 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
                */
               if (context->state == STATE_AFTER_ELISION_SLASH ||
                   context->state == STATE_AFTER_CLOSE_ANGLE)
-                emit_start_element (context, error);
+                schedule_event (context, error, DEFERRED_START_ELEMENT);
             }
           break;
 
@@ -1446,19 +1657,19 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
 
           skip_spaces (context);
 
-          if (context->iter != context->current_text_end)
+          if (queue_peek (context) != -1)
             {
-              if (*context->iter == '"')
+              int c = queue_peek (context);
+
+              if (c == '"')
                 {
-                  advance_char (context);
+                  queue_consume (context);
                   context->state = STATE_INSIDE_ATTRIBUTE_VALUE_DQ;
-                  context->start = context->iter;
                 }
-              else if (*context->iter == '\'')
+              else if (c == '\'')
                 {
-                  advance_char (context);
+                  queue_consume (context);
                   context->state = STATE_INSIDE_ATTRIBUTE_VALUE_SQ;
-                  context->start = context->iter;
                 }
               else
                 {
@@ -1470,8 +1681,8 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
                              _("Odd character “%s”, expected an open quote mark "
                                "after the equals sign when giving value for "
                                "attribute “%s” of element “%s”"),
-                             utf8_str (context->iter,
-                                       context->current_text_end - context->iter, buf),
+                             utf8_str (context->queue.data + context->queue.head,
+                                       context->queue.tail - context->queue.head, buf),
                              current_attribute (context),
                              current_element (context));
                 }
@@ -1483,117 +1694,100 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
           /* Possible next states: BETWEEN_ATTRIBUTES */
           {
             gchar delim;
+            int c;
 
             if (context->state == STATE_INSIDE_ATTRIBUTE_VALUE_SQ)
-              {
-                delim = '\'';
-              }
+              delim = '\'';
             else
-              {
-                delim = '"';
-              }
+              delim = '"';
 
-            do
+            while ((c = queue_peek (context)) != -1 && c != delim)
+              queue_consume (context);
+
+            add_to_partial (context, token_start, context->queue.head);
+
+            if (c == delim)
               {
-                if (*context->iter == delim)
-                  break;
+                gboolean is_ascii;
+
+                g_assert (context->cur_attr >= 0);
+
+                if (unescape_gstring_inplace (context, context->partial_chunk, &is_ascii, error) &&
+                    (is_ascii || text_validate (context, context->partial_chunk->str,
+                                                context->partial_chunk->len, error)))
+                  {
+                    /* success, advance past quote and set state. */
+                    context->attr_values[context->cur_attr] = context->partial_chunk;
+                    context->partial_chunk = NULL;
+                    queue_consume (context);
+                    context->attr_end[context->cur_attr] = context->pos;
+                    /* If the quote was the final buffered byte, whether the
+                     * next byte is a newline is not yet known; settle later.
+                     */
+                    if (context->need_settle)
+                      context->pending_attr_end = context->cur_attr;
+                    context->state = STATE_BETWEEN_ATTRIBUTES;
+                  }
+
+                truncate_partial (context);
               }
-            while (advance_char (context));
+            /* else the queue drained: keep the state and partial chunk. */
           }
-          if (context->iter == context->current_text_end)
-            {
-              /* The value hasn't necessarily ended. Merge with
-               * partial chunk, leave state unchanged.
-               */
-              add_to_partial (context, context->start, context->iter);
-            }
-          else
-            {
-              gboolean is_ascii;
-              /* The value has ended at the quote mark. Combine it
-               * with the partial chunk if any; set it for the current
-               * attribute.
-               */
-              add_to_partial (context, context->start, context->iter);
-
-              g_assert (context->cur_attr >= 0);
-
-              if (unescape_gstring_inplace (context, context->partial_chunk, &is_ascii, error) &&
-                  (is_ascii || text_validate (context, context->partial_chunk->str,
-                                              context->partial_chunk->len, error)))
-                {
-                  /* success, advance past quote and set state. */
-                  context->attr_values[context->cur_attr] = context->partial_chunk;
-                  context->partial_chunk = NULL;
-                  advance_char (context);
-                  context->attr_end[context->cur_attr] = context->pos;
-                  context->state = STATE_BETWEEN_ATTRIBUTES;
-                  context->start = NULL;
-                }
-
-              truncate_partial (context);
-            }
           break;
 
         case STATE_INSIDE_TEXT:
           /* Possible next states: AFTER_OPEN_ANGLE */
-          do
-            {
-              if (*context->iter == '<')
-                break;
-            }
-          while (advance_char (context));
+          {
+            int c;
 
-          /* The text hasn't necessarily ended. Merge with
-           * partial chunk, leave state unchanged.
-           */
+            while ((c = queue_peek (context)) != -1 && c != '<')
+              queue_consume (context);
 
-          add_to_partial (context, context->start, context->iter);
+            /* The text accumulated so far (possibly across many feeds). */
+            add_to_partial (context, token_start, context->queue.head);
 
-          if (context->iter != context->current_text_end)
-            {
-              gboolean is_ascii;
+            if (c == '<')
+              {
+                gboolean is_ascii;
 
-              /* The text has ended at the open angle. Call the text
-               * callback.
-               */
-              if (unescape_gstring_inplace (context, context->partial_chunk, &is_ascii, error) &&
-                  (is_ascii || text_validate (context, context->partial_chunk->str,
-                                              context->partial_chunk->len, error)))
-                {
-                  GError *tmp_error = NULL;
+                if (unescape_gstring_inplace (context, context->partial_chunk, &is_ascii, error) &&
+                    (is_ascii || text_validate (context, context->partial_chunk->str,
+                                                context->partial_chunk->len, error)))
+                  {
+                    GError *tmp_error = NULL;
 
-                  if (context->parser->text)
-                    (*context->parser->text) (context,
-                                              context->partial_chunk->str,
-                                              context->partial_chunk->len,
-                                              context->user_data,
-                                              &tmp_error);
+                    if (context->parser->text)
+                      (*context->parser->text) (context,
+                                                context->partial_chunk->str,
+                                                context->partial_chunk->len,
+                                                context->user_data,
+                                                &tmp_error);
 
-                  if (tmp_error == NULL)
-                    {
-                      /* advance past open angle and set state. */
-                      advance_char (context);
-                      context->state = STATE_AFTER_OPEN_ANGLE;
-                      /* could begin a passthrough */
-                      context->start = context->iter;
-                    }
-                  else
-                    propagate_error (context, error, tmp_error);
-                }
+                    if (tmp_error == NULL)
+                      {
+                        MarkupLocation openangle_loc = context->pos;
 
-              truncate_partial (context);
-            }
+                        /* advance past open angle */
+                        queue_consume (context);
+                        context->tag_start = openangle_loc;
+                        context->state = STATE_AFTER_OPEN_ANGLE;
+                      }
+                    else
+                      propagate_error (context, error, tmp_error);
+                  }
+
+                truncate_partial (context);
+              }
+            /* else the queue drained inside the text; keep accumulating. */
+          }
           break;
 
         case STATE_AFTER_CLOSE_TAG_SLASH:
           /* Possible next state: INSIDE_CLOSE_TAG_NAME */
-          if (!IS_COMMON_NAME_END_CHAR (*(context->iter)))
+          if (!IS_COMMON_NAME_END_CHAR (queue_peek (context)))
             {
               context->state = STATE_INSIDE_CLOSE_TAG_NAME;
-
-              /* start of tag name */
-              context->start = context->iter;
+              /* token_start already points at the first name byte */
             }
           else
             {
@@ -1605,19 +1799,19 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
                          _("“%s” is not a valid character following "
                            "the characters “</”; “%s” may not begin an "
                            "element name"),
-                         utf8_str (context->iter,
-                                   context->current_text_end - context->iter, buf),
-                         utf8_str (context->iter,
-                                   context->current_text_end - context->iter, buf));
+                         utf8_str (context->queue.data + context->queue.head,
+                                   context->queue.tail - context->queue.head, buf),
+                         utf8_str (context->queue.data + context->queue.head,
+                                   context->queue.tail - context->queue.head, buf));
             }
           break;
 
         case STATE_INSIDE_CLOSE_TAG_NAME:
           /* Possible next state: AFTER_CLOSE_TAG_NAME */
           advance_to_name_end (context);
-          add_to_partial (context, context->start, context->iter);
+          add_to_partial (context, token_start, context->queue.head);
 
-          if (context->iter != context->current_text_end)
+          if (queue_peek (context) != -1)
             context->state = STATE_AFTER_CLOSE_TAG_NAME;
           break;
 
@@ -1626,14 +1820,14 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
 
           skip_spaces (context);
 
-          if (context->iter != context->current_text_end)
+          if (queue_peek (context) != -1)
             {
               GString *close_name;
 
               close_name = context->partial_chunk;
               context->partial_chunk = NULL;
 
-              if (*context->iter != '>')
+              if (queue_peek (context) != '>')
                 {
                   gchar buf[8];
 
@@ -1643,8 +1837,8 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
                              _("“%s” is not a valid character following "
                                "the close element name “%s”; the allowed "
                                "character is “>”"),
-                             utf8_str (context->iter,
-                                       context->current_text_end - context->iter, buf),
+                             utf8_str (context->queue.data + context->queue.head,
+                                       context->queue.tail - context->queue.head, buf),
                              close_name->str);
                 }
               else if (context->tag_stack == NULL)
@@ -1668,11 +1862,10 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
                 }
               else
                 {
-                  advance_char (context);
+                  queue_consume (context);
                   context->state = STATE_AFTER_CLOSE_ANGLE;
-                  context->start = NULL;
 
-                  emit_end_element (context, error);
+                  schedule_event (context, error, DEFERRED_END_ELEMENT);
                 }
               context->partial_chunk = close_name;
               truncate_partial (context);
@@ -1681,96 +1874,69 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
 
         case STATE_INSIDE_PASSTHROUGH:
           /* Possible next state: AFTER_CLOSE_ANGLE */
-          do
-            {
-              if (*context->iter == '<')
-                context->balance++;
-              if (*context->iter == '>')
-                {
-                  gchar *str;
-                  gsize len;
+          {
+            int c;
 
-                  context->balance--;
-                  add_to_partial (context, context->start, context->iter);
-                  context->start = context->iter;
+            while ((c = queue_peek (context)) != -1)
+              {
+                if (c == '<')
+                  {
+                    context->balance++;
+                    queue_consume (context);
+                  }
+                else if (c == '>')
+                  {
+                    gchar *str;
+                    gsize len;
 
-                  str = context->partial_chunk->str;
-                  len = context->partial_chunk->len;
+                    context->balance--;
+                    add_to_partial (context, token_start, context->queue.head);
+                    token_start = context->queue.head;
 
-                  if (str[1] == '?' && str[len - 1] == '?')
-                    break;
-                  if (strncmp (str, "<!--", 4) == 0 &&
-                      strcmp (str + len - 2, "--") == 0)
-                    break;
-                  if (strncmp (str, "<![CDATA[", 9) == 0 &&
-                      strcmp (str + len - 2, "]]") == 0)
-                    break;
-                  if (strncmp (str, "<!DOCTYPE", 9) == 0 &&
-                      context->balance == 0)
-                    break;
-                }
-            }
-          while (advance_char (context));
+                    str = context->partial_chunk->str;
+                    len = context->partial_chunk->len;
 
-          if (context->iter == context->current_text_end)
-            {
-              /* The passthrough hasn't necessarily ended. Merge with
-               * partial chunk, leave state unchanged.
-               */
-               add_to_partial (context, context->start, context->iter);
-            }
-          else
-            {
-              /* The passthrough has ended at the close angle. Combine
-               * it with the partial chunk if any. Call the passthrough
-               * callback. Note that the open/close angles are
-               * included in the text of the passthrough.
-               */
-              GError *tmp_error = NULL;
+                    if (str[1] == '?' && str[len - 1] == '?')
+                      break;
+                    if (strncmp (str, "<!--", 4) == 0 &&
+                        strcmp (str + len - 2, "--") == 0)
+                      break;
+                    if (strncmp (str, "<![CDATA[", 9) == 0 &&
+                        strcmp (str + len - 2, "]]") == 0)
+                      break;
+                    if (strncmp (str, "<!DOCTYPE", 9) == 0 &&
+                        context->balance == 0)
+                      break;
 
-              advance_char (context); /* advance past close angle */
-              add_to_partial (context, context->start, context->iter);
+                    /* not the end of the passthrough; consume this '>' */
+                    queue_consume (context);
+                  }
+                else
+                  {
+                    queue_consume (context);
+                  }
+              }
 
-              if (context->flags & G_MARKUP_TREAT_CDATA_AS_TEXT &&
-                  strncmp (context->partial_chunk->str, "<![CDATA[", 9) == 0)
-                {
-                  if (context->parser->text &&
-                      text_validate (context,
-                                     context->partial_chunk->str + 9,
-                                     context->partial_chunk->len - 12,
-                                     error))
-                    (*context->parser->text) (context,
-                                              context->partial_chunk->str + 9,
-                                              context->partial_chunk->len - 12,
-                                              context->user_data,
-                                              &tmp_error);
-                }
-              else if (context->parser->passthrough &&
-                       text_validate (context,
-                                      context->partial_chunk->str,
-                                      context->partial_chunk->len,
-                                      error))
-                (*context->parser->passthrough) (context,
-                                                 context->partial_chunk->str,
-                                                 context->partial_chunk->len,
-                                                 context->user_data,
-                                                 &tmp_error);
+            if (c == -1)
+              {
+                /* The passthrough hasn't ended; retain everything seen. */
+                add_to_partial (context, token_start, context->queue.head);
+              }
+            else
+              {
+                /* The passthrough has ended at the close angle. The
+                 * open/close angles are included in the text.
+                 */
+                queue_consume (context); /* advance past close angle */
+                add_to_partial (context, token_start, context->queue.head);
 
-              truncate_partial (context);
-
-              if (tmp_error == NULL)
-                {
-                  context->state = STATE_AFTER_CLOSE_ANGLE;
-                  context->start = context->iter; /* could begin text */
-                }
-              else
-                propagate_error (context, error, tmp_error);
-            }
+                schedule_event (context, error, DEFERRED_PASSTHROUGH);
+              }
+          }
           break;
 
         case STATE_ERROR:
           goto finished;
-          break;
 
         default:
           g_assert_not_reached ();
@@ -1799,11 +1965,28 @@ g_markup_parse_context_parse (GMarkupParseContext  *context,
  */
 gboolean
 g_markup_parse_context_end_parse (GMarkupParseContext  *context,
-                                  GError              **error)
+                                  GError             **error)
 {
   g_return_val_if_fail (context != NULL, FALSE);
   g_return_val_if_fail (!context->parsing, FALSE);
   g_return_val_if_fail (context->state != STATE_ERROR, FALSE);
+
+  context->parsing = TRUE;
+
+  /* A callback waiting for a byte that will never arrive (the document ends
+   * here) runs with the position as-is: with no following byte there is no
+   * further newline to account for, exactly as in a whole-buffer parse.
+   */
+  context->need_settle = FALSE;
+  context->pending_attr_end = -1;
+  if (context->deferred != DEFERRED_NONE)
+    run_deferred_event (context, error);
+
+  if (context->state == STATE_ERROR)
+    {
+      context->parsing = FALSE;
+      return FALSE;
+    }
 
   if (context->partial_chunk != NULL)
     {
@@ -1815,10 +1998,9 @@ g_markup_parse_context_end_parse (GMarkupParseContext  *context,
     {
       set_error_literal (context, error, G_MARKUP_ERROR_EMPTY,
                          _("Document was empty or contained only whitespace"));
+      context->parsing = FALSE;
       return FALSE;
     }
-
-  context->parsing = TRUE;
 
   switch (context->state)
     {
@@ -1954,7 +2136,7 @@ g_markup_parse_context_get_element (GMarkupParseContext *context)
  *
  * This function is intended to be used in the start_element and
  * end_element handlers where g_markup_parse_context_get_element()
- * would merely return the name of the element that is being
+ * would merely return the element name that is being
  * processed.
  *
  * Returns: (element-type utf8): the element stack, which must not be modified
@@ -2159,9 +2341,9 @@ g_markup_parse_context_get_user_data (GMarkupParseContext *context)
  * The end tag matching the start tag for which this call was made is
  * handled by the previous parser (which is given its own user_data)
  * which is why g_markup_parse_context_pop() is provided to allow "one
- * last access" to the @user_data provided to this function. In the
- * case of error, the @user_data provided here is passed directly to
- * the error callback of the subparser and g_markup_parse_context_pop()
+ * last access" to the @user_data provided in this call. In the case
+ * of error, the @user_data provided here is passed directly to the
+ * error callback of the subparser and g_markup_parse_context_pop()
  * should not be called. In either case, if @user_data was allocated
  * then it ought to be freed from both of these locations.
  *
@@ -2173,7 +2355,7 @@ g_markup_parse_context_get_user_data (GMarkupParseContext *context)
  * As an example, see the following implementation of a simple
  * parser that counts the number of tags encountered.
  *
- * |[<!-- language="C" --> 
+ * |[<!-- language="C" -->
  * typedef struct
  * {
  *   gint tag_count;
@@ -2215,7 +2397,7 @@ g_markup_parse_context_get_user_data (GMarkupParseContext *context)
  * In order to allow this parser to be easily used as a subparser, the
  * following interface is provided:
  *
- * |[<!-- language="C" --> 
+ * |[<!-- language="C" -->
  * void
  * start_counting (GMarkupParseContext *context)
  * {
@@ -2240,7 +2422,7 @@ g_markup_parse_context_get_user_data (GMarkupParseContext *context)
  *
  * The subparser would then be used as follows:
  *
- * |[<!-- language="C" --> 
+ * |[<!-- language="C" -->
  * static void start_element (context, element_name, ...)
  * {
  *   if (strcmp (element_name, "count-these") == 0)
@@ -2252,7 +2434,7 @@ g_markup_parse_context_get_user_data (GMarkupParseContext *context)
  * static void end_element (context, element_name, ...)
  * {
  *   if (strcmp (element_name, "count-these") == 0)
- *     g_print ("Counted %d tags\n", end_counting (context));
+ *     g_markup_parse_context_pop (context);
  *
  *   // else, handle other tags...
  * }
@@ -2294,8 +2476,8 @@ g_markup_parse_context_push (GMarkupParseContext *context,
  * @user_data is provided directly to the callback in that case.
  *
  * This function is not intended to be directly called by users
- * interested in invoking subparsers. Instead, it is intended to
- * be used by the subparsers themselves to implement a higher-level
+ * interested in invoking subparsers. Instead, it is intended to be
+ * used by the subparsers themselves to implement a higher-level
  * interface.
  *
  * Returns: the user data passed to g_markup_parse_context_push()
@@ -2337,8 +2519,8 @@ g_markup_parse_context_pop (GMarkupParseContext *context)
  * 0xC286 - 0xC29F have to be escaped (excluding the surrogate blocks).
  * Corresponding Unicode code points are [0x7F-0x84] and [0x86-0x9F].
  *
- * So instead of using costly g_utf8_next_char or similar UTF8 functions, it's
- * better to read each byte, and make an exception for 0xC2XX.
+ * So instead of using costly g_utf8_next_char or similar UTF8 functions,
+ * it's better to read each byte, and make an exception for 0xC2XX.
  */
 static void
 append_escaped_text (GString     *str,
@@ -2597,10 +2779,10 @@ find_conversion (const char  *format,
 /**
  * g_markup_vprintf_escaped:
  * @format: printf() style format string
- * @args: variable argument list, similar to vprintf()
+ * @args: variable argument list, similar to va_list
  *
  * Formats the data in @args according to @format, escaping
- * all string and character arguments in the fashion
+ * all the string and character arguments in the fashion
  * of g_markup_escape_text(). See g_markup_printf_escaped().
  *
  * Returns: newly allocated result from formatting
@@ -2622,33 +2804,6 @@ g_markup_vprintf_escaped (const gchar *format,
   gchar *output2 = NULL;
   const char *p, *op1, *op2;
   va_list args2;
-
-  /* The technique here, is that we make two format strings that
-   * have the identical conversions in the identical order to the
-   * original strings, but differ in the text in-between. We
-   * then use the normal g_strdup_vprintf() to format the arguments
-   * with the two new format strings. By comparing the results,
-   * we can figure out what segments of the output come from
-   * the original format string, and what from the arguments,
-   * and thus know what portions of the string to escape.
-   *
-   * For instance, for:
-   *
-   *  g_markup_printf_escaped ("%s ate %d apples", "Susan & Fred", 5);
-   *
-   * We form the two format strings "%sX%dX" and %sY%sY". The results
-   * of formatting with those two strings are
-   *
-   * "%sX%dX" => "Susan & FredX5X"
-   * "%sY%dY" => "Susan & FredY5Y"
-   *
-   * To find the span of the first argument, we find the first position
-   * where the two arguments differ, which tells us that the first
-   * argument formatted to "Susan & Fred". We then escape that
-   * to "Susan & Fred" and join up with the intermediate portions
-   * of the format string and the second argument to get
-   * "Susan & Fred ate 5 apples".
-   */
 
   /* Create the two modified format strings
    */
@@ -2725,7 +2880,7 @@ g_markup_vprintf_escaped (const gchar *format,
       op2++;
     }
 
- cleanup:
+  cleanup:
   g_string_free (format1, TRUE);
   g_string_free (format2, TRUE);
   g_free (output1);
@@ -2741,21 +2896,21 @@ g_markup_vprintf_escaped (const gchar *format,
 
 /**
  * g_markup_printf_escaped:
- * @format: printf() style format string
- * @...: the arguments to insert in the format string
+ * @format: a printf-style format string
+ * @args: variable argument list, similar to va_list
  *
  * Formats arguments according to @format, escaping
- * all string and character arguments in the fashion
- * of g_markup_escape_text(). This is useful when you
+ * all the string and character arguments in the fashion
+ * of g_markup_escape_text().  This is useful when you
  * want to insert literal strings into XML-style markup
  * output, without having to worry that the strings
  * might themselves contain markup.
  *
- * |[<!-- language="C" --> 
+ * |[<!-- language="C" -->
  * const char *store = "Fortnum & Mason";
  * const char *item = "Tea";
  * char *output;
- * 
+ *
  * output = g_markup_printf_escaped ("<purchase>"
  *                                   "<store>%s</store>"
  *                                   "<item>%s</item>"
@@ -2769,7 +2924,7 @@ g_markup_vprintf_escaped (const gchar *format,
  * Since: 2.4
  */
 gchar *
-g_markup_printf_escaped (const gchar *format, ...)
+g_markup_printf_escaped (const char *format, ...)
 {
   char *result;
   va_list args;
@@ -2825,11 +2980,11 @@ g_markup_parse_boolean (const char  *string,
  * @G_MARKUP_COLLECT_STRDUP: as with %G_MARKUP_COLLECT_STRING, but
  *     expects a parameter of type (char **) and g_strdup()s the
  *     returned pointer. The pointer must be freed with g_free()
- * @G_MARKUP_COLLECT_BOOLEAN: expects a parameter of type (`gboolean *`)
+ * @G_MARKUP_COLLECT_BOOLEAN: expects a parameter of type (gboolean *)
  *     and parses the attribute value as a boolean. Sets %FALSE if the
  *     attribute isn't present. Valid boolean values consist of
- *     (case-insensitive) "false", "f", "no", "n", "0" and "true", "t",
- *     "yes", "y", "1"
+ *     (case-insensitive) "false", "f", "no", "n", "0" and "true",
+ *     "t", "yes", "y", "1"
  * @G_MARKUP_COLLECT_TRISTATE: as with %G_MARKUP_COLLECT_BOOLEAN, but
  *     in the case of a missing attribute a value is set that compares
  *     equal to neither %FALSE nor %TRUE %G_MARKUP_COLLECT_OPTIONAL is
@@ -2863,7 +3018,7 @@ g_markup_parse_boolean (const char  *string,
  * conditions and supporting boolean values.
  *
  * This utility function is not required to write a parser but can save
- * a lot of typing.
+ * you a lot of typing.
  *
  * The @element_name, @attribute_names, @attribute_values and @error
  * parameters passed to the start_element callback should be passed
@@ -2871,25 +3026,12 @@ g_markup_parse_boolean (const char  *string,
  *
  * Following these arguments is a list of "supported" attributes to collect.
  * It is an error to specify multiple attributes with the same name. If any
- * attribute not in the list appears in the @attribute_names array then an
- * unknown attribute error will result.
+ * attribute not in the list is given, an unknown attribute error will result.
  *
  * The #GMarkupCollectType field allows specifying the type of collection
- * to perform and if a given attribute must appear or is optional.
- *
- * The attribute name is simply the name of the attribute to collect.
- *
- * The pointer should be of the appropriate type (see the descriptions
- * under #GMarkupCollectType) and may be %NULL in case a particular
- * attribute is to be allowed but ignored.
- *
- * This function deals with issuing errors for missing attributes
- * (of type %G_MARKUP_ERROR_MISSING_ATTRIBUTE), unknown attributes
- * (of type %G_MARKUP_ERROR_UNKNOWN_ATTRIBUTE) and duplicate
- * attributes (of type %G_MARKUP_ERROR_INVALID_CONTENT) as well
- * as parse errors for boolean-valued attributes (again of type
- * %G_MARKUP_ERROR_INVALID_CONTENT). In all of these cases %FALSE
- * will be returned and @error will be set as appropriate.
+ * to be performed in case the given attribute must appear or is optional.
+ * In the case of the missing attribute, a default value
+ * is set depending on what value type is used
  *
  * Returns: %TRUE if successful
  *
@@ -3045,7 +3187,7 @@ g_markup_collect_attributes (const gchar         *element_name,
         /* attribute not collected:  could be caused by two things.
          *
          * 1) it doesn't exist in our list of attributes
-         * 2) it existed but was matched by a duplicate attribute earlier
+         * 2) it existed but was matched by duplicate attribute earlier
          *
          * find out.
          */
