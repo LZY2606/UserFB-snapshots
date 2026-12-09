@@ -130,6 +130,9 @@ do {                                                                            
 #define HASH_INITIAL_NUM_BUCKETS_LOG2 5U /* lg2 of initial number of buckets */
 #define HASH_BKT_CAPACITY_THRESH 10U     /* expand when bucket count reaches */
 
+/* 2^32 / golden ratio; multiplier for the Fibonacci bucket hash below. */
+#define HASH_FIB_GOLDEN 2654435769U
+
 /* calculate the element whose hash handle address is hhp */
 #define ELMT_FROM_HH(tbl,hhp) ((void*)(((char*)(hhp)) - ((tbl)->hho)))
 /* calculate the hash handle from element address elp */
@@ -429,7 +432,14 @@ do {                                                                            
 
 #define HASH_TO_BKT(hashv,num_bkts,bkt)                                          \
 do {                                                                             \
-  bkt = ((hashv) & ((num_bkts) - 1U));                                           \
+  /* Knuth multiplicative (Fibonacci) hashing.  num_bkts is always a power of   \
+   * two.  The 32x32 product is first reduced modulo 2^32; multiplying that by   \
+   * num_bkts and taking the high 32 bits yields the top log2(num_bkts) bits of  \
+   * the product, and cannot overflow 64 bits (num_bkts <= 2^32).  Unlike a      \
+   * low-bit mask this spreads hashes whose low bits carry little entropy, e.g.  \
+   * NIC RSS hashes where the low bits only encode the receive queue. */         \
+  uint32_t _hb_fib = (uint32_t)(hashv) * (uint32_t)HASH_FIB_GOLDEN;              \
+  (bkt) = (unsigned)(((uint64_t)_hb_fib * (uint64_t)(num_bkts)) >> 32);          \
 } while (0)
 
 /* delete "delptr" from the hash table.
@@ -883,89 +893,229 @@ do {                                                                            
 } while (0)
 
 
-/* This is an adaptation of Simon Tatham's O(n log(n)) mergesort */
-/* Note that HASH_SORT assumes the hash handle name to be hh.
- * HASH_SRT was added to allow the hash handle name to be passed in. */
+/* Number of consecutive one-sided merge wins before switching from linear
+ * comparisons to binary galloping in the adaptive HASH_SRT merge. */
+#define HASH_SORT_MIN_GALLOP 7U
+
+/* HASH_SORT assumes the hash handle name to be hh.
+ * HASH_SRT was added to allow the hash handle name to be passed in.
+ *
+ * HASH_SRT is a stable sort.  When scratch memory can be allocated it first
+ * detects the natural ascending runs already present in the app-order list
+ * (a periodic re-sort of a table that only changed slightly is almost fully
+ * sorted, so there are few such runs) and merges them adaptively: short
+ * stretches use ordinary comparisons, while a run that wins
+ * HASH_SORT_MIN_GALLOP times in a row is extended with a binary (galloping)
+ * search instead of one comparison per element.  Inputs without useful
+ * structure, or a failed scratch allocation, fall back to the original
+ * Simon Tatham O(n log n) bottom-up linked-list mergesort below. */
 #define HASH_SORT(head,cmpfcn) HASH_SRT(hh,head,cmpfcn)
 #define HASH_SRT(hh,head,cmpfcn)                                                 \
 do {                                                                             \
   unsigned _hs_i;                                                                \
   unsigned _hs_looping,_hs_nmerges,_hs_insize,_hs_psize,_hs_qsize;               \
   struct UT_hash_handle *_hs_p, *_hs_q, *_hs_e, *_hs_list, *_hs_tail;            \
+  unsigned _z_n, _z_nruns, _z_i, _z_r, _z_outruns;                               \
+  unsigned _z_p, _z_pend, _z_q, _z_qend, _z_k, _z_pwins, _z_qwins;               \
+  unsigned _z_lo, _z_hi, _z_m;                                                   \
+  size_t _z_ptrb, _z_runb, _z_blocksz;                                           \
+  char *_z_block;                                                                \
+  void **_z_elt, **_z_tmp, **_z_src, **_z_dst, **_z_swap;                        \
+  unsigned *_z_runs;                                                             \
   if (head != NULL) {                                                            \
-    _hs_insize = 1;                                                              \
-    _hs_looping = 1;                                                             \
-    _hs_list = &((head)->hh);                                                    \
-    while (_hs_looping != 0U) {                                                  \
-      _hs_p = _hs_list;                                                          \
-      _hs_list = NULL;                                                           \
-      _hs_tail = NULL;                                                           \
-      _hs_nmerges = 0;                                                           \
-      while (_hs_p != NULL) {                                                    \
-        _hs_nmerges++;                                                           \
-        _hs_q = _hs_p;                                                           \
-        _hs_psize = 0;                                                           \
-        for (_hs_i = 0; _hs_i < _hs_insize; ++_hs_i) {                           \
-          _hs_psize++;                                                           \
-          _hs_q = ((_hs_q->next != NULL) ?                                       \
-            HH_FROM_ELMT((head)->hh.tbl, _hs_q->next) : NULL);                   \
-          if (_hs_q == NULL) {                                                   \
-            break;                                                               \
-          }                                                                      \
+    _z_n = (head)->hh.tbl->num_items;                                            \
+    _z_block = NULL;                                                             \
+    if (_z_n >= 2U) {                                                            \
+      _z_ptrb = (size_t)_z_n * sizeof(void *);                                   \
+      _z_runb = (((size_t)(_z_n + 1U) * sizeof(unsigned))                        \
+                 + (sizeof(void *) - 1U)) & ~(sizeof(void *) - 1U);              \
+      _z_blocksz = (2U * _z_ptrb) + _z_runb;                                     \
+      _z_block = (char *)uthash_malloc(_z_blocksz);                              \
+    }                                                                            \
+    if (_z_block != NULL) {                                                      \
+      _z_elt = (void **)_z_block;                                                \
+      _z_tmp = (void **)(_z_block + _z_ptrb);                                    \
+      _z_runs = (unsigned *)(_z_block + (2U * _z_ptrb));                         \
+      {                                                                          \
+        struct UT_hash_handle *_z_walk = &((head)->hh);                          \
+        for (_z_i = 0; _z_i < _z_n; _z_i++) {                                    \
+          _z_elt[_z_i] = ELMT_FROM_HH((head)->hh.tbl, _z_walk);                  \
+          _z_walk = ((_z_walk->next != NULL) ?                                   \
+            HH_FROM_ELMT((head)->hh.tbl, _z_walk->next) : NULL);                 \
         }                                                                        \
-        _hs_qsize = _hs_insize;                                                  \
-        while ((_hs_psize != 0U) || ((_hs_qsize != 0U) && (_hs_q != NULL))) {    \
-          if (_hs_psize == 0U) {                                                 \
-            _hs_e = _hs_q;                                                       \
+      }                                                                          \
+      /* detect natural ascending runs (stable: equals do not break a run) */   \
+      _z_nruns = 0U;                                                             \
+      _z_runs[_z_nruns++] = 0U;                                                  \
+      for (_z_i = 1U; _z_i < _z_n; _z_i++) {                                     \
+        if (cmpfcn(DECLTYPE(head)(_z_elt[_z_i - 1U]),                            \
+                   DECLTYPE(head)(_z_elt[_z_i])) > 0) {                          \
+          _z_runs[_z_nruns++] = _z_i;                                            \
+        }                                                                        \
+      }                                                                          \
+      _z_runs[_z_nruns] = _z_n;                                                  \
+    }                                                                            \
+    if ((_z_block != NULL) && ((_z_nruns * 4U) <= _z_n)) {                       \
+      /* adaptive natural-run mergesort over the element arrays */              \
+      _z_src = _z_elt;                                                           \
+      _z_dst = _z_tmp;                                                           \
+      while (_z_nruns > 1U) {                                                    \
+        _z_outruns = 0U;                                                         \
+        for (_z_r = 0U; (_z_r + 1U) < _z_nruns; _z_r += 2U) {                    \
+          _z_p = _z_runs[_z_r];                                                  \
+          _z_pend = _z_runs[_z_r + 1U];                                          \
+          _z_q = _z_pend;                                                        \
+          _z_qend = _z_runs[_z_r + 2U];                                          \
+          _z_k = _z_p;                                                           \
+          while ((_z_p < _z_pend) && (_z_q < _z_qend)) {                         \
+            _z_pwins = 0U; _z_qwins = 0U;                                        \
+            while ((_z_p < _z_pend) && (_z_q < _z_qend) &&                       \
+                   (_z_pwins < HASH_SORT_MIN_GALLOP) &&                           \
+                   (_z_qwins < HASH_SORT_MIN_GALLOP)) {                          \
+              if (cmpfcn(DECLTYPE(head)(_z_src[_z_p]),                           \
+                         DECLTYPE(head)(_z_src[_z_q])) <= 0) {                   \
+                _z_dst[_z_k++] = _z_src[_z_p++];                                 \
+                _z_pwins++; _z_qwins = 0U;                                       \
+              } else {                                                           \
+                _z_dst[_z_k++] = _z_src[_z_q++];                                 \
+                _z_qwins++; _z_pwins = 0U;                                       \
+              }                                                                  \
+            }                                                                    \
+            if (_z_pwins >= HASH_SORT_MIN_GALLOP) {                              \
+              /* first position in the p-run strictly after src[q] */           \
+              _z_lo = _z_p; _z_hi = _z_pend;                                     \
+              while (_z_lo < _z_hi) {                                            \
+                _z_m = _z_lo + ((_z_hi - _z_lo) / 2U);                           \
+                if (cmpfcn(DECLTYPE(head)(_z_src[_z_m]),                         \
+                           DECLTYPE(head)(_z_src[_z_q])) > 0) {                  \
+                  _z_hi = _z_m;                                                  \
+                } else {                                                         \
+                  _z_lo = _z_m + 1U;                                             \
+                }                                                                \
+              }                                                                  \
+              while (_z_p < _z_lo) _z_dst[_z_k++] = _z_src[_z_p++];              \
+            } else if (_z_qwins >= HASH_SORT_MIN_GALLOP) {                       \
+              /* lower bound in the q-run: first position not before src[p] */   \
+              _z_lo = _z_q; _z_hi = _z_qend;                                     \
+              while (_z_lo < _z_hi) {                                            \
+                _z_m = _z_lo + ((_z_hi - _z_lo) / 2U);                           \
+                if (cmpfcn(DECLTYPE(head)(_z_src[_z_p]),                         \
+                           DECLTYPE(head)(_z_src[_z_m])) <= 0) {                 \
+                  _z_hi = _z_m;                                                  \
+                } else {                                                         \
+                  _z_lo = _z_m + 1U;                                             \
+                }                                                                \
+              }                                                                  \
+              while (_z_q < _z_lo) _z_dst[_z_k++] = _z_src[_z_q++];              \
+            }                                                                    \
+          }                                                                      \
+          while (_z_p < _z_pend) _z_dst[_z_k++] = _z_src[_z_p++];                \
+          while (_z_q < _z_qend) _z_dst[_z_k++] = _z_src[_z_q++];                \
+          _z_runs[_z_outruns++] = _z_runs[_z_r];                                 \
+        }                                                                        \
+        if ((_z_nruns & 1U) != 0U) {                                             \
+          for (_z_i = _z_runs[_z_nruns - 1U]; _z_i < _z_n; _z_i++) {             \
+            _z_dst[_z_i] = _z_src[_z_i];                                         \
+          }                                                                      \
+          _z_runs[_z_outruns++] = _z_runs[_z_nruns - 1U];                        \
+        }                                                                        \
+        _z_runs[_z_outruns] = _z_n;                                              \
+        _z_nruns = _z_outruns;                                                   \
+        _z_swap = _z_src; _z_src = _z_dst; _z_dst = _z_swap;                     \
+      }                                                                          \
+      if (_z_src != _z_elt) {                                                    \
+        for (_z_i = 0U; _z_i < _z_n; _z_i++) _z_elt[_z_i] = _z_src[_z_i];        \
+      }                                                                          \
+      /* rebuild the app-order doubly-linked list from the sorted array */      \
+      for (_z_i = 0U; _z_i < _z_n; _z_i++) {                                     \
+        struct UT_hash_handle *_z_hhp =                                          \
+          HH_FROM_ELMT((head)->hh.tbl, _z_elt[_z_i]);                            \
+        _z_hhp->prev = (_z_i > 0U) ? _z_elt[_z_i - 1U] : NULL;                   \
+        _z_hhp->next = ((_z_i + 1U) < _z_n) ? _z_elt[_z_i + 1U] : NULL;          \
+      }                                                                          \
+      (head)->hh.tbl->tail =                                                     \
+        HH_FROM_ELMT((head)->hh.tbl, _z_elt[_z_n - 1U]);                         \
+      DECLTYPE_ASSIGN(head, _z_elt[0]);                                          \
+      uthash_free(_z_block, _z_blocksz);                                         \
+    } else {                                                                     \
+      /* fallback: original bottom-up linked-list mergesort */                   \
+      if (_z_block != NULL) {                                                    \
+        uthash_free(_z_block, _z_blocksz);                                       \
+      }                                                                          \
+      _hs_insize = 1;                                                            \
+      _hs_looping = 1;                                                           \
+      _hs_list = &((head)->hh);                                                  \
+      while (_hs_looping != 0U) {                                                \
+        _hs_p = _hs_list;                                                        \
+        _hs_list = NULL;                                                         \
+        _hs_tail = NULL;                                                         \
+        _hs_nmerges = 0;                                                         \
+        while (_hs_p != NULL) {                                                  \
+          _hs_nmerges++;                                                         \
+          _hs_q = _hs_p;                                                         \
+          _hs_psize = 0;                                                         \
+          for (_hs_i = 0; _hs_i < _hs_insize; ++_hs_i) {                         \
+            _hs_psize++;                                                         \
             _hs_q = ((_hs_q->next != NULL) ?                                     \
               HH_FROM_ELMT((head)->hh.tbl, _hs_q->next) : NULL);                 \
-            _hs_qsize--;                                                         \
-          } else if ((_hs_qsize == 0U) || (_hs_q == NULL)) {                     \
-            _hs_e = _hs_p;                                                       \
-            if (_hs_p != NULL) {                                                 \
-              _hs_p = ((_hs_p->next != NULL) ?                                   \
-                HH_FROM_ELMT((head)->hh.tbl, _hs_p->next) : NULL);               \
+            if (_hs_q == NULL) {                                                 \
+              break;                                                             \
             }                                                                    \
-            _hs_psize--;                                                         \
-          } else if ((cmpfcn(                                                    \
-                DECLTYPE(head)(ELMT_FROM_HH((head)->hh.tbl, _hs_p)),             \
-                DECLTYPE(head)(ELMT_FROM_HH((head)->hh.tbl, _hs_q))              \
-                )) <= 0) {                                                       \
-            _hs_e = _hs_p;                                                       \
-            if (_hs_p != NULL) {                                                 \
-              _hs_p = ((_hs_p->next != NULL) ?                                   \
-                HH_FROM_ELMT((head)->hh.tbl, _hs_p->next) : NULL);               \
+          }                                                                      \
+          _hs_qsize = _hs_insize;                                                \
+          while ((_hs_psize != 0U) || ((_hs_qsize != 0U) && (_hs_q != NULL))) {  \
+            if (_hs_psize == 0U) {                                               \
+              _hs_e = _hs_q;                                                     \
+              _hs_q = ((_hs_q->next != NULL) ?                                   \
+                HH_FROM_ELMT((head)->hh.tbl, _hs_q->next) : NULL);               \
+              _hs_qsize--;                                                       \
+            } else if ((_hs_qsize == 0U) || (_hs_q == NULL)) {                   \
+              _hs_e = _hs_p;                                                     \
+              if (_hs_p != NULL) {                                               \
+                _hs_p = ((_hs_p->next != NULL) ?                                 \
+                  HH_FROM_ELMT((head)->hh.tbl, _hs_p->next) : NULL);             \
+              }                                                                  \
+              _hs_psize--;                                                       \
+            } else if ((cmpfcn(                                                  \
+                  DECLTYPE(head)(ELMT_FROM_HH((head)->hh.tbl, _hs_p)),           \
+                  DECLTYPE(head)(ELMT_FROM_HH((head)->hh.tbl, _hs_q))            \
+                  )) <= 0) {                                                     \
+              _hs_e = _hs_p;                                                     \
+              if (_hs_p != NULL) {                                               \
+                _hs_p = ((_hs_p->next != NULL) ?                                 \
+                  HH_FROM_ELMT((head)->hh.tbl, _hs_p->next) : NULL);             \
+              }                                                                  \
+              _hs_psize--;                                                       \
+            } else {                                                             \
+              _hs_e = _hs_q;                                                     \
+              _hs_q = ((_hs_q->next != NULL) ?                                   \
+                HH_FROM_ELMT((head)->hh.tbl, _hs_q->next) : NULL);               \
+              _hs_qsize--;                                                       \
             }                                                                    \
-            _hs_psize--;                                                         \
-          } else {                                                               \
-            _hs_e = _hs_q;                                                       \
-            _hs_q = ((_hs_q->next != NULL) ?                                     \
-              HH_FROM_ELMT((head)->hh.tbl, _hs_q->next) : NULL);                 \
-            _hs_qsize--;                                                         \
+            if ( _hs_tail != NULL ) {                                            \
+              _hs_tail->next = ((_hs_e != NULL) ?                                \
+                ELMT_FROM_HH((head)->hh.tbl, _hs_e) : NULL);                     \
+            } else {                                                             \
+              _hs_list = _hs_e;                                                  \
+            }                                                                    \
+            if (_hs_e != NULL) {                                                 \
+              _hs_e->prev = ((_hs_tail != NULL) ?                                \
+                ELMT_FROM_HH((head)->hh.tbl, _hs_tail) : NULL);                  \
+            }                                                                    \
+            _hs_tail = _hs_e;                                                    \
           }                                                                      \
-          if ( _hs_tail != NULL ) {                                              \
-            _hs_tail->next = ((_hs_e != NULL) ?                                  \
-              ELMT_FROM_HH((head)->hh.tbl, _hs_e) : NULL);                       \
-          } else {                                                               \
-            _hs_list = _hs_e;                                                    \
-          }                                                                      \
-          if (_hs_e != NULL) {                                                   \
-            _hs_e->prev = ((_hs_tail != NULL) ?                                  \
-              ELMT_FROM_HH((head)->hh.tbl, _hs_tail) : NULL);                    \
-          }                                                                      \
-          _hs_tail = _hs_e;                                                      \
+          _hs_p = _hs_q;                                                         \
         }                                                                        \
-        _hs_p = _hs_q;                                                           \
+        if (_hs_tail != NULL) {                                                  \
+          _hs_tail->next = NULL;                                                 \
+        }                                                                        \
+        if (_hs_nmerges <= 1U) {                                                 \
+          _hs_looping = 0;                                                       \
+          (head)->hh.tbl->tail = _hs_tail;                                       \
+          DECLTYPE_ASSIGN(head, ELMT_FROM_HH((head)->hh.tbl, _hs_list));         \
+        }                                                                        \
+        _hs_insize *= 2U;                                                        \
       }                                                                          \
-      if (_hs_tail != NULL) {                                                    \
-        _hs_tail->next = NULL;                                                   \
-      }                                                                          \
-      if (_hs_nmerges <= 1U) {                                                   \
-        _hs_looping = 0;                                                         \
-        (head)->hh.tbl->tail = _hs_tail;                                         \
-        DECLTYPE_ASSIGN(head, ELMT_FROM_HH((head)->hh.tbl, _hs_list));           \
-      }                                                                          \
-      _hs_insize *= 2U;                                                          \
     }                                                                            \
     HASH_FSCK(hh, head, "HASH_SRT");                                             \
   }                                                                              \

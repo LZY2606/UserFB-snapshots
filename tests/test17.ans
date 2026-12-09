@@ -10,6 +10,15 @@ user 1, cookie 1
 user 0, cookie 0
 sorting
 called for a:9, b:8
+called for a:8, b:7
+called for a:7, b:6
+called for a:6, b:5
+called for a:5, b:4
+called for a:4, b:3
+called for a:3, b:2
+called for a:2, b:1
+called for a:1, b:0
+called for a:9, b:8
 called for a:7, b:6
 called for a:5, b:4
 called for a:3, b:2
@@ -57,6 +66,26 @@ user 12, cookie 144
 user 11, cookie 121
 user 10, cookie 100
 sorting
+called for a:0, b:1
+called for a:1, b:2
+called for a:2, b:3
+called for a:3, b:4
+called for a:4, b:5
+called for a:5, b:6
+called for a:6, b:7
+called for a:7, b:8
+called for a:8, b:9
+called for a:9, b:20
+called for a:20, b:19
+called for a:19, b:18
+called for a:18, b:17
+called for a:17, b:16
+called for a:16, b:15
+called for a:15, b:14
+called for a:14, b:13
+called for a:13, b:12
+called for a:12, b:11
+called for a:11, b:10
 called for a:0, b:1
 called for a:2, b:3
 called for a:4, b:5
