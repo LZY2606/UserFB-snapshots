@@ -82,6 +82,11 @@ class container_periodic_base : public unitcell, public voro_base {
 		/** An array holding information about periodic image
 		 * construction at a given location. */
 		char *img;
+		/** For radical (poly) periodic containers, this array holds the
+		 * maximum particle radius stored in each block (including
+		 * lazily created periodic image blocks). Null for regular
+		 * containers. */
+		double *brmax;
 		/** The initial amount of memory to allocate for particles
 		 * for each block. */
 		const int init_mem;
@@ -635,11 +640,12 @@ class container_periodic_poly : public container_periodic_base, public radius_po
 		inline bool compute_ghost_cell(v_cell &c,double x,double y,double z,double r) {
 			int ijk;
 			put_locate_block(ijk,x,y,z);
-			double *pp=p[ijk]+4*co[ijk]++,tm=max_radius;
+			double *pp=p[ijk]+4*co[ijk]++,tm=max_radius,tbm=brmax[ijk];
 			*(pp++)=x;*(pp++)=y;*(pp++)=z;*pp=r;
 			if(r>max_radius) max_radius=r;
+			if(r>brmax[ijk]) brmax[ijk]=r;
 			bool q=compute_cell(c,ijk,co[ijk]-1);
-			co[ijk]--;max_radius=tm;
+			co[ijk]--;max_radius=tm;brmax[ijk]=tbm;
 			return q;
 		}
 		void print_custom(const char *format,FILE *fp=stdout);

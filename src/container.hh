@@ -154,6 +154,13 @@ class container_base : public voro_base, public wall_list {
 		 * more is allocated using the add_particle_memory() function.
 		 */
 		int *mem;
+		/** For radical (poly) containers, this array holds the maximum
+		 * particle radius stored in each computational block. It lets
+		 * the block search use tight per-block radius bounds instead of
+		 * the global maximum, which is important when a few very large
+		 * inclusions are mixed into a mostly small-particle packing.
+		 * For regular containers it is left null. */
+		double *brmax;
 		/** The amount of memory in the array structure for each
 		 * particle. This is set to 3 when the basic class is
 		 * initialized, so that the array holds (x,y,z) positions. If
@@ -710,11 +717,12 @@ class container_poly : public container_base, public radius_poly {
 		inline bool compute_ghost_cell(v_cell &c,double x,double y,double z,double r) {
 			int ijk;
 			if(put_locate_block(ijk,x,y,z)) {
-				double *pp=p[ijk]+4*co[ijk]++,tm=max_radius;
+				double *pp=p[ijk]+4*co[ijk]++,tm=max_radius,tbm=brmax[ijk];
 				*(pp++)=x;*(pp++)=y;*(pp++)=z;*pp=r;
 				if(r>max_radius) max_radius=r;
+				if(r>brmax[ijk]) brmax[ijk]=r;
 				bool q=compute_cell(c,ijk,co[ijk]-1);
-				co[ijk]--;max_radius=tm;
+				co[ijk]--;max_radius=tm;brmax[ijk]=tbm;
 				return q;
 			}
 			return false;

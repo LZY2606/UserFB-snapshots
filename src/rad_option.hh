@@ -71,6 +71,10 @@ class radius_mono {
 		 * \return True if the cell could possibly cut the cell, false
 		 * otherwise. */
 		inline bool r_scale_check(double &rs,double mrs,int ijk,int q) {return rs<mrs;}
+		/** Block-level cutoff using the maximum radius actually stored
+		 * in a single block (instead of the global maximum). For the
+		 * monodisperse policy the radius is irrelevant. */
+		inline bool r_ctest_blk(double cmin,double cmax,double mrs,double Rb) {(void)cmax;(void)Rb;return cmin>mrs;}
 };
 
 /**  \brief Class containing all of the routines that are specific to computing
@@ -153,6 +157,22 @@ class radius_poly {
 			double trs=rs;
 			rs+=r_rad-ppr[ijk][4*q+3]*ppr[ijk][4*q+3];
 			return rs<=0||rs*rs<mrs*trs;
+		}
+		/** Per-block counterpart of r_ctest(), using the maximum radius
+		 * stored in the particular block being tested. The bound is
+		 * valid because every particle in the block has radius at most
+		 * Rb. Unlike the global bound, Rb can be smaller than the cell
+		 * particle's own radius, so the quadratic cutoff is minimized
+		 * over the whole interval of squared distances from the cell
+		 * centre to the block ([cmin,cmax]) rather than evaluated at
+		 * the nearest corner alone. */
+		inline bool r_ctest_blk(double cmin,double cmax,double mrs,double Rb) {
+			double a=r_rad-Rb*Rb;
+			if(cmin+a<=0.0) return false;
+			double tv=0.5*mrs-a;
+			double tc=tv<cmin?cmin:(tv>cmax?cmax:tv);
+			double q=tc+a;
+			return q*q>mrs*tc;
 		}
 	private:
 		double r_rad,r_mul,r_val;

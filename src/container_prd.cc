@@ -32,7 +32,7 @@ container_periodic_base::container_periodic_base(double bx_,double bxy_,double b
 	voro_base(nx_,ny_,nz_,bx_/nx_,by_/ny_,bz_/nz_), max_len_sq(unit_voro.max_radius_squared()),
 	ey(int(max_uv_y*ysp+1)), ez(int(max_uv_z*zsp+1)), wy(ny+ey), wz(nz+ez),
 	oy(ny+2*ey), oz(nz+2*ez), oxyz(nx*oy*oz), id(new int*[oxyz]), p(new double*[oxyz]),
-	co(new int[oxyz]), mem(new int[oxyz]), img(new char[oxyz]), init_mem(init_mem_), ps(ps_) {
+	co(new int[oxyz]), mem(new int[oxyz]), img(new char[oxyz]), brmax(0), init_mem(init_mem_), ps(ps_) {
 	int i,j,k,l;
 
 	// Clear the global arrays
@@ -60,6 +60,7 @@ container_periodic_base::~container_periodic_base() {
 	delete [] co;
 	delete [] id;
 	delete [] p;
+	delete [] brmax;
 }
 
 /** The class constructor sets up the geometry of container.
@@ -86,7 +87,7 @@ container_periodic::container_periodic(double bx_,double bxy_,double by_,double 
 container_periodic_poly::container_periodic_poly(double bx_,double bxy_,double by_,double bxz_,double byz_,double bz_,
 	int nx_,int ny_,int nz_,int init_mem_)
 	: container_periodic_base(bx_,bxy_,by_,bxz_,byz_,bz_,nx_,ny_,nz_,init_mem_,4),
-	vc(*this,2*nx_+1,2*ey+1,2*ez+1) {ppr=p;}
+	vc(*this,2*nx_+1,2*ey+1,2*ez+1) {ppr=p; brmax=new double[oxyz]();}
 
 /** Put a particle into the correct region of the container.
  * \param[in] n the numerical ID of the inserted particle.
@@ -112,6 +113,7 @@ void container_periodic_poly::put(int n,double x,double y,double z,double r) {
 	double *pp=p[ijk]+4*co[ijk]++;
 	*(pp++)=x;*(pp++)=y;*(pp++)=z;*pp=r;
 	if(max_radius<r) max_radius=r;
+		if(r>brmax[ijk]) brmax[ijk]=r;
 }
 
 /** Put a particle into the correct region of the container.
@@ -145,6 +147,7 @@ void container_periodic_poly::put(int n,double x,double y,double z,double r,int 
 	double *pp=p[ijk]+4*co[ijk]++;
 	*(pp++)=x;*(pp++)=y;*(pp++)=z;*pp=r;
 	if(max_radius<r) max_radius=r;
+		if(r>brmax[ijk]) brmax[ijk]=r;
 }
 
 /** Put a particle into the correct region of the container, also recording
@@ -175,6 +178,7 @@ void container_periodic_poly::put(particle_order &vo,int n,double x,double y,dou
 	double *pp=p[ijk]+4*co[ijk]++;
 	*(pp++)=x;*(pp++)=y;*(pp++)=z;*pp=r;
 	if(max_radius<r) max_radius=r;
+		if(r>brmax[ijk]) brmax[ijk]=r;
 }
 
 /** Takes a particle position vector and computes the region index into which
@@ -460,7 +464,8 @@ void container_periodic::clear() {
  * to zero. */
 void container_periodic_poly::clear() {
 	for(int *cop=co;cop<co+oxyz;cop++) *cop=0;
-	char *cp=img;while(cp<img+oxyz) *(cp++)=0;	
+	char *cp=img;while(cp<img+oxyz) *(cp++)=0;
+	for(double *rbp=brmax;rbp<brmax+oxyz;rbp++) *rbp=0;
 	max_radius=0;
 }
 
@@ -770,6 +775,10 @@ void container_periodic_base::put_image(int reg,int fijk,int l,double dx,double 
 	*(p1++)=*(p2++)+dy;
 	*p1=*p2+dz;
 	if(ps==4) *(++p1)=*(++p2);
+	if(ps==4&&brmax) {
+		double rr=p[reg][4*co[reg]+3];
+		if(rr>brmax[reg]) brmax[reg]=rr;
+	}
 	id[reg][co[reg]++]=id[fijk][l];
 }
 

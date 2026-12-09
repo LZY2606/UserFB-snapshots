@@ -408,25 +408,22 @@ bool voro_compute<c_class>::compute_cell(v_cell &c,int ijk,int s,int ci,int cj,i
 		// those particles which can't possibly intersect the block.
 		if(co[ijk]>0) {
 			l=0;x2=x-qx;y2=y-qy;z2=z-qz;
-			if(!con.r_ctest(crs,mrs)) {
-				do {
-					x1=p[ijk][ps*l]-x2;
-					y1=p[ijk][ps*l+1]-y2;
-					z1=p[ijk][ps*l+2]-z2;
-					rs=con.r_scale(x1*x1+y1*y1+z1*z1,ijk,l);
-					if(!c.nplane(x1,y1,z1,rs,id[ijk][l])) return false;
-					l++;
-				} while (l<co[ijk]);
-			} else {
-				do {
-					x1=p[ijk][ps*l]-x2;
-					y1=p[ijk][ps*l+1]-y2;
-					z1=p[ijk][ps*l+2]-z2;
-					rs=x1*x1+y1*y1+z1*z1;
-					if(con.r_scale_check(rs,mrs,ijk,l)&&!c.nplane(x1,y1,z1,rs,id[ijk][l])) return false;
-					l++;
-				} while (l<co[ijk]);
-			}
+			// Apply the per-particle radius cutoff before the plane
+			// clipping routine. The check is a necessary condition for
+			// the plane to intersect the cell's bounding sphere, so
+			// skipping failed particles cannot change the cell. Using the
+			// actual particle radius is crucial for radical tessellations
+			// with a few very large inclusions, where the global radius
+			// bound otherwise makes every cell explore far too many
+			// blocks and plane tests.
+			do {
+				x1=p[ijk][ps*l]-x2;
+				y1=p[ijk][ps*l+1]-y2;
+				z1=p[ijk][ps*l+2]-z2;
+				rs=x1*x1+y1*y1+z1*z1;
+				if(con.r_scale_check(rs,mrs,ijk,l)&&!c.nplane(x1,y1,z1,rs,id[ijk][l])) return false;
+				l++;
+			} while (l<co[ijk]);
 		}
 	} while(g<f);
 
@@ -494,25 +491,22 @@ bool voro_compute<c_class>::compute_cell(v_cell &c,int ijk,int s,int ci,int cj,i
 		// those particles which can't possibly intersect the block.
 		if(co[ijk]>0) {
 			l=0;x2=x-qx;y2=y-qy;z2=z-qz;
-			if(!con.r_ctest(crs,mrs)) {
-				do {
-					x1=p[ijk][ps*l]-x2;
-					y1=p[ijk][ps*l+1]-y2;
-					z1=p[ijk][ps*l+2]-z2;
-					rs=con.r_scale(x1*x1+y1*y1+z1*z1,ijk,l);
-					if(!c.nplane(x1,y1,z1,rs,id[ijk][l])) return false;
-					l++;
-				} while (l<co[ijk]);
-			} else {
-				do {
-					x1=p[ijk][ps*l]-x2;
-					y1=p[ijk][ps*l+1]-y2;
-					z1=p[ijk][ps*l+2]-z2;
-					rs=x1*x1+y1*y1+z1*z1;
-					if(con.r_scale_check(rs,mrs,ijk,l)&&!c.nplane(x1,y1,z1,rs,id[ijk][l])) return false;
-					l++;
-				} while (l<co[ijk]);
-			}
+			// Apply the per-particle radius cutoff before the plane
+			// clipping routine. The check is a necessary condition for
+			// the plane to intersect the cell's bounding sphere, so
+			// skipping failed particles cannot change the cell. Using the
+			// actual particle radius is crucial for radical tessellations
+			// with a few very large inclusions, where the global radius
+			// bound otherwise makes every cell explore far too many
+			// blocks and plane tests.
+			do {
+				x1=p[ijk][ps*l]-x2;
+				y1=p[ijk][ps*l+1]-y2;
+				z1=p[ijk][ps*l+2]-z2;
+				rs=x1*x1+y1*y1+z1*z1;
+				if(con.r_scale_check(rs,mrs,ijk,l)&&!c.nplane(x1,y1,z1,rs,id[ijk][l])) return false;
+				l++;
+			} while (l<co[ijk]);
 		}
 
 		// If there might not be enough memory on the list for these
@@ -543,6 +537,41 @@ bool voro_compute<c_class>::compute_cell(v_cell &c,int ijk,int s,int ci,int cj,i
 		xlo=(ei-i)*boxx-fx;xhi=xlo+boxx;
 		ylo=(ej-j)*boxy-fy;yhi=ylo+boxy;
 		zlo=(ek-k)*boxz-fz;zhi=zlo+boxz;
+
+		// Resolve the container block (and any periodic image
+		// displacement) and the maximum radius of its particles.
+		ijk=con.region_index(ci,cj,ck,ei,ej,ek,qx,qy,qz,disp);
+		double Rb=con.brmax?con.brmax[ijk]:0.0;
+
+		// Squared distance from the cell centre to the nearest and
+		// farthest points of this block.
+		double ddx=xlo>0?xlo:(xhi<0?-xhi:0.0);
+		double ddy=ylo>0?ylo:(yhi<0?-yhi:0.0);
+		double ddz=zlo>0?zlo:(zhi<0?-zhi:0.0);
+		double crs_min=ddx*ddx+ddy*ddy+ddz*ddz;
+		double fxx=xlo>=0?xhi:(xhi<=0?-xlo:(-xlo>xhi?-xlo:xhi));
+		double fyy=ylo>=0?yhi:(yhi<=0?-ylo:(-ylo>yhi?-ylo:yhi));
+		double fzz=zlo>=0?zhi:(zhi<=0?-zlo:(-zlo>zhi?-zlo:zhi));
+		double crs_max=fxx*fxx+fyy*fyy+fzz*fzz;
+
+		// The global-radius cutoff is the same conservative bound used by
+		// the worklist termination. Beyond it no particle (including the
+		// largest ones anywhere in the container) can cut the cell, so
+		// this branch and its neighbours can be dropped.
+		if(con.r_ctest(crs_min,mrs)) continue;
+
+		// The per-block radius bound is much tighter for the common case
+		// of a block holding only small particles. When it rejects the
+		// block over the whole possible distance interval, skip the costly
+		// corner/edge/face intersection tests and the particle scan. The
+		// block's neighbours are still expanded so that a few very large
+		// particles in adjacent blocks remain reachable across a shell of
+		// tightly-pruned small blocks.
+		if(con.r_ctest_blk(crs_min,crs_max,mrs,Rb)) {
+			if((qu_s<=qu_e?(qu_l-qu_e)+(qu_s-qu):qu_s-qu_e)<18) add_list_memory(qu_s,qu_e);
+			add_to_mask(ei,ej,ek,qu_e);
+			continue;
+		}
 
 		// Carry out plane tests to see if any particle in this block
 		// could possibly intersect the cell
@@ -590,21 +619,19 @@ bool voro_compute<c_class>::compute_cell(v_cell &c,int ijk,int s,int ci,int cj,i
 			}
 		}
 
-		// Now compute the region that we are going to test over, and
-		// set a displacement vector for the periodic cases
-		ijk=con.region_index(ci,cj,ck,ei,ej,ek,qx,qy,qz,disp);
-
-		// Loop over all the elements in the block to test for cuts. It
-		// would be possible to exclude some of these cases by testing
-		// against mrs, but this will probably not save time.
+		// Loop over all the elements in the block to test for cuts. The
+		// per-particle radius cutoff is applied first; mrs is only
+		// refreshed at intervals, but the cell only shrinks as planes are
+		// added, so the cached value is an upper bound and the check
+		// remains a safe necessary-condition test.
 		if(co[ijk]>0) {
 			l=0;x2=x-qx;y2=y-qy;z2=z-qz;
 			do {
 				x1=p[ijk][ps*l]-x2;
 				y1=p[ijk][ps*l+1]-y2;
 				z1=p[ijk][ps*l+2]-z2;
-				rs=con.r_scale(x1*x1+y1*y1+z1*z1,ijk,l);
-				if(!c.nplane(x1,y1,z1,rs,id[ijk][l])) return false;
+				rs=x1*x1+y1*y1+z1*z1;
+				if(con.r_scale_check(rs,mrs,ijk,l)&&!c.nplane(x1,y1,z1,rs,id[ijk][l])) return false;
 				l++;
 			} while (l<co[ijk]);
 		}
