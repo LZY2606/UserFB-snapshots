@@ -5,7 +5,10 @@
 #include <gkyl_alloc.h>
 #include <gkyl_alloc_flags_priv.h>
 #include <gkyl_array_ops.h>
+#include <gkyl_dg_advection.h>
+#include <gkyl_dg_advection_priv.h>
 #include <gkyl_hyper_dg.h>
+#include <gkyl_hyper_dg_fused.h>
 #include <gkyl_hyper_dg_priv.h>
 #include <gkyl_range.h>
 #include <gkyl_util.h>
@@ -59,6 +62,25 @@ gkyl_hyper_dg_advance(
     return;
   }
 #endif
+
+  // Fast path for the single-threaded 2D serendipity p=2 periodic passive
+  // advection slice (rt_dg_swirl_2x). The specialized compact surface
+  // kernels are called directly from a lean cell loop (no equation-wrapper
+  // indirection); the volume term and CFL rate are unchanged. It is only
+  // selected for the exact kernel pair and the all-periodic configuration;
+  // every other setup keeps the generic loop below.
+  if (!up->use_gpu && up->ndim == 2 && up->num_basis == 8 &&
+      up->num_up_dirs == 2 && up->update_dirs[0] == 0 && up->update_dirs[1] == 1 &&
+      up->zero_flux_flags[0] == 0 && up->zero_flux_flags[1] == 0 &&
+      up->zero_flux_flags[2] == 0 && up->zero_flux_flags[3] == 0) {
+    struct dg_advection *adv = container_of(
+      (struct gkyl_dg_eqn *)up->equation, struct dg_advection, eqn);
+    if (adv->surf[0] == advection_surfx_2x_ser_p2 &&
+        adv->surf[1] == advection_surfy_2x_ser_p2) {
+      gkyl_hyper_dg_2xserp2_fused_advance(up, update_range, fIn, cflrate, rhs);
+      return;
+    }
+  }
 
   int ndim = up->ndim;
   int idxl[GKYL_MAX_DIM], idxc[GKYL_MAX_DIM], idxr[GKYL_MAX_DIM], idx_edge[GKYL_MAX_DIM];
