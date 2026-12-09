@@ -386,17 +386,17 @@ class robin_hash : private Hash, private KeyEqual, private GrowthPolicy {
       ((sizeof(tsl::detail_robin_hash::bucket_entry<value_type, true>) ==
         sizeof(tsl::detail_robin_hash::bucket_entry<value_type, false>)) &&
        (sizeof(std::size_t) == sizeof(truncated_hash_type) ||
-        is_power_of_two_policy<GrowthPolicy>::value) &&
-       // Don't store the hash for primitive types with default hash.
-       (!std::is_arithmetic<key_type>::value ||
-        !std::is_same<Hash, std::hash<key_type>>::value));
+        is_power_of_two_policy<GrowthPolicy>::value));
 
   /**
-   * Only use the stored hash on lookup if we are explicitly asked. We are not
-   * sure how slow the KeyEqual operation is. An extra comparison may slow
-   * things down with a fast KeyEqual.
+   * Use the stored hash on lookup whenever one is stored. A mismatch of the
+   * truncated hash rules out a key without calling `KeyEqual`, which is the
+   * operation we want to minimize for expensive user-provided comparison
+   * functions. The stored hash is the low 32 bits of the internally mixed
+   * hash, so this is just a pre-filter: the full `KeyEqual` check still runs
+   * on candidates whose truncated hashes match.
    */
-  static constexpr bool USE_STORED_HASH_ON_LOOKUP = StoreHash;
+  static constexpr bool USE_STORED_HASH_ON_LOOKUP = STORE_HASH;
 
   /**
    * We can only use the hash on rehash if the size of the hash type is the same
@@ -846,51 +846,104 @@ class robin_hash : private Hash, private KeyEqual, private GrowthPolicy {
       }
     }
 
-    if (last_mutable == end()) {
-      m_try_shrink_on_next_insert = true;
-      return end();
-    }
+    /*
+     * Buckets the erased range covered. `last_mutable == end()` means the
+     * erased range is a suffix of the bucket array, which is still a
+     * contiguous arc once the bucket array is seen as a ring.
+     */
+    const std::size_t first_bucket =
+        static_cast<std::size_t>(first_mutable.m_bucket - m_buckets);
+    const bool erased_up_to_end = (last_mutable == m_buckets + m_bucket_count);
+    const std::size_t last_bucket =
+        erased_up_to_end
+            ? m_bucket_count
+            : static_cast<std::size_t>(last_mutable.m_bucket - m_buckets);
+
+    const std::size_t erased_nb_buckets = last_bucket - first_bucket;
 
     /*
-     * Backward shift on the values which come after the deleted values.
+     * Backward shift on the values which come after the erased range.
      * We try to move the values closer to their ideal bucket.
+     *
+     * The bucket array is treated as a ring: a value whose probe sequence
+     * crosses bucket 0 can only be reached through the tail of the array.
+     * Not wrapping the shift around would leave such values in the tail
+     * after their cluster head has been erased, which makes them
+     * unreachable.
+     *
+     * `space` is the number of contiguous empty buckets directly preceding
+     * the `ito_move_closer_value` cursor. It starts as the erased range and
+     * shrinks to the skipped part of the array each time a value is moved
+     * as close as possible to its ideal bucket.
      */
-    std::size_t icloser_bucket =
-        static_cast<std::size_t>(first_mutable.m_bucket - m_buckets);
     std::size_t ito_move_closer_value =
-        static_cast<std::size_t>(last_mutable.m_bucket - m_buckets);
-    tsl_rh_assert(ito_move_closer_value > icloser_bucket);
+        (erased_up_to_end) ? 0 : last_bucket % m_bucket_count;
+    std::size_t space = erased_nb_buckets;
 
-    const std::size_t ireturn_bucket =
-        ito_move_closer_value -
-        std::min(
-            ito_move_closer_value - icloser_bucket,
-            std::size_t(
-                m_buckets[ito_move_closer_value].dist_from_ideal_bucket()));
+    /*
+     * If the erased range is at the end of the array, the next element in
+     * iteration order is `end()`; values shifted into the tail are still
+     * before it.
+     */
+    std::size_t ireturn_bucket = 0;
+    std::size_t first_shift_target = m_bucket_count;  // none yet
 
-    while (ito_move_closer_value < m_bucket_count &&
-           m_buckets[ito_move_closer_value].dist_from_ideal_bucket() > 0) {
-      icloser_bucket =
-          ito_move_closer_value -
-          std::min(
-              ito_move_closer_value - icloser_bucket,
-              std::size_t(
-                  m_buckets[ito_move_closer_value].dist_from_ideal_bucket()));
+    for (std::size_t i = 0; i < m_bucket_count; ++i) {
+      const distance_type dist_from_ideal_bucket =
+          m_buckets[ito_move_closer_value].dist_from_ideal_bucket();
+      if (dist_from_ideal_bucket <= 0 || space == 0) {
+        break;
+      }
 
-      tsl_rh_assert(m_buckets[icloser_bucket].empty());
-      const distance_type new_distance = distance_type(
-          m_buckets[ito_move_closer_value].dist_from_ideal_bucket() -
-          (ito_move_closer_value - icloser_bucket));
-      m_buckets[icloser_bucket].set_value_of_empty_bucket(
-          new_distance, m_buckets[ito_move_closer_value].truncated_hash(),
+      const std::size_t dist = std::size_t(dist_from_ideal_bucket);
+      const std::size_t step = std::min(space, dist);
+      const std::size_t target_bucket =
+          (ito_move_closer_value + m_bucket_count - step) % m_bucket_count;
+
+      if (first_shift_target == m_bucket_count) {
+        first_shift_target = target_bucket;
+      }
+
+      tsl_rh_assert(m_buckets[target_bucket].empty());
+      m_buckets[target_bucket].set_value_of_empty_bucket(
+          distance_type(int(dist) - int(step)),
+          m_buckets[ito_move_closer_value].truncated_hash(),
           std::move(m_buckets[ito_move_closer_value].value()));
       m_buckets[ito_move_closer_value].clear();
 
-      ++icloser_bucket;
-      ++ito_move_closer_value;
+      /*
+       * The target bucket is now filled and the cursor bucket is empty, so
+       * exactly `step` empty buckets directly precede the next value.
+       */
+      space = step;
+      ito_move_closer_value = next_bucket(ito_move_closer_value);
     }
 
     m_try_shrink_on_next_insert = true;
+
+    if (erased_up_to_end) {
+      return end();
+    }
+
+    if (first_shift_target != m_bucket_count) {
+      /*
+       * The first value after the erased range was moved back into
+       * `first_shift_target`; that is the first remaining element in
+       * iteration order after the erased range.
+       */
+      ireturn_bucket = first_shift_target;
+    } else {
+      /*
+       * Nothing was moved: either the bucket right after the range still
+       * holds a value at its ideal position, or it is empty and the next
+       * element is further right (or `end()`).
+       */
+      ireturn_bucket = last_bucket;
+      while (ireturn_bucket < m_bucket_count &&
+             m_buckets[ireturn_bucket].empty()) {
+        ++ireturn_bucket;
+      }
+    }
 
     return iterator(m_buckets + ireturn_bucket);
   }
@@ -1116,8 +1169,43 @@ class robin_hash : private Hash, private KeyEqual, private GrowthPolicy {
     return KeyEqual::operator()(key1, key2);
   }
 
-  std::size_t bucket_for_hash(std::size_t hash) const {
-    const std::size_t bucket = GrowthPolicy::bucket_for_hash(hash);
+  /**
+   * Scramble the user-provided hash before it is used to select a bucket.
+   *
+   * The hash function is supplied by the caller and may have a poor
+   * distribution in the bits the growth policy uses (e.g. a monotonic
+   * sequence, a value whose useful bits are in the high half, or an aligned
+   * address which always has its low bits set to zero). Robin hood hashing is
+   * very sensitive to such clustering, so we apply a cheap avalanche mixer to
+   * the hash internally. This does not call the user hash function again and
+   * does not change the values returned by `hash_function()`; the
+   * precalculated-hash overloads still receive the raw
+   * `hash_function()(key)` value and mix it here.
+   *
+   * The mixer is a bijection on `std::size_t`, and its low 32 bits are the
+   * ones stored by `StoreHash` for rehash and lookup, which is enough for any
+   * bucket count whose mask fits in 32 bits (see USE_STORED_HASH_ON_REHASH).
+   */
+  static std::size_t mix_hash(std::size_t hash) noexcept {
+    std::uint64_t h = static_cast<std::uint64_t>(hash);
+    h ^= h >> 33;
+    h *= std::uint64_t(0xff51afd7ed558ccdULL);
+    h ^= h >> 33;
+    h *= std::uint64_t(0xc4ceb9fe1a85ec53ULL);
+    h ^= h >> 33;
+
+    return static_cast<std::size_t>(h);
+  }
+
+  /**
+   * Bucket for an already mixed hash. The truncated hash stored in buckets
+   * when `STORE_HASH` is true is the low 32 bits of the mixed hash, so the
+   * result is the same whether we start from the full hash or from the stored
+   * truncated one (as long as the bucket mask fits in those 32 bits, which is
+   * exactly what `USE_STORED_HASH_ON_REHASH` checks).
+   */
+  std::size_t bucket_for_mixed_hash(std::size_t mixed_hash) const {
+    const std::size_t bucket = GrowthPolicy::bucket_for_hash(mixed_hash);
     tsl_rh_assert(bucket < m_bucket_count ||
                   (bucket == 0 && m_bucket_count == 0));
 
@@ -1151,14 +1239,20 @@ class robin_hash : private Hash, private KeyEqual, private GrowthPolicy {
 
   template <class K>
   const_iterator find_impl(const K& key, std::size_t hash) const {
-    std::size_t ibucket = bucket_for_hash(hash);
+    /*
+     * The bucket selection, the stored hash and the hash check all use the
+     * mixed hash, so that they agree after a rehash which only kept the
+     * truncated stored hash.
+     */
+    const std::size_t mixed_hash = mix_hash(hash);
+    std::size_t ibucket = bucket_for_mixed_hash(mixed_hash);
     distance_type dist_from_ideal_bucket = 0;
 
     while (dist_from_ideal_bucket <=
            m_buckets[ibucket].dist_from_ideal_bucket()) {
       if (TSL_RH_LIKELY(
               (!USE_STORED_HASH_ON_LOOKUP ||
-               m_buckets[ibucket].bucket_hash_equal(hash)) &&
+               m_buckets[ibucket].bucket_hash_equal(mixed_hash)) &&
               compare_keys(KeySelect()(m_buckets[ibucket].value()), key))) {
         return const_iterator(m_buckets + ibucket);
       }
@@ -1213,13 +1307,14 @@ class robin_hash : private Hash, private KeyEqual, private GrowthPolicy {
       std::size_t hash, const K& key, Args&&... value_type_args) {
     tsl_rh_assert(hash == hash_key(key));
 
-    std::size_t ibucket = bucket_for_hash(hash);
+    const std::size_t mixed_hash = mix_hash(hash);
+    std::size_t ibucket = bucket_for_mixed_hash(mixed_hash);
     distance_type dist_from_ideal_bucket = 0;
 
     while (dist_from_ideal_bucket <=
            m_buckets[ibucket].dist_from_ideal_bucket()) {
       if ((!USE_STORED_HASH_ON_LOOKUP ||
-           m_buckets[ibucket].bucket_hash_equal(hash)) &&
+           m_buckets[ibucket].bucket_hash_equal(mixed_hash)) &&
           compare_keys(KeySelect()(m_buckets[ibucket].value()), key)) {
         return std::make_pair(iterator(m_buckets + ibucket), false);
       }
@@ -1229,7 +1324,7 @@ class robin_hash : private Hash, private KeyEqual, private GrowthPolicy {
     }
 
     while (rehash_on_extreme_load(dist_from_ideal_bucket)) {
-      ibucket = bucket_for_hash(hash);
+      ibucket = bucket_for_mixed_hash(mixed_hash);
       dist_from_ideal_bucket = 0;
 
       while (dist_from_ideal_bucket <=
@@ -1241,11 +1336,11 @@ class robin_hash : private Hash, private KeyEqual, private GrowthPolicy {
 
     if (m_buckets[ibucket].empty()) {
       m_buckets[ibucket].set_value_of_empty_bucket(
-          dist_from_ideal_bucket, bucket_entry::truncate_hash(hash),
+          dist_from_ideal_bucket, bucket_entry::truncate_hash(mixed_hash),
           std::forward<Args>(value_type_args)...);
     } else {
       insert_value(ibucket, dist_from_ideal_bucket,
-                   bucket_entry::truncate_hash(hash),
+                   bucket_entry::truncate_hash(mixed_hash),
                    std::forward<Args>(value_type_args)...);
     }
 
@@ -1324,13 +1419,21 @@ class robin_hash : private Hash, private KeyEqual, private GrowthPolicy {
         continue;
       }
 
-      const std::size_t hash =
-          use_stored_hash ? bucket.truncated_hash()
-                          : new_table.hash_key(KeySelect()(bucket.value()));
+      /*
+       * `bucket.truncated_hash()` is the low part of the already mixed hash
+       * which is enough to recompute the target bucket when
+       * USE_STORED_HASH_ON_REHASH is true.
+       */
+      const std::size_t mixed_hash =
+          use_stored_hash
+              ? std::size_t(bucket.truncated_hash())
+              : new_table.mix_hash(
+                    new_table.hash_key(KeySelect()(bucket.value())));
 
-      new_table.insert_value_on_rehash(new_table.bucket_for_hash(hash), 0,
-                                       bucket_entry::truncate_hash(hash),
-                                       std::move(bucket.value()));
+      new_table.insert_value_on_rehash(
+          new_table.bucket_for_mixed_hash(mixed_hash), 0,
+          bucket_entry::truncate_hash(mixed_hash),
+          std::move(bucket.value()));
     }
 
     new_table.m_nb_elements = m_nb_elements;
