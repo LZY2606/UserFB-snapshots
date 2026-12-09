@@ -1,0 +1,40 @@
+Setup               wedge_nu
+
+### Disc
+AspectRatio         0.001               Cold disc: H/r
+Sigma0              1.0
+SigmaSlope          0.0
+FlaringIndex        0.0
+BlobAmp             1.0                 Density contrast of the blob
+BlobPhi             0.0                 Azimuth of the blob
+BlobR               1.0                 Radius of the blob
+BlobWphi            0.1                 Azimuthal half-width of the blob (rad)
+BlobWr              0.08                Radial half-width of the blob
+
+PlanetConfig        planets/zero.cfg
+IndirectTerm        No
+
+### Mesh: periodic azimuthal wedge, coarse in the middle, fine near the edges
+Nx                  48
+Ny                  64
+Xmin               -0.6
+Xmax                0.6
+Ymin                0.4
+Ymax                1.6
+Spacing             N
+XMa                 0.15
+XMb                 0.55
+XMc                 -0.8
+YMa                 0.1
+YMb                 0.2
+YMc                 0.0
+YMy0                1.0
+
+Frame               F
+OmegaFrame          1.0
+
+### Output
+DT                  0.314159265359
+Ninterm             10
+Ntot                20
+OutputDir           @outputs/wedge_nu

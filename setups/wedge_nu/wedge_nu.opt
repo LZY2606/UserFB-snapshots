@@ -1,0 +1,19 @@
+# BEGIN
+# Cold 2D wedge of a disc on a non-uniform azimuthal mesh (RAM orbital advection).
+# A density blob is carried by the Keplerian shear; no planet, no viscosity.
+# END
+FLUIDS := 0
+NFLUIDS = 1
+FARGO_OPT += -DNFLUIDS=${NFLUIDS}
+MONITOR_SCALAR = MASS | MOM_X
+FARGO_OPT +=  -DX
+FARGO_OPT +=  -DY
+FARGO_OPT += -DCYLINDRICAL
+FARGO_OPT += -DISOTHERMAL
+FARGO_OPT += -DPOTENTIAL
+FARGO_OPT += -DRAM
+ifeq (${GPU}, 1)
+FARGO_OPT += -DBLOCK_X=16
+FARGO_OPT += -DBLOCK_Y=16
+FARGO_OPT += -DBLOCK_Z=1
+endif
