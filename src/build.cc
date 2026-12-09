@@ -347,6 +347,28 @@ bool Plan::EdgeFinished(Edge* edge, EdgeResult result, string* err) {
   return true;
 }
 
+int Plan::RecomputePendingInputs(Edge* edge) {
+  int pending = 0;
+  for (vector<Node*>::const_iterator i = edge->inputs_.begin();
+       i != edge->inputs_.end(); ++i) {
+    Edge* producer = (*i)->in_edge();
+    if (producer != NULL && !producer->outputs_ready())
+      ++pending;
+  }
+  edge->pending_inputs_ = pending;
+  return pending;
+}
+
+bool Plan::InputsAllReady(Edge* edge) {
+  // The counter is maintained incrementally by NodeFinished while the
+  // build runs.  A value of -1 means it has not been initialized yet or
+  // was invalidated after the edge's input list changed; recompute it
+  // with the same full scan as Edge::AllInputsReady().
+  if (edge->pending_inputs_ < 0)
+    return RecomputePendingInputs(edge) == 0;
+  return edge->pending_inputs_ == 0;
+}
+
 bool Plan::NodeFinished(Node* node, string* err) {
   // See if we we want any edges from this node.
   for (vector<Edge*>::const_iterator oe = node->out_edges().begin();
@@ -354,6 +376,17 @@ bool Plan::NodeFinished(Node* node, string* err) {
     map<Edge*, Want>::iterator want_e = want_.find(*oe);
     if (want_e == want_.end())
       continue;
+
+    // |node| is an output of the edge that just finished and is now
+    // ready.  Every entry in node's out-edges corresponds to one
+    // occurrence of |node| in the consumer's inputs_ (State::AddIn and
+    // the dep/dyndep loaders add both sides together, including
+    // duplicates), so fold this one newly-ready input into the
+    // consumer's cached counter.  Counters that were never computed
+    // (or were invalidated) are left at -1 and recomputed on demand.
+    Edge* consumer = *oe;
+    if (consumer->pending_inputs_ > 0)
+      --consumer->pending_inputs_;
 
     // See if the edge is now ready.
     if (!EdgeMaybeReady(want_e, err))
@@ -364,7 +397,7 @@ bool Plan::NodeFinished(Node* node, string* err) {
 
 bool Plan::EdgeMaybeReady(map<Edge*, Want>::iterator want_e, string* err) {
   Edge* edge = want_e->first;
-  if (edge->AllInputsReady()) {
+  if (InputsAllReady(edge)) {
     if (want_e->second != kWantNothing) {
       ScheduleWork(want_e);
     } else {
@@ -422,6 +455,11 @@ bool Plan::CleanNode(DependencyScan* scan, Node* node,
           err);
       if (!dirty_state)
         return false;
+
+      // Loading a depfile during restat recheck may have appended new
+      // implicit inputs to |out_edge|; its incremental readiness counter
+      // no longer covers the full input list.
+      InvalidatePendingInputs(out_edge);
 
       // Failed to load dependency info
       // Don't attempt to clean an edge if it failed to load deps.
@@ -539,6 +577,31 @@ bool Plan::DyndepsLoaded(DependencyScan* scan,
                          const std::vector<Node*>& dyndep_nodes,
                          const std::unordered_map<Edge*, Dyndeps>& dyndep_edges,
                          std::string* err) {
+  // Loading dyndep information appends the discovered implicit inputs
+  // to exactly the edges named in the dyndep files (see
+  // DyndepLoader::UpdateEdge).  Fold those new input occurrences into
+  // the edges' maintained readiness counters using their current
+  // producer state, rather than invalidating the counters: this call
+  // runs inside Plan::EdgeFinished() for the dyndep-producing edge, and
+  // the NodeFinished() propagation of that same edge runs immediately
+  // afterwards and decrements each consumer counter once.  A full
+  // recompute here would already exclude the just-finished producer and
+  // the following decrement would then drop the count too far.
+  for (std::unordered_map<Edge*, Dyndeps>::const_iterator di =
+           dyndep_edges.begin();
+       di != dyndep_edges.end(); ++di) {
+    Edge* mutated = di->first;
+    if (mutated->pending_inputs_ < 0)
+      continue;  // Not tracked incrementally yet; lazily recomputed.
+    for (std::vector<Node*>::const_iterator ni =
+             di->second.implicit_inputs_.begin();
+         ni != di->second.implicit_inputs_.end(); ++ni) {
+      Edge* producer = (*ni)->in_edge();
+      if (producer != NULL && !producer->outputs_ready())
+        ++mutated->pending_inputs_;
+    }
+  }
+
   // Recompute the dirty state of all our direct and indirect dependents now
   // that our dyndep information has been loaded.
   if (!RefreshDyndepDependents(scan, dyndep_nodes, err))
@@ -790,7 +853,7 @@ void Plan::ScheduleInitialEdges() {
            end = want_.end(); it != end; ++it) {
     Edge* edge = it->first;
     Plan::Want want = it->second;
-    if (want == kWantToStart && edge->AllInputsReady()) {
+    if (want == kWantToStart && InputsAllReady(edge)) {
       Pool* pool = edge->pool();
       if (pool->ShouldDelayEdge()) {
         pool->DelayEdge(edge);
@@ -812,6 +875,17 @@ void Plan::ScheduleInitialEdges() {
 
 void Plan::PrepareQueue() {
   ComputeCriticalPath();
+
+  // Snapshot the initial input-readiness state for every planned edge so
+  // that NodeFinished can maintain the counts incrementally instead of
+  // rescanning each edge's (potentially very wide) input list whenever
+  // one of its inputs finishes.  This is linear in the total number of
+  // input occurrences.
+  for (std::map<Edge*, Want>::iterator it = want_.begin();
+       it != want_.end(); ++it) {
+    RecomputePendingInputs(it->first);
+  }
+
   ScheduleInitialEdges();
 }
 

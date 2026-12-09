@@ -17,6 +17,7 @@
 
 #include <map>
 #include <string>
+#include <unordered_set>
 
 #include "timestamp.h"
 
@@ -66,7 +67,7 @@ struct DiskInterface: public FileReader {
 
   /// Create all the parent directories for path; like mkdir -p
   /// `basename path`.
-  bool MakeDirs(const std::string& path);
+  virtual bool MakeDirs(const std::string& path);
 };
 
 /// Implementation of DiskInterface that actually hits the disk.
@@ -75,6 +76,7 @@ struct RealDiskInterface : public DiskInterface {
   virtual ~RealDiskInterface() {}
   TimeStamp Stat(const std::string& path, std::string* err) const override;
   bool MakeDir(const std::string& path) override;
+  bool MakeDirs(const std::string& path) override;
   bool WriteFile(const std::string& path, const std::string& contents,
                  bool crlf_on_windows) override;
   Status ReadFile(const std::string& path, std::string* contents,
@@ -90,6 +92,13 @@ struct RealDiskInterface : public DiskInterface {
 #endif
 
  private:
+  /// Directories already confirmed to exist (stat'ed as present or
+  /// created) by MakeDirs during this process.  Output directories are
+  /// created once and never removed by ninja while a build runs, so the
+  /// set lets repeated MakeDirs() calls for outputs sharing a directory
+  /// avoid issuing a stat() per output.
+  std::unordered_set<std::string> known_directories_;
+
 #ifdef _WIN32
   /// Whether stat information can be cached.
   bool use_cache_;

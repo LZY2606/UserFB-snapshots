@@ -196,6 +196,39 @@ bool DiskInterface::MakeDirs(const string& path) {
   return MakeDir(dir);
 }
 
+bool RealDiskInterface::MakeDirs(const string& path) {
+  string dir = DirName(path);
+  if (dir.empty())
+    return true;  // Reached root; assume it's there.
+
+  // Fast path: this process has already verified or created this
+  // directory.  Large generated graphs place tens of thousands of
+  // outputs in only a few dozen directories; without this cache every
+  // output would issue a stat() for its (identical) parent directory.
+  if (known_directories_.find(dir) != known_directories_.end())
+    return true;
+
+  string err;
+  TimeStamp mtime = Stat(dir, &err);
+  if (mtime < 0) {
+    Error("%s", err.c_str());
+    return false;
+  }
+  if (mtime > 0) {
+    // Exists already; we're done.
+    known_directories_.insert(dir);
+    return true;
+  }
+
+  // Directory doesn't exist.  Try creating its parent first.
+  if (!MakeDirs(dir))
+    return false;
+  if (!MakeDir(dir))
+    return false;
+  known_directories_.insert(dir);
+  return true;
+}
+
 // RealDiskInterface -----------------------------------------------------------
 RealDiskInterface::RealDiskInterface()
 #ifdef _WIN32

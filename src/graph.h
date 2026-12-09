@@ -233,6 +233,15 @@ struct Edge {
 
   VisitMark mark_ = VisitNone;
   bool outputs_ready_ = false;
+
+  /// Number of input occurrences whose producing edge is not ready yet,
+  /// maintained incrementally by Plan while a build runs.  A value of -1
+  /// means the cache has not been computed (or was invalidated after new
+  /// inputs were appended) and the count must be recomputed with a full
+  /// scan of inputs_.  This is scheduling-only state; Edge::AllInputsReady
+  /// remains the authoritative, allocation-free-ish full check.
+  int pending_inputs_ = -1;
+
   bool deps_loaded_ = false;
   bool deps_added_to_graph = false;
   bool deps_missing_ = false;

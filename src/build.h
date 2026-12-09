@@ -124,6 +124,21 @@ struct Plan {
   /// Returns 'false' if loading dyndep info fails and 'true' otherwise.
   bool NodeFinished(Node* node, std::string* err);
 
+  /// Recompute Edge::pending_inputs_ for |edge| by scanning all of its
+  /// input occurrences and return the number whose producer is not ready.
+  int RecomputePendingInputs(Edge* edge);
+
+  /// Like Edge::AllInputsReady(), but backed by the incremental
+  /// Edge::pending_inputs_ counter.  Recomputes the counter on demand
+  /// when it is absent or stale.
+  bool InputsAllReady(Edge* edge);
+
+  /// Drop the cached pending-input counter of |edge|; the next
+  /// InputsAllReady() call recomputes it from the current graph.  Used
+  /// after inputs are appended to an already-tracked edge (depfiles
+  /// loaded during restat processing, dyndep discovery).
+  void InvalidatePendingInputs(Edge* edge) { edge->pending_inputs_ = -1; }
+
   void EdgeWanted(const Edge* edge);
   bool EdgeMaybeReady(std::map<Edge*, Want>::iterator want_e, std::string* err);
 
