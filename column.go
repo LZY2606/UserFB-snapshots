@@ -11,6 +11,7 @@ import (
 	"github.com/parquet-go/parquet-go/compress"
 	"github.com/parquet-go/parquet-go/deprecated"
 	"github.com/parquet-go/parquet-go/encoding"
+	"github.com/parquet-go/parquet-go/encoding/plain"
 	"github.com/parquet-go/parquet-go/format"
 	"github.com/parquet-go/parquet-go/internal/memory"
 )
@@ -799,19 +800,50 @@ func schemaRepetitionTypeOf(s *format.SchemaElement) format.FieldRepetitionType 
 	return format.Required
 }
 
+// maxPreallocatedPageSize is the largest uncompressed page size that will be
+// allocated up front from the value declared in the page header. Legal pages
+// are far smaller; a claim above this is treated as untrusted: the decoder is
+// run into a buffer grown from the actual compressed input instead, so a
+// damaged header cannot make the reader allocate gigabytes before the real
+// output size is known. Pages that genuinely decode to more still work, just
+// without the up-front reservation.
+const maxPreallocatedPageSize = 256 << 20 // 256 MiB
+
 func (c *Column) decompress(compressedPageData []byte, uncompressedPageSize int32) (page *buffer[byte], err error) {
-	page = buffers.get(int(uncompressedPageSize))
-	decoded, err := c.compression.Decode(page.data.Slice(), compressedPageData)
-	switch {
-	case err != nil:
-		page.unref()
-		page = nil
-	case len(decoded) < int(uncompressedPageSize):
-		page.data.Resize(len(decoded))
-	case len(decoded) > int(uncompressedPageSize):
-		page.data = memory.SliceBufferFrom(decoded)
+	// Only trust the declared size enough to pre-allocate when it is bounded
+	// by the pre-allocation cap. A larger, or unknown, claim starts from the
+	// compressed input size; the codec grows the buffer as it produces real
+	// output, keeping memory tied to the data on disk.
+	initial := len(compressedPageData)
+	if uncompressedPageSize > 0 && uncompressedPageSize <= maxPreallocatedPageSize {
+		initial = int(uncompressedPageSize)
 	}
-	return page, err
+	page = buffers.get(initial)
+	decoded, err := c.compression.Decode(page.data.Slice(), compressedPageData)
+	if err != nil {
+		page.unref()
+		return nil, err
+	}
+	// When the expected size is known it must match what the codec produced.
+	// A mismatch used to be silently resized and the page read as if valid;
+	// that let a damaged length field pass as a good file. A negative size
+	// means the caller does not know the expected length (the public decode
+	// entry points), so no comparison is possible there.
+	if uncompressedPageSize >= 0 && len(decoded) != int(uncompressedPageSize) {
+		page.unref()
+		return nil, fmt.Errorf("decompressed page has %d bytes but header declares %d: %w",
+			len(decoded), uncompressedPageSize, ErrCorrupted)
+	}
+	// Keep the pooled buffer when the codec decoded into it, so repeated reads
+	// keep reusing the same pool. Only when it had to grow beyond the pooled
+	// capacity do we take ownership of the codec's fresh allocation.
+	if cap(decoded) > cap(page.data.Slice()) {
+		page.data.Reset()
+		page.data = memory.SliceBufferFrom(decoded)
+	} else {
+		page.data.Resize(len(decoded))
+	}
+	return page, nil
 }
 
 // DecodeDataPageV1 decodes a data page from the header, compressed data, and
@@ -921,7 +953,15 @@ func (c *Column) decodeDataPageV2(header DataPageHeaderV2, page *buffer[byte], d
 	}
 
 	if isCompressed(c.compression) && header.IsCompressed() {
-		if page, err = c.decompress(pageData, size); err != nil {
+		// size is the whole-page uncompressed size, but pageData now starts
+		// after the uncompressed repetition and definition level sections.
+		// Pass the data-only expected size so decompress can compare it with
+		// what the codec actually produces.
+		dataSize := size
+		if dataSize >= 0 {
+			dataSize -= int32(header.RepetitionLevelsByteLength() + header.DefinitionLevelsByteLength())
+		}
+		if page, err = c.decompress(pageData, dataSize); err != nil {
 			return nil, fmt.Errorf("decompressing data page v2: %w", err)
 		}
 		defer page.unref()
@@ -985,8 +1025,24 @@ func (c *Column) decodeDataPage(header DataPageHeader, numValues int, repetition
 		if err := checkDictionaryIndexBounds(values.Int32(), numValues, dict.Len()); err != nil {
 			return nil, fmt.Errorf("decoding indexes of dictionary-encoded data page: %w", err)
 		}
-	} else if err := checkPageDataCapacity(pageKind, c.Type().Length(), numValues, values); err != nil {
-		return nil, err
+	} else {
+		if err := checkPageDataCapacity(pageKind, c.Type().Length(), numValues, values); err != nil {
+			return nil, err
+		}
+		// Fixed-width capacity checks cannot infer the entry count of a
+		// byte-array page. Compare the decoded entry count directly so a page
+		// that contains fewer (or more) values than its header declared is
+		// rejected instead of being read as a good page.
+		if pageKind == ByteArray {
+			if _, offsets := values.ByteArray(); len(offsets)-1 != numValues {
+				got := 0
+				if len(offsets) > 0 {
+					got = len(offsets) - 1
+				}
+				return nil, fmt.Errorf("byte array page header declares %d values but page decodes %d: %w",
+					numValues, got, ErrCorrupted)
+			}
+		}
 	}
 
 	newPage := pageType.NewPage(c.Index(), numValues, values)
@@ -1043,6 +1099,12 @@ func levelBlockEnd(dataLen, n int) (int, bool) {
 }
 
 func decodeLevelsV2(enc encoding.Encoding, numValues int, data []byte, length int64) (*buffer[byte], []byte, error) {
+	// A length past the available page data used to panic on the slice below.
+	// Treat it as truncated input instead of trusting the header.
+	if length < 0 || length > int64(len(data)) {
+		return nil, data, fmt.Errorf("data page v2 level section of %d bytes does not fit in %d page bytes: %w",
+			length, len(data), io.ErrUnexpectedEOF)
+	}
 	levels, err := decodeLevels(enc, numValues, data[:length])
 	return levels, data[length:], err
 }
@@ -1061,7 +1123,8 @@ func decodeLevels(enc encoding.Encoding, numValues int, data []byte) (levels *bu
 		levels.data.Append(decoded...)
 		switch {
 		case levels.data.Len() < numValues:
-			err = fmt.Errorf("decoding level expected %d values but got only %d", numValues, levels.data.Len())
+			err = fmt.Errorf("decoding level expected %d values but got only %d: %w",
+				numValues, levels.data.Len(), io.ErrUnexpectedEOF)
 		case levels.data.Len() > numValues:
 			levels.data.Resize(numValues)
 		}
@@ -1106,8 +1169,16 @@ func (c *Column) decodeDictionary(header DictionaryPageHeader, page *buffer[byte
 	if err := rejectDictionaryPageRuns(pageEnc, pageType.Kind(), numValues, pageData); err != nil {
 		return nil, err
 	}
-	dictBufferSize := pageType.EstimateDecodeSize(numValues, pageData, pageEnc)
-	values := pageType.NewValues(make([]byte, 0, dictBufferSize), make([]uint32, 0, numValues))
+	// The header count is untrusted. Clamp the allocation hints to the most
+	// entries the page body could possibly hold; a damaged count (e.g.
+	// MaxInt32) must not make the reader gigabytes of offsets. The exact count
+	// is verified against what the payload actually decodes below.
+	capHint := min(numValues, maxDictionaryEntries(pageType.Kind(), pageType.Length(), len(pageData)))
+	if capHint < 0 {
+		capHint = 0
+	}
+	dictBufferSize := pageType.EstimateDecodeSize(capHint, pageData, pageEnc)
+	values := pageType.NewValues(make([]byte, 0, dictBufferSize), make([]uint32, 0, capHint+1))
 	values, err := pageType.Decode(values, pageData, pageEnc)
 	if err != nil {
 		return nil, err
@@ -1115,7 +1186,61 @@ func (c *Column) decodeDictionary(header DictionaryPageHeader, page *buffer[byte
 	if err := checkPageDataCapacity(pageType.Kind(), pageType.Length(), numValues, values); err != nil {
 		return nil, err
 	}
+	if err := checkDictionaryEntryCount(pageType.Kind(), numValues, values); err != nil {
+		return nil, err
+	}
 	return pageType.NewDictionary(int(c.index), numValues, values), nil
+}
+
+// maxDictionaryEntries is the largest number of dictionary entries a body of
+// bodyLen bytes can encode in PLAIN. Fixed-width values occupy a known number
+// of bytes each; a byte-array entry always starts with a 4-byte length prefix.
+// The result is only a capacity hint, the decoded count is checked exactly.
+func maxDictionaryEntries(kind Kind, typeLength, bodyLen int) int {
+	if bodyLen <= 0 {
+		return 0
+	}
+	width := 0
+	switch kind {
+	case Boolean:
+		width = 1
+	case Int32, Float:
+		width = 4
+	case Int64, Double:
+		width = 8
+	case Int96:
+		width = 12
+	case FixedLenByteArray:
+		width = typeLength
+	case ByteArray:
+		width = plain.ByteArrayLengthSize
+	default:
+		return bodyLen
+	}
+	if width <= 0 {
+		return bodyLen
+	}
+	return bodyLen / width
+}
+
+// checkDictionaryEntryCount reports an error when the number of entries the
+// body actually decoded does not match the count the dictionary header
+// declared. checkPageDataCapacity covers fixed-width types; this catches
+// variable-width byte arrays, whose capacity check cannot infer the count.
+func checkDictionaryEntryCount(kind Kind, numValues int, values encoding.Values) error {
+	if kind != ByteArray {
+		return nil
+	}
+	_, offsets := values.ByteArray()
+	got := 0
+	if len(offsets) > 0 {
+		got = len(offsets) - 1
+	}
+	if got != numValues {
+		return fmt.Errorf("dictionary header declares %d entries but page decodes %d: %w",
+			numValues, got, ErrCorrupted)
+	}
+	return nil
 }
 
 // checkDictionaryIndexBounds reports an error when an index the page keeps is

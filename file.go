@@ -92,7 +92,7 @@ func OpenFile(r io.ReaderAt, size int64, options ...FileOption) (*File, error) {
 				return nil, fmt.Errorf("parquet file has encrypted footer (magic \"PARE\") but no DecryptionConfig was provided")
 			}
 		default:
-			return nil, fmt.Errorf("invalid magic header of parquet file: %q", headerMagic[:])
+			return nil, fmt.Errorf("invalid magic header of parquet file: %q: %w", headerMagic[:], ErrCorrupted)
 		}
 	}
 
@@ -121,7 +121,7 @@ func OpenFile(r io.ReaderAt, size int64, options ...FileOption) (*File, error) {
 	b := optimisticFooterData[optimisticFooterSize:]
 	footerMagic := string(b[4:])
 	if footerMagic != "PAR1" && footerMagic != "PARE" {
-		return nil, fmt.Errorf("invalid magic footer of parquet file: %q", b[4:])
+		return nil, fmt.Errorf("invalid magic footer of parquet file: %q: %w", b[4:], ErrCorrupted)
 	}
 
 	footerSize := int64(binary.LittleEndian.Uint32(b[:4]))
@@ -174,7 +174,7 @@ func OpenFile(r io.ReaderAt, size int64, options ...FileOption) (*File, error) {
 		// authenticated plaintext is the FileMetaData thrift followed by zero
 		// padding. The struct is self-delimiting; the zeros are not part of it.
 		if err := unmarshalThriftAllowPadding(&f.protocol, plainFooter, &f.metadata); err != nil {
-			return nil, fmt.Errorf("reading parquet file metadata from decrypted footer: %w", err)
+			return nil, fmt.Errorf("reading parquet file metadata from decrypted footer: %w", asCorruptionError(err))
 		}
 		f.decryption = c.Decryption
 		f.footerKeyMetadata = bytes.Clone(cryptoMeta.KeyMetadata)
@@ -187,7 +187,7 @@ func OpenFile(r io.ReaderAt, size int64, options ...FileOption) (*File, error) {
 		// tripping over the "unexpected trailing bytes" check in thrift.Unmarshal.
 		pr := f.protocol.NewReaderFromBytes(bytes.Clone(footerData))
 		if err := thrift.NewDecoder(pr).Decode(&f.metadata); err != nil {
-			return nil, fmt.Errorf("reading parquet file metadata: %w", err)
+			return nil, fmt.Errorf("reading parquet file metadata: %w", asCorruptionError(err))
 		}
 		trailing := len(footerData) - pr.BytesRead()
 		const sigLen = encNonceSize + encTagSize
@@ -197,7 +197,7 @@ func OpenFile(r io.ReaderAt, size int64, options ...FileOption) (*File, error) {
 		case trailing == sigLen:
 			// Plaintext footer with AES-GCM signature appended.
 			if c.Decryption == nil {
-				return nil, fmt.Errorf("parquet file has a signed footer but no DecryptionConfig was provided")
+				return nil, fmt.Errorf("parquet file has a signed footer but no DecryptionConfig was provided: %w", ErrCorrupted)
 			}
 			fileUnique, aadPrefix, supplyPrefix, ctrPages := encryptionAADParams(f.metadata.EncryptionAlgorithm)
 			if supplyPrefix {
@@ -224,12 +224,12 @@ func OpenFile(r io.ReaderAt, size int64, options ...FileOption) (*File, error) {
 			f.aadPrefix = aadPrefix
 			f.ctrPages = ctrPages
 		default:
-			return nil, fmt.Errorf("reading parquet file metadata: unexpected trailing bytes at the end of thrift input: %d", trailing)
+			return nil, fmt.Errorf("reading parquet file metadata: unexpected trailing bytes at the end of thrift input: %d: %w", trailing, ErrCorrupted)
 		}
 	}
 
 	if len(f.metadata.Schema) == 0 {
-		return nil, ErrMissingRootColumn
+		return nil, fmt.Errorf("%w: %w", ErrCorrupted, ErrMissingRootColumn)
 	}
 
 	// In plaintext-footer mode with encryption, column metadata is stored as
@@ -245,12 +245,12 @@ func OpenFile(r io.ReaderAt, size int64, options ...FileOption) (*File, error) {
 
 	if !c.SkipPageIndex {
 		if f.columnIndexes, f.offsetIndexes, err = f.ReadPageIndex(); err != nil {
-			return nil, fmt.Errorf("reading page index of parquet file: %w", err)
+			return nil, fmt.Errorf("reading page index of parquet file: %w", asCorruptionError(err))
 		}
 	}
 
 	if f.root, err = openColumns(f, &f.metadata, f.columnIndexes, f.offsetIndexes); err != nil {
-		return nil, fmt.Errorf("opening columns of parquet file: %w", err)
+		return nil, fmt.Errorf("opening columns of parquet file: %w", asCorruptionError(err))
 	}
 
 	if c.Schema != nil {
@@ -261,7 +261,7 @@ func OpenFile(r io.ReaderAt, size int64, options ...FileOption) (*File, error) {
 	columns := makeLeafColumns(f.root)
 	rowGroups, err := makeFileRowGroups(f, columns)
 	if err != nil {
-		return nil, err
+		return nil, asCorruptionError(err)
 	}
 	f.rowGroups = makeRowGroups(rowGroups)
 
@@ -1318,6 +1318,18 @@ type FilePages struct {
 	lastPage      Page
 	serveLastPage bool
 
+	// budget is the footer-declared byte and value budget of the column
+	// chunk. Every page header is checked against it before the buffers its
+	// fields size are allocated, so a damaged header cannot make the reader
+	// allocate more than the chunk legitimately contains.
+	budget pageReadBudget
+
+	// midChunkSeek is set once an offset-index seek positions the reader part
+	// way through the chunk. When true, the unread prefix means the remaining
+	// budget cannot be reconciled at end of stream, so end-of-chunk
+	// finalization is skipped.
+	midChunkSeek bool
+
 	bufferSize int
 
 	// dec is non-nil only when the column is encrypted. Keeping it behind a
@@ -1352,6 +1364,12 @@ func (f *FilePages) init(c *FileColumnChunk, reader io.ReaderAt) {
 	f.section = *io.NewSectionReader(reader, f.baseOffset, c.chunk.MetaData.TotalCompressedSize)
 	f.rbuf, f.rbufpool = getBufioReader(&f.section, f.bufferSize)
 	f.decoder.Reset(f.protocol.NewReader(f.rbuf))
+	f.budget = newPageReadBudget(
+		c.chunk.MetaData.TotalCompressedSize,
+		c.chunk.MetaData.TotalUncompressedSize,
+		c.chunk.MetaData.NumValues,
+	)
+	f.midChunkSeek = false
 	f.index = 0
 	Release(f.lastPage)
 	f.lastPage = nil
@@ -1489,10 +1507,24 @@ func (f *FilePages) ReadPage() (Page, error) {
 			// issues.
 			// https://github.com/parquet-go/parquet-go/issues/70
 			header = new(format.PageHeader)
+			// Record the stream position so the size of the encoded header can
+			// be charged to the chunk budget once decoding is done.
+			headerStart := f.readPosition()
 			if err = f.decoder.Decode(header); err != nil {
-				return nil, err
+				// A clean end of stream has to reconcile the whole chunk
+				// budget; otherwise a damaged header set could under-declare
+				// the chunk and end as a good, shorter read. On success the
+				// original io.EOF is preserved as the end-of-stream marker.
+				if err == io.EOF {
+					if ferr := f.finalizeChunk(); ferr != nil {
+						return nil, ferr
+					}
+					return nil, io.EOF
+				}
+				return nil, asCorruptionError(err)
 			}
-			if err = validatePageHeader(header); err != nil {
+			headerSize := f.readPosition() - headerStart
+			if err = f.checkPageHeader(header, headerSize); err != nil {
 				return nil, err
 			}
 
@@ -1531,7 +1563,7 @@ func (f *FilePages) ReadPage() (Page, error) {
 		data.unref()
 
 		if err != nil {
-			return nil, fmt.Errorf("decoding page %d of column %q: %w", f.index, f.columnPath(), err)
+			return nil, fmt.Errorf("decoding page %d of column %q: %w", f.index, f.columnPath(), asCorruptionError(err))
 		}
 
 		if page == nil {
@@ -1627,10 +1659,22 @@ func (f *FilePages) readDictionary() error {
 		copy(page.data.Slice(), bodyPlain)
 	} else {
 		decoder := thrift.NewDecoder(f.protocol.NewReader(rbuf))
+		headerStart := sectionPosition(chunk, rbuf)
 		if err := decoder.Decode(header); err != nil {
-			return err
+			return asCorruptionError(err)
 		}
-		if err := validatePageHeader(header); err != nil {
+		headerSize := sectionPosition(chunk, rbuf) - headerStart
+		// Validate against an independent budget: this reader replays from
+		// the start of the chunk and must not disturb the sequential reader's
+		// accounting, but the same footer totals still bound every allocation.
+		md := f.chunk.chunk.MetaData
+		budget := newPageReadBudget(md.TotalCompressedSize, md.TotalUncompressedSize, md.NumValues)
+		fileSize := int64(-1)
+		if f.chunk.file != nil {
+			fileSize = f.chunk.file.size
+		}
+		limit := sectionLimit(rbuf, chunk, f.baseOffset, fileSize)
+		if err := validatePageHeaderBudget(header, headerSize, limit, &budget); err != nil {
 			return err
 		}
 		page = buffers.get(int(header.CompressedPageSize))
@@ -1716,6 +1760,88 @@ func validatePageHeader(header *format.PageHeader) error {
 		}
 	}
 	return nil
+}
+
+// readPosition is the number of bytes of the column chunk consumed so far,
+// including bytes sitting in the buffered reader. It is the logical stream
+// position regardless of how much the bufio.Reader has read ahead.
+func (f *FilePages) readPosition() int64 {
+	pos, _ := f.section.Seek(0, io.SeekCurrent)
+	return pos - int64(f.rbuf.Buffered())
+}
+
+// resetBudget rebuilds the full column-chunk budget and clears the mid-chunk
+// seek flag, used when the reader is positioned back at the first page.
+func (f *FilePages) resetBudget() {
+	md := f.chunk.chunk.MetaData
+	f.budget = newPageReadBudget(md.TotalCompressedSize, md.TotalUncompressedSize, md.NumValues)
+	f.midChunkSeek = false
+}
+
+// finalizeChunk reconciles the budget after every page of the chunk has been
+// read sequentially. A damaged header set that under-declares values or sizes
+// would otherwise leave budget unused and the chunk would end reported as a
+// good, shorter read. Mid-chunk seeks leave an unread prefix, so they opt out.
+func (f *FilePages) finalizeChunk() error {
+	// Only the plaintext path charges the compressed byte budget; encrypted
+	// pages bound their reads through the envelope reader instead.
+	if f.dec != nil || f.midChunkSeek {
+		return nil
+	}
+	if f.budget.values != 0 {
+		return fmt.Errorf("column chunk ended with %d values still unread: %w", f.budget.values, ErrCorrupted)
+	}
+	if f.budget.compressed != 0 {
+		return fmt.Errorf("column chunk ended with %d bytes still unread: %w", f.budget.compressed, ErrCorrupted)
+	}
+	return nil
+}
+
+// sectionPosition is readPosition for a section reader and its buffered
+// reader that are not the FilePages' own (the lazy dictionary reader).
+func sectionPosition(section *io.SectionReader, rbuf *bufio.Reader) int64 {
+	pos, _ := section.Seek(0, io.SeekCurrent)
+	return pos - int64(rbuf.Buffered())
+}
+
+// checkPageHeader validates a freshly decoded page header and charges its
+// header and body to the column chunk budget. Everything the later decode
+// path allocates is sized from this header, so every size and count field is
+// checked here, before those allocations, against both the footer totals and
+// the bytes the stream can still return.
+func (f *FilePages) checkPageHeader(header *format.PageHeader, headerSize int64) error {
+	return validatePageHeaderBudget(header, headerSize, f.moduleLimit(), &f.budget)
+}
+
+// validatePageHeaderBudget performs the structural header validation and the
+// chunk-budget accounting. It takes the budget explicitly so the lazy
+// dictionary reader can validate against an independent budget built from the
+// same chunk totals without disturbing the sequential reader's accounting.
+func validatePageHeaderBudget(header *format.PageHeader, headerSize, readable int64, budget *pageReadBudget) error {
+	if err := validatePageHeader(header); err != nil {
+		return err
+	}
+	if err := budget.chargeHeader(headerSize); err != nil {
+		return err
+	}
+	if err := budget.chargeBody(
+		int64(header.CompressedPageSize),
+		int64(header.UncompressedPageSize),
+		readable,
+	); err != nil {
+		return err
+	}
+	switch {
+	case header.DataPageHeader.Valid:
+		return budget.checkDataPageV1(&header.DataPageHeader.V)
+	case header.DataPageHeaderV2.Valid:
+		return budget.checkDataPageV2(&header.DataPageHeaderV2.V, int64(header.CompressedPageSize))
+	default:
+		// A dictionary page does not count toward the chunk's data-page value
+		// budget, and an index page carries no value count; both are bounded
+		// by the body-size checks above and during decode.
+		return nil
+	}
 }
 
 func (f *FilePages) readPage(header *format.PageHeader, reader *bufio.Reader) (*buffer[byte], error) {
@@ -2054,6 +2180,11 @@ func (f *FilePages) readEncryptedPage() (*format.PageHeader, *buffer[byte], erro
 	if err != nil {
 		return nil, nil, err
 	}
+	// Charge the decrypted page to the chunk budget before allocating its
+	// copy, so a damaged decrypted header cannot inflate later buffers.
+	if err := f.budget.checkEncryptedPage(header, int64(len(bodyPlain))); err != nil {
+		return nil, nil, err
+	}
 
 	page := buffers.get(len(bodyPlain))
 	copy(page.data.Slice(), bodyPlain)
@@ -2095,6 +2226,9 @@ func (f *FilePages) SeekToRow(rowIndex int64) error {
 
 		f.skip = rowIndex
 		f.index = 0
+		// The input is back at the first page, so the full chunk budget
+		// applies again and end-of-chunk finalization stays valid.
+		f.resetBudget()
 		if f.dec != nil {
 			f.dec.dataPageOrd = 0
 			f.dec.dictPagePending = false
@@ -2148,6 +2282,9 @@ func (f *FilePages) SeekToRow(rowIndex int64) error {
 		if err := f.seekToSectionOffset(pages[target].Offset - f.baseOffset); err != nil {
 			return err
 		}
+		// The seek jumps to an arbitrary page, so an unread prefix remains and
+		// the remaining budget can no longer be reconciled at end of stream.
+		f.midChunkSeek = true
 		f.index = target
 		f.skip = skip
 		// Sync decryption ordinal so the next readEncryptedPage uses the AAD

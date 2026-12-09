@@ -3,6 +3,7 @@ package parquet
 import (
 	"errors"
 	"fmt"
+	"io"
 )
 
 var (
@@ -84,4 +85,19 @@ func (e errno) check() {
 
 func errRowIndexOutOfBounds(rowIndex, rowCount int64) error {
 	return fmt.Errorf("row index out of bounds: %d/%d", rowIndex, rowCount)
+}
+
+// asCorruptionError guarantees that an error produced while decoding a page
+// can be classified with errors.Is as either ErrCorrupted or io.ErrUnexpectedEOF,
+// the two sentinels readers use to distinguish a damaged file.
+//
+// Errors that already carry one of those sentinels are returned unchanged, so
+// io.ErrUnexpectedEOF keeps winning over ErrCorrupted and the original message
+// is preserved. Every other structural decode failure is wrapped in
+// ErrCorrupted; a nil error stays nil.
+func asCorruptionError(err error) error {
+	if err == nil || errors.Is(err, ErrCorrupted) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return err
+	}
+	return fmt.Errorf("%w: %v", ErrCorrupted, err)
 }

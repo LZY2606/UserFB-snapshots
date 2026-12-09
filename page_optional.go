@@ -1,6 +1,7 @@
 package parquet
 
 import (
+	"fmt"
 	"io"
 
 	"github.com/parquet-go/parquet-go/encoding"
@@ -103,8 +104,10 @@ func (r *optionalPageValues) ReadValues(values []Value) (n int, err error) {
 		if n < i {
 			j, err := r.values.ReadValues(values[n:i])
 			if j == 0 && err == io.EOF {
-				// Underlying page exhausted before definitionLevels - corrupted file
-				return n, io.EOF
+				// The value section ran out before the definition levels:
+				// fewer non-null values were decoded than the page header
+				// declared. That is a damaged page, not a clean end of page.
+				return n, fmt.Errorf("page value section exhausted before definition levels: %w", ErrCorrupted)
 			}
 			for ; j > 0; j-- {
 				values[n].definitionLevel = maxDefinitionLevel
