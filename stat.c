@@ -3228,6 +3228,14 @@ void reset_io_stats(struct thread_data *td)
 	ts->total_complete = 0;
 	ts->nr_zone_resets = 0;
 	ts->cachehit = ts->cachemiss = 0;
+
+	/*
+	 * The clat histogram above was just zeroed, so every hist log row
+	 * recorded before this reset no longer corresponds to any reported
+	 * sample. Discard those rows and restart the histogram windows.
+	 */
+	if (td->clat_hist_log)
+		hist_log_reset_windows(td->clat_hist_log);
 }
 
 static void __add_stat_to_log(struct io_log *iolog, enum fio_ddir ddir,
@@ -3315,6 +3323,41 @@ static unsigned long add_log_sample(struct thread_data *td,
 	return iolog->avg_msec;
 }
 
+static void flush_clat_hist_windows(struct thread_data *td,
+				    unsigned long elapsed)
+{
+	struct io_log *iolog = td->clat_hist_log;
+	enum fio_ddir ddir;
+
+	if (!iolog || iolog->disabled || !iolog->hist_msec)
+		return;
+
+	for (ddir = 0; ddir < DDIR_RWDIR_CNT; ddir++) {
+		struct io_hist *hw = &iolog->hist_window[ddir];
+		struct io_hist_sample *snap;
+		struct log_sample sample;
+
+		if (!hw->samples)
+			continue;
+
+		snap = hist_log_snapshot(iolog, ddir);
+		if (!snap) {
+			iolog->disabled = true;
+			return;
+		}
+
+		memset(&sample, 0, sizeof(sample));
+		sample.data = sample_hist(snap);
+		sample.ddir = ddir;
+		sample.bs = td->o.bs[ddir];
+		__add_log_sample(iolog, elapsed, &sample);
+
+		hw->hist_last = elapsed;
+		hw->samples = 0;
+		hw->nr_bins = 0;
+	}
+}
+
 void finalize_logs(struct thread_data *td, bool unit_logs)
 {
 	unsigned long elapsed;
@@ -3331,6 +3374,14 @@ void finalize_logs(struct thread_data *td, bool unit_logs)
 		_add_stat_to_log(td->bw_log, elapsed, td->o.log_max);
 	if (td->iops_log && (unit_logs == per_unit_log(td->iops_log)))
 		_add_stat_to_log(td->iops_log, elapsed, td->o.log_max);
+
+	/*
+	 * Emit the trailing partial histogram window(s). Without this a job
+	 * shorter than log_hist_msec produces no hist rows at all, and the
+	 * last (incomplete) window of time_based jobs would be missing.
+	 */
+	if (unit_logs)
+		flush_clat_hist_windows(td, elapsed);
 }
 
 void add_agg_sample(union io_sample_data data, enum fio_ddir ddir,
@@ -3436,35 +3487,38 @@ void add_clat_sample(struct thread_data *td, enum fio_ddir ddir,
 						       clat_prio_index);
 	}
 
-	if (iolog && iolog->hist_msec) {
+	if (iolog && iolog->hist_msec && !iolog->disabled) {
 		struct io_hist *hw = &iolog->hist_window[ddir];
+		unsigned int idx = plat_val_to_idx(nsec);
 
-		hw->samples++;
+		hist_log_add_sample(iolog, ddir, idx);
+		if (iolog->disabled)
+			goto out_unlock;
+
 		elapsed = mtime_since_now(&td->epoch);
 		if (!hw->hist_last)
 			hw->hist_last = elapsed;
 		this_window = elapsed - hw->hist_last;
 
 		if (this_window >= iolog->hist_msec) {
-			uint64_t *io_u_plat;
-			struct io_u_plat_entry *dst;
+			struct io_hist_sample *snap;
 			struct log_sample sample = { {{ 0, 0 }}, ddir, bs,
 				offset, ioprio, 0 };
 
 			/*
-			 * Make a byte-for-byte copy of the latency histogram
-			 * stored in td->ts.io_u_plat[ddir], recording it in a
-			 * log sample. Note that the matching call to free() is
-			 * located in iolog.c after printing this sample to the
-			 * log file.
+			 * Snapshot the sparse histogram accumulated during
+			 * this window. Unlike the previous implementation we
+			 * store window deltas rather than cumulative snapshots,
+			 * so statistics resets (ramp time, latency_target)
+			 * cannot make a later subtraction underflow.
 			 */
-			io_u_plat = (uint64_t *) td->ts.io_u_plat[FIO_CLAT][ddir];
-			dst = malloc(sizeof(struct io_u_plat_entry));
-			memcpy(&(dst->io_u_plat), io_u_plat,
-				FIO_IO_U_PLAT_NR * sizeof(uint64_t));
-			flist_add(&dst->list, &hw->list);
+			snap = hist_log_snapshot(iolog, ddir);
+			if (!snap) {
+				iolog->disabled = true;
+				goto out_unlock;
+			}
 
-			sample.data = sample_plat(dst);
+			sample.data = sample_hist(snap);
 			__add_log_sample(iolog, elapsed, &sample);
 
 			/*
@@ -3474,9 +3528,11 @@ void add_clat_sample(struct thread_data *td, enum fio_ddir ddir,
 			 */
 			hw->hist_last = elapsed - (this_window - iolog->hist_msec);
 			hw->samples = 0;
+			hw->nr_bins = 0;
 		}
 	}
 
+out_unlock:
 	if (needs_lock)
 		__td_io_u_unlock(td);
 }

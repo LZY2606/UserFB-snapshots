@@ -2088,47 +2088,56 @@ static int __fio_append_iolog_gz_hist(struct sk_entry *first, struct io_log *log
 {
 	struct sk_entry *entry;
 	void *out_pdu;
-	int ret, i, j;
+	struct io_u_plat_entry *dense;
+	int ret, i;
 	int sample_sz = log_entry_sz(log);
 
 	out_pdu = malloc(FIO_SERVER_MAX_FRAGMENT_PDU);
-	stream->avail_out = FIO_SERVER_MAX_FRAGMENT_PDU;
-	stream->next_out = out_pdu;
+	if (!out_pdu)
+		return 1;
+
+	/*
+	 * The on-wire layout is unchanged: every io_sample is followed by a
+	 * dense io_u_plat_entry. Hist samples hold sparse window deltas, so
+	 * expand them into the dense layout the client already understands.
+	 */
+	dense = malloc(sizeof(*dense));
+	if (!dense) {
+		free(out_pdu);
+		return 1;
+	}
+	INIT_FLIST_HEAD(&dense->list);
 
 	for (i = 0; i < cur_log->nr_samples; i++) {
 		struct io_sample *s;
-		struct io_u_plat_entry *cur_plat_entry, *prev_plat_entry;
-		uint64_t *cur_plat, *prev_plat;
 
 		s = get_sample(log, cur_log, i);
 		ret = __deflate_pdu_buffer(s, sample_sz, &out_pdu, &entry, stream, first);
 		if (ret)
-			return ret;
+			goto err;
 
-		/* Do the subtraction on server side so that client doesn't have to
-		 * reconstruct our linked list from packets.
-		 */
-		cur_plat_entry  = s->data.plat_entry;
-		prev_plat_entry = flist_first_entry(&cur_plat_entry->list, struct io_u_plat_entry, list);
-		cur_plat  = cur_plat_entry->io_u_plat;
-		prev_plat = prev_plat_entry->io_u_plat;
+		hist_sample_to_dense(s->data.hist, dense->io_u_plat);
 
-		for (j = 0; j < FIO_IO_U_PLAT_NR; j++) {
-			cur_plat[j] -= prev_plat[j];
-		}
-
-		flist_del(&prev_plat_entry->list);
-		free(prev_plat_entry);
-
-		ret = __deflate_pdu_buffer(cur_plat_entry, sizeof(*cur_plat_entry),
+		ret = __deflate_pdu_buffer(dense, sizeof(*dense),
 					   &out_pdu, &entry, stream, first);
-
 		if (ret)
-			return ret;
+			goto err;
+
+		/*
+		 * The dense copy above holds everything the receiver needs,
+		 * so release the sparse snapshot. The cur_log io_sample array
+		 * itself is freed with the rest of the log on teardown.
+		 */
+		hist_log_free_sample(s->data.hist);
+		s->data.hist = NULL;
 	}
 
+	free(dense);
 	__fio_net_prep_tail(stream, out_pdu, &entry, first);
 	return entry == NULL;
+err:
+	free(dense);
+	return ret;
 }
 
 static int __fio_append_iolog_gz(struct sk_entry *first, struct io_log *log,

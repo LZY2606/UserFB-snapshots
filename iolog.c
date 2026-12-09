@@ -870,9 +870,6 @@ void setup_log(struct io_log **log, struct log_params *p,
 	       const char *filename)
 {
 	struct io_log *l;
-	int i;
-	struct io_u_plat_entry *entry;
-	struct flist_head *list;
 
 	l = scalloc(1, sizeof(*l));
 	assert(l);
@@ -889,15 +886,12 @@ void setup_log(struct io_log **log, struct log_params *p,
 	l->filename = strdup(filename);
 	l->td = p->td;
 
-	/* Initialize histogram lists for each r/w direction,
-	 * with initial io_u_plat of all zeros:
+	/*
+	 * Windowed histograms keep a sparse cumulative histogram per
+	 * r/w direction, grown lazily as new buckets are hit.
 	 */
-	for (i = 0; i < DDIR_RWDIR_CNT; i++) {
-		list = &l->hist_window[i].list;
-		INIT_FLIST_HEAD(list);
-		entry = calloc(1, sizeof(struct io_u_plat_entry));
-		flist_add(&entry->list, list);
-	}
+	if (l->hist_msec)
+		hist_log_init_windows(l);
 
 	if (l->td && l->td->o.io_submit_mode != IO_MODE_OFFLOAD) {
 		unsigned int def_samples = DEF_LOG_ENTRIES;
@@ -977,20 +971,48 @@ void free_log(struct io_log *log)
 {
 	while (!flist_empty(&log->io_logs)) {
 		struct io_logs *cur_log;
+		uint64_t i;
 
 		cur_log = flist_first_entry(&log->io_logs, struct io_logs, list);
+
+		/*
+		 * flush_hist_samples() normally frees these while writing the
+		 * log file; cover the error paths where the log is torn down
+		 * without being written.
+		 */
+		if (log->log_type == IO_LOG_TYPE_HIST) {
+			for (i = 0; i < cur_log->nr_samples; i++) {
+				struct io_sample *s = get_sample(log, cur_log, i);
+
+				hist_log_free_sample(s->data.hist);
+				s->data.hist = NULL;
+			}
+		}
+
 		flist_del_init(&cur_log->list);
 		free(cur_log->log);
 		sfree(cur_log);
 	}
 
 	if (log->pending) {
+		if (log->log_type == IO_LOG_TYPE_HIST) {
+			uint64_t i;
+
+			for (i = 0; i < log->pending->nr_samples; i++) {
+				struct io_sample *s = get_sample(log, log->pending, i);
+
+				hist_log_free_sample(s->data.hist);
+				s->data.hist = NULL;
+			}
+		}
 		free(log->pending->log);
 		free(log->pending);
 		log->pending = NULL;
 	}
 
-	free(log->pending);
+	if (log->hist_msec)
+		hist_log_free_windows(log);
+
 	free(log->filename);
 	sfree(log);
 }
@@ -1012,18 +1034,243 @@ uint64_t hist_sum(int j, int stride, uint64_t *io_u_plat,
 	return sum;
 }
 
+/*
+ * Windowed completion latency histograms
+ *
+ * Each r/w direction keeps a sparse cumulative histogram of the IOs seen
+ * since the last window boundary (or since the job/statistics were reset).
+ * Only buckets with a non-zero count are stored, ordered by bucket index.
+ * stat.c decides when a window closes and asks for a compact snapshot, which
+ * is then attached to a normal io_sample; at job teardown any still-open
+ * partial window is snapshotted as well, so the sum of every row in the
+ * histogram log equals the job's final clat histogram.
+ */
+
+/*
+ * Locate the slot of bucket @idx in a sparse histogram, or the slot where it
+ * would have to be inserted. Returns true when the bucket already exists.
+ */
+static bool hist_bins_find(const struct io_hist_bin *bins, uint32_t nr_bins,
+			   uint16_t idx, uint32_t *pos)
+{
+	uint32_t lo = 0, hi = nr_bins;
+
+	while (lo < hi) {
+		uint32_t mid = lo + (hi - lo) / 2;
+
+		if (bins[mid].idx == idx) {
+			*pos = mid;
+			return true;
+		}
+		if (bins[mid].idx < idx)
+			lo = mid + 1;
+		else
+			hi = mid;
+	}
+
+	*pos = lo;
+	return false;
+}
+
+static bool hist_bins_grow(struct io_hist *hw)
+{
+	struct io_hist_bin *new_bins;
+	uint32_t new_cap;
+
+	if (hw->nr_bins < hw->cap_bins)
+		return true;
+
+	/*
+	 * A full latency histogram has FIO_IO_U_PLAT_NR buckets, so there is
+	 * no point growing past it.
+	 */
+	if (hw->cap_bins >= FIO_IO_U_PLAT_NR)
+		return false;
+
+	new_cap = hw->cap_bins ? hw->cap_bins * 2 : 16;
+	if (new_cap > FIO_IO_U_PLAT_NR)
+		new_cap = FIO_IO_U_PLAT_NR;
+
+	new_bins = realloc(hw->bins, new_cap * sizeof(*new_bins));
+	if (!new_bins)
+		return false;
+
+	hw->bins = new_bins;
+	hw->cap_bins = new_cap;
+	return true;
+}
+
+void hist_log_init_windows(struct io_log *log)
+{
+	enum fio_ddir ddir;
+
+	for (ddir = 0; ddir < DDIR_RWDIR_CNT; ddir++) {
+		struct io_hist *hw = &log->hist_window[ddir];
+
+		hw->samples = 0;
+		hw->hist_last = 0;
+		hw->bins = NULL;
+		hw->nr_bins = 0;
+		hw->cap_bins = 0;
+	}
+}
+
+void hist_log_free_windows(struct io_log *log)
+{
+	enum fio_ddir ddir;
+
+	for (ddir = 0; ddir < DDIR_RWDIR_CNT; ddir++)
+		free(log->hist_window[ddir].bins);
+}
+
+/*
+ * Free every hist sample accumulated so far. Hist samples are only written
+ * out (or sent to a fio client) at job teardown, so discarding them here
+ * removes every row logged before a statistics reset, matching the clat
+ * bins which were zeroed by the same reset.
+ */
+static void hist_log_discard_samples(struct io_log *log)
+{
+	struct io_logs *cur_log;
+	uint64_t i;
+
+	while (!flist_empty(&log->io_logs)) {
+		cur_log = flist_first_entry(&log->io_logs, struct io_logs, list);
+		for (i = 0; i < cur_log->nr_samples; i++) {
+			struct io_sample *s = get_sample(log, cur_log, i);
+
+			hist_log_free_sample(s->data.hist);
+			s->data.hist = NULL;
+		}
+		flist_del_init(&cur_log->list);
+		free(cur_log->log);
+		sfree(cur_log);
+	}
+
+	/*
+	 * Inline submission mode parks overflow samples in ->pending until
+	 * regrow_logs() runs.
+	 */
+	if (log->pending) {
+		for (i = 0; i < log->pending->nr_samples; i++) {
+			struct io_sample *s = get_sample(log, log->pending, i);
+
+			hist_log_free_sample(s->data.hist);
+			s->data.hist = NULL;
+		}
+		log->pending->nr_samples = 0;
+	}
+}
+
+/*
+ * Drop every histogram accumulated so far and restart all windows. Called
+ * when the job statistics are reset (ramp time and the latency_target final
+ * run): the histogram log must only cover the same IOs as the reported
+ * clat bins.
+ */
+void hist_log_reset_windows(struct io_log *log)
+{
+	enum fio_ddir ddir;
+
+	if (!log || !log->hist_msec)
+		return;
+
+	hist_log_discard_samples(log);
+
+	for (ddir = 0; ddir < DDIR_RWDIR_CNT; ddir++) {
+		struct io_hist *hw = &log->hist_window[ddir];
+
+		hw->samples = 0;
+		hw->hist_last = 0;
+		hw->nr_bins = 0;
+		/*
+		 * Keep the allocated capacity: the next run is expected to
+		 * hit a similar set of buckets.
+		 */
+		if (hw->bins)
+			memset(hw->bins, 0, hw->cap_bins * sizeof(*hw->bins));
+	}
+}
+
+/*
+ * Add one completion latency sample to the sparse cumulative histogram of
+ * its direction. Called under the same lock as add_clat_sample().
+ */
+void hist_log_add_sample(struct io_log *log, enum fio_ddir ddir,
+			 unsigned int idx)
+{
+	struct io_hist *hw = &log->hist_window[ddir];
+	uint32_t pos = 0;
+
+	hw->samples++;
+
+	if (hw->nr_bins &&
+	    hist_bins_find(hw->bins, hw->nr_bins, (uint16_t) idx, &pos)) {
+		hw->bins[pos].nr++;
+		return;
+	}
+
+	if (!hist_bins_grow(hw)) {
+		log->disabled = true;
+		return;
+	}
+
+	hist_bins_find(hw->bins, hw->nr_bins, (uint16_t) idx, &pos);
+	memmove(&hw->bins[pos + 1], &hw->bins[pos],
+		(hw->nr_bins - pos) * sizeof(*hw->bins));
+	hw->bins[pos].idx = (uint16_t) idx;
+	hw->bins[pos].nr = 1;
+	hw->nr_bins++;
+}
+
+struct io_hist_sample *hist_log_snapshot(struct io_log *log,
+					 enum fio_ddir ddir)
+{
+	const struct io_hist *hw = &log->hist_window[ddir];
+	struct io_hist_sample *snap;
+	size_t size;
+
+	if (!hw->nr_bins)
+		return NULL;
+
+	size = sizeof(*snap) + hw->nr_bins * sizeof(*hw->bins);
+	snap = malloc(size);
+	if (!snap)
+		return NULL;
+
+	snap->nr_bins = hw->nr_bins;
+	memcpy(snap->bins, hw->bins, hw->nr_bins * sizeof(*hw->bins));
+	return snap;
+}
+
+void hist_log_free_sample(struct io_hist_sample *snap)
+{
+	free(snap);
+}
+
+/*
+ * Expand a sparse snapshot into a dense (FIO_IO_U_PLAT_NR bucket) histogram.
+ * Used by both the local text writer and the client/server path, which need
+ * the same bucket layout the on-wire io_u_plat_entry payload used to carry.
+ */
+void hist_sample_to_dense(const struct io_hist_sample *snap, uint64_t *dense)
+{
+	uint32_t i;
+
+	memset(dense, 0, FIO_IO_U_PLAT_NR * sizeof(*dense));
+	for (i = 0; i < snap->nr_bins; i++)
+		dense[snap->bins[i].idx] = snap->bins[i].nr;
+}
+
 static void flush_hist_samples(FILE *f, int hist_coarseness, void *samples,
 			       uint64_t sample_size)
 {
 	struct io_sample *s;
 	bool log_offset, log_issue_time;
 	uint64_t i, j, nr_samples;
-	struct io_u_plat_entry *entry, *entry_before;
-	uint64_t *io_u_plat;
-	uint64_t *io_u_plat_before;
-
+	uint64_t dense[FIO_IO_U_PLAT_NR];
 	int stride = 1 << hist_coarseness;
-	
+
 	if (!sample_size)
 		return;
 
@@ -1036,24 +1283,20 @@ static void flush_hist_samples(FILE *f, int hist_coarseness, void *samples,
 	for (i = 0; i < nr_samples; i++) {
 		s = __get_sample(samples, log_offset, log_issue_time, i);
 
-		entry = s->data.plat_entry;
-		io_u_plat = entry->io_u_plat;
-
-		entry_before = flist_first_entry(&entry->list, struct io_u_plat_entry, list);
-		io_u_plat_before = entry_before->io_u_plat;
+		hist_sample_to_dense(s->data.hist, dense);
 
 		fprintf(f, "%lu, %u, %llu, ", (unsigned long) s->time,
-						io_sample_ddir(s), (unsigned long long) s->bs);
+						io_sample_ddir(s),
+						(unsigned long long) s->bs);
 		for (j = 0; j < FIO_IO_U_PLAT_NR - stride; j += stride) {
 			fprintf(f, "%llu, ", (unsigned long long)
-			        hist_sum(j, stride, io_u_plat, io_u_plat_before));
+				hist_sum(j, stride, dense, NULL));
 		}
 		fprintf(f, "%llu\n", (unsigned long long)
-		        hist_sum(FIO_IO_U_PLAT_NR - stride, stride, io_u_plat,
-					io_u_plat_before));
+			hist_sum(FIO_IO_U_PLAT_NR - stride, stride, dense, NULL));
 
-		flist_del(&entry_before->list);
-		free(entry_before);
+		hist_log_free_sample(s->data.hist);
+		s->data.hist = NULL;
 	}
 }
 

@@ -20,10 +20,32 @@ struct io_stat {
 	fio_fp64_t S;
 };
 
+/*
+ * One non-zero bucket of a windowed completion latency histogram. The
+ * histogram is stored sparsely: only buckets which have received at least
+ * one sample since the windowed log was (re)initialized are present.
+ */
+struct io_hist_bin {
+	uint16_t idx;			/* index into io_u_plat[] */
+	uint64_t nr;			/* cumulative count in this bucket */
+};
+
+/*
+ * A compact, sparse copy of one latency histogram snapshot, attached to a
+ * hist log sample. It replaces the dense (FIO_IO_U_PLAT_NR bucket) snapshot
+ * that used to be stored for every window.
+ */
+struct io_hist_sample {
+	uint32_t nr_bins;
+	struct io_hist_bin bins[];
+};
+
 struct io_hist {
-	uint64_t samples;
-	unsigned long hist_last;
-	struct flist_head list;
+	uint64_t samples;		/* IOs seen in the current window */
+	unsigned long hist_last;	/* start of the current window, msec */
+	struct io_hist_bin *bins;	/* sparse cumulative histogram */
+	uint32_t nr_bins;
+	uint32_t cap_bins;
 };
 
 enum {
@@ -40,10 +62,11 @@ struct io_sample_value {
 union io_sample_data {
 	struct io_sample_value val;
 	struct io_u_plat_entry *plat_entry;
+	struct io_hist_sample *hist;
 };
 
 #define sample_val(value) ((union io_sample_data) { .val.val0 = value })
-#define sample_plat(plat) ((union io_sample_data) { .plat_entry = plat })
+#define sample_hist(hp) ((union io_sample_data) { .hist = hp })
 
 /*
  * A single data sample
@@ -349,6 +372,18 @@ extern void free_log(struct io_log *);
 extern void fio_writeout_logs(bool);
 extern void td_writeout_logs(struct thread_data *, bool);
 extern int iolog_cur_flush(struct io_log *, struct io_logs *);
+
+/*
+ * Windowed completion latency histogram (write_hist_log + log_hist_msec)
+ * bookkeeping.
+ */
+extern void hist_log_init_windows(struct io_log *);
+extern void hist_log_free_windows(struct io_log *);
+extern void hist_log_reset_windows(struct io_log *);
+extern void hist_log_add_sample(struct io_log *, enum fio_ddir, unsigned int);
+extern struct io_hist_sample *hist_log_snapshot(struct io_log *, enum fio_ddir);
+extern void hist_log_free_sample(struct io_hist_sample *);
+extern void hist_sample_to_dense(const struct io_hist_sample *, uint64_t *);
 
 static inline void init_ipo(struct io_piece *ipo)
 {
