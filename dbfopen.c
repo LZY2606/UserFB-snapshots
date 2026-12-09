@@ -445,6 +445,30 @@ DBFHandle SHPAPI_CALL DBFOpenLL(const char *pszFilename, const char *pszAccess,
         return SHPLIB_NULLPTR;
     }
 
+    /* -------------------------------------------------------------------- */
+    /*  The declared record count is untrusted: a corrupt header can claim  */
+    /*  millions of records in a file only a few hundred bytes long.  Every */
+    /*  caller iterates over DBFGetRecordCount(), and DBFLoadRecord() would  */
+    /*  seek/read for each phantom record (one failed read per field), which */
+    /*  turns into a multi-second hang.  Clamp the count to the number of    */
+    /*  complete records that physically fit after the header.  A header     */
+    /*  count smaller than the physical capacity is left untouched so that  */
+    /*  files with trailing data keep their historical behaviour.            */
+    /* -------------------------------------------------------------------- */
+    if (psDBF->sHooks.FSeek(psDBF->fp, 0, SEEK_END) == 0)
+    {
+        const SAOffset nDBFFileSize = psDBF->sHooks.FTell(psDBF->fp);
+        if (nDBFFileSize >= STATIC_CAST(SAOffset, psDBF->nHeaderLength))
+        {
+            const SAOffset nPhysicalRecords =
+                (nDBFFileSize - STATIC_CAST(SAOffset, psDBF->nHeaderLength)) /
+                STATIC_CAST(SAOffset, psDBF->nRecordLength);
+            if (nPhysicalRecords < STATIC_CAST(SAOffset, psDBF->nRecords))
+                psDBF->nRecords = STATIC_CAST(int, nPhysicalRecords);
+        }
+        psDBF->sHooks.FSeek(psDBF->fp, XBASE_FILEHDR_SZ, SEEK_SET);
+    }
+
     const int nFields = (nHeadLen - XBASE_FILEHDR_SZ) / XBASE_FLDHDR_SZ;
     psDBF->nFields = nFields;
 

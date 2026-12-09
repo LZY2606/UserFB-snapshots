@@ -250,6 +250,245 @@ static int SHPGetLenWithoutExtension(const char *pszBasename)
 }
 
 /************************************************************************/
+/*                       SHPQueryRealFileSize()                         */
+/*                                                                      */
+/*      Return the actual size of an open file through the SAHooks.      */
+/*      Leaves the file position at end-of-file; callers that care     */
+/*      must seek again.                                                */
+/************************************************************************/
+
+static bool SHPQueryRealFileSize(SHPHandle psSHP, SAFile fp, SAOffset *pnSize)
+{
+    if (psSHP->sHooks.FSeek(fp, 0, SEEK_END) != 0)
+        return false;
+    *pnSize = psSHP->sHooks.FTell(fp);
+    return true;
+}
+
+/************************************************************************/
+/*                        SHPScanShapeIndex()                           */
+/*                                                                      */
+/*      Walk the physical records of a .shp file sequentially, using    */
+/*      the content length stored in each record header.  Returns the    */
+/*      byte offset and content byte length of every record found.        */
+/*      *pbComplete is true only when the walk reached exactly EOF     */
+/*      without hitting a header or a declared span outside the file.   */
+/*      The returned arrays (on success) are owned by the caller.        */
+/************************************************************************/
+
+static bool SHPScanShapeIndex(SHPHandle psSHP, unsigned int **ppanOffset,
+                              unsigned int **ppanSize, int *pnCount,
+                              SAOffset *pnFileSize, bool *pbComplete)
+{
+    *ppanOffset = SHPLIB_NULLPTR;
+    *ppanSize = SHPLIB_NULLPTR;
+    *pnCount = 0;
+    *pbComplete = false;
+
+    SAOffset nFileSize = 0;
+    if (!SHPQueryRealFileSize(psSHP, psSHP->fpSHP, &nFileSize))
+        return false;
+    if (pnFileSize)
+        *pnFileSize = nFileSize;
+
+    /* A shapefile starts with a 100 byte main header. */
+    if (nFileSize < 100)
+        return true;
+
+    int nCapacity = 256;
+    unsigned int *panOffset =
+        STATIC_CAST(unsigned int *, malloc(sizeof(unsigned int) * nCapacity));
+    unsigned int *panSize =
+        STATIC_CAST(unsigned int *, malloc(sizeof(unsigned int) * nCapacity));
+    if (panOffset == SHPLIB_NULLPTR || panSize == SHPLIB_NULLPTR)
+    {
+        free(panOffset);
+        free(panSize);
+        return false;
+    }
+
+    SAOffset nPos = 100;
+    int nCount = 0;
+    bool bComplete = false;
+    unsigned char abyHeader[8];
+
+    while (nPos < nFileSize)
+    {
+        if (nCount >= 256000000)
+            break;
+
+        if (psSHP->sHooks.FSeek(psSHP->fpSHP, nPos, SEEK_SET) != 0)
+            break;
+        if (psSHP->sHooks.FRead(abyHeader, 1, sizeof(abyHeader),
+                                psSHP->fpSHP) != sizeof(abyHeader))
+            break;
+
+        const uint32_t nLengthWords =
+            (STATIC_CAST(uint32_t, abyHeader[4]) << 24) |
+            (STATIC_CAST(uint32_t, abyHeader[5]) << 16) |
+            (STATIC_CAST(uint32_t, abyHeader[6]) << 8) |
+            STATIC_CAST(uint32_t, abyHeader[7]);
+
+        const SAOffset nContentBytes = STATIC_CAST(SAOffset, nLengthWords) * 2;
+        const SAOffset nRecordEnd = nPos + 8 + nContentBytes;
+        if (nRecordEnd > nFileSize || nPos > UINT_MAX ||
+            nContentBytes > UINT_MAX)
+        {
+            /* Record header declares a span outside the file: the layout is
+               not trustworthy beyond this point. */
+            break;
+        }
+
+        if (nCount == nCapacity)
+        {
+            const int nNewCapacity = nCapacity * 2;
+            unsigned int *panOffsetNew = STATIC_CAST(
+                unsigned int *, realloc(panOffset,
+                                        sizeof(unsigned int) * nNewCapacity));
+            if (panOffsetNew == SHPLIB_NULLPTR)
+            {
+                free(panOffset);
+                free(panSize);
+                return false;
+            }
+            panOffset = panOffsetNew;
+            unsigned int *panSizeNew = STATIC_CAST(
+                unsigned int *, realloc(panSize,
+                                        sizeof(unsigned int) * nNewCapacity));
+            if (panSizeNew == SHPLIB_NULLPTR)
+            {
+                free(panOffset);
+                free(panSize);
+                return false;
+            }
+            panSize = panSizeNew;
+            nCapacity = nNewCapacity;
+        }
+
+        panOffset[nCount] = STATIC_CAST(unsigned int, nPos);
+        panSize[nCount] = STATIC_CAST(unsigned int, nContentBytes);
+        nCount++;
+        nPos = nRecordEnd;
+    }
+
+    bComplete = (nPos == nFileSize);
+
+    *ppanOffset = panOffset;
+    *ppanSize = panSize;
+    *pnCount = nCount;
+    *pbComplete = bComplete;
+    return true;
+}
+
+/************************************************************************/
+/*                        SHPReconcileIndex()                           */
+/*                                                                      */
+/*      Cross-check the loaded SHX index against the physical layout    */
+/*      of the .shp.  Contradictory triples (a corrupt header length,   */
+/*      repeated or out-of-range index entries) can otherwise cause     */
+/*      huge allocations or repeated multi-hundred-megabyte reads.      */
+/*      When the .shp walks to a complete, valid layout that disagrees */
+/*      with the SHX, the scanned layout becomes the active index so    */
+/*      that the readable records are still served.  Consistent files  */
+/*      (including the historically tolerated SHX length + 8 case)     */
+/*      keep their original index and behaviour.                        */
+/************************************************************************/
+
+static void SHPReconcileIndex(SHPHandle psSHP, SAOffset nSHXFileSize)
+{
+    SAOffset nSHPFileSize = 0;
+    if (!SHPQueryRealFileSize(psSHP, psSHP->fpSHP, &nSHPFileSize))
+        return;
+
+    /* Prefer the measured size over the (possibly corrupt) header length
+       field for the read bounds checks and for append offset accounting. */
+    psSHP->nFileSize =
+        (nSHPFileSize >= UINT_MAX)
+            ? UINT_MAX
+            : STATIC_CAST(unsigned int, nSHPFileSize);
+
+    /* The SHX drives one read per advertised record.  Sum the requested
+       record sizes to detect an index that makes a tiny file be re-read
+       hundreds or thousands of times (repeated / oversized spans).
+       Legitimate or merely non-conformant indexes (stale header counts,
+       small scrambled entries, the tolerated SHX length +8) stay close
+       to the .shp size and are left completely untouched, preserving
+       historical output and per-open CPU cost. */
+    SAOffset nIndexReadBytes = 0;
+    for (int i = 0; i < psSHP->nRecords; i++)
+        nIndexReadBytes +=
+            STATIC_CAST(SAOffset, psSHP->panRecSize[i]) + 8;
+
+    const SAOffset nAbuseLimit = 3 * (nSHPFileSize + nSHXFileSize);
+    if (nIndexReadBytes <= nAbuseLimit)
+        return;
+
+    /* The index looks like a read-amplification hazard: walk the physical
+       .shp and, if it yields a complete valid layout that disagrees with
+       the SHX, take over the scanned index so the readable records are
+       served through bounded, exact spans. */
+    unsigned int *pScanOffset = SHPLIB_NULLPTR;
+    unsigned int *pScanSize = SHPLIB_NULLPTR;
+    int nScanCount = 0;
+    bool bScanComplete = false;
+
+    if (!SHPScanShapeIndex(psSHP, &pScanOffset, &pScanSize, &nScanCount,
+                           &nSHPFileSize, &bScanComplete))
+        return;
+
+    if (bScanComplete && nScanCount > 0)
+    {
+        bool bMatches = (nScanCount == psSHP->nRecords);
+
+        if (bMatches)
+        {
+            for (int i = 0; i < nScanCount; i++)
+            {
+                if (pScanOffset[i] != psSHP->panRecOffset[i])
+                {
+                    bMatches = false;
+                    break;
+                }
+                const unsigned int nSHXSize = psSHP->panRecSize[i];
+                const unsigned int nSHPSize = pScanSize[i];
+                if (nSHXSize != nSHPSize && nSHXSize != nSHPSize + 8)
+                {
+                    bMatches = false;
+                    break;
+                }
+            }
+        }
+
+        if (!bMatches)
+        {
+            char szErrorMsg[200];
+            snprintf(szErrorMsg, sizeof(szErrorMsg),
+                     "SHX index (%d entries, %llu indexed bytes) is "
+                     "inconsistent with the .shp layout (%d physical "
+                     "records, %llu bytes); using the .shp layout.",
+                     psSHP->nRecords,
+                     STATIC_CAST(unsigned long long, nIndexReadBytes),
+                     nScanCount,
+                     STATIC_CAST(unsigned long long, nSHPFileSize));
+            szErrorMsg[sizeof(szErrorMsg) - 1] = '\0';
+            psSHP->sHooks.Error(szErrorMsg);
+
+            free(psSHP->panRecOffset);
+            free(psSHP->panRecSize);
+            psSHP->panRecOffset = pScanOffset;
+            psSHP->panRecSize = pScanSize;
+            psSHP->nRecords = nScanCount;
+            psSHP->nMaxRecords = nScanCount;
+            pScanOffset = SHPLIB_NULLPTR;
+            pScanSize = SHPLIB_NULLPTR;
+        }
+    }
+
+    free(pScanOffset);
+    free(pScanSize);
+}
+
+/************************************************************************/
 /*                              SHPOpen()                               */
 /*                                                                      */
 /*      Open the .shp and .shx files based on the basename of the       */
@@ -400,11 +639,38 @@ SHPHandle SHPAPI_CALL SHPOpenLL(const char *pszLayer, const char *pszAccess,
         return SHPLIB_NULLPTR;
     }
 
-    psSHP->nRecords = pabyBuf[27] | (pabyBuf[26] << 8) | (pabyBuf[25] << 16) |
-                      ((pabyBuf[24] & 0x7F) << 24);
-    psSHP->nRecords = (psSHP->nRecords - 50) / 4;
+    int nHeaderRecords = pabyBuf[27] | (pabyBuf[26] << 8) |
+                          (pabyBuf[25] << 16) | ((pabyBuf[24] & 0x7F) << 24);
+    nHeaderRecords = (nHeaderRecords - 50) / 4;
 
     psSHP->nShapeType = pabyBuf[32];
+
+    /* -------------------------------------------------------------------- */
+    /*  The record count is derived from the SHX header length field and   */
+    /*  may disagree with the index entries actually present (corrupt or    */
+    /*  truncated files: e.g. a 940 byte SHX whose length field advertises  */
+    /*  640000 records).  Measure the SHX through the hooks and never       */
+    /*  allocate or read more entries than the file really holds.           */
+    /* -------------------------------------------------------------------- */
+    SAOffset nSHXFileSize = 0;
+    if (SHPQueryRealFileSize(psSHP, psSHP->fpSHX, &nSHXFileSize))
+    {
+        const int nSHXEntries =
+            (nSHXFileSize >= 100)
+                ? STATIC_CAST(int, (nSHXFileSize - 100) / 8)
+                : 0;
+        if (nHeaderRecords < 0)
+            psSHP->nRecords = nSHXEntries;
+        else if (nHeaderRecords > nSHXEntries)
+            psSHP->nRecords = nSHXEntries;
+        else
+            psSHP->nRecords = nHeaderRecords;
+        psSHP->sHooks.FSeek(psSHP->fpSHX, 100, SEEK_SET);
+    }
+    else
+    {
+        psSHP->nRecords = nHeaderRecords;
+    }
 
     if (psSHP->nRecords < 0 || psSHP->nRecords > 256000000)
     {
@@ -422,20 +688,6 @@ SHPHandle SHPAPI_CALL SHPOpenLL(const char *pszLayer, const char *pszAccess,
         free(pabyBuf);
 
         return SHPLIB_NULLPTR;
-    }
-
-    /* If a lot of records are advertized, check that the file is big enough */
-    /* to hold them */
-    if (psSHP->nRecords >= 1024 * 1024)
-    {
-        psSHP->sHooks.FSeek(psSHP->fpSHX, 0, 2);
-        const SAOffset nFileSize = psSHP->sHooks.FTell(psSHP->fpSHX);
-        if (nFileSize > 100 &&
-            nFileSize / 2 < STATIC_CAST(SAOffset, psSHP->nRecords * 4 + 50))
-        {
-            psSHP->nRecords = STATIC_CAST(int, (nFileSize - 100) / 8);
-        }
-        psSHP->sHooks.FSeek(psSHP->fpSHX, 100, 0);
     }
 
     /* -------------------------------------------------------------------- */
@@ -615,6 +867,11 @@ SHPHandle SHPAPI_CALL SHPOpenLL(const char *pszLayer, const char *pszAccess,
         psSHP->panRecSize[i] = nLength * 2;
     }
     free(pabyBuf);
+
+    /* Cross-check the loaded index against the physical .shp layout and
+       recover a usable index from the .shp when the SHX is a read-
+       amplification hazard.  Ordinary indexes are left untouched. */
+    SHPReconcileIndex(psSHP, nSHXFileSize);
 
     return (psSHP);
 }
@@ -2022,6 +2279,55 @@ SHPObject SHPAPI_CALL1(*) SHPReadObject(const SHPHandle psSHP, int hEntity)
     /*      Ensure our record buffer is large enough.                       */
     /* -------------------------------------------------------------------- */
     const int nEntitySize = psSHP->panRecSize[hEntity] + 8;
+
+    /* -------------------------------------------------------------------- */
+    /*  Before growing the reusable record buffer, make sure the index      */
+    /*  entry's span is (or at least can be) backed by the .shp file.      */
+    /*  This prevents a corrupt SHX entry from triggering a huge           */
+    /*  allocation or a multi-hundred-megabyte read.  The +8 slack        */
+    /*  accommodates the non-conformant SHX length that includes the       */
+    /*  8-byte record header (handled by the recovery below).  If the      */
+    /*  cached header-derived file size disagrees, re-measure the file     */
+    /*  through the hooks (also covers records appended in update mode).    */
+    /* -------------------------------------------------------------------- */
+    {
+        const SAOffset nEntryOffset = psSHP->panRecOffset[hEntity];
+        SAOffset nCachedFileSize = psSHP->nFileSize;
+        SAOffset nRequestedEnd =
+            nEntryOffset + STATIC_CAST(SAOffset, nEntitySize);
+
+        if (nEntryOffset >= nCachedFileSize ||
+            nRequestedEnd > nCachedFileSize + 8)
+        {
+            SAOffset nRealFileSize = 0;
+            if (SHPQueryRealFileSize(psSHP, psSHP->fpSHP, &nRealFileSize))
+            {
+                psSHP->nFileSize =
+                    (nRealFileSize >= UINT_MAX)
+                        ? UINT_MAX
+                        : STATIC_CAST(unsigned int, nRealFileSize);
+                nCachedFileSize = psSHP->nFileSize;
+                nRequestedEnd =
+                    nEntryOffset + STATIC_CAST(SAOffset, nEntitySize);
+            }
+        }
+
+        if (nEntryOffset >= nCachedFileSize ||
+            nRequestedEnd > nCachedFileSize + 8)
+        {
+            char str[160];
+            snprintf(str, sizeof(str),
+                     "Error in fread() reading object of size %d at offset "
+                     "%u from .shp file (file size %u)",
+                     nEntitySize, psSHP->panRecOffset[hEntity],
+                     psSHP->nFileSize);
+            str[sizeof(str) - 1] = '\0';
+
+            psSHP->sHooks.Error(str);
+            return SHPLIB_NULLPTR;
+        }
+    }
+
     if (nEntitySize > psSHP->nBufSize)
     {
         int nNewBufSize = nEntitySize;
