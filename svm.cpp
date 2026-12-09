@@ -40,6 +40,10 @@ static inline double powi(double base, int times)
 }
 #define INF HUGE_VAL
 #define TAU 1e-12
+/* Below this effective per-class C, a linear C-SVC sits in the strongly
+   regularized (bounded-support-vector) regime where the usual cross-validated
+   Platt fit is miscalibrated; see svm_binary_svc_probability_linear_insample. */
+#define PROB_FAST_C_THRESHOLD 1e-3
 #define Malloc(type,n) (type *)malloc((n)*sizeof(type))
 
 static void print_string_stdout(const char *s)
@@ -1835,6 +1839,91 @@ static double sigmoid_predict(double decision_value, double A, double B)
 		return 1.0/(1+exp(fApB)) ;
 }
 
+// Dot product with a dense vector w[1..max_index]; index 0 is unused.
+// Dense feature vectors (the linear-kernel case) turn this into a straight
+// scan, which is much cheaper than the sparse merge in Kernel::dot.
+static inline double dot_dense(const svm_node *x, const double *w, int max_index)
+{
+	double sum = 0;
+	while(x->index != -1)
+	{
+		int idx = x->index;
+		if(idx <= max_index)
+			sum += x->value * w[idx];
+		++x;
+	}
+	return sum;
+}
+
+// Strong-regularization calibration for a linear C-SVC binary problem.
+//
+// The regular cross-validated Platt fit fails when C is tiny for two reasons:
+//   1. the fold sub-problems are trained with C fixed at 1, so their decision
+//      values live on a completely different scale from the final model's;
+//   2. with nearly every alpha at its upper bound, decision values scale with
+//      the number of training vectors, so models trained on four fifths of the
+//      data (5-fold CV) are again on the wrong scale.
+// Here the final model's own decision values are reused instead. They are on
+// exactly the scale produced at scoring time, and for a linear kernel the
+// separating normal w is built once so the whole sweep is O(l * #features).
+static void svm_binary_svc_probability_linear_insample(
+		const svm_problem *prob, const svm_parameter *param,
+		double Cp, double Cn, double& probA, double& probB)
+{
+	int l = prob->l;
+
+	svm_parameter subparam = *param;
+	subparam.probability = 0;
+	subparam.C = 1.0;
+	subparam.nr_weight = 2;
+	subparam.weight_label = Malloc(int,2);
+	subparam.weight = Malloc(double,2);
+	subparam.weight_label[0] = +1;
+	subparam.weight_label[1] = -1;
+	subparam.weight[0] = Cp;
+	subparam.weight[1] = Cn;
+
+	svm_model *model = svm_train(prob, &subparam);
+
+	int max_index = 0;
+	for(int i=0;i<l;i++)
+		for(const svm_node *x = prob->x[i]; x->index != -1; ++x)
+			if(x->index > max_index)
+				max_index = x->index;
+
+	double *w = Malloc(double, max_index+1);
+	memset(w, 0, sizeof(double)*(max_index+1));
+	for(int s=0;s<model->l;s++)
+	{
+		double coef = model->sv_coef[0][s];
+		const svm_node *sv = model->SV[s];
+		while(sv->index != -1)
+		{
+			if(sv->index <= max_index)
+				w[sv->index] += coef * sv->value;
+			++sv;
+		}
+	}
+
+	double *dec_values = Malloc(double,l);
+	double *labels = Malloc(double,l);
+	for(int i=0;i<l;i++)
+	{
+		labels[i] = prob->y[i];
+		// ensure +1 -1 order, as in the cross-validation based routine
+		dec_values[i] = dot_dense(prob->x[i], w, max_index) * model->label[0]
+		                - model->rho[0] * model->label[0];
+	}
+
+	sigmoid_train(l, dec_values, labels, probA, probB);
+
+	free(dec_values);
+	free(labels);
+	free(w);
+	svm_free_and_destroy_model(&model);
+	svm_destroy_param(&subparam);
+}
+
 // Method 2 from the multiclass_prob paper by Wu, Lin, and Weng to predict probabilities
 static void multiclass_probability(int k, double **r, double *p)
 {
@@ -2310,7 +2399,18 @@ svm_model *svm_train(const svm_problem *prob, const svm_parameter *param)
 				}
 
 				if(param->probability)
-					svm_binary_svc_probability(&sub_prob,param,weighted_C[i],weighted_C[j],probA[p],probB[p]);
+				{
+					if(param->svm_type == C_SVC &&
+					   param->kernel_type == LINEAR &&
+					   weighted_C[i] < PROB_FAST_C_THRESHOLD &&
+					   weighted_C[j] < PROB_FAST_C_THRESHOLD)
+						svm_binary_svc_probability_linear_insample(
+							&sub_prob,param,weighted_C[i],weighted_C[j],
+							probA[p],probB[p]);
+					else
+						svm_binary_svc_probability(&sub_prob,param,
+							weighted_C[i],weighted_C[j],probA[p],probB[p]);
+				}
 
 				f[p] = svm_train_one(&sub_prob,param,weighted_C[i],weighted_C[j]);
 				for(k=0;k<ci;k++)
@@ -2694,12 +2794,226 @@ double svm_predict(const svm_model *model, const svm_node *x)
 	return pred_result;
 }
 
+//
+// Dense-normal cache for linear models.
+//
+// A linear decision function is sign(w_p . x - rho_p); materializing each
+// pairwise w_p once turns probability scoring into k*(k-1)/2 dense dot
+// products per row instead of k*(k-1)/2 sparse dot products against every
+// support vector. The cache hangs off the (immutable after training) model
+// pointer and is released together with the model. The library is used
+// single-threaded, so a plain registry is sufficient.
+//
+struct linear_model_cache
+{
+	int nr_class;
+	int nr_pair;
+	int max_index;	// largest feature index seen among the SVs
+	double **w;	// w[p][0..max_index], one dense normal per class pair
+	double *rho;	// copy of model->rho
+	int *start;	// first SV of each class
+	int *nSV;	// number of SVs of each class
+	int *label;	// copy of model->label
+};
+
+static int linear_cache_cap = 0;
+static int linear_cache_cnt = 0;
+static const svm_model **linear_cache_key = NULL;
+static linear_model_cache **linear_cache_val = NULL;
+
+// Dense normals only pay off for moderate feature indices. Above this many
+// doubles across all class pairs the model is treated as too sparse/high
+// dimensional and probability scoring falls back to the reference path.
+#ifndef LINEAR_CACHE_MAX_DOUBLES
+#define LINEAR_CACHE_MAX_DOUBLES 8000000
+#endif
+
+static linear_model_cache *linear_cache_build(const svm_model *model)
+{
+	int nr_class = model->nr_class;
+	int nr_pair = nr_class*(nr_class-1)/2;
+
+	int max_index = 0;
+	for(int s=0;s<model->l;s++)
+		for(const svm_node *sv = model->SV[s]; sv->index != -1; ++sv)
+			if(sv->index > max_index)
+				max_index = sv->index;
+
+	if((size_t)(max_index+1) * (size_t)nr_pair > LINEAR_CACHE_MAX_DOUBLES)
+		return NULL;
+
+	linear_model_cache *lc = Malloc(linear_model_cache,1);
+	lc->nr_class = nr_class;
+	lc->nr_pair = nr_pair;
+	lc->max_index = max_index;
+	lc->w = Malloc(double *,nr_pair);
+	for(int p=0;p<nr_pair;p++)
+	{
+		lc->w[p] = Malloc(double,max_index+1);
+		memset(lc->w[p],0,sizeof(double)*(max_index+1));
+	}
+	lc->rho = Malloc(double,nr_pair);
+	lc->start = Malloc(int,nr_class);
+	lc->nSV = Malloc(int,nr_class);
+	lc->label = Malloc(int,nr_class);
+
+	lc->start[0] = 0;
+	for(int i=1;i<nr_class;i++)
+		lc->start[i] = lc->start[i-1]+model->nSV[i-1];
+	for(int i=0;i<nr_class;i++)
+	{
+		lc->nSV[i] = model->nSV[i];
+		lc->label[i] = model->label[i];
+	}
+
+	int p = 0;
+	for(int i=0;i<nr_class;i++)
+		for(int j=i+1;j<nr_class;j++)
+		{
+			// same coefficient layout as svm_predict_values
+			const double *coef1 = model->sv_coef[j-1];
+			const double *coef2 = model->sv_coef[i];
+			int si = lc->start[i], ci = lc->nSV[i];
+			int sj = lc->start[j], cj = lc->nSV[j];
+			for(int s=0;s<ci;s++)
+			{
+				double coef = coef1[si+s];
+				const svm_node *sv = model->SV[si+s];
+				while(sv->index != -1)
+				{
+					if(sv->index <= max_index)
+						lc->w[p][sv->index] += coef * sv->value;
+					++sv;
+				}
+			}
+			for(int s=0;s<cj;s++)
+			{
+				double coef = coef2[sj+s];
+				const svm_node *sv = model->SV[sj+s];
+				while(sv->index != -1)
+				{
+					if(sv->index <= max_index)
+						lc->w[p][sv->index] += coef * sv->value;
+					++sv;
+				}
+			}
+			lc->rho[p] = model->rho[p];
+			++p;
+		}
+	return lc;
+}
+
+static void linear_cache_free(linear_model_cache *lc)
+{
+	for(int p=0;p<lc->nr_pair;p++)
+		free(lc->w[p]);
+	free(lc->w);
+	free(lc->rho);
+	free(lc->start);
+	free(lc->nSV);
+	free(lc->label);
+	free(lc);
+}
+
+static linear_model_cache *linear_cache_get(const svm_model *model)
+{
+	for(int i=0;i<linear_cache_cnt;i++)
+		if(linear_cache_key[i] == model)
+			return linear_cache_val[i];
+
+	linear_model_cache *lc = linear_cache_build(model);
+	if(lc == NULL)
+		return NULL;	// too high dimensional for the dense layout
+
+	if(linear_cache_cnt == linear_cache_cap)
+	{
+		linear_cache_cap = linear_cache_cap ? linear_cache_cap*2 : 8;
+		linear_cache_key = (const svm_model **)realloc(
+			linear_cache_key, linear_cache_cap*sizeof(svm_model *));
+		linear_cache_val = (linear_model_cache **)realloc(
+			linear_cache_val, linear_cache_cap*sizeof(linear_model_cache *));
+	}
+	linear_cache_key[linear_cache_cnt] = model;
+	linear_cache_val[linear_cache_cnt] = lc;
+	++linear_cache_cnt;
+	return lc;
+}
+
+static void linear_cache_remove(const svm_model *model)
+{
+	for(int i=0;i<linear_cache_cnt;i++)
+		if(linear_cache_key[i] == model)
+		{
+			linear_cache_free(linear_cache_val[i]);
+			linear_cache_key[i] = linear_cache_key[linear_cache_cnt-1];
+			linear_cache_val[i] = linear_cache_val[linear_cache_cnt-1];
+			--linear_cache_cnt;
+			return;
+		}
+}
+
+// Probability prediction for a cached linear model: one dense dot product per
+// class pair, then the unchanged Platt sigmoid and multiclass coupling.
+static double svm_predict_probability_linear(
+		const svm_model *model, const linear_model_cache *lc,
+		const svm_node *x, double *prob_estimates)
+{
+	int nr_class = lc->nr_class;
+	const double min_prob=1e-7;
+
+	if(nr_class == 2)
+	{
+		double dv = dot_dense(x,lc->w[0],lc->max_index) - lc->rho[0];
+		double p = min(max(sigmoid_predict(dv,model->probA[0],model->probB[0]),
+		                   min_prob),1-min_prob);
+		prob_estimates[0] = p;
+		prob_estimates[1] = 1-p;
+		return (p >= 0.5) ? model->label[0] : model->label[1];
+	}
+
+	// one allocation block: nr_pair decision values + nr_class^2 pairwise probs
+	double *block = Malloc(double, lc->nr_pair + nr_class*nr_class);
+	double *dec_values = block;
+	double **pairwise_prob = Malloc(double *,nr_class);
+	for(int i=0;i<nr_class;i++)
+		pairwise_prob[i] = block + lc->nr_pair + i*nr_class;
+
+	for(int p=0;p<lc->nr_pair;p++)
+		dec_values[p] = dot_dense(x,lc->w[p],lc->max_index) - lc->rho[p];
+
+	int k=0;
+	for(int i=0;i<nr_class;i++)
+		for(int j=i+1;j<nr_class;j++)
+		{
+			pairwise_prob[i][j]=min(max(sigmoid_predict(dec_values[k],model->probA[k],model->probB[k]),min_prob),1-min_prob);
+			pairwise_prob[j][i]=1-pairwise_prob[i][j];
+			k++;
+		}
+	multiclass_probability(nr_class,pairwise_prob,prob_estimates);
+
+	int prob_max_idx = 0;
+	for(int i=1;i<nr_class;i++)
+		if(prob_estimates[i] > prob_estimates[prob_max_idx])
+			prob_max_idx = i;
+	free(pairwise_prob);
+	free(block);
+	return model->label[prob_max_idx];
+}
+
 double svm_predict_probability(
 	const svm_model *model, const svm_node *x, double *prob_estimates)
 {
 	if ((model->param.svm_type == C_SVC || model->param.svm_type == NU_SVC) &&
 	    model->probA!=NULL && model->probB!=NULL)
 	{
+		if(model->param.kernel_type == LINEAR)
+		{
+			linear_model_cache *lc = linear_cache_get(model);
+			if(lc != NULL)
+				return svm_predict_probability_linear(model, lc, x, prob_estimates);
+			// high-dimensional/sparse model: keep the reference evaluation
+		}
+
 		int i;
 		int nr_class = model->nr_class;
 		double *dec_values = Malloc(double, nr_class*(nr_class-1)/2);
@@ -3123,6 +3437,7 @@ svm_model *svm_load_model(const char *model_file_name)
 
 void svm_free_model_content(svm_model* model_ptr)
 {
+	linear_cache_remove(model_ptr);
 	if(model_ptr->free_sv && model_ptr->l > 0 && model_ptr->SV != NULL)
 		free((void *)(model_ptr->SV[0]));
 	if(model_ptr->sv_coef)
