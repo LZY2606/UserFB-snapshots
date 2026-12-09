@@ -6488,12 +6488,18 @@ static mz_bool mz_zip_file_stat_internal(mz_zip_archive *pZip,
           }
 
           if (pStat->m_comp_size == MZ_UINT32_MAX) {
+            if (field_data_remaining < sizeof(mz_uint64))
+              return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
+
             pStat->m_comp_size = MZ_READ_LE64(pField_data);
             pField_data += sizeof(mz_uint64);
             field_data_remaining -= sizeof(mz_uint64);
           }
 
           if (pStat->m_local_header_ofs == MZ_UINT32_MAX) {
+            if (field_data_remaining < sizeof(mz_uint64))
+              return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
+
             pStat->m_local_header_ofs = MZ_READ_LE64(pField_data);
             pField_data += sizeof(mz_uint64);
             field_data_remaining -= sizeof(mz_uint64);
@@ -6692,9 +6698,29 @@ static mz_bool mz_zip_reader_extract_to_mem_no_alloc1(
   } else if (!mz_zip_reader_file_stat(pZip, file_index, &file_stat))
     return MZ_FALSE;
 
-  /* A directory or zero length file */
-  if ((file_stat.m_is_directory) || (!file_stat.m_comp_size))
+  /* A directory carries no data at all; one that nevertheless declares
+   * payload sizes is corrupt (a flipped DOS directory attribute bit must
+   * not turn a declared payload into a silent success). */
+  if (file_stat.m_is_directory) {
+    if (file_stat.m_uncomp_size || file_stat.m_comp_size)
+      return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
     return MZ_TRUE;
+  }
+
+  /* A zero length file carries no data either. A nonzero uncompressed size
+   * with no compressed data, or a nonzero CRC for empty data, can only come
+   * from a corrupt central directory (the zip64 sizes are not cross-checked
+   * when the directory is read); report it instead of claiming success
+   * without writing anything to the output buffer. */
+  if (!file_stat.m_comp_size) {
+    if (file_stat.m_uncomp_size)
+      return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
+#ifndef MINIZ_DISABLE_ZIP_READER_CRC32_CHECKS
+    if (file_stat.m_crc32 != (mz_uint32)mz_crc32(MZ_CRC32_INIT, NULL, 0))
+      return mz_zip_set_error(pZip, MZ_ZIP_CRC_CHECK_FAILED);
+#endif
+    return MZ_TRUE;
+  }
 
   /* Encryption and patch files are not supported. */
   if (file_stat.m_bit_flag &
@@ -6707,6 +6733,14 @@ static mz_bool mz_zip_reader_extract_to_mem_no_alloc1(
   if ((!(flags & MZ_ZIP_FLAG_COMPRESSED_DATA)) && (file_stat.m_method != 0) &&
       (file_stat.m_method != MZ_DEFLATED))
     return mz_zip_set_error(pZip, MZ_ZIP_UNSUPPORTED_METHOD);
+
+  /* A stored entry holds its data verbatim, so its compressed and
+   * uncompressed sizes must agree. The central-directory cross-check in
+   * mz_zip_reader_read_central_dir only covers 32-bit sizes, so re-check
+   * here for sizes that arrived via a zip64 extra field. */
+  if ((!(flags & MZ_ZIP_FLAG_COMPRESSED_DATA)) && (!file_stat.m_method) &&
+      (file_stat.m_comp_size != file_stat.m_uncomp_size))
+    return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
   /* Ensure supplied output buffer is large enough. */
   needed_size = (flags & MZ_ZIP_FLAG_COMPRESSED_DATA) ? file_stat.m_comp_size
@@ -6727,7 +6761,10 @@ static mz_bool mz_zip_reader_extract_to_mem_no_alloc1(
   cur_file_ofs += (mz_uint64)(MZ_ZIP_LOCAL_DIR_HEADER_SIZE) +
                   MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_FILENAME_LEN_OFS) +
                   MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_EXTRA_LEN_OFS);
-  if ((cur_file_ofs + file_stat.m_comp_size) > pZip->m_archive_size)
+  /* compare as a subtraction so a huge (zip64) comp_size cannot wrap the
+   * sum past the archive size and back into range */
+  if ((cur_file_ofs > pZip->m_archive_size) ||
+      (file_stat.m_comp_size > pZip->m_archive_size - cur_file_ofs))
     return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
   if ((flags & MZ_ZIP_FLAG_COMPRESSED_DATA) || (!file_stat.m_method)) {
@@ -6937,9 +6974,26 @@ mz_bool mz_zip_reader_extract_to_callback(mz_zip_archive *pZip,
   if (!mz_zip_reader_file_stat(pZip, file_index, &file_stat))
     return MZ_FALSE;
 
-  /* A directory or zero length file */
-  if ((file_stat.m_is_directory) || (!file_stat.m_comp_size))
+  /* A directory carries no data at all; one that nevertheless declares
+   * payload sizes is corrupt (a flipped DOS directory attribute bit must
+   * not turn a declared payload into a silent success). */
+  if (file_stat.m_is_directory) {
+    if (file_stat.m_uncomp_size || file_stat.m_comp_size)
+      return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
     return MZ_TRUE;
+  }
+
+  /* A zero length file carries no data either; see
+   * mz_zip_reader_extract_to_mem_no_alloc1. */
+  if (!file_stat.m_comp_size) {
+    if (file_stat.m_uncomp_size)
+      return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
+#ifndef MINIZ_DISABLE_ZIP_READER_CRC32_CHECKS
+    if (file_stat.m_crc32 != (mz_uint32)mz_crc32(MZ_CRC32_INIT, NULL, 0))
+      return mz_zip_set_error(pZip, MZ_ZIP_CRC_CHECK_FAILED);
+#endif
+    return MZ_TRUE;
+  }
 
   /* Encryption and patch files are not supported. */
   if (file_stat.m_bit_flag &
@@ -6952,6 +7006,12 @@ mz_bool mz_zip_reader_extract_to_callback(mz_zip_archive *pZip,
   if ((!(flags & MZ_ZIP_FLAG_COMPRESSED_DATA)) && (file_stat.m_method != 0) &&
       (file_stat.m_method != MZ_DEFLATED))
     return mz_zip_set_error(pZip, MZ_ZIP_UNSUPPORTED_METHOD);
+
+  /* A stored entry must have identical compressed and uncompressed sizes;
+   * see mz_zip_reader_extract_to_mem_no_alloc1. */
+  if ((!(flags & MZ_ZIP_FLAG_COMPRESSED_DATA)) && (!file_stat.m_method) &&
+      (file_stat.m_comp_size != file_stat.m_uncomp_size))
+    return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
   /* Read and do some minimal validation of the local directory entry (this
    * doesn't crack the zip64 stuff, which we already have from the central dir)
@@ -6968,7 +7028,10 @@ mz_bool mz_zip_reader_extract_to_callback(mz_zip_archive *pZip,
   cur_file_ofs += (mz_uint64)(MZ_ZIP_LOCAL_DIR_HEADER_SIZE) +
                   MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_FILENAME_LEN_OFS) +
                   MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_EXTRA_LEN_OFS);
-  if ((cur_file_ofs + file_stat.m_comp_size) > pZip->m_archive_size)
+  /* compare as a subtraction so a huge (zip64) comp_size cannot wrap the
+   * sum past the archive size and back into range */
+  if ((cur_file_ofs > pZip->m_archive_size) ||
+      (file_stat.m_comp_size > pZip->m_archive_size - cur_file_ofs))
     return mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
 
   /* Decompress the file either directly from memory or from a file input
@@ -7180,6 +7243,17 @@ mz_zip_reader_extract_iter_new(mz_zip_archive *pZip, mz_uint file_index,
     return NULL;
   }
 
+  /* A stored entry must have identical compressed and uncompressed sizes;
+   * see mz_zip_reader_extract_to_mem_no_alloc1. Without this the iterator
+   * would happily stream comp_size bytes to a caller expecting uncomp_size. */
+  if ((!(flags & MZ_ZIP_FLAG_COMPRESSED_DATA)) &&
+      (!pState->file_stat.m_method) &&
+      (pState->file_stat.m_comp_size != pState->file_stat.m_uncomp_size)) {
+    mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
+    pZip->m_pFree(pZip->m_pAlloc_opaque, pState);
+    return NULL;
+  }
+
   /* Init state - save args */
   pState->pZip = pZip;
   pState->flags = flags;
@@ -7215,8 +7289,11 @@ mz_zip_reader_extract_iter_new(mz_zip_archive *pZip, mz_uint file_index,
       (mz_uint64)(MZ_ZIP_LOCAL_DIR_HEADER_SIZE) +
       MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_FILENAME_LEN_OFS) +
       MZ_READ_LE16(pLocal_header + MZ_ZIP_LDH_EXTRA_LEN_OFS);
-  if ((pState->cur_file_ofs + pState->file_stat.m_comp_size) >
-      pZip->m_archive_size) {
+  /* compare as a subtraction so a huge (zip64) comp_size cannot wrap the
+   * sum past the archive size and back into range */
+  if ((pState->cur_file_ofs > pZip->m_archive_size) ||
+      (pState->file_stat.m_comp_size >
+       pZip->m_archive_size - pState->cur_file_ofs)) {
     mz_zip_set_error(pZip, MZ_ZIP_INVALID_HEADER_OR_CORRUPTED);
     pZip->m_pFree(pZip->m_pAlloc_opaque, pState);
     return NULL;

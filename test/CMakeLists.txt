@@ -91,4 +91,13 @@ ExternalData_Add_Test(test_data
   COMMAND ${test_data} DATA{data/data.bin}
 )
 
+set(test_streamread_out test_streamread.out)
+add_executable(${test_streamread_out} test_streamread.c)
+target_link_libraries(${test_streamread_out} zip)
+ExternalData_Add_Test(test_streamread
+  NAME ${test_streamread_out}
+  COMMAND ${test_streamread_out} DATA{data/upload-0412.zip}
+)
+add_sanitizers(${test_streamread_out})
+
 

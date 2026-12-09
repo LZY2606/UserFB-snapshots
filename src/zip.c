@@ -258,6 +258,14 @@ struct zip_t {
   mz_uint level;
   struct zip_entry_t entry;
   char *password;
+#if ZIP_ENABLE_INFLATE
+  /* Incremental reader cached between zip_entry_noallocreadwithoffset calls
+   * so a sequential windowed read decompresses the entry in a single pass
+   * instead of restarting the stream at every window. */
+  mz_zip_reader_extract_iter_state *entry_iter;
+  mz_uint64 entry_iter_pos;
+  ssize_t entry_iter_index;
+#endif
 };
 
 enum zip_modify_t {
@@ -1728,9 +1736,26 @@ cleanup:
 }
 #endif /* MINIZ_NO_STDIO */
 
+#if ZIP_ENABLE_INFLATE
+/* Drops the cached windowed-read iterator, if any. Called whenever the
+ * current entry changes or the archive is closed so the iterator never
+ * outlives the entry (or the archive state) it was created from. */
+static void zip_entry_iter_reset(struct zip_t *zip) {
+  if (zip->entry_iter) {
+    mz_zip_reader_extract_iter_free(zip->entry_iter);
+    zip->entry_iter = NULL;
+  }
+  zip->entry_iter_pos = 0;
+  zip->entry_iter_index = -1;
+}
+#endif
+
 void zip_close(struct zip_t *zip) {
   if (zip) {
     mz_zip_archive *pZip = &(zip->archive);
+#if ZIP_ENABLE_INFLATE
+    zip_entry_iter_reset(zip);
+#endif
 #if ZIP_ENABLE_DEFLATE
     if (pZip->m_zip_mode == MZ_ZIP_MODE_WRITING) {
       mz_zip_writer_finalize_archive(pZip);
@@ -1787,6 +1812,11 @@ static int _zip_entry_open(struct zip_t *zip, const char *entryname,
   if (!zip) {
     return ZIP_ENOINIT;
   }
+
+#if ZIP_ENABLE_INFLATE
+  // the entry is changing; any cached windowed-read iterator is stale now
+  zip_entry_iter_reset(zip);
+#endif
 
 #if ZIP_ENABLE_DEFLATE
   local_dir_header_ofs = zip->archive.m_archive_size;
@@ -2065,6 +2095,11 @@ int zip_entry_openbyindex(struct zip_t *zip, size_t index) {
     return ZIP_ENOINIT;
   }
 
+#if ZIP_ENABLE_INFLATE
+  // the entry is changing; any cached windowed-read iterator is stale now
+  zip_entry_iter_reset(zip);
+#endif
+
   pZip = &(zip->archive);
   if (pZip->m_zip_mode != MZ_ZIP_MODE_READING) {
     // open by index requires readonly mode
@@ -2142,6 +2177,11 @@ int zip_entry_close(struct zip_t *zip) {
     err = ZIP_ENOINIT;
     goto cleanup;
   }
+
+#if ZIP_ENABLE_INFLATE
+  // the entry is going away; any cached windowed-read iterator is stale now
+  zip_entry_iter_reset(zip);
+#endif
 
   pzip = &(zip->archive);
   if (pzip->m_zip_mode == MZ_ZIP_MODE_READING) {
@@ -2844,41 +2884,74 @@ ssize_t zip_entry_noallocreadwithoffset(struct zip_t *zip, size_t offset,
     return (ssize_t)size;
   }
 
+  if (size == 0) {
+    return (ssize_t)0;
+  }
+
   {
-    mz_zip_reader_extract_iter_state *iter =
-        mz_zip_reader_extract_iter_new(pzip, (mz_uint)zip->entry.index, 0);
     int to_end = (mz_uint64)offset + size == zip->entry.uncomp_size;
     size_t nread = 0;
     mz_uint8 tail;
 
-    if (!iter) {
+    // reuse the cached iterator when the requested window continues from (or
+    // is ahead of) the stream position it already reached; a different entry
+    // or a backward seek restarts the stream from the beginning. This keeps
+    // a sequential windowed read a single decompression pass instead of an
+    // O(n^2) restart-and-skip per window.
+    if (zip->entry_iter &&
+        (zip->entry_iter_index != zip->entry.index ||
+         (mz_uint64)offset < zip->entry_iter_pos)) {
+      zip_entry_iter_reset(zip);
+    }
+    if (!zip->entry_iter) {
+      zip->entry_iter = mz_zip_reader_extract_iter_new(
+          pzip, (mz_uint)zip->entry.index, 0);
+      if (!zip->entry_iter) {
+        return (ssize_t)ZIP_ENORITER;
+      }
+      zip->entry_iter_index = zip->entry.index;
+      zip->entry_iter_pos = 0;
+    }
+
+    // skip forward to the requested offset using buf as scratch
+    {
+      mz_uint64 skip = (mz_uint64)offset - zip->entry_iter_pos;
+      while (skip > 0) {
+        size_t want = (size_t)MZ_MIN(skip, (mz_uint64)size);
+        size_t n = mz_zip_reader_extract_iter_read(zip->entry_iter, buf, want);
+        if (n == 0) {
+          zip_entry_iter_reset(zip);
+          return (ssize_t)ZIP_ENORITER;
+        }
+        zip->entry_iter_pos += n;
+        skip -= n;
+      }
+    }
+
+    nread = mz_zip_reader_extract_iter_read(zip->entry_iter, buf, size);
+    zip->entry_iter_pos += nread;
+
+    // size is clamped to the entry, so a short read means corrupt data
+    if (nread != size) {
+      zip_entry_iter_reset(zip);
       return (ssize_t)ZIP_ENORITER;
     }
 
-    // skip to offset using buf as scratch, then read the window
-    while (offset > 0) {
-      size_t n =
-          mz_zip_reader_extract_iter_read(iter, buf, MZ_MIN(offset, size));
-      if (n == 0) {
-        break;
-      }
-      offset -= n;
-    }
-    if (offset == 0) {
-      nread = mz_zip_reader_extract_iter_read(iter, buf, size);
-    }
     // a read to the end decoded the whole entry: finish the stream so the
     // iterator can check the size and CRC
-    if (to_end && nread == size &&
-        mz_zip_reader_extract_iter_read(iter, &tail, 1) != 0) {
-      nread = 0;
-    }
-    if (!mz_zip_reader_extract_iter_free(iter) && to_end) {
-      nread = 0;
+    if (to_end) {
+      mz_bool stream_end =
+          (mz_zip_reader_extract_iter_read(zip->entry_iter, &tail, 1) == 0);
+      mz_bool iter_ok = mz_zip_reader_extract_iter_free(zip->entry_iter);
+      zip->entry_iter = NULL;
+      zip->entry_iter_index = -1;
+      zip->entry_iter_pos = 0;
+      if (!stream_end || !iter_ok) {
+        return (ssize_t)ZIP_ENORITER;
+      }
     }
 
-    // size is clamped to the entry, so a short read means corrupt data
-    return nread == size ? (ssize_t)nread : (ssize_t)ZIP_ENORITER;
+    return (ssize_t)nread;
   }
 }
 
@@ -3255,6 +3328,9 @@ ssize_t zip_stream_copy(struct zip_t *zip, void **buf, size_t *bufsize) {
 
 void zip_stream_close(struct zip_t *zip) {
   if (zip) {
+#if ZIP_ENABLE_INFLATE
+    zip_entry_iter_reset(zip);
+#endif
 #if ZIP_ENABLE_DEFLATE
     // in-memory delete mode grows a library-owned working copy of the archive
     // in zip_stream_delete_write_func (m_mem_capacity becomes non-zero);
