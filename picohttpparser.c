@@ -550,14 +550,50 @@ static int decode_hex(int ch)
     }
 }
 
+/* The chunked-overhead rule rejects a body whose chunk framing (chunk size
+ * lines, extensions, CRLFs and trailer fields) has reached 100 KiB while the
+ * decoded payload is less than a quarter of the bytes consumed.  The criterion
+ * is a property of the byte stream itself: the counters are accumulated from
+ * the bytes the state machine consumes, so the verdict does not depend on how
+ * the stream was sliced into calls.
+ *
+ * The cumulative counters in the decoder cover all previous calls; (src, dst)
+ * are the progress within the current call (src = bytes consumed, dst =
+ * decoded payload bytes produced).  This predicate mirrors the one evaluated
+ * at function exit, but can be checked while a single large call is still
+ * scanning, allowing pathological whole-buffer streams to be rejected as soon
+ * as the threshold is crossed instead of after processing the whole input. */
+#define CHUNKED_OVERHEAD_LIMIT ((uint64_t)102400)
+
+static int chunked_overhead_guard_tripped(const struct phr_chunked_decoder *decoder, size_t src, size_t dst)
+{
+    uint64_t total_read = decoder->_total_read + (uint64_t)src;
+    uint64_t total_overhead = decoder->_total_overhead + (uint64_t)(src - dst);
+    return total_overhead >= CHUNKED_OVERHEAD_LIMIT && (total_read - total_overhead) < total_read / 4;
+}
+
+/* Checkpoint used inside the long byte-scanning loops; the test is only
+ * evaluated once every CHUNKED_GUARD_STRIDE bytes so the common path keeps
+ * its per-byte cost. */
+#define CHUNKED_GUARD_STRIDE 4096
+
+static int chunked_guard_periodic(const struct phr_chunked_decoder *decoder, size_t src, size_t dst)
+{
+    return (src & (CHUNKED_GUARD_STRIDE - 1)) == 0 && chunked_overhead_guard_tripped(decoder, src, dst);
+}
+
 ssize_t phr_decode_chunked(struct phr_chunked_decoder *decoder, char *buf, size_t *_bufsz)
 {
     size_t dst = 0, src = 0, bufsz = *_bufsz;
     ssize_t ret = -2; /* incomplete */
 
-    decoder->_total_read += bufsz;
-
     while (1) {
+        /* Evaluate the overhead rule at every state-machine iteration, i.e.
+         * at chunk boundaries and on entry to each call. */
+        if (unlikely(chunked_overhead_guard_tripped(decoder, src, dst))) {
+            *_bufsz = dst;
+            return -1;
+        }
         switch (decoder->_state) {
         case CHUNKED_IN_CHUNK_SIZE:
             for (;; ++src) {
@@ -598,6 +634,10 @@ ssize_t phr_decode_chunked(struct phr_chunked_decoder *decoder, char *buf, size_
             for (;; ++src) {
                 if (src == bufsz)
                     goto Exit;
+                if (unlikely(chunked_guard_periodic(decoder, src, dst))) {
+                    *_bufsz = dst;
+                    return -1;
+                }
                 if (buf[src] == '\015') {
                     break;
                 } else if (buf[src] == '\012') {
@@ -668,6 +708,10 @@ ssize_t phr_decode_chunked(struct phr_chunked_decoder *decoder, char *buf, size_
             for (;; ++src) {
                 if (src == bufsz)
                     goto Exit;
+                if (unlikely(chunked_guard_periodic(decoder, src, dst))) {
+                    *_bufsz = dst;
+                    return -1;
+                }
                 if (buf[src] != '\015')
                     break;
             }
@@ -679,6 +723,10 @@ ssize_t phr_decode_chunked(struct phr_chunked_decoder *decoder, char *buf, size_
             for (;; ++src) {
                 if (src == bufsz)
                     goto Exit;
+                if (unlikely(chunked_guard_periodic(decoder, src, dst))) {
+                    *_bufsz = dst;
+                    return -1;
+                }
                 if (buf[src] == '\012')
                     break;
             }
@@ -696,12 +744,17 @@ Exit:
     if (dst != src)
         memmove(buf + dst, buf + src, bufsz - src);
     *_bufsz = dst;
-    /* if incomplete but the overhead of the chunked encoding is >=100KB and >80%, signal an error */
-    if (ret == -2) {
-        decoder->_total_overhead += bufsz - dst;
-        if (decoder->_total_overhead >= 102400 && decoder->_total_read - decoder->_total_overhead < decoder->_total_read / 4)
-            ret = -1;
-    }
+    /* Fold the bytes consumed by this call into the body-wide counters.  The
+     * fold happens for every exit (incomplete, complete or parse error), so
+     * the overhead rule below is evaluated on the same accumulated byte
+     * counts regardless of how the caller sliced the stream into calls. */
+    decoder->_total_read += src;
+    decoder->_total_overhead += src - dst;
+    /* If the chunked-encoding overhead is >=100 KiB and the decoded payload is
+     * less than a quarter of the bytes consumed, the body is a bad stream. */
+    if (decoder->_total_overhead >= CHUNKED_OVERHEAD_LIMIT &&
+        decoder->_total_read - decoder->_total_overhead < decoder->_total_read / 4)
+        ret = -1;
     return ret;
 }
 

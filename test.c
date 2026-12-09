@@ -521,6 +521,156 @@ static void test_chunked_overhead(void)
     ok(do_test_chunked_overhead(10, 100000, "; large=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") == -1);
 }
 
+/* Build `count` chunks each carrying one payload byte in a minimal framing
+ * (`1\r\n<x>\r\n`), terminated by `0\r\n\r\n`.  The chunk overhead is five
+ * bytes per chunk against one payload byte, so the overhead rule rejects the
+ * body well before the end; the verdict must be the same for a single whole
+ * call and for byte-at-a-time feeding, in both consume_trailer modes. */
+static char *build_tiny_overhead_stream(size_t count, size_t *len_out)
+{
+    size_t cap = count * 6 + 8, len = 0;
+    char *s = malloc(cap);
+    assert(s != NULL);
+    for (size_t i = 0; i < count; ++i) {
+        s[len++] = '1';
+        s[len++] = '\r';
+        s[len++] = '\n';
+        s[len++] = (char)('0' + (i % 10));
+        s[len++] = '\r';
+        s[len++] = '\n';
+    }
+    memcpy(s + len, "0\r\n\r\n", 5);
+    len += 5;
+    *len_out = len;
+    return s;
+}
+
+static ssize_t decode_whole_once(const char *s, size_t len, int consume_trailer, size_t *decoded_len)
+{
+    struct phr_chunked_decoder dec = {0};
+    char *buf = malloc(len + 1);
+    ssize_t ret;
+    size_t bufsz = len;
+    assert(buf != NULL);
+    dec.consume_trailer = (char)consume_trailer;
+    memcpy(buf, s, len);
+    ret = phr_decode_chunked(&dec, buf, &bufsz);
+    if (decoded_len != NULL)
+        *decoded_len = bufsz;
+    free(buf);
+    return ret;
+}
+
+static ssize_t decode_per_byte_once(const char *s, size_t len, int consume_trailer)
+{
+    struct phr_chunked_decoder dec = {0};
+    char byte;
+    ssize_t ret = -2;
+    dec.consume_trailer = (char)consume_trailer;
+    for (size_t i = 0; i < len; ++i) {
+        size_t bufsz = 1;
+        byte = s[i];
+        ret = phr_decode_chunked(&dec, &byte, &bufsz);
+        if (ret == -1)
+            return -1;
+        assert(ret == -2);
+    }
+    return ret;
+}
+
+/* Feed `s` in fixed-size slices (replay-style: each slice in its own buffer,
+ * decoded output accumulated) and return the terminal decoder result class. */
+static ssize_t decode_sliced_accum(const char *s, size_t len, size_t slice, int consume_trailer,
+                                   char **decoded_out, size_t *decoded_len_out)
+{
+    struct phr_chunked_decoder dec = {0};
+    char *wbuf = malloc(slice);
+    char *out = NULL;
+    size_t out_len = 0, out_cap = 0, off = 0;
+    ssize_t ret = -2;
+    assert(wbuf != NULL);
+    dec.consume_trailer = (char)consume_trailer;
+    while (off < len) {
+        size_t n = len - off < slice ? len - off : slice;
+        size_t bufsz = n;
+        memcpy(wbuf, s + off, n);
+        ret = phr_decode_chunked(&dec, wbuf, &bufsz);
+        if (ret == -1)
+            goto Exit;
+        if (bufsz != 0) {
+            if (out_len + bufsz > out_cap) {
+                out_cap = out_cap ? out_cap * 2 : 4096;
+                out = realloc(out, out_cap);
+                assert(out != NULL);
+            }
+            memcpy(out + out_len, wbuf, bufsz);
+            out_len += bufsz;
+        }
+        off += n;
+        if (ret >= 0)
+            break;
+    }
+Exit:
+    free(wbuf);
+    if (decoded_out != NULL)
+        *decoded_out = out;
+    else
+        free(out);
+    if (decoded_len_out != NULL)
+        *decoded_len_out = out_len;
+    return ret;
+}
+
+static void test_chunked_granularity(void)
+{
+    size_t len;
+    char *bad = build_tiny_overhead_stream(30000, &len);
+
+    note("overhead-heavy stream rejected whole in both trailer modes");
+    ok(decode_whole_once(bad, len, 0, NULL) == -1);
+    ok(decode_whole_once(bad, len, 1, NULL) == -1);
+
+    note("same stream rejected byte-at-a-time in both trailer modes");
+    ok(decode_per_byte_once(bad, len, 0) == -1);
+    ok(decode_per_byte_once(bad, len, 1) == -1);
+    free(bad);
+
+    /* Healthy ratio: 20000 chunks of 100 payload bytes with minimal framing
+     * (6 overhead bytes per chunk) cross 100 KiB of overhead but the payload
+     * dominates; the body must decode successfully under every arrival mode. */
+    enum { NCHUNK = 20000, PAY = 100 };
+    size_t good_len = (size_t)NCHUNK * (4 + PAY + 2) + 5; /* "64\r\n" + data + CRLF + tail */
+    char *good = malloc(good_len);
+    assert(good != NULL);
+    size_t gl = 0;
+    for (int i = 0; i < NCHUNK; ++i) {
+        gl += (size_t)snprintf(good + gl, good_len - gl, "64\r\n");
+        memset(good + gl, 'Q', PAY);
+        gl += PAY;
+        memcpy(good + gl, "\r\n", 2);
+        gl += 2;
+    }
+    memcpy(good + gl, "0\r\n\r\n", 5);
+    gl += 5;
+    assert(gl == good_len);
+
+    size_t decoded_len = 0;
+    ok(decode_whole_once(good, gl, 1, &decoded_len) == 0);
+    ok(decoded_len == (size_t)NCHUNK * PAY);
+
+    char *decoded = NULL;
+    size_t got_len = 0;
+    ok(decode_sliced_accum(good, gl, 40, 1, &decoded, &got_len) == 0);
+    ok(got_len == (size_t)NCHUNK * PAY);
+    char *expected = malloc((size_t)NCHUNK * PAY);
+    assert(expected != NULL);
+    memset(expected, 'Q', (size_t)NCHUNK * PAY);
+    ok(decoded != NULL && memcmp(decoded, expected, (size_t)NCHUNK * PAY) == 0);
+    free(expected);
+    free(decoded);
+    free(good);
+}
+
 int main(void)
 {
     long pagesize = sysconf(_SC_PAGESIZE);
@@ -538,6 +688,7 @@ int main(void)
     subtest("chunked-consume-trailer", test_chunked_consume_trailer);
     subtest("chunked-leftdata", test_chunked_leftdata);
     subtest("chunked-overhead", test_chunked_overhead);
+    subtest("chunked-granularity", test_chunked_granularity);
 
     munmap(inputbuf - pagesize * 2, pagesize * 3);
 

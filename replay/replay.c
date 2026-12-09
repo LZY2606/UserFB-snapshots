@@ -59,13 +59,18 @@ struct conn {
     char *hbuf;
     size_t hlen, hcap, prevlen;
     /* body */
-    enum { ST_HEAD, ST_LENGTH, ST_CHUNKED, ST_DEAD } st;
+    enum { ST_HEAD, ST_LENGTH, ST_CHUNKED, ST_TRAILER, ST_DEAD } st;
     struct phr_chunked_decoder dec;
     size_t clen_left;
     uint64_t body_hash;
     size_t body_len;
     char *dbuf;
     size_t dcap;
+    /* trailer section handed to the application (keep_trailers); it can
+     * arrive split across slices, so accumulate it until phr_parse_headers
+     * finds the terminating empty line */
+    char *tbuf;
+    size_t tlen, tcap;
     /* current request */
     char reqline[256];
     int keep_trailers;
@@ -143,6 +148,7 @@ static size_t feed_head(struct conn *c, const char *p, size_t n)
     if (chunked) {
         memset(&c->dec, 0, sizeof(c->dec));
         c->dec.consume_trailer = !c->keep_trailers;
+        c->tlen = 0;
         c->st = ST_CHUNKED;
     } else if (clen > 0) {
         c->clen_left = (size_t)clen;
@@ -177,14 +183,18 @@ static size_t feed_chunked(struct conn *c, const char *p, size_t n)
     /* complete; `r` octets after the decoded data were not consumed */
     size_t left = (size_t)r;
     if (c->keep_trailers) {
-        /* trailer section is handed back to us: parse it as a header block */
+        /* The trailer section is handed back to us.  It starts at dbuf+sz
+         * (the decoder compacts the undecoded suffix there) and may be cut
+         * across slices, so accumulate it in tbuf and parse the whole block
+         * once its terminating empty line has arrived. */
+        grow(&c->tbuf, &c->tcap, c->tlen + left);
+        memcpy(c->tbuf + c->tlen, c->dbuf + sz, left);
+        c->tlen += left;
         struct phr_header th[MAX_HEADERS];
         size_t nth = MAX_HEADERS;
-        int tr = phr_parse_headers(c->dbuf + sz, left, th, &nth, 0);
+        int tr = phr_parse_headers(c->tbuf, c->tlen, th, &nth, 0);
         if (tr == -2) {
-            /* keep it simple: trailers must arrive with the last chunk */
-            c->err = "split-trailer";
-            c->st = ST_DEAD;
+            c->st = ST_TRAILER;
             return n;
         }
         if (tr < 0) {
@@ -192,12 +202,67 @@ static size_t feed_chunked(struct conn *c, const char *p, size_t n)
             c->st = ST_DEAD;
             return n;
         }
-        left -= (size_t)tr;
         c->ntrailers = nth;
+        /* Bytes after the trailer block belong to the next request; they are
+         * still the tail of the slice `p` and are returned as unconsumed. */
+        size_t trailer_bytes = (size_t)tr;
+        size_t next_bytes = c->tlen - trailer_bytes;
+        c->tlen = 0;
+        finish_request(c, "chunked");
+        c->st = ST_HEAD;
+        return n - next_bytes;
     }
     finish_request(c, "chunked");
     c->st = ST_HEAD;
     return n - left;
+}
+
+/* Accumulate a trailer section that started in an earlier slice (or at the
+ * end of the chunked framing) until phr_parse_headers accepts the block.
+ *
+ * The parse is driven with `last_len` set to the previous accumulated length,
+ * so phr_parse_headers only runs its tail completeness scan (and the full
+ * parse once the block is complete), keeping the total work linear even for a
+ * long trailer fed one byte at a time.  The one case the tail gate cannot
+ * flag is an empty trailer section (a lone CRLF/LF, i.e. a single line end),
+ * which is recognized directly at the start of the accumulated buffer. */
+static size_t feed_trailer(struct conn *c, const char *p, size_t n)
+{
+    size_t prefix_len = c->tlen;
+    grow(&c->tbuf, &c->tcap, c->tlen + n);
+    memcpy(c->tbuf + c->tlen, p, n);
+    c->tlen += n;
+
+    struct phr_header th[MAX_HEADERS];
+    size_t nth = MAX_HEADERS;
+    int tr;
+    if (c->tlen >= 2 && c->tbuf[0] == '\r' && c->tbuf[1] == '\n') {
+        /* empty trailer section terminated by CRLF (trailing bytes, if any,
+         * belong to the next request and are returned via `used` below) */
+        tr = 2;
+        nth = 0;
+    } else if (c->tlen >= 1 && c->tbuf[0] == '\n') {
+        tr = 1;
+        nth = 0;
+    } else {
+        tr = phr_parse_headers(c->tbuf, c->tlen, th, &nth, prefix_len);
+        if (tr == -2)
+            return n;
+        if (tr < 0) {
+            c->err = "bad-trailer";
+            c->st = ST_DEAD;
+            return n;
+        }
+    }
+    c->ntrailers = nth;
+    /* The completed trailer block ends at `tr`; the portion of the new slice
+     * consumed by it is tr - prefix_len (the old prefix alone was incomplete).
+     * Any remaining bytes of `p` start the next request. */
+    size_t used = (size_t)tr >= prefix_len ? (size_t)tr - prefix_len : n;
+    c->tlen = 0;
+    finish_request(c, "chunked");
+    c->st = ST_HEAD;
+    return used;
 }
 
 static size_t feed_length(struct conn *c, const char *p, size_t n)
@@ -248,6 +313,9 @@ static int replay_file(const char *fn, struct slicer sl, int keep_trailers)
             case ST_CHUNKED:
                 used = feed_chunked(&c, p, n);
                 break;
+            case ST_TRAILER:
+                used = feed_trailer(&c, p, n);
+                break;
             case ST_LENGTH:
                 used = feed_length(&c, p, n);
                 break;
@@ -264,6 +332,7 @@ static int replay_file(const char *fn, struct slicer sl, int keep_trailers)
     free(in);
     free(c.hbuf);
     free(c.dbuf);
+    free(c.tbuf);
     return 0;
 }
 
