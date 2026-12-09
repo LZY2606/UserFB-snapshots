@@ -122,12 +122,45 @@ LZFSE_API size_t lzfse_decode_scratch_size();
  *  successfully decompressed. If there is not enough space in the destination
  *  buffer to hold the entire expanded output, only the first dst_size bytes
  *  will be written to the buffer and dst_size is returned. Note that this
- *  behavior differs from that of lzfse_encode_buffer.                        */
+ *  behavior differs from that of lzfse_encode_buffer. If the input stream is
+ *  corrupt, truncated, or otherwise invalid, zero is returned, and the
+ *  contents of dst_buffer are unspecified.                                   */
 LZFSE_API size_t lzfse_decode_buffer(uint8_t *__restrict dst_buffer,
                                      size_t dst_size,
                                      const uint8_t *__restrict src_buffer,
                                      size_t src_size,
                                      void *__restrict scratch_buffer);
+
+/*! @abstract Status codes returned by lzfse_decode_buffer_with_status. */
+#define LZFSE_DECODE_STATUS_OK 0       /* input stream fully decoded */
+#define LZFSE_DECODE_STATUS_DST_FULL 1 /* valid stream, dst_buffer too small */
+#define LZFSE_DECODE_STATUS_ERROR 2    /* corrupt or truncated input stream */
+
+/*! @abstract Decompress a buffer using LZFSE, reporting a detailed status.
+ *
+ *  This is a variant of lzfse_decode_buffer that lets the caller
+ *  distinguish a corrupt or truncated input stream from a destination
+ *  buffer that is simply too small, and reports zero-length output from a
+ *  valid (empty) stream unambiguously.
+ *
+ *  The parameters have the same meaning as for lzfse_decode_buffer.
+ *
+ *  @param dst_used
+ *  If non-NULL, receives the number of bytes written to dst_buffer.
+ *
+ *  @return
+ *  LZFSE_DECODE_STATUS_OK if the input stream was fully decoded;
+ *  *dst_used receives the number of bytes written (possibly zero).
+ *  LZFSE_DECODE_STATUS_DST_FULL if the input stream is valid but does not
+ *  fit in the destination buffer; the buffer was filled with a valid
+ *  prefix of the output, *dst_used receives dst_size, and the caller
+ *  should retry with a larger buffer.
+ *  LZFSE_DECODE_STATUS_ERROR if the input stream is corrupt, truncated,
+ *  or otherwise invalid.                                               */
+LZFSE_API int lzfse_decode_buffer_with_status(
+    uint8_t *__restrict dst_buffer, size_t dst_size,
+    const uint8_t *__restrict src_buffer, size_t src_size,
+    void *__restrict scratch_buffer, size_t *__restrict dst_used);
 
 #ifdef __cplusplus
 } /* extern "C" */

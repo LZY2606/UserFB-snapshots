@@ -59,6 +59,11 @@ typedef struct {
   // Did we decode end-of-stream?
   int end_of_stream;
 
+  // Did the decoder encounter an invalid opcode or an invalid match
+  // distance?  The caller must zero this field before calling lzvn_decode;
+  // it is set to 1 when the input stream is invalid.
+  int error;
+
 } lzvn_decoder_state;
 
 /*! @abstract Decode source to destination.

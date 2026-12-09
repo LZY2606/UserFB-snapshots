@@ -243,6 +243,9 @@ typedef struct {
   uint32_t n_raw_bytes;
   uint32_t n_payload_bytes;
   uint32_t d_prev;
+  //  Partially expanded LZVN instruction, carried over when decoding is
+  //  interrupted by a full destination buffer (all zero if none).
+  uint32_t L, M, D;
 } lzvn_compressed_block_decoder_state;
 
 /*! @abstract Decoder state object. */

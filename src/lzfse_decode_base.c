@@ -159,7 +159,14 @@ static int lzfse_decode_lmd(lzfse_decoder_state *s) {
   fse_state m_state = bs->m_state;
   fse_state d_state = bs->d_state;
   fse_in_stream in = bs->lmd_in_stream;
-  const uint8_t *src_start = s->src_begin;
+  //  The L,M,D bit stream occupies exactly the LMD payload, which starts at
+  //  s->src; a valid stream never reads back past this point.  Using it as
+  //  the lower bound (instead of the beginning of the whole input buffer)
+  //  both rejects corrupt streams that would otherwise decode garbage, and
+  //  guarantees that the src offset saved in bs->lmd_in_buf when the
+  //  destination fills up is never negative (a negative offset would wrap
+  //  to a huge uint32_t value and turn into a wild pointer on resume).
+  const uint8_t *src_start = s->src;
   const uint8_t *src = s->src + bs->lmd_in_buf;
   const uint8_t *lit = bs->current_literal;
   uint8_t *dst = s->dst;
@@ -238,7 +245,7 @@ static int lzfse_decode_lmd(lzfse_decoder_state *s) {
         copy(dst, dst - D, M);
       else
         for (size_t i = 0; i < M; i++)
-          dst[i] = dst[i - D];
+          dst[i] = *(&dst[i] - D);
       dst += M;
     }
 
@@ -278,7 +285,7 @@ static int lzfse_decode_lmd(lzfse_decoder_state *s) {
       //  the buffer is full.
       if (M <= remaining_bytes) {
         for (size_t i = 0; i < M; i++)
-          dst[i] = dst[i - D];
+          dst[i] = *(&dst[i] - D);
         dst += M;
         remaining_bytes -= M;
         M = 0;
@@ -292,7 +299,7 @@ static int lzfse_decode_lmd(lzfse_decoder_state *s) {
                  // But we still set M = 0, to maintain the post-condition.
       } else {
         for (size_t i = 0; i < remaining_bytes; i++)
-          dst[i] = dst[i - D];
+          dst[i] = *(&dst[i] - D);
         dst += remaining_bytes;
         M -= remaining_bytes;
       DestinationBufferIsFull:
@@ -368,6 +375,7 @@ int lzfse_decode(lzfse_decoder_state *s) {
         bs->n_payload_bytes = load4(
             s->src + offsetof(lzvn_compressed_block_header, n_payload_bytes));
         bs->d_prev = 0;
+        bs->L = bs->M = bs->D = 0; // no partially expanded instruction
         s->src += sizeof(lzvn_compressed_block_header);
         s->block_magic = magic;
         break;
@@ -586,11 +594,20 @@ int lzfse_decode(lzfse_decoder_state *s) {
       dstate.dst_end = s->dst_end;
       if (dstate.dst_end - s->dst > bs->n_raw_bytes)
         dstate.dst_end = s->dst + bs->n_raw_bytes; // limit to raw bytes
+      dstate.L = bs->L;
+      dstate.M = bs->M;
+      dstate.D = bs->D;
       dstate.d_prev = bs->d_prev;
       dstate.end_of_stream = 0;
 
       // Run LZVN decoder
       lzvn_decode(&dstate);
+
+      //  The LZVN decoder reports invalid opcodes and invalid match
+      //  distances through the error field; without this check we would
+      //  misinterpret the stop as a full destination buffer.
+      if (dstate.error)
+        return LZFSE_STATUS_ERROR;
 
       // Update our state
       size_t src_used = dstate.src - s->src;
@@ -602,6 +619,9 @@ int lzfse_decode(lzfse_decoder_state *s) {
       bs->n_payload_bytes -= (uint32_t)src_used;
       bs->n_raw_bytes -= (uint32_t)dst_used;
       bs->d_prev = (uint32_t)dstate.d_prev;
+      bs->L = (uint32_t)dstate.L;
+      bs->M = (uint32_t)dstate.M;
+      bs->D = (uint32_t)dstate.D;
 
       // Test end of block
       if (bs->n_payload_bytes == 0 && bs->n_raw_bytes == 0 &&
@@ -615,8 +635,13 @@ int lzfse_decode(lzfse_decoder_state *s) {
           dstate.end_of_stream)
         return LZFSE_STATUS_ERROR;
 
-      // Here, block is not done and state is valid, so we need more space in dst.
-      return LZFSE_STATUS_DST_FULL;
+      //  Here, the block is not done and the state is valid. If the
+      //  destination is full, we need more space in dst; otherwise the
+      //  decoder stopped because it ran out of source bytes (truncated
+      //  input), which must not be reported as DST_FULL.
+      if (dstate.dst == dstate.dst_end)
+        return LZFSE_STATUS_DST_FULL;
+      return LZFSE_STATUS_SRC_EMPTY;
     }
 
     default:

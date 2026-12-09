@@ -185,6 +185,9 @@ int main(int argc, char **argv) {
       exit(1);
     }
     in_allocated = (size_t)st.st_size;
+    if (in_allocated == 0)
+      in_allocated = 1; // avoid malloc(0), and make sure the buffer growth
+                        // below can make progress on empty files
   } else {
     // Otherwise, read from stdin, and allocate to 1 MB, grow as needed
     in_allocated = 1 << 20;
@@ -241,6 +244,9 @@ int main(int argc, char **argv) {
   //  and that decode grows by no more than 4x.  These are reasonable common-
   //  case guidelines, but are not formally guaranteed to be satisfied.
   size_t out_allocated = (op == LZFSE_ENCODE) ? in_size : (4 * in_size);
+  if (out_allocated == 0)
+    out_allocated = 1; // avoid malloc(0), and make sure the buffer growth
+                       // below can make progress
   size_t out_size = 0;
   size_t aux_allocated = (op == LZFSE_ENCODE) ? lzfse_encode_scratch_size()
                                               : lzfse_decode_scratch_size();
@@ -257,25 +263,38 @@ int main(int argc, char **argv) {
 
   double c0 = get_time();
   while (1) {
-    if (op == LZFSE_ENCODE)
+    if (op == LZFSE_ENCODE) {
       out_size = lzfse_encode_buffer(out, out_allocated, in, in_size, aux);
-    else
-      out_size = lzfse_decode_buffer(out, out_allocated, in, in_size, aux);
-
-    // If output buffer was too small, grow and retry.
-    if (out_size == 0 || (op == LZFSE_DECODE && out_size == out_allocated)) {
-      if (verbosity > 0)
-        fprintf(stderr, "Output buffer was too small, increasing size...\n");
-      out_allocated <<= 1;
-      out = (uint8_t *)lzfse_reallocf(out, out_allocated);
-      if (out == 0) {
-        perror("malloc");
+      if (out_size != 0)
+        break; // done
+      // Here the output buffer was too small; grow and retry.
+    } else {
+      size_t dst_used = 0;
+      int decode_status = lzfse_decode_buffer_with_status(
+          out, out_allocated, in, in_size, aux, &dst_used);
+      if (decode_status == LZFSE_DECODE_STATUS_ERROR) {
+        fprintf(stderr,
+                "Error: %s: input is corrupt, truncated, or not a valid "
+                "lzfse stream\n",
+                in_file ? in_file : "stdin");
         exit(1);
       }
-      continue;
+      if (decode_status == LZFSE_DECODE_STATUS_OK) {
+        out_size = dst_used; // done (may be zero for an empty stream)
+        break;
+      }
+      // Here LZFSE_DECODE_STATUS_DST_FULL: the input is valid but the
+      // output buffer was too small; grow and retry.
     }
 
-    break;
+    if (verbosity > 0)
+      fprintf(stderr, "Output buffer was too small, increasing size...\n");
+    out_allocated <<= 1;
+    out = (uint8_t *)lzfse_reallocf(out, out_allocated);
+    if (out == 0) {
+      perror("malloc");
+      exit(1);
+    }
   }
   double c1 = get_time();
 
@@ -284,10 +303,14 @@ int main(int argc, char **argv) {
     size_t raw_size = (op == LZFSE_ENCODE) ? in_size : out_size;
     size_t compressed_size = (op == LZFSE_ENCODE) ? out_size : in_size;
     fprintf(stderr, "Compression ratio: %.3f\n",
-            (double)raw_size / (double)compressed_size);
-    double ns_per_byte = 1.0e9 * (c1 - c0) / (double)raw_size;
-    double mb_per_s = (double)raw_size / 1024.0 / 1024.0 / (c1 - c0);
-    fprintf(stderr, "Speed: %.2f ns/B, %.2f MB/s\n",ns_per_byte,mb_per_s);
+            compressed_size != 0
+                ? (double)raw_size / (double)compressed_size
+                : 0.0);
+    if (raw_size != 0 && c1 > c0) {
+      double ns_per_byte = 1.0e9 * (c1 - c0) / (double)raw_size;
+      double mb_per_s = (double)raw_size / 1024.0 / 1024.0 / (c1 - c0);
+      fprintf(stderr, "Speed: %.2f ns/B, %.2f MB/s\n", ns_per_byte, mb_per_s);
+    }
   }
 
   // Write output
