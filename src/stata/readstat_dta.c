@@ -1,4 +1,5 @@
 #include <stdlib.h>
+#include <limits.h>
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -45,6 +46,13 @@ readstat_error_t dta_ctx_init(dta_ctx_t *ctx, uint32_t nvar, uint64_t nobs,
     if (!dta_format_is_supported(ds_format))
         return READSTAT_ERROR_UNSUPPORTED_FILE_FORMAT_VERSION;
 
+    /* The variable count is stored in the file as an unsigned int, but the
+     * parser keeps it in an int. A count that does not fit would turn
+     * negative and poison every downstream size computation (including
+     * calloc arguments), so reject it outright. */
+    if (nvar > INT_MAX)
+        return READSTAT_ERROR_PARSE;
+
     if (machine_is_little_endian()) {
         machine_byteorder = DTA_LOHI;
     }
@@ -55,13 +63,6 @@ readstat_error_t dta_ctx_init(dta_ctx_t *ctx, uint32_t nvar, uint64_t nobs,
 
     ctx->nvar = nvar;
     ctx->nobs = nobs;
-
-    if (ctx->nvar) {
-        if ((ctx->variables = calloc(ctx->nvar, sizeof(readstat_variable_t *))) == NULL) {
-            retval = READSTAT_ERROR_MALLOC;
-            goto cleanup;
-        }
-    }
 
     ctx->machine_is_twos_complement = READSTAT_MACHINE_IS_TWOS_COMPLEMENT;
 
@@ -196,6 +197,28 @@ readstat_error_t dta_ctx_init(dta_ctx_t *ctx, uint32_t nvar, uint64_t nobs,
         }
     }
 
+    if (ctx->nvar > 0 && ctx->file_size > 0) {
+        /* Every variable has a mandatory entry in each descriptor list, so
+         * a variable count whose descriptors alone exceed the file size
+         * cannot be read. Reject it here, before allocating anything for it:
+         * a corrupt header must not be able to make us allocate hundreds of
+         * megabytes. */
+        size_t bytes_per_var = ctx->typlist_entry_len + ctx->variable_name_len
+            + ctx->fmtlist_entry_len + ctx->lbllist_entry_len + ctx->variable_labels_entry_len
+            + (ds_format < 119 ? sizeof(int16_t) : sizeof(int32_t));
+        if ((uint64_t)ctx->nvar * bytes_per_var > ctx->file_size) {
+            retval = READSTAT_ERROR_PARSE;
+            goto cleanup;
+        }
+    }
+
+    if (ctx->nvar) {
+        if ((ctx->variables = calloc(ctx->nvar, sizeof(readstat_variable_t *))) == NULL) {
+            retval = READSTAT_ERROR_MALLOC;
+            goto cleanup;
+        }
+    }
+
     if (ds_format < 119) {
         ctx->srtlist_len = (ctx->nvar + 1) * sizeof(int16_t);
     } else {
@@ -208,18 +231,6 @@ readstat_error_t dta_ctx_init(dta_ctx_t *ctx, uint32_t nvar, uint64_t nobs,
     }
 
     if (ctx->nvar > 0) {
-        if (ctx->file_size > 0) {
-            /* Every variable has a mandatory entry in each descriptor list, so
-             * a variable count whose descriptors alone exceed the file size
-             * cannot be read. Reject it here rather than allocating for it. */
-            size_t bytes_per_var = ctx->typlist_entry_len + ctx->variable_name_len
-                + ctx->fmtlist_entry_len + ctx->lbllist_entry_len + ctx->variable_labels_entry_len
-                + (ds_format < 119 ? sizeof(int16_t) : sizeof(int32_t));
-            if ((uint64_t)ctx->nvar * bytes_per_var > ctx->file_size) {
-                retval = READSTAT_ERROR_PARSE;
-                goto cleanup;
-            }
-        }
         ctx->typlist_len = ctx->nvar * sizeof(uint16_t);
         ctx->varlist_len = ctx->variable_name_len * ctx->nvar * sizeof(char);
         ctx->fmtlist_len = ctx->fmtlist_entry_len * ctx->nvar * sizeof(char);
@@ -280,12 +291,17 @@ void dta_ctx_free(dta_ctx_t *ctx) {
         free(ctx->variables);
     }
     if (ctx->strls) {
-        int i;
-        for (i=0; i<ctx->strls_count; i++) {
-            free(ctx->strls[i]);
-        }
         free(ctx->strls);
     }
+    while (ctx->strl_cache_head) {
+        dta_strl_cache_entry_t *next = ctx->strl_cache_head->older;
+        free(ctx->strl_cache_head);
+        ctx->strl_cache_head = next;
+    }
+    if (ctx->strl_cache_buckets)
+        free(ctx->strl_cache_buckets);
+    if (ctx->strl_scratch)
+        free(ctx->strl_scratch);
     free(ctx);
 }
 

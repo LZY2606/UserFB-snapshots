@@ -52,6 +52,33 @@ typedef struct dta_strl_s {
     char            data[1]; // Flexible array; use [1] for C++98 compatibility
 } dta_strl_t;
 
+/* Where a strL record lives in the file. The record payload is not held in
+ * memory; it is read on demand when a data row refers to it. Keeping only the
+ * key and location means a file with many large strLs costs O(records) memory
+ * rather than O(bytes). */
+typedef struct dta_strl_desc_s {
+    uint64_t        o;
+    int64_t         data_offset;
+    uint32_t        v;
+    uint32_t        len;
+} dta_strl_desc_t;
+
+/* Small LRU cache of decoded strL payloads. Rows commonly reference the same
+ * few large strLs over and over; caching them avoids re-reading the same bytes
+ * for every row while keeping peak memory bounded. */
+typedef struct dta_strl_cache_entry_s {
+    struct dta_strl_cache_entry_s *newer;
+    struct dta_strl_cache_entry_s *older;
+    struct dta_strl_cache_entry_s *bucket_next;
+    uint64_t        o;
+    uint32_t        v;
+    size_t          len;
+    size_t          charge; /* bytes charged against the cache budget */
+    char            data[1]; // Flexible array
+} dta_strl_cache_entry_t;
+
+#define DTA_STRL_CACHE_BUCKETS 1024
+
 typedef struct dta_ctx_s {
     char          *data_label;
     size_t         data_label_len;
@@ -109,9 +136,16 @@ typedef struct dta_ctx_s {
     int32_t        max_float;
     int64_t        max_double;
 
-    dta_strl_t   **strls;
+    dta_strl_desc_t *strls;
     size_t         strls_count;
     size_t         strls_capacity;
+
+    dta_strl_cache_entry_t **strl_cache_buckets;
+    dta_strl_cache_entry_t *strl_cache_head;
+    dta_strl_cache_entry_t *strl_cache_tail;
+    size_t         strl_cache_bytes;
+    char          *strl_scratch;
+    size_t         strl_scratch_size;
 
     readstat_variable_t  **variables;
     readstat_endian_t    endianness;

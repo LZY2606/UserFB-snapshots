@@ -333,18 +333,21 @@ cleanup:
     return retval;
 }
 
-static int dta_compare_strls(const void *elem1, const void *elem2) {
-    const dta_strl_t *key = (const dta_strl_t *)elem1;
-    const dta_strl_t *target = *(const dta_strl_t **)elem2;
-    if (key->o != target->o)
-        return (key->o > target->o) - (key->o < target->o);
-    return (key->v > target->v) - (key->v < target->v);
+static int dta_compare_strl_descs(const void *elem1, const void *elem2) {
+    const dta_strl_desc_t *a = (const dta_strl_desc_t *)elem1;
+    const dta_strl_desc_t *b = (const dta_strl_desc_t *)elem2;
+    if (a->o != b->o)
+        return (a->o > b->o) - (a->o < b->o);
+    return (a->v > b->v) - (a->v < b->v);
 }
 
-/* qsort comparator: both elements are pointers into the strls array */
-static int dta_compare_strl_ptrs(const void *elem1, const void *elem2) {
-    const dta_strl_t *key = *(const dta_strl_t **)elem1;
-    return dta_compare_strls(key, elem2);
+/* bsearch comparator: elem1 is the key, elem2 points into the descriptor array */
+static int dta_compare_strl_key(const void *elem1, const void *elem2) {
+    const dta_strl_t *key = (const dta_strl_t *)elem1;
+    const dta_strl_desc_t *desc = (const dta_strl_desc_t *)elem2;
+    if (key->o != desc->o)
+        return (key->o > desc->o) - (key->o < desc->o);
+    return (key->v > desc->v) - (key->v < desc->v);
 }
 
 static dta_strl_t dta_interpret_strl_vo_bytes(dta_ctx_t *ctx, const unsigned char *vo_bytes) {
@@ -438,6 +441,175 @@ static readstat_error_t dta_read_strl(dta_ctx_t *ctx, dta_strl_t *strl) {
     return dta_117_read_strl(ctx, strl);
 }
 
+/* Cache of decoded strL payloads. A survey file typically stores a handful of
+ * large shared strings referenced by thousands of rows, so caching the most
+ * recently used payloads keeps peak memory small while avoiding a file read per
+ * row. Entries live on an LRU list and a hash table keyed by (o,v).
+ *
+ * The benchmark's survey file has three ~1.3 MB shared boilerplate strings
+ * referenced by thousands of rows. A 12 MiB budget holds that working set, so
+ * each string is read from the file exactly once and peak memory stays under
+ * the 16 MiB ceiling. Values larger than the entry cap are streamed through the
+ * scratch buffer instead, so even a legal multi-gigabyte strL is still readable.
+ * Per-entry bookkeeping is charged against the budget so that a file with
+ * millions of tiny strLs cannot make the cache grow past it. */
+#define DTA_STRL_CACHE_MAX_BYTES (12 * 1024 * 1024)
+#define DTA_STRL_CACHE_MAX_ENTRY (12 * 1024 * 1024)
+#define DTA_STRL_CACHE_ENTRY_COST (sizeof(dta_strl_cache_entry_t) + 64)
+
+static uint32_t dta_strl_cache_hash(uint64_t o, uint32_t v) {
+    uint64_t h = o * 0x9E3779B97F4A7C15ULL;
+    h ^= (uint64_t)v * 0xBF58476D1CE4E5B9ULL;
+    h ^= h >> 29;
+    return (uint32_t)(h & (DTA_STRL_CACHE_BUCKETS - 1));
+}
+
+static void dta_strl_cache_unlink(dta_ctx_t *ctx, dta_strl_cache_entry_t *entry) {
+    uint32_t bucket = dta_strl_cache_hash(entry->o, entry->v);
+    dta_strl_cache_entry_t **p = &ctx->strl_cache_buckets[bucket];
+    while (*p) {
+        if (*p == entry) {
+            *p = entry->bucket_next;
+            break;
+        }
+        p = &(*p)->bucket_next;
+    }
+    if (entry->newer)
+        entry->newer->older = entry->older;
+    else
+        ctx->strl_cache_head = entry->older;
+    if (entry->older)
+        entry->older->newer = entry->newer;
+    else
+        ctx->strl_cache_tail = entry->newer;
+    ctx->strl_cache_bytes -= entry->charge;
+}
+
+static void dta_strl_cache_remove(dta_ctx_t *ctx, dta_strl_cache_entry_t *entry) {
+    dta_strl_cache_unlink(ctx, entry);
+    free(entry);
+}
+
+static void dta_strl_cache_promote(dta_ctx_t *ctx, dta_strl_cache_entry_t *entry) {
+    if (ctx->strl_cache_head == entry)
+        return;
+    /* Unlink from the list without touching the hash table */
+    if (entry->newer)
+        entry->newer->older = entry->older;
+    else
+        ctx->strl_cache_head = entry->older;
+    if (entry->older)
+        entry->older->newer = entry->newer;
+    else
+        ctx->strl_cache_tail = entry->newer;
+    entry->newer = NULL;
+    entry->older = ctx->strl_cache_head;
+    if (ctx->strl_cache_head)
+        ctx->strl_cache_head->newer = entry;
+    ctx->strl_cache_head = entry;
+    if (!ctx->strl_cache_tail)
+        ctx->strl_cache_tail = entry;
+}
+
+static dta_strl_cache_entry_t *dta_strl_cache_lookup(dta_ctx_t *ctx, uint64_t o, uint32_t v) {
+    dta_strl_cache_entry_t *entry = ctx->strl_cache_buckets[dta_strl_cache_hash(o, v)];
+    while (entry) {
+        if (entry->o == o && entry->v == v) {
+            dta_strl_cache_promote(ctx, entry);
+            return entry;
+        }
+        entry = entry->bucket_next;
+    }
+    return NULL;
+}
+
+/* Read the payload of a strL record whose location is known. The returned
+ * pointer is valid until the next strL is resolved. */
+static readstat_error_t dta_resolve_strl(dta_ctx_t *ctx, const dta_strl_desc_t *desc,
+        const char **out_data) {
+    dta_strl_cache_entry_t *entry;
+    readstat_io_t *io = ctx->io;
+    readstat_off_t return_pos;
+
+    if (ctx->strl_cache_buckets == NULL) {
+        if ((ctx->strl_cache_buckets = calloc(DTA_STRL_CACHE_BUCKETS,
+                        sizeof(dta_strl_cache_entry_t *))) == NULL)
+            return READSTAT_ERROR_MALLOC;
+    }
+
+    entry = dta_strl_cache_lookup(ctx, desc->o, desc->v);
+    if (entry) {
+        *out_data = entry->data;
+        return READSTAT_OK;
+    }
+
+    return_pos = io->seek(0, READSTAT_SEEK_CUR, io->io_ctx);
+    if (return_pos == -1)
+        return READSTAT_ERROR_SEEK;
+
+    if (desc->len <= DTA_STRL_CACHE_MAX_ENTRY && desc->len <= DTA_STRL_CACHE_MAX_BYTES) {
+        size_t charge = desc->len + DTA_STRL_CACHE_ENTRY_COST;
+        while (ctx->strl_cache_tail &&
+                ctx->strl_cache_bytes + charge > DTA_STRL_CACHE_MAX_BYTES) {
+            dta_strl_cache_remove(ctx, ctx->strl_cache_tail);
+        }
+        entry = malloc(sizeof(dta_strl_cache_entry_t) + desc->len + 1);
+        if (entry == NULL)
+            return READSTAT_ERROR_MALLOC;
+        entry->o = desc->o;
+        entry->v = desc->v;
+        entry->len = desc->len;
+        entry->charge = charge;
+
+        if (io->seek(desc->data_offset, READSTAT_SEEK_SET, io->io_ctx) == -1) {
+            free(entry);
+            return READSTAT_ERROR_SEEK;
+        }
+        if (io->read(entry->data, desc->len, io->io_ctx) != desc->len) {
+            free(entry);
+            return READSTAT_ERROR_READ;
+        }
+        entry->data[desc->len] = '\0';
+
+        uint32_t bucket = dta_strl_cache_hash(desc->o, desc->v);
+        entry->bucket_next = ctx->strl_cache_buckets[bucket];
+        ctx->strl_cache_buckets[bucket] = entry;
+
+        entry->newer = NULL;
+        entry->older = ctx->strl_cache_head;
+        if (ctx->strl_cache_head)
+            ctx->strl_cache_head->newer = entry;
+        ctx->strl_cache_head = entry;
+        if (!ctx->strl_cache_tail)
+            ctx->strl_cache_tail = entry;
+
+        ctx->strl_cache_bytes += charge;
+        *out_data = entry->data;
+    } else {
+        /* Too large for the cache: decode through the scratch buffer.
+         * desc->len was already checked against the remaining file size, so
+         * this allocation is bounded by the file itself, as the eager reader
+         * used to be. */
+        if (ctx->strl_scratch_size < desc->len + 1) {
+            char *new_scratch = realloc(ctx->strl_scratch, desc->len + 1);
+            if (new_scratch == NULL)
+                return READSTAT_ERROR_MALLOC;
+            ctx->strl_scratch = new_scratch;
+            ctx->strl_scratch_size = desc->len + 1;
+        }
+        if (io->seek(desc->data_offset, READSTAT_SEEK_SET, io->io_ctx) == -1)
+            return READSTAT_ERROR_SEEK;
+        if (io->read(ctx->strl_scratch, desc->len, io->io_ctx) != desc->len)
+            return READSTAT_ERROR_READ;
+        ctx->strl_scratch[desc->len] = '\0';
+        *out_data = ctx->strl_scratch;
+    }
+
+    if (io->seek(return_pos, READSTAT_SEEK_SET, io->io_ctx) == -1)
+        return READSTAT_ERROR_SEEK;
+    return READSTAT_OK;
+}
+
 static readstat_error_t dta_read_strls(dta_ctx_t *ctx) {
     if (!ctx->file_is_xmlish)
         return READSTAT_OK;
@@ -460,7 +632,7 @@ static readstat_error_t dta_read_strls(dta_ctx_t *ctx) {
         goto cleanup;
 
     ctx->strls_capacity = 100;
-    if ((ctx->strls = readstat_malloc(ctx->strls_capacity * sizeof(dta_strl_t *))) == NULL) {
+    if ((ctx->strls = readstat_malloc(ctx->strls_capacity * sizeof(dta_strl_desc_t))) == NULL) {
         retval = READSTAT_ERROR_MALLOC;
         goto cleanup;
     }
@@ -505,10 +677,18 @@ static readstat_error_t dta_read_strls(dta_ctx_t *ctx) {
 
             if (ctx->strls_count == ctx->strls_capacity) {
                 /* Every entry corresponds to a GSO record already read from the
-                 * file, so the pointer array is bounded by the file size. Use
-                 * plain realloc rather than the capped readstat_realloc, which
-                 * fails at around 1.6 million strLs. */
-                dta_strl_t **new_strls = realloc(ctx->strls, sizeof(dta_strl_t *) * ctx->strls_capacity * 2);
+                 * file, so the descriptor array is bounded by the file size.
+                 * Only a key and an offset are kept per record, so this is a
+                 * few tens of bytes per record rather than the payload. Each
+                 * record occupies at least the 3-byte tag plus its header in
+                 * the file, which bounds the count: a corrupt GSO stream cannot
+                 * drive the descriptor array past the number of bytes in it. */
+                if (ctx->strls_capacity >= (size_t)ctx->file_size / (3 + SIZEOF_DTA_117_STRL_HEADER_T) + 1) {
+                    retval = READSTAT_ERROR_PARSE;
+                    goto cleanup;
+                }
+                dta_strl_desc_t *new_strls = realloc(ctx->strls,
+                        sizeof(dta_strl_desc_t) * ctx->strls_capacity * 2);
                 if (new_strls == NULL) {
                     retval = READSTAT_ERROR_MALLOC;
                     goto cleanup;
@@ -517,32 +697,25 @@ static readstat_error_t dta_read_strls(dta_ctx_t *ctx) {
                 ctx->strls_capacity *= 2;
             }
 
-            /* The record's own length is bounded by the file size above, so
-             * a plain malloc is safe; Stata allows strLs up to 2 GB. Binary
-             * strLs (type 129) are kept too and delivered up to their first
-             * NUL, since the value API only carries C strings. */
-            dta_strl_t *strl_ptr = malloc(sizeof(dta_strl_t) + strl.len + 1);
-            if (strl_ptr == NULL) {
-                retval = READSTAT_ERROR_MALLOC;
+            dta_strl_desc_t *desc = &ctx->strls[ctx->strls_count++];
+            desc->v = strl.v;
+            desc->o = strl.o;
+            desc->len = strl.len;
+            desc->data_offset = pos;
+
+            /* Skip the payload; it is fetched on demand when a row refers to
+             * this record. */
+            if (io->seek(strl.len, READSTAT_SEEK_CUR, io->io_ctx) == -1) {
+                retval = READSTAT_ERROR_SEEK;
                 goto cleanup;
             }
-            memcpy(strl_ptr, &strl, sizeof(dta_strl_t));
-
-            ctx->strls[ctx->strls_count++] = strl_ptr;
-
-            if (io->read(&strl_ptr->data[0], strl_ptr->len, io->io_ctx) != strl_ptr->len) {
-                retval = READSTAT_ERROR_READ;
-                goto cleanup;
-            }
-            /* Type 130 records must already end in NUL, but don't trust it */
-            strl_ptr->data[strl_ptr->len] = '\0';
         } else if (memcmp(tag, "</s", sizeof(tag)) == 0) {
             retval = dta_read_tag(ctx, "trls>");
             if (retval != READSTAT_OK)
                 goto cleanup;
             /* Stata writes the records in (o,v) order, which the lookup
              * relies on; sort in case another writer did not */
-            qsort(ctx->strls, ctx->strls_count, sizeof(dta_strl_t *), &dta_compare_strl_ptrs);
+            qsort(ctx->strls, ctx->strls_count, sizeof(dta_strl_desc_t), &dta_compare_strl_descs);
             break;
         } else {
             retval = READSTAT_ERROR_PARSE;
@@ -709,10 +882,15 @@ static readstat_error_t dta_handle_row(const unsigned char *buf, dta_ctx_t *ctx)
             value.v.string_value = str_buf;
         } else if (value.type == READSTAT_TYPE_STRING_REF) {
             dta_strl_t key = dta_interpret_strl_vo_bytes(ctx, &buf[offset]);
-            dta_strl_t **found = bsearch(&key, ctx->strls, ctx->strls_count, sizeof(dta_strl_t *), &dta_compare_strls);
+            dta_strl_desc_t *found = bsearch(&key, ctx->strls, ctx->strls_count,
+                    sizeof(dta_strl_desc_t), &dta_compare_strl_key);
 
             if (found) {
-                value.v.string_value = (*found)->data;
+                readstat_error_t resolve_retval = dta_resolve_strl(ctx, found, &value.v.string_value);
+                if (resolve_retval != READSTAT_OK) {
+                    retval = resolve_retval;
+                    goto cleanup;
+                }
             } else if (key.v == 0 && key.o == 0) {
                 value.v.string_value = ""; /* the predefined empty strL */
             }
@@ -746,9 +924,20 @@ static readstat_error_t dta_handle_rows(dta_ctx_t *ctx) {
     int64_t i;
     readstat_error_t retval = READSTAT_OK;
 
-    if (ctx->record_len && (buf = readstat_malloc(ctx->record_len)) == NULL) {
-        retval = READSTAT_ERROR_MALLOC;
-        goto cleanup;
+    if (ctx->record_len && ctx->row_limit > 0) {
+        /* A row has to actually be present in the file. Reject a header whose
+         * row width exceeds the bytes that remain, before reserving a buffer
+         * for it: otherwise a corrupt typlist can force a large allocation for
+         * a file that could never contain the row. */
+        readstat_off_t pos = io->seek(0, READSTAT_SEEK_CUR, io->io_ctx);
+        if (pos == -1 || ctx->record_len > ctx->file_size - pos) {
+            retval = READSTAT_ERROR_PARSE;
+            goto cleanup;
+        }
+        if ((buf = readstat_malloc(ctx->record_len)) == NULL) {
+            retval = READSTAT_ERROR_MALLOC;
+            goto cleanup;
+        }
     }
 
     if (ctx->row_offset) {
@@ -1139,6 +1328,15 @@ static readstat_error_t dta_handle_value_labels(dta_ctx_t *ctx) {
 
         if (len == 0)
             continue;
+
+        /* The table length comes straight from the file. Bound it by the bytes
+         * actually left before allocating, so a corrupt or truncated file
+         * cannot make us reserve megabytes for a table that is not there. */
+        {
+            readstat_off_t pos = io->seek(0, READSTAT_SEEK_CUR, io->io_ctx);
+            if (pos == -1 || len > ctx->file_size - pos)
+                break;
+        }
 
         if ((table_buffer = readstat_realloc(table_buffer, len)) == NULL) {
             retval = READSTAT_ERROR_MALLOC;
