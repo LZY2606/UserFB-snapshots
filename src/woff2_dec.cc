@@ -20,6 +20,13 @@
 #include <utility>
 
 #include <brotli/decode.h>
+
+#if !defined(_WIN32)
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+#include <cstdio>
+
 #include "./buffer.h"
 #include "./port.h"
 #include "./round.h"
@@ -94,7 +101,15 @@ struct WOFF2FontInfo {
   uint16_t index_format;
   uint16_t num_hmetrics;
   std::vector<int16_t> x_mins;
-  std::map<uint32_t, uint32_t> table_entry_by_tag;
+};
+
+// Info derived from reconstructing a transformed 'glyf' table. Shared by all
+// fonts in a collection that reference the same 'glyf' table, so that e.g. a
+// transformed 'hmtx' can be rebuilt even for fonts that reuse another font's
+// 'glyf'/'loca' pair.
+struct GlyfTableInfo {
+  uint16_t num_glyphs;
+  std::vector<int16_t> x_mins;
 };
 
 // Accumulates metadata as we rebuild the font
@@ -104,6 +119,10 @@ struct RebuildMetadata {
   // checksums for tables that have been written.
   // (tag, src_offset) => checksum. Need both because 0-length loca.
   std::map<std::pair<uint32_t, uint32_t>, uint32_t> checksums;
+  // non-collection: directory index => offset of its table record in output
+  std::vector<uint32_t> table_entry_offsets;
+  // glyf table src_offset => info gathered while reconstructing it
+  std::map<uint32_t, std::shared_ptr<const GlyfTableInfo>> glyf_table_infos;
 };
 
 int WithSign(int flag, int baseval) {
@@ -460,6 +479,13 @@ bool ReconstructGlyf(const uint8_t* data, Table* glyf_table,
   Buffer bbox_stream(substreams[5].first, substreams[5].second);
   Buffer instruction_stream(substreams[6].first, substreams[6].second);
 
+  // Each glyph consumes a uint16 from the n_contour stream; reject up front
+  // if there clearly aren't enough (also bounds allocations below).
+  if (PREDICT_FALSE(info->num_glyphs >
+                    n_contour_stream.length() / sizeof(uint16_t))) {
+    return FONT_COMPRESSION_FAILURE();
+  }
+
   const uint8_t* overlap_bitmap = nullptr;
   unsigned int overlap_bitmap_length = 0;
   if (has_overlap_bitmap) {
@@ -558,6 +584,12 @@ bool ReconstructGlyf(const uint8_t* data, Table* glyf_table,
           return FONT_COMPRESSION_FAILURE();
         }
         total_n_points += n_points_contour;
+      }
+      // endPtsOfContours are uint16, so a simple glyph can never have more
+      // than 65536 points; the end_point check below would reject these
+      // anyway, but only after allocating and decoding them.
+      if (PREDICT_FALSE(total_n_points > 65536)) {
+        return FONT_COMPRESSION_FAILURE();
       }
       unsigned int flag_size = total_n_points;
       if (PREDICT_FALSE(
@@ -807,6 +839,111 @@ bool Woff2Uncompress(uint8_t* dst_buf, size_t dst_size,
   return true;
 }
 
+// Decompressed data larger than this is backed by a temporary file instead
+// of the heap, so files declaring huge sizes can't exhaust memory.
+#if !defined(WOFF2_MAX_HEAP_UNCOMPRESSED_SIZE)
+#define WOFF2_MAX_HEAP_UNCOMPRESSED_SIZE (4 * 1024 * 1024)
+#endif
+const size_t kMaxHeapUncompressedSize = WOFF2_MAX_HEAP_UNCOMPRESSED_SIZE;
+
+// Holds the decompressed transformed table data, either on the heap or in an
+// anonymous temporary file mapped into memory.
+class TransformedDataBuffer {
+ public:
+  TransformedDataBuffer() {}
+  ~TransformedDataBuffer() {
+#if !defined(_WIN32)
+    if (map_ != nullptr) {
+      munmap(map_, map_size_);
+    }
+#endif
+  }
+
+  bool Decompress(const uint8_t* src_buf, size_t src_size, size_t dst_size) {
+    if (PREDICT_FALSE(dst_size > kMaxHeapUncompressedSize)) {
+#if !defined(_WIN32)
+      // Returns 1 on success, 0 if the data failed to decompress and -1 if
+      // no temporary file could be mapped (only then retry on the heap).
+      int mapped = MapAndDecompress(src_buf, src_size, dst_size);
+      if (mapped >= 0) {
+        return mapped == 1;
+      }
+#endif
+    }
+    heap_buf_.resize(dst_size);
+    return Woff2Uncompress(&heap_buf_[0], dst_size, src_buf, src_size);
+  }
+
+  // Non-const: ReconstructFont zeroes the head checkSumAdjustment in place.
+  uint8_t* data() {
+#if !defined(_WIN32)
+    if (map_ != nullptr) {
+      return map_;
+    }
+#endif
+    return heap_buf_.empty() ? nullptr : &heap_buf_[0];
+  }
+
+ private:
+#if !defined(_WIN32)
+  int MapAndDecompress(const uint8_t* src_buf, size_t src_size,
+                       size_t dst_size) {
+    std::FILE* tmp = std::tmpfile();
+    if (tmp == nullptr) {
+      return -1;
+    }
+    int result = -1;
+    if (ftruncate(fileno(tmp), static_cast<off_t>(dst_size)) == 0) {
+      void* map = mmap(nullptr, dst_size, PROT_READ | PROT_WRITE, MAP_SHARED,
+                       fileno(tmp), 0);
+      if (map != MAP_FAILED) {
+        if (Woff2Uncompress(static_cast<uint8_t*>(map), dst_size, src_buf,
+                            src_size)) {
+          map_ = static_cast<uint8_t*>(map);
+          map_size_ = dst_size;
+          result = 1;
+        } else {
+          munmap(map, dst_size);
+          result = 0;
+        }
+      }
+    }
+    // Closing removes the temporary file; a successful mapping stays valid.
+    std::fclose(tmp);
+    return result;
+  }
+
+  uint8_t* map_ = nullptr;
+  size_t map_size_ = 0;
+#endif
+  std::vector<uint8_t> heap_buf_;
+};
+
+// Forwards writes to another WOFF2Out but fails any write that would exceed
+// a precomputed final size, so corrupt files can't grow the output without
+// bound before their inconsistency is detected.
+class WOFF2BoundedOut : public WOFF2Out {
+ public:
+  WOFF2BoundedOut(WOFF2Out* out, uint64_t max_size)
+      : out_(out), max_size_(max_size) {}
+
+  bool Write(const void* buf, size_t n) override {
+    return Write(buf, out_->Size(), n);
+  }
+  bool Write(const void* buf, size_t offset, size_t n) override {
+    uint64_t end = static_cast<uint64_t>(offset) + static_cast<uint64_t>(n);
+    if (PREDICT_FALSE(end > max_size_ || end < offset)) {
+      return false;
+    }
+    return out_->Write(buf, offset, n);
+  }
+  size_t Size() override { return out_->Size(); }
+
+ private:
+  WOFF2Out* out_;
+  uint64_t max_size_;
+};
+
 bool ReadTableDirectory(Buffer* file, std::vector<Table>* tables,
     size_t num_tables) {
   uint32_t src_offset = 0;
@@ -958,6 +1095,9 @@ bool ReconstructFont(uint8_t* transformed_buf,
   }
 
   uint32_t loca_checksum = 0;
+  // Info from this font's 'glyf', reconstructed here or shared with a font
+  // that was already rebuilt. Needed to rebuild a transformed 'hmtx'.
+  std::shared_ptr<const GlyfTableInfo> glyf_info;
   for (size_t i = 0; i < tables.size(); i++) {
     Table& table = *tables[i];
 
@@ -1008,16 +1148,27 @@ bool ReconstructFont(uint8_t* transformed_buf,
               &table, &checksum, loca_table, &loca_checksum, info, out))) {
             return FONT_COMPRESSION_FAILURE();
           }
+          // Remember what we learned so fonts reusing this glyf (e.g. in a
+          // collection) can still rebuild their own transformed hmtx.
+          auto new_glyf_info = std::make_shared<GlyfTableInfo>();
+          new_glyf_info->num_glyphs = info->num_glyphs;
+          new_glyf_info->x_mins = std::move(info->x_mins);
+          metadata->glyf_table_infos[table.src_offset] = new_glyf_info;
+          glyf_info = std::move(new_glyf_info);
         } else if (table.tag == kLocaTableTag) {
           // All the work was done by ReconstructGlyf. We already know checksum.
           checksum = loca_checksum;
         } else if (table.tag == kHmtxTableTag) {
           table.dst_offset = dest_offset;
           // Tables are sorted so all the info we need has been gathered.
+          if (PREDICT_FALSE(!glyf_info)) {
+            // No transformed glyf to take x_mins/num_glyphs from.
+            return FONT_COMPRESSION_FAILURE();
+          }
           if (PREDICT_FALSE(!ReconstructTransformedHmtx(
               transformed_buf + table.src_offset, table.src_length,
-              info->num_glyphs, info->num_hmetrics, info->x_mins, &checksum,
-              out))) {
+              glyf_info->num_glyphs, info->num_hmetrics, glyf_info->x_mins,
+              &checksum, out))) {
             return FONT_COMPRESSION_FAILURE();
           }
         } else {
@@ -1027,15 +1178,32 @@ bool ReconstructFont(uint8_t* transformed_buf,
       metadata->checksums[checksum_key] = checksum;
     } else {
       checksum = metadata->checksums[checksum_key];
+      if (table.tag == kGlyfTableTag &&
+          (table.flags & kWoff2FlagsTransform) != 0) {
+        // Another font already reconstructed this glyf; reuse what it learned.
+        auto glyf_info_it = metadata->glyf_table_infos.find(table.src_offset);
+        if (PREDICT_FALSE(glyf_info_it == metadata->glyf_table_infos.end())) {
+          return FONT_COMPRESSION_FAILURE();
+        }
+        glyf_info = glyf_info_it->second;
+      }
     }
     font_checksum += checksum;
 
-    // update the table entry with real values.
+    // update the table entry with real values. The entry's location in the
+    // output header was determined by WriteHeaders.
+    uint32_t table_entry_offset;
+    if (hdr->header_version) {
+      // Collection tables are visited in sorted-tag order (see WriteHeaders).
+      table_entry_offset = hdr->ttc_fonts[font_index].dst_offset +
+        kSfntHeaderSize + kSfntEntrySize * static_cast<uint32_t>(i);
+    } else {
+      table_entry_offset = metadata->table_entry_offsets[i];
+    }
     StoreU32(table_entry, 0, checksum);
     StoreU32(table_entry, 4, table.dst_offset);
     StoreU32(table_entry, 8, table.dst_length);
-    if (PREDICT_FALSE(!out->Write(table_entry,
-        info->table_entry_by_tag[table.tag] + 4, 12))) {
+    if (PREDICT_FALSE(!out->Write(table_entry, table_entry_offset + 4, 12))) {
       return FONT_COMPRESSION_FAILURE();
     }
 
@@ -1252,13 +1420,12 @@ bool ReadWOFF2Header(const uint8_t* data, size_t length, WOFF2Header* hdr) {
   return true;
 }
 
-// Write everything before the actual table data
+// Write everything before the actual table data. The header is written in
+// pieces (its size is attacker-controlled via the collection directory) so
+// that memory usage stays bounded no matter how large it is.
 bool WriteHeaders(const uint8_t* data, size_t length, RebuildMetadata* metadata,
                   WOFF2Header* hdr, WOFF2Out* out) {
-  std::vector<uint8_t> output(ComputeOffsetToFirstTable(*hdr), 0);
-
   // Re-order tables in output (OTSpec) order
-  std::vector<Table> sorted_tables(hdr->tables);
   if (hdr->header_version) {
     // collection; we have to sort the table offset vector in each font
     for (auto& ttc_font : hdr->ttc_fonts) {
@@ -1271,66 +1438,95 @@ bool WriteHeaders(const uint8_t* data, size_t length, RebuildMetadata* metadata,
         ttc_font.table_indices[index++] = i.second;
       }
     }
-  } else {
-    // non-collection; we can just sort the tables
-    std::sort(sorted_tables.begin(), sorted_tables.end());
   }
 
-  // Start building the font
-  uint8_t* result = &output[0];
-  size_t offset = 0;
+  // Every piece written below is a multiple of 4 bytes, so the checksum of
+  // the whole header is the sum of the per-piece checksums.
+  uint32_t header_checksum = 0;
   if (hdr->header_version) {
     // TTC header
+    const size_t num_fonts = hdr->ttc_fonts.size();
+    std::vector<uint8_t> ttc_header(
+        CollectionHeaderSize(hdr->header_version, num_fonts), 0);
+    uint8_t* result = &ttc_header[0];
+    size_t offset = 0;
     offset = StoreU32(result, offset, hdr->flavor);  // TAG TTCTag
     offset = StoreU32(result, offset, hdr->header_version);  // FIXED Version
-    offset = StoreU32(result, offset, hdr->ttc_fonts.size());  // ULONG numFonts
-    // Space for ULONG OffsetTable[numFonts] (zeroed initially)
+    offset = StoreU32(result, offset, num_fonts);  // ULONG numFonts
+    // Space for ULONG OffsetTable[numFonts]
     size_t offset_table = offset;  // keep start of offset table for later
-    for (size_t i = 0; i < hdr->ttc_fonts.size(); i++) {
-      offset = StoreU32(result, offset, 0);  // will fill real values in later
-    }
-    // space for DSIG fields for header v2
+    offset += 4 * num_fonts;
+    // space for DSIG fields for header v2 (left zeroed)
     if (hdr->header_version == 0x00020000) {
-      offset = StoreU32(result, offset, 0);  // ULONG ulDsigTag
-      offset = StoreU32(result, offset, 0);  // ULONG ulDsigLength
-      offset = StoreU32(result, offset, 0);  // ULONG ulDsigOffset
+      offset += 12;  // ULONG ulDsig{Tag,Length,Offset}
     }
 
-    // write Offset Tables and store the location of each in TTC Header
-    metadata->font_infos.resize(hdr->ttc_fonts.size());
-    for (size_t i = 0; i < hdr->ttc_fonts.size(); i++) {
+    // Offset tables and table records are written per font below; their
+    // locations are cumulative, so we can fill in OffsetTable[numFonts] now.
+    size_t font_header_offset = offset;
+    for (size_t i = 0; i < num_fonts; i++) {
+      hdr->ttc_fonts[i].dst_offset = font_header_offset;
+      offset_table = StoreU32(result, offset_table, font_header_offset);
+      font_header_offset += kSfntHeaderSize +
+        kSfntEntrySize * hdr->ttc_fonts[i].table_indices.size();
+    }
+
+    if (PREDICT_FALSE(!out->Write(result, offset))) {
+      return FONT_COMPRESSION_FAILURE();
+    }
+    header_checksum += ComputeULongSum(result, offset);
+
+    // write each font's Offset Table and (zeroed) table records
+    metadata->font_infos.resize(num_fonts);
+    for (size_t i = 0; i < num_fonts; i++) {
       TtcFont& ttc_font = hdr->ttc_fonts[i];
-
-      // write Offset Table location into TTC Header
-      offset_table = StoreU32(result, offset_table, offset);
-
-      // write the actual offset table so our header doesn't lie
-      ttc_font.dst_offset = offset;
-      offset = StoreOffsetTable(result, offset, ttc_font.flavor,
-                                ttc_font.table_indices.size());
-
+      std::vector<uint8_t> font_header(
+          kSfntHeaderSize + kSfntEntrySize * ttc_font.table_indices.size(), 0);
+      uint8_t* font_result = &font_header[0];
+      size_t font_offset = 0;
+      font_offset = StoreOffsetTable(font_result, font_offset, ttc_font.flavor,
+                                     ttc_font.table_indices.size());
       for (const auto table_index : ttc_font.table_indices) {
         uint32_t tag = hdr->tables[table_index].tag;
-        metadata->font_infos[i].table_entry_by_tag[tag] = offset;
-        offset = StoreTableEntry(result, offset, tag);
+        font_offset = StoreTableEntry(font_result, font_offset, tag);
       }
-
-      ttc_font.header_checksum = ComputeULongSum(&output[ttc_font.dst_offset],
-                                                 offset - ttc_font.dst_offset);
+      ttc_font.header_checksum =
+          ComputeULongSum(font_result, font_offset);
+      if (PREDICT_FALSE(!out->Write(font_result, font_offset))) {
+        return FONT_COMPRESSION_FAILURE();
+      }
+      header_checksum += ttc_font.header_checksum;
     }
   } else {
+    // non-collection; we can just sort the tables
+    std::vector<uint16_t> sorted_index(hdr->num_tables);
+    for (uint16_t i = 0; i < hdr->num_tables; ++i) {
+      sorted_index[i] = i;
+    }
+    std::sort(sorted_index.begin(), sorted_index.end(),
+              [&hdr](uint16_t a, uint16_t b) {
+                return hdr->tables[a].tag < hdr->tables[b].tag;
+              });
+
     metadata->font_infos.resize(1);
+    metadata->table_entry_offsets.resize(hdr->num_tables);
+    std::vector<uint8_t> header(
+        kSfntHeaderSize + kSfntEntrySize * hdr->num_tables, 0);
+    uint8_t* result = &header[0];
+    size_t offset = 0;
     offset = StoreOffsetTable(result, offset, hdr->flavor, hdr->num_tables);
     for (uint16_t i = 0; i < hdr->num_tables; ++i) {
-      metadata->font_infos[0].table_entry_by_tag[sorted_tables[i].tag] = offset;
-      offset = StoreTableEntry(result, offset, sorted_tables[i].tag);
+      metadata->table_entry_offsets[sorted_index[i]] = offset;
+      offset = StoreTableEntry(result, offset,
+                               hdr->tables[sorted_index[i]].tag);
     }
+    if (PREDICT_FALSE(!out->Write(result, offset))) {
+      return FONT_COMPRESSION_FAILURE();
+    }
+    header_checksum = ComputeULongSum(result, offset);
   }
 
-  if (PREDICT_FALSE(!out->Write(&output[0], output.size()))) {
-    return FONT_COMPRESSION_FAILURE();
-  }
-  metadata->header_checksum = ComputeULongSum(&output[0], output.size());
+  metadata->header_checksum = header_checksum;
   return true;
 }
 
@@ -1361,7 +1557,15 @@ bool ConvertWOFF2ToTTF(const uint8_t* data, size_t length,
     return FONT_COMPRESSION_FAILURE();
   }
 
-  if (!WriteHeaders(data, length, &metadata, &hdr, out)) {
+  // The output can never be larger than the header plus the declared length
+  // of each table (padded to 4 bytes); enforce that while rebuilding.
+  uint64_t max_output_size = ComputeOffsetToFirstTable(hdr);
+  for (const auto& table : hdr.tables) {
+    max_output_size += Round4(table.dst_length);
+  }
+  WOFF2BoundedOut bounded_out(out, max_output_size);
+
+  if (!WriteHeaders(data, length, &metadata, &hdr, &bounded_out)) {
     return FONT_COMPRESSION_FAILURE();
   }
 
@@ -1374,20 +1578,20 @@ bool ConvertWOFF2ToTTF(const uint8_t* data, size_t length,
   }
 
   const uint8_t* src_buf = data + hdr.compressed_offset;
-  std::vector<uint8_t> uncompressed_buf(hdr.uncompressed_size);
   if (PREDICT_FALSE(hdr.uncompressed_size < 1)) {
     return FONT_COMPRESSION_FAILURE();
   }
-  if (PREDICT_FALSE(!Woff2Uncompress(&uncompressed_buf[0],
-                                     hdr.uncompressed_size, src_buf,
-                                     hdr.compressed_length))) {
+  TransformedDataBuffer uncompressed_buf;
+  if (PREDICT_FALSE(!uncompressed_buf.Decompress(src_buf,
+                                                 hdr.compressed_length,
+                                                 hdr.uncompressed_size))) {
     return FONT_COMPRESSION_FAILURE();
   }
 
   for (size_t i = 0; i < metadata.font_infos.size(); i++) {
-    if (PREDICT_FALSE(!ReconstructFont(&uncompressed_buf[0],
+    if (PREDICT_FALSE(!ReconstructFont(uncompressed_buf.data(),
                                        hdr.uncompressed_size,
-                                       &metadata, &hdr, i, out))) {
+                                       &metadata, &hdr, i, &bounded_out))) {
       return FONT_COMPRESSION_FAILURE();
     }
   }
