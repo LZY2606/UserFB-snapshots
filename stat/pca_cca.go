@@ -19,6 +19,9 @@ type PC struct {
 	n, d    int
 	weights []float64
 	svd     *mat.SVD
+	// scratch is a reusable observation-length buffer used by the stable
+	// centered factorization. It is not part of the public API.
+	scratch []float64
 	ok      bool
 }
 
@@ -39,7 +42,7 @@ func (c *PC) PrincipalComponents(a mat.Matrix, weights []float64) (ok bool) {
 		panic("stat: len(weights) != observations")
 	}
 
-	c.svd, c.ok = svdFactorizeCentered(c.svd, a, weights)
+	c.svd, c.ok = svdFactorizeStablePC(c, a, weights)
 	if c.ok {
 		c.weights = append(c.weights[:0], weights...)
 	}
@@ -296,6 +299,80 @@ func svdFactorizeCentered(work *mat.SVD, m mat.Matrix, weights []float64) (svd *
 	}
 	ok = work.Factorize(centered, mat.SVDThin)
 	return work, ok
+}
+
+// centeredWeighted presents the shift-stably centered, optionally
+// sqrt(weight)-scaled columns of x as a mat.Matrix without materializing an
+// n×d copy. The SVD factorization copies the matrix immediately, so the
+// backing slices only need to survive the copy.
+type centeredWeighted struct {
+	x       mat.Matrix
+	anchor  []float64 // per-column shift, x[0, j]
+	meanDev []float64 // per-column weighted mean of x[k,j]-anchor
+	sqrtW   []float64 // per-row sqrt(weight), or nil for unweighted
+}
+
+func (m *centeredWeighted) Dims() (r, c int) { return m.x.Dims() }
+
+func (m *centeredWeighted) At(i, j int) float64 {
+	v := m.x.At(i, j) - m.anchor[j]
+	v -= m.meanDev[j]
+	if m.sqrtW != nil {
+		v *= m.sqrtW[i]
+	}
+	return v
+}
+
+func (m *centeredWeighted) T() mat.Matrix { return mat.Transpose{Matrix: m} }
+
+// svdFactorizeStablePC centers and weights the data with the shift-stable
+// row-wise scheme used by the matrix routines (anchor shift plus mean of
+// deviations; see columnCentering) and factorizes only the right singular
+// vectors, which is all PC.VectorsTo and PC.VarsTo use. Skipping the thin U
+// matrix avoids an n×min(n,d) allocation inside the SVD. The variance
+// normalization in VarsTo is unchanged.
+func svdFactorizeStablePC(c *PC, a mat.Matrix, weights []float64) (svd *mat.SVD, ok bool) {
+	n, d := a.Dims()
+	if cap(c.scratch) < n {
+		c.scratch = make([]float64, n)
+	}
+	col := c.scratch[:n]
+	anchors := make([]float64, d)
+	meanDevs := make([]float64, d)
+	for j := 0; j < d; j++ {
+		mat.Col(col, j, a)
+		anchor := col[0]
+		var sumDev, wSum float64
+		if weights == nil {
+			for k := 0; k < n; k++ {
+				sumDev += col[k] - anchor
+			}
+			wSum = float64(n)
+		} else {
+			for k, w := range weights {
+				sumDev += w * (col[k] - anchor)
+				wSum += w
+			}
+		}
+		anchors[j] = anchor
+		meanDevs[j] = sumDev / wSum
+	}
+
+	var sqrtW []float64
+	if weights != nil {
+		// Reuse the column scratch as the per-row sqrt-weight scale.
+		for i, w := range weights {
+			col[i] = math.Sqrt(w)
+		}
+		sqrtW = col
+	}
+
+	centered := &centeredWeighted{x: a, anchor: anchors, meanDev: meanDevs, sqrtW: sqrtW}
+	if c.svd == nil {
+		c.svd = &mat.SVD{}
+	}
+	ok = c.svd.Factorize(centered, mat.SVDThinV)
+	return c.svd, ok
 }
 
 // scaleColsReciSqrt scales the columns of cols

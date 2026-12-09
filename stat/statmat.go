@@ -21,6 +21,18 @@ import (
 // The dst matrix must either be empty or have the same number of
 // columns as the input data matrix.
 func CovarianceMatrix(dst *mat.SymDense, x mat.Matrix, weights []float64) {
+	r, c := x.Dims()
+	if r*c <= legacyMatrixMaxElements {
+		covarianceMatrixLegacy(dst, x, weights)
+		return
+	}
+	stableCovarianceMatrix(dst, x, weights)
+}
+
+// covarianceMatrixLegacy is the original transposed-copy two-pass
+// implementation, retained verbatim for small tables so that historical
+// bit-exact results are preserved.
+func covarianceMatrixLegacy(dst *mat.SymDense, x mat.Matrix, weights []float64) {
 	// This is the matrix version of the two-pass algorithm. It doesn't use the
 	// additional floating point error correction that the Covariance function uses
 	// to reduce the impact of rounding during centering.
@@ -79,8 +91,19 @@ func CovarianceMatrix(dst *mat.SymDense, x mat.Matrix, weights []float64) {
 // The dst matrix must either be empty or have the same number of
 // columns as the input data matrix.
 func CorrelationMatrix(dst *mat.SymDense, x mat.Matrix, weights []float64) {
+	r, c := x.Dims()
+	if r*c <= legacyMatrixMaxElements {
+		correlationMatrixLegacy(dst, x, weights)
+		return
+	}
+	stableCorrelationMatrix(dst, x, weights)
+}
+
+// correlationMatrixLegacy is the original covariance-then-normalize
+// implementation, retained verbatim for small tables.
+func correlationMatrixLegacy(dst *mat.SymDense, x mat.Matrix, weights []float64) {
 	// This will panic if the sizes don't match, or if weights is the wrong size.
-	CovarianceMatrix(dst, x, weights)
+	covarianceMatrixLegacy(dst, x, weights)
 	covToCorr(dst)
 }
 
