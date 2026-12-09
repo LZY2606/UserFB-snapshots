@@ -3,7 +3,6 @@ package prometheus
 import (
 	"compress/gzip"
 	"io"
-	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/segmentio/stats/v5"
+	histogramutil "github.com/segmentio/stats/v5/internal/histogram"
 )
 
 // Handler is a type that bridges the stats API to a prometheus-compatible HTTP
@@ -61,46 +61,32 @@ func (h *Handler) HandleMeasures(mtime time.Time, measures ...stats.Measure) {
 	for _, m := range measures {
 		scope := h.trimPrefix(m.Name)
 
+		// HandleMeasures is a public entry point: measures reaching it have
+		// not necessarily come through an Engine, and an Engine is what sorts
+		// and deduplicates tags. A caller that invokes the handler directly
+		// may pass the same tags in any order, so normalize here rather than
+		// assuming the engine's contract.
+		//
+		// The state map compares labels positionally, so two orders of the
+		// same tags used to hash differently and create two states for one
+		// series. Both rendered as the same label set to a scraper, which is
+		// exactly a duplicate series each holding part of the count.
+		//
+		// The tags are copied first: the Handler interface promises callers
+		// that their measures are treated as read-only.
+		cache.tags = cache.tags[:0]
+		cache.tags = append(cache.tags, m.Tags...)
+		cache.tags = stats.SortTags(cache.tags)
+
 		cache.labels = cache.labels[:0]
-		cache.labels = cache.labels.appendTags(m.Tags...)
+		cache.labels = cache.labels.appendTags(cache.tags...)
 
 		for _, f := range m.Fields {
 			var buckets []stats.Value
 			mtype := typeOf(f.Type())
 
 			if mtype == histogram {
-				k := stats.Key{Measure: m.Name, Field: f.Name}
-
-				if b := h.Buckets; b != nil {
-					buckets = b.Lookup(k.Measure, k.Field)
-				} else {
-					buckets = stats.Buckets.Lookup(k.Measure, k.Field)
-				}
-
-				// A registry miss returns a nil slice with no error, which
-				// used to mean the histogram was published with _sum and
-				// _count but no _bucket series at all — nothing looked wrong,
-				// and no percentile could be computed. Fall back so that a
-				// histogram is never silently bucket-less.
-				if len(buckets) == 0 {
-					buckets = DefaultBuckets
-				}
-
-				// makeMetricBuckets appends the +Inf bucket itself. Ending a
-				// registered set with math.Inf(+1) is a common idiom — every
-				// bucket set in httpstats, netstats and procstats does it —
-				// and would otherwise yield two le="+Inf" series, the second
-				// of them unreachable because metricBuckets.update stops at
-				// the first match.
-				//
-				// Trimming here rather than in makeMetricBuckets is
-				// deliberate: metricState.update decides whether to rebuild by
-				// comparing against len(buckets)+1, so a makeMetricBuckets
-				// that sometimes returned len(buckets) entries would rebuild —
-				// and zero the counts — on every observation.
-				if n := len(buckets); n > 0 && math.IsInf(valueOf(buckets[n-1]), 1) {
-					buckets = buckets[:n-1]
-				}
+				buckets = h.lookupBuckets(m.Name, f.Name)
 			}
 
 			h.metrics.update(metric{
@@ -116,6 +102,14 @@ func (h *Handler) HandleMeasures(mtime time.Time, measures ...stats.Measure) {
 		for i := range cache.labels {
 			cache.labels[i] = label{}
 		}
+
+		// SortTags may have shortened the slice; clearing only the visible
+		// elements would leave stale tag references in the pooled buffer.
+		all := cache.tags[:cap(cache.tags)]
+		for i := range all {
+			all[i] = stats.Tag{}
+		}
+		cache.tags = cache.tags[:0]
 	}
 
 	handleMetricPool.Put(cache)
@@ -134,6 +128,21 @@ func (h *Handler) trimPrefix(s string) string {
 		s = s[1:]
 	}
 	return s
+}
+
+// lookupBuckets returns the boundaries to bucket a histogram with, without the
+// trailing +Inf entry that makeMetricBuckets adds itself.
+//
+// A registry miss returns a nil slice with no error, which used to mean the
+// histogram was published with _sum and _count but no _bucket series at all —
+// nothing looked wrong, and no percentile could be computed. Falling back to
+// DefaultBuckets means a histogram is never silently bucket-less.
+//
+// Endings a registered set with math.Inf(+1) and the trimming of it are both
+// handled by internal/histogram, which the OTLP handler also uses, so the two
+// exports bucket the same histogram identically.
+func (h *Handler) lookupBuckets(measure, field string) []stats.Value {
+	return histogramutil.Boundaries(h.Buckets, measure, field, DefaultBuckets)
 }
 
 func (h *Handler) timeout() time.Duration {
@@ -245,11 +254,15 @@ func acceptEncoding(accept, check string) bool {
 
 type handleMetricCache struct {
 	labels labels
+	tags   []stats.Tag
 }
 
 var handleMetricPool = sync.Pool{
 	New: func() any {
-		return &handleMetricCache{labels: make(labels, 0, 8)}
+		return &handleMetricCache{
+			labels: make(labels, 0, 8),
+			tags:   make([]stats.Tag, 0, 8),
+		}
 	},
 }
 

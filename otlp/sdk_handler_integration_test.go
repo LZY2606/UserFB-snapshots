@@ -132,8 +132,11 @@ func TestSDKHandler_ExportsOverGRPC(t *testing.T) {
 	if len(points) != 1 {
 		t.Fatalf("expected 1 data point, got %d", len(points))
 	}
-	if got := points[0].GetAsInt(); got != 7 {
-		t.Errorf("expected counter value 7, got %d", got)
+	// Counters are exported as floating point, the same numeric type
+	// Prometheus uses for them, so that a sub-unit or otherwise fractional
+	// increment is not truncated. An integral value arrives as 7.0.
+	if got := points[0].GetAsDouble(); got != 7 {
+		t.Errorf("expected counter value 7, got %v", got)
 	}
 
 	// Assert the tag survived as an attribute.

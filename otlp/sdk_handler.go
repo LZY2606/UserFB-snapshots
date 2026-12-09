@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	otelmetric "go.opentelemetry.io/otel/metric"
@@ -16,6 +15,8 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 
 	"github.com/segmentio/stats/v5"
+	"github.com/segmentio/stats/v5/internal/histogram"
+	"github.com/segmentio/stats/v5/prometheus"
 )
 
 // Protocol defines the transport protocol for OTLP export.
@@ -127,11 +128,33 @@ type SDKHandler struct {
 	meter       otelmetric.Meter
 	shutdownCtx context.Context // Context for shutdown operations only
 	mu          sync.RWMutex
-	instruments map[string]instrument
+	instruments map[instrumentKey]instrument
+
+	// exponentialHistogram mirrors SDKConfig.ExponentialHistogram. Explicit
+	// bucket boundaries only apply to explicit-bucket histograms; when the
+	// exponential aggregator is selected, the SDK's view replaces the
+	// aggregation for every histogram, so boundaries are left unset and the
+	// configured exponential behavior is unchanged.
+	exponentialHistogram bool
+
+	// attrs caches the attribute.Set and measurement options for a stable label
+	// combination. Building one of each per report cost hundreds of bytes and a
+	// handful of allocations, dwarfing the export's own work; the options are
+	// immutable once built, so they are safe to share across goroutines.
+	attrs attributeCache
+}
+
+// instrumentKey identifies an instrument by the measure and field it belongs
+// to, which are also the two halves a histogram's bucket registration is keyed
+// on. A string key would have to join them on every report, an allocation per
+// field in the steady state; this struct is filled on the stack instead.
+type instrumentKey struct {
+	measure string
+	field   string
 }
 
 type instrument struct {
-	counter   otelmetric.Int64Counter
+	counter   otelmetric.Float64Counter
 	gauge     otelmetric.Float64Gauge
 	histogram otelmetric.Float64Histogram
 }
@@ -328,10 +351,11 @@ func NewSDKHandler(ctx context.Context, config SDKConfig) (*SDKHandler, error) {
 	provider := sdkmetric.NewMeterProvider(providerOpts...)
 
 	return &SDKHandler{
-		provider:    provider,
-		meter:       provider.Meter("github.com/segmentio/stats"),
-		shutdownCtx: ctx,
-		instruments: make(map[string]instrument),
+		provider:             provider,
+		meter:                provider.Meter("github.com/segmentio/stats"),
+		shutdownCtx:          ctx,
+		instruments:          make(map[instrumentKey]instrument),
+		exponentialHistogram: config.ExponentialHistogram,
 	}, nil
 }
 
@@ -356,21 +380,24 @@ func (h *SDKHandler) HandleMeasures(_ time.Time, measures ...stats.Measure) {
 	ctx := context.Background()
 
 	for _, measure := range measures {
+		// Resolve the label combination once per measure, not once per field:
+		// every field of a measure shares its tags.
+		attrs := h.attrs.lookup(measure.Tags)
+
 		for _, field := range measure.Fields {
-			metricName := measure.Name + "." + field.Name
-			attrs := h.tagsToAttributes(measure.Tags)
+			key := instrumentKey{measure: measure.Name, field: field.Name}
 
 			h.mu.RLock()
-			inst, exists := h.instruments[metricName]
+			inst, exists := h.instruments[key]
 			h.mu.RUnlock()
 
 			if !exists {
 				h.mu.Lock()
 				// Double-check after acquiring write lock
-				inst, exists = h.instruments[metricName]
+				inst, exists = h.instruments[key]
 				if !exists {
-					inst = h.createInstruments(h.meter, metricName, field.Type())
-					h.instruments[metricName] = inst
+					inst = h.createInstruments(key, field.Type())
+					h.instruments[key] = inst
 				}
 				h.mu.Unlock()
 			}
@@ -380,13 +407,28 @@ func (h *SDKHandler) HandleMeasures(_ time.Time, measures ...stats.Measure) {
 	}
 }
 
+// metricName returns the name an instrument is registered under: measure and
+// field joined by a ".", as the OTLP export has always laid them out.
+func (k instrumentKey) metricName() string {
+	return k.measure + "." + k.field
+}
+
 // createInstruments creates OTel instruments based on field type.
-func (h *SDKHandler) createInstruments(meter otelmetric.Meter, name string, fieldType stats.FieldType) instrument {
+func (h *SDKHandler) createInstruments(key instrumentKey, fieldType stats.FieldType) instrument {
 	var inst instrument
+	name := key.metricName()
 
 	switch fieldType {
 	case stats.Counter:
-		counter, err := meter.Int64Counter(name)
+		// Counters are exported as floats, not as the SDK's Int64Counter.
+		// stats.Add accepts any value, and a weight or a sub-unit share is
+		// routinely fractional. An Int64Counter converts through
+		// valueToInt64, which truncates each measurement before the SDK ever
+		// sums it: a stream of 0.5s becomes a series of zeros, and 1.9 added
+		// four times sums to 4 rather than 7.6. float64 addition is exact for
+		// every integer a program could have added as an int, so one float
+		// counter is both correct and simpler than splitting by value type.
+		counter, err := h.meter.Float64Counter(name)
 		if err != nil {
 			slog.Error("stats/otlp: failed to create counter", "name", name, "error", err)
 		}
@@ -394,14 +436,27 @@ func (h *SDKHandler) createInstruments(meter otelmetric.Meter, name string, fiel
 
 	case stats.Gauge:
 		// Use Float64Gauge for gauges (synchronous gauge instrument)
-		gauge, err := meter.Float64Gauge(name)
+		gauge, err := h.meter.Float64Gauge(name)
 		if err != nil {
 			slog.Error("stats/otlp: failed to create gauge", "name", name, "error", err)
 		}
 		inst.gauge = gauge
 
 	case stats.Histogram:
-		histogram, err := meter.Float64Histogram(name)
+		var opts []otelmetric.Float64HistogramOption
+		if !h.exponentialHistogram {
+			// Resolve the same boundaries the Prometheus export buckets this
+			// histogram with. Without them the SDK applies its own default set,
+			// so the two exports of one histogram disagreed on boundaries and
+			// bucket shape even though the observations were identical.
+			//
+			// Exponential aggregation is selected through a view on the meter
+			// provider, which overrides this instrument's boundaries anyway, so
+			// the boundaries are only set for explicit histograms.
+			bounds := histogramBounds(key.measure, key.field)
+			opts = append(opts, otelmetric.WithExplicitBucketBoundaries(bounds...))
+		}
+		histogram, err := h.meter.Float64Histogram(name, opts...)
 		if err != nil {
 			slog.Error("stats/otlp: failed to create histogram", "name", name, "error", err)
 		}
@@ -412,75 +467,37 @@ func (h *SDKHandler) createInstruments(meter otelmetric.Meter, name string, fiel
 }
 
 // recordMetric records a metric value to the appropriate instrument.
-func (h *SDKHandler) recordMetric(ctx context.Context, inst instrument, field stats.Field, attrs []attribute.KeyValue) {
-	opts := otelmetric.WithAttributes(attrs...)
-
+//
+// The options are expanded from pre-built slices so the call does not allocate
+// the one-element slice Go would otherwise create for a single variadic
+// argument.
+func (h *SDKHandler) recordMetric(ctx context.Context, inst instrument, field stats.Field, attrs *attributeEntry) {
 	switch field.Type() {
 	case stats.Counter:
 		if inst.counter != nil {
-			inst.counter.Add(ctx, h.valueToInt64(field.Value), opts)
+			inst.counter.Add(ctx, valueOf(field.Value), attrs.add...)
 		}
 
 	case stats.Gauge:
 		if inst.gauge != nil {
 			// Gauges record instantaneous values directly
-			inst.gauge.Record(ctx, h.valueToFloat64(field.Value), opts)
+			inst.gauge.Record(ctx, valueOf(field.Value), attrs.record...)
 		}
 
 	case stats.Histogram:
 		if inst.histogram != nil {
-			inst.histogram.Record(ctx, h.valueToFloat64(field.Value), opts)
+			inst.histogram.Record(ctx, valueOf(field.Value), attrs.record...)
 		}
 	}
 }
 
-// tagsToAttributes converts stats tags to OTel attributes.
-func (h *SDKHandler) tagsToAttributes(tags []stats.Tag) []attribute.KeyValue {
-	attrs := make([]attribute.KeyValue, len(tags))
-	for i, tag := range tags {
-		attrs[i] = attribute.String(tag.Name, tag.Value)
+func histogramBounds(measure, field string) []float64 {
+	buckets := histogram.Boundaries(nil, measure, field, prometheus.DefaultBuckets)
+	bounds := make([]float64, len(buckets))
+	for i := range buckets {
+		bounds[i] = histogram.ValueOf(buckets[i])
 	}
-	return attrs
-}
-
-// valueToInt64 converts stats.Value to int64 for counters.
-func (h *SDKHandler) valueToInt64(v stats.Value) int64 {
-	switch v.Type() {
-	case stats.Bool:
-		if v.Bool() {
-			return 1
-		}
-		return 0
-	case stats.Int:
-		return v.Int()
-	case stats.Uint:
-		return int64(v.Uint())
-	case stats.Float:
-		return int64(v.Float())
-	case stats.Duration:
-		return int64(v.Duration().Nanoseconds())
-	}
-	return 0
-}
-
-// valueToFloat64 converts stats.Value to float64 for gauges and histograms.
-func (h *SDKHandler) valueToFloat64(v stats.Value) float64 {
-	switch v.Type() {
-	case stats.Bool:
-		if v.Bool() {
-			return 1.0
-		}
-		return 0.0
-	case stats.Int:
-		return float64(v.Int())
-	case stats.Uint:
-		return float64(v.Uint())
-	case stats.Float:
-		return v.Float()
-	case stats.Duration:
-		return v.Duration().Seconds()
-	}
-	return 0.0
+	return bounds
 }
 
 // Flush implements stats.Flusher.
