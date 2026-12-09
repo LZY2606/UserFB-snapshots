@@ -75,9 +75,17 @@ extern "C" {
 
 /* data structures */
 
+/* Number of bits covered by the fast single-lookup decode table.
+   Codes longer than this fall back to the bit-by-bit decoder. */
+#define TINF_FAST_BITS 10
+
 typedef struct {
    unsigned short table[16];  /* table of code length counts */
    unsigned short trans[288]; /* code -> symbol translation table */
+   /* Fast-path table indexed by the low TINF_FAST_BITS bits of the
+      bit reservoir. Entry 0 means "use the slow decoder"; otherwise
+      low 9 bits hold (symbol + 1), upper bits hold the code length. */
+   unsigned short fast[1 << TINF_FAST_BITS];
 } TINF_TREE;
 
 struct uzlib_uncomp {
@@ -106,6 +114,11 @@ struct uzlib_uncomp {
     unsigned int checksum;
     char checksum_type;
     bool eof;
+
+    /* Total number of uncompressed bytes produced so far. Unlike
+       (dest - dest_start), this keeps counting when the destination
+       buffer is drained and reused in streaming operation. */
+    unsigned long total_out;
 
     int btype;
     int bfinal;
