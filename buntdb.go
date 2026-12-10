@@ -64,10 +64,20 @@ var (
 
 const useAbsEx = true
 
+// expiryBatchSize bounds the number of expired items that a single
+// background transaction removes (or hands to OnExpiredSync). A large wave
+// of sessions sharing one TTL used to be evicted in one transaction that
+// held the database write lock for hundreds of milliseconds, stalling every
+// reader and writer. Batching keeps each critical section short while the
+// scan-and-delete of every batch still happens inside one locked
+// transaction, so a key renewed concurrently can never be swept.
+const expiryBatchSize = 500
+
 // DB represents a collection of key-value pairs that persist on disk.
 // Transactions are used for all forms of data access to the DB.
 type DB struct {
 	mu        sync.RWMutex      // the gatekeeper for all fields
+	path      string            // path of the append-only data file
 	file      *os.File          // the underlying file
 	buf       []byte            // a buffer to write to
 	keys      *btree.BTree      // a tree of all item ordered by key
@@ -143,6 +153,7 @@ type exctx struct {
 // If the file does not exist then it will be created automatically.
 func Open(path string) (*DB, error) {
 	db := &DB{}
+	db.path = path
 	// initialize trees and indexes
 	db.keys = btreeNew(lessCtx(nil))
 	db.exps = btreeNew(lessCtx(&exctx{db}))
@@ -549,86 +560,225 @@ func (db *DB) backgroundManager() {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	for range t.C {
-		var shrink bool
-		// Open a standard view. This will take a full lock of the
-		// database thus allowing for access to anything we need.
-		var onExpired func([]string)
-		var expired []*dbItem
-		var onExpiredSync func(key, value string, tx *Tx) error
-		err := db.Update(func(tx *Tx) error {
-			onExpired = db.config.OnExpired
-			if onExpired == nil {
-				onExpiredSync = db.config.OnExpiredSync
-			}
-			if db.persist && !db.config.AutoShrinkDisabled {
-				pos, err := db.file.Seek(0, 1)
-				if err != nil {
-					return err
-				}
-				aofsz := int(pos)
-				if aofsz > db.config.AutoShrinkMinSize {
-					prc := float64(db.config.AutoShrinkPercentage) / 100.0
-					shrink = aofsz > db.lastaofsz+int(float64(db.lastaofsz)*prc)
-				}
-			}
-			// produce a list of expired items that need removing
-			btreeAscendLessThan(db.exps, &dbItem{
-				opts: &dbItemOpts{ex: true, exat: time.Now()},
-			}, func(item interface{}) bool {
-				expired = append(expired, item.(*dbItem))
-				return true
-			})
-			if onExpired == nil && onExpiredSync == nil {
-				for _, itm := range expired {
-					if _, err := tx.Delete(itm.key); err != nil {
-						// it's ok to get a "not found" because the
-						// 'Delete' method reports "not found" for
-						// expired items.
-						if err != ErrNotFound {
-							return err
-						}
-					}
-				}
-			} else if onExpiredSync != nil {
-				for _, itm := range expired {
-					if err := onExpiredSync(itm.key, itm.val, tx); err != nil {
-						return err
-					}
-				}
-			}
-			return nil
-		})
-		if err == ErrDatabaseClosed {
+		if db.backgroundTick(&flushes) {
+			// The database was closed.
 			break
 		}
+	}
+}
 
-		// send expired event, if needed
-		if onExpired != nil && len(expired) > 0 {
-			keys := make([]string, 0, 32)
-			for _, itm := range expired {
-				keys = append(keys, itm.key)
+// backgroundTick performs one second of background maintenance: evaluate an
+// automatic shrink, evict expired items in bounded batches, deliver the
+// OnExpired event, and run the EverySecond disk sync. It returns true when
+// the database has been closed and the manager should stop.
+func (db *DB) backgroundTick(flushes *int) (closed bool) {
+	// Read the current callbacks and evaluate the shrink threshold inside a
+	// writable transaction, matching the historical locking behavior and
+	// serializing against SetConfig.
+	var onExpired func([]string)
+	var onExpiredSync func(key, value string, tx *Tx) error
+	var shrink bool
+	err := db.Update(func(tx *Tx) error {
+		onExpired = db.config.OnExpired
+		if onExpired == nil {
+			onExpiredSync = db.config.OnExpiredSync
+		}
+		if db.persist && !db.config.AutoShrinkDisabled {
+			pos, err := db.file.Seek(0, 1)
+			if err != nil {
+				return err
 			}
+			aofsz := int(pos)
+			if aofsz > db.config.AutoShrinkMinSize {
+				prc := float64(db.config.AutoShrinkPercentage) / 100.0
+				shrink = aofsz > db.lastaofsz+int(float64(db.lastaofsz)*prc)
+			}
+		}
+		return nil
+	})
+	if err == ErrDatabaseClosed {
+		return true
+	}
+	if err != nil {
+		// A transient file error while evaluating the shrink threshold;
+		// retry on the next tick. Expiration still runs below.
+		shrink = false
+	}
+
+	// Evict expired items. Each batch scans the expiration tree and applies
+	// its changes inside one locked transaction, so the lock is only held
+	// for expiryBatchSize items even when a whole wave expires together.
+	if onExpired != nil {
+		// The asynchronous OnExpired callback owns deletion. Collect the
+		// full set of keys expired at this tick and deliver them once, with
+		// the same semantics as the original single-pass scan.
+		keys, err := db.collectExpiredKeys()
+		if err == ErrDatabaseClosed {
+			return true
+		}
+		if err == nil && len(keys) > 0 {
 			onExpired(keys)
 		}
-
-		// execute a disk sync, if needed
-		func() {
-			db.mu.Lock()
-			defer db.mu.Unlock()
-			if db.persist && db.config.SyncPolicy == EverySecond &&
-				flushes != db.flushes {
-				_ = db.file.Sync()
-				flushes = db.flushes
+	} else if onExpiredSync != nil {
+		// seen makes each key deliver its callback at most once per tick,
+		// matching the original single-pass sweep even when a callback
+		// renews the key with a very short TTL.
+		seen := make(map[string]struct{})
+		for {
+			n, err := db.expireBatchWithSync(onExpiredSync, seen)
+			if err == ErrDatabaseClosed {
+				return true
 			}
-		}()
-		if shrink {
-			if err = db.Shrink(); err != nil {
-				if err == ErrDatabaseClosed {
-					break
-				}
+			if err != nil || n == 0 {
+				break
+			}
+		}
+	} else {
+		for {
+			n, err := db.deleteExpiredBatch()
+			if err == ErrDatabaseClosed {
+				return true
+			}
+			if err != nil || n == 0 {
+				break
 			}
 		}
 	}
+
+	// Execute the EverySecond disk sync without holding db.mu; the fsync can
+	// take a long time on a busy disk and must not block transactions.
+	db.syncEverySecond(flushes)
+
+	if shrink {
+		if err := db.Shrink(); err != nil && err == ErrDatabaseClosed {
+			return true
+		}
+	}
+	return false
+}
+
+// expiredBatch collects up to expiryBatchSize items whose expiration time is
+// at or before now. The caller must hold the database write lock (i.e. run
+// inside a writable transaction).
+func (db *DB) expiredBatch(now time.Time) []*dbItem {
+	var batch []*dbItem
+	btreeAscendLessThan(db.exps, &dbItem{
+		opts: &dbItemOpts{ex: true, exat: now},
+	}, func(item interface{}) bool {
+		if len(batch) >= expiryBatchSize {
+			return false
+		}
+		batch = append(batch, item.(*dbItem))
+		return true
+	})
+	return batch
+}
+
+// deleteExpiredBatch removes one bounded batch of currently expired items in
+// a single transaction and returns the number of items in the batch.
+func (db *DB) deleteExpiredBatch() (int, error) {
+	n := 0
+	err := db.Update(func(tx *Tx) error {
+		batch := db.expiredBatch(time.Now())
+		for _, itm := range batch {
+			if _, err := tx.Delete(itm.key); err != nil {
+				// It's ok to get a "not found" because the 'Delete' method
+				// reports "not found" for expired items.
+				if err != ErrNotFound {
+					return err
+				}
+			}
+		}
+		n = len(batch)
+		return nil
+	})
+	return n, err
+}
+
+// expireBatchWithSync invokes the user OnExpiredSync callback for one bounded
+// batch of expired items inside the batch's transaction. The callback is
+// responsible for deleting or renewing each item, exactly as in the
+// single-transaction background sweep. Keys already delivered during the
+// current tick (recorded in seen) are skipped so a callback that re-expires a
+// key cannot cause repeated delivery within the same tick.
+func (db *DB) expireBatchWithSync(
+	onExpiredSync func(key, value string, tx *Tx) error,
+	seen map[string]struct{},
+) (int, error) {
+	n := 0
+	err := db.Update(func(tx *Tx) error {
+		now := time.Now()
+		var batch []*dbItem
+		btreeAscendLessThan(db.exps, &dbItem{
+			opts: &dbItemOpts{ex: true, exat: now},
+		}, func(item interface{}) bool {
+			itm := item.(*dbItem)
+			if _, ok := seen[itm.key]; ok {
+				// Already delivered this tick; keep scanning.
+				return true
+			}
+			if len(batch) >= expiryBatchSize {
+				return false
+			}
+			batch = append(batch, itm)
+			return true
+		})
+		for _, itm := range batch {
+			seen[itm.key] = struct{}{}
+			if err := onExpiredSync(itm.key, itm.val, tx); err != nil {
+				return err
+			}
+		}
+		n = len(batch)
+		return nil
+	})
+	return n, err
+}
+
+// collectExpiredKeys returns the keys of all items that are currently
+// expired. The full expiration tree is scanned in one transaction so the
+// OnExpired callback receives the complete wave for the tick, matching the
+// original behavior.
+func (db *DB) collectExpiredKeys() ([]string, error) {
+	var keys []string
+	err := db.Update(func(tx *Tx) error {
+		btreeAscendLessThan(db.exps, &dbItem{
+			opts: &dbItemOpts{ex: true, exat: time.Now()},
+		}, func(item interface{}) bool {
+			keys = append(keys, item.(*dbItem).key)
+			return true
+		})
+		return nil
+	})
+	return keys, err
+}
+
+// syncEverySecond performs the periodic fsync when commits have happened
+// since the previous sync. The counter read is briefly protected by the
+// read lock; the fsync itself runs on a freshly opened descriptor to the
+// data file path and outside the database lock, so a slow sync cannot stall
+// readers or writers. A concurrent Shrink may atomically replace the file at
+// the path; syncing either the old or the new inode is harmless and preserves
+// the EverySecond durability behavior.
+func (db *DB) syncEverySecond(lastFlushes *int) {
+	if !db.persist {
+		return
+	}
+	db.mu.RLock()
+	needSync := db.config.SyncPolicy == EverySecond && *lastFlushes != db.flushes
+	if needSync {
+		*lastFlushes = db.flushes
+	}
+	db.mu.RUnlock()
+	if !needSync {
+		return
+	}
+	f, err := os.Open(db.path)
+	if err != nil {
+		return
+	}
+	_ = f.Sync()
+	_ = f.Close()
 }
 
 // Sync will synchronously persist the database file to disk. This
@@ -647,6 +797,15 @@ func (db *DB) Sync() error {
 
 // Shrink will make the database file smaller by removing redundant
 // log entries. This operation does not block the database.
+//
+// The rewrite is performed in three phases. The compacted snapshot is built
+// from short read-locked chunks and written to a temporary file without
+// holding the lock during the write. The tail of the append-only file (all
+// records written after the shrink started) is bulk-copied to the temporary
+// file without the lock. Finally a short write-locked section copies the
+// small remaining delta, fsyncs the new file and atomically renames it into
+// place. The long tail copy and the snapshot I/O therefore never hold the
+// database lock, so traffic is only blocked for the brief swap section.
 func (db *DB) Shrink() error {
 	db.mu.Lock()
 	if db.closed {
@@ -672,14 +831,15 @@ func (db *DB) Shrink() error {
 	}()
 	fname := db.file.Name()
 	tmpname := fname + ".tmp"
-	// the endpos is used to return to the end of the file when we are
-	// finished writing all of the current items.
+	// endpos is the byte offset in the old AOF at which the shrink begins.
+	// Every record at or after endpos was appended while the shrink was in
+	// progress and must be carried verbatim into the new file.
 	endpos, err := db.file.Seek(0, 2)
 	if err != nil {
 		return err
 	}
 	db.mu.Unlock()
-	time.Sleep(time.Second / 4) // wait just a bit before starting
+
 	f, err := os.Create(tmpname)
 	if err != nil {
 		return err
@@ -689,17 +849,18 @@ func (db *DB) Shrink() error {
 		_ = os.RemoveAll(tmpname)
 	}()
 
-	// we are going to read items in as chunks as to not hold up the database
-	// for too long.
+	// Phase 1: write a compacted snapshot of all live items to the tmp file
+	// in chunks. Each chunk is assembled under a short read lock and written
+	// to disk after the lock is released.
 	var buf []byte
 	pivot := ""
 	done := false
 	for !done {
-		err := func() error {
+		chunk, err := func() ([]byte, error) {
 			db.mu.RLock()
 			defer db.mu.RUnlock()
 			if db.closed {
-				return ErrDatabaseClosed
+				return nil, ErrDatabaseClosed
 			}
 			done = true
 			var n int
@@ -707,8 +868,10 @@ func (db *DB) Shrink() error {
 			btreeAscendGreaterOrEqual(db.keys, &dbItem{key: pivot},
 				func(item interface{}) bool {
 					dbi := item.(*dbItem)
-					// 1000 items or 64MB buffer
-					if n > 1000 || len(buf) > 64*1024*1024 {
+					// Checkpoint every 1000 items or ~1MB of encoded
+					// records so each read-locked section stays short even
+					// when values are large configuration blocks.
+					if n > 1000 || len(buf) > 1024*1024 {
 						pivot = dbi.key
 						done = false
 						return false
@@ -718,49 +881,61 @@ func (db *DB) Shrink() error {
 					return true
 				},
 			)
-			if len(buf) > 0 {
-				if _, err := f.Write(buf); err != nil {
-					return err
-				}
-				buf = buf[:0]
-			}
-			return nil
+			return buf, nil
 		}()
 		if err != nil {
 			return err
 		}
+		if len(chunk) > 0 {
+			if _, err := f.Write(chunk); err != nil {
+				return err
+			}
+			buf = buf[:0]
+		}
 	}
-	// We reached this far so all of the items have been written to a new tmp
-	// There's some more work to do by appending the new line from the aof
-	// to the tmp file and finally swap the files out.
+
+	// Phase 2: pre-copy the AOF tail [endpos, EOF) into the tmp file without
+	// holding db.mu. The AOF is append-only, so the bytes read here are a
+	// contiguous prefix of the final tail. A concurrent writer may append
+	// while this copy runs, possibly inside its current record; phase 3
+	// continues the copy at exactly the same offset under the write lock,
+	// which both completes any partial record and catches up all bytes
+	// appended since the pre-copy.
+	aof, err := os.Open(fname)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = aof.Close() }()
+	if _, err := aof.Seek(endpos, 0); err != nil {
+		return err
+	}
+	preCopied, err := io.Copy(f, aof)
+	if err != nil {
+		return err
+	}
+	tailPos := endpos + preCopied
+
+	// Phase 3: the locked swap. Only the delta since the lock-free pre-copy
+	// is copied here, and no committer can append while this lock is held.
 	return func() error {
-		// We're wrapping this in a function to get the benefit of a defered
-		// lock/unlock.
 		db.mu.Lock()
 		defer db.mu.Unlock()
 		if db.closed {
 			return ErrDatabaseClosed
 		}
-		// We are going to open a new version of the aof file so that we do
-		// not change the seek position of the previous. This may cause a
-		// problem in the future if we choose to use syscall file locking.
-		aof, err := os.Open(fname)
-		if err != nil {
+		if _, err := aof.Seek(tailPos, 0); err != nil {
 			return err
 		}
-		defer func() { _ = aof.Close() }()
-		if _, err := aof.Seek(endpos, 0); err != nil {
-			return err
-		}
-		// Just copy all of the new commands that have occurred since we
-		// started the shrink process.
 		if _, err := io.Copy(f, aof); err != nil {
 			return err
 		}
-		// Close all files
+		// Close the tail reader before the rename.
 		if err := aof.Close(); err != nil {
 			return err
 		}
+		// Flush the complete compacted file before it becomes the active
+		// AOF. This fsync is on the new file and is the only sync on the
+		// shrink path; the bulk data copy above no longer holds the lock.
 		if err := f.Sync(); err != nil {
 			return err
 		}
