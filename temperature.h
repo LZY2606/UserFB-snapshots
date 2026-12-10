@@ -402,8 +402,19 @@ double getcap(double sp_heat, double thickness, double area);
 /* LU forward and backward substitution	*/
 void lusolve(double **a, int n, int *p, double *b, double *x, int spd);
 
-/* 4th order Runge Kutta solver with adaptive step sizing */
-double rk4(void *model, double *y, void *p, int n, double *h, double *yout, slope_fn_ptr f);
+/* 4th order Runge Kutta solver with adaptive step sizing.
+ * all scratch vectors are supplied by the caller and reused across
+ * calls, so the solver performs no memory allocation itself.
+ */
+double rk4(void *model, double *y, void *p, int n, double *h, double *yout,
+           double *k1, double *t1, double *t2, double *ytemp,
+           double *core_k2, double *core_k3, double *core_k4, double *core_t,
+           slope_fn_ptr f);
+
+/* core RK4 update with caller-provided scratch vectors */
+void rk4_core(void *model, double *y, double *k1, void *p, int n, double h,
+              double *yout, double *k2, double *k3, double *k4, double *t,
+              slope_fn_ptr f);
 
 #if SUPERLU > 0
 /* Backward Euler solver with adaptive step sizing */

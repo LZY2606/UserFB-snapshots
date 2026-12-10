@@ -1060,6 +1060,11 @@ void populate_R_model_grid(grid_model_t *model, flp_t *flp)
 
   /* done	*/
   model->r_ready = TRUE;
+
+  /* the resistive circuit changed (e.g. natural convection rebuild):
+   * the stencil caches must be recomputed
+   */
+  model->stencil_ready = FALSE;
 }
 
 void populate_C_model_grid(grid_model_t *model, flp_t *flp)
@@ -1111,6 +1116,9 @@ void populate_C_model_grid(grid_model_t *model, flp_t *flp)
 
   /* done	*/
   model->c_ready = TRUE;
+
+  /* capacitances changed: the stencil's per-cell caps must be rebuilt */
+  model->stencil_ready = FALSE;
 }
 
 /* destructor	*/
@@ -1171,6 +1179,27 @@ void delete_grid_model(grid_model_t *model)
       free_microchannel(model->layers[i].microchannel_config);
     }
   }
+
+  /* reusable power vector and RK4 scratch */
+  if (model->work_power)
+    free_grid_model_vector(model->work_power);
+  free_dvector(model->rk_k1);
+  free_dvector(model->rk_t1);
+  free_dvector(model->rk_t2);
+  free_dvector(model->rk_ytemp);
+  free_dvector(model->rk_core_k2);
+  free_dvector(model->rk_core_k3);
+  free_dvector(model->rk_core_k4);
+  free_dvector(model->rk_core_t);
+
+  /* stencil caches */
+  free_dvector(model->st_r_n);
+  free_dvector(model->st_r_s);
+  free_dvector(model->st_r_e);
+  free_dvector(model->st_r_w);
+  free_dvector(model->st_r_a);
+  free_dvector(model->st_r_b);
+  free_dvector(model->st_cap);
 
   free_grid_model_vector(model->last_steady);
   free_grid_model_vector(model->last_trans);
@@ -3123,12 +3152,232 @@ void slope_fn_pack(grid_model_t *model, double *v, grid_model_vector_t *p, doubl
 //end->BU_3D
 
 
+/* (re)allocate the persistent RK4 scratch vectors for the current size */
+static void grid_ensure_rk_scratch(grid_model_t *model, int n)
+{
+  if (model->rk_scratch_n == n)
+    return;
+
+  free_dvector(model->rk_k1);
+  free_dvector(model->rk_t1);
+  free_dvector(model->rk_t2);
+  free_dvector(model->rk_ytemp);
+  free_dvector(model->rk_core_k2);
+  free_dvector(model->rk_core_k3);
+  free_dvector(model->rk_core_k4);
+  free_dvector(model->rk_core_t);
+
+  model->rk_k1 = dvector(n);
+  model->rk_t1 = dvector(n);
+  model->rk_t2 = dvector(n);
+  model->rk_ytemp = dvector(n);
+  model->rk_core_k2 = dvector(n);
+  model->rk_core_k3 = dvector(n);
+  model->rk_core_k4 = dvector(n);
+  model->rk_core_t = dvector(n);
+  model->rk_scratch_n = n;
+}
+
+/* precompute, for every grid cell, the six neighbour-coupling
+ * resistances and the cell capacitance that the slope function looks
+ * up through find_res()/find_cap_3D(). the values and the divisions in
+ * the slope evaluation are identical; only the repeated function calls
+ * and b2gmap pointer chasing are removed. not used for microchannel
+ * models, whose couplings depend on the fluid network.
+ */
+static void grid_build_stencil(grid_model_t *model)
+{
+  int nl = model->n_layers, nr = model->rows, nc = model->cols;
+  int n = nl * nr * nc, idx, i, j, k;
+  double cw = model->width / model->cols;
+  double ch = model->height / model->rows;
+  int spidx = nl - DEFAULT_PACK_LAYERS + LAYER_SP;
+  int hsidx = nl - DEFAULT_PACK_LAYERS + LAYER_SINK;
+  int model_secondary = model->config.model_secondary;
+
+  free_dvector(model->st_r_n); free_dvector(model->st_r_s);
+  free_dvector(model->st_r_e); free_dvector(model->st_r_w);
+  free_dvector(model->st_r_a); free_dvector(model->st_r_b);
+  free_dvector(model->st_cap);
+
+  model->st_r_n = dvector(n); model->st_r_s = dvector(n);
+  model->st_r_e = dvector(n); model->st_r_w = dvector(n);
+  model->st_r_a = dvector(n); model->st_r_b = dvector(n);
+  model->st_cap = dvector(n);
+
+  for(k=0; k<nl; k++)
+    for(i=0; i<nr; i++)
+      for(j=0; j<nc; j++) {
+        idx = k*nr*nc + i*nc + j;
+        model->st_r_n[idx] = (i > 0)    ? find_res(model, k, i-1, j, k, i, j) : 0.0;
+        model->st_r_s[idx] = (i < nr-1) ? find_res(model, k, i+1, j, k, i, j) : 0.0;
+        model->st_r_w[idx] = (j > 0)    ? find_res(model, k, i, j-1, k, i, j) : 0.0;
+        model->st_r_e[idx] = (j < nc-1) ? find_res(model, k, i, j+1, k, i, j) : 0.0;
+        model->st_r_a[idx] = (k > 0)    ? find_res(model, k-1, i, j, k, i, j) : 0.0;
+        model->st_r_b[idx] = (k < nl-1) ? find_res(model, k+1, i, j, k, i, j) : 0.0;
+        model->st_cap[idx] = (model->config.detailed_3D_used == 1)
+                             ? find_cap_3D(k, i, j, model)
+                             : model->layers[k].c;
+      }
+
+  /* boundary coupling denominators (constant within a layer) */
+  model->st_sp_den_y = model->layers[spidx].ry/2.0 + nc*model->pack.r_sp1_y;
+  model->st_sp_den_x = model->layers[spidx].rx/2.0 + nr*model->pack.r_sp1_x;
+  model->st_hs_den_y = model->layers[hsidx].ry/2.0 + nc*model->pack.r_hs1_y;
+  model->st_hs_den_x = model->layers[hsidx].rx/2.0 + nr*model->pack.r_hs1_x;
+
+  if (model_secondary) {
+    int subidx = LAYER_SUB, solderidx = LAYER_SOLDER, pcbidx = LAYER_PCB;
+    model->st_pcb_amb = model->config.r_convec_sec *
+                        (model->config.s_pcb * model->config.s_pcb) / (cw * ch);
+    model->st_pcb_den_y = model->layers[pcbidx].ry/2.0 + nc*model->pack.r_pcb1_y;
+    model->st_pcb_den_x = model->layers[pcbidx].rx/2.0 + nr*model->pack.r_pcb1_x;
+    model->st_sub_den_y = model->layers[subidx].ry/2.0 + nc*model->pack.r_sub1_y;
+    model->st_sub_den_x = model->layers[subidx].rx/2.0 + nr*model->pack.r_sub1_x;
+    model->st_solder_den_y = model->layers[solderidx].ry/2.0 + nc*model->pack.r_solder1_y;
+    model->st_solder_den_x = model->layers[solderidx].rx/2.0 + nr*model->pack.r_solder1_x;
+  }
+
+  model->stencil_n = n;
+  model->stencil_ready = TRUE;
+}
+
+/* stencil-based slope evaluation. same per-cell arithmetic and
+ * operation order as slope_fn_grid(), with neighbour resistances and
+ * capacitances precomputed and no function calls in the inner loop.
+ * the package (extra) nodes are still evaluated by slope_fn_pack().
+ */
+static void slope_fn_grid_fast(grid_model_t *model, double *v,
+                               grid_model_vector_t *p, double *dv)
+{
+  int nl = model->n_layers, nr = model->rows, nc = model->cols;
+  int N = nr*nc, n, i, j, idx;
+  thermal_config_t *c = &model->config;
+  layer_t *l = model->layers;
+  int spidx = nl - DEFAULT_PACK_LAYERS + LAYER_SP;
+  int hsidx = nl - DEFAULT_PACK_LAYERS + LAYER_SINK;
+  int model_secondary = model->config.model_secondary;
+  int subidx = 0, solderidx = 0, pcbidx = 0;
+  double *x = v + nl*N;
+  double ambient = c->ambient;
+
+  if (model_secondary) {
+    subidx = LAYER_SUB;
+    solderidx = LAYER_SOLDER;
+    pcbidx = LAYER_PCB;
+  }
+
+  for(n=0; n < nl; n++) {
+    double *vn  = v + n*N;
+    double *dn  = dv + n*N;
+    double *pn  = p->cuboid[n][0];
+    double *rn_ = model->st_r_n + n*N;
+    double *rs  = model->st_r_s + n*N;
+    double *rw  = model->st_r_w + n*N;
+    double *re  = model->st_r_e + n*N;
+    double *ra  = model->st_r_a + n*N;
+    double *rb  = model->st_r_b + n*N;
+    double *cap = model->st_cap + n*N;
+    double *vprev = (n > 0) ? v + (n-1)*N : NULL;
+    double *vnext = (n < nl-1) ? v + (n+1)*N : NULL;
+    int is_sp = (n == spidx), is_hs = (n == hsidx);
+    int is_pcb = model_secondary && (n == pcbidx);
+    int is_sub = model_secondary && (n == subidx);
+    int is_solder = model_secondary && (n == solderidx);
+
+    for(i=0; i < nr; i++)
+      for(j=0; j < nc; j++) {
+        double psum, vc = vn[idx = i*nc + j];
+
+        /* sum the currents(power values) to the north, south, east,
+         * west, above and below neighbours - same divisions and order
+         * as the NP/SP/WP/EP/AP/BP macros of the general path
+         */
+        psum = (i > 0    ? (vn[idx-nc] - vc)/rn_[idx] : 0.0)
+             + (i < nr-1 ? (vn[idx+nc] - vc)/rs[idx]  : 0.0)
+             + (j > 0    ? (vn[idx-1]  - vc)/rw[idx]  : 0.0)
+             + (j < nc-1 ? (vn[idx+1]  - vc)/re[idx]  : 0.0)
+             + (n > 0    ? (vprev[idx] - vc)/ra[idx]  : 0.0)
+             + (n < nl-1 ? (vnext[idx] - vc)/rb[idx]  : 0.0);
+
+        /* spreader core is connected to its periphery */
+        if (is_sp) {
+          if (i == 0)
+            psum += (x[SP_N] - vc)/model->st_sp_den_y;
+          if (i == nr-1)
+            psum += (x[SP_S] - vc)/model->st_sp_den_y;
+          if (j == nc-1)
+            psum += (x[SP_E] - vc)/model->st_sp_den_x;
+          if (j == 0)
+            psum += (x[SP_W] - vc)/model->st_sp_den_x;
+        }
+        /* heatsink core is connected to its inner periphery and ambient */
+        else if (is_hs) {
+          psum += (ambient - vc)/l[n].rz;
+          if (i == 0)
+            psum += (x[SINK_C_N] - vc)/model->st_hs_den_y;
+          if (i == nr-1)
+            psum += (x[SINK_C_S] - vc)/model->st_hs_den_y;
+          if (j == nc-1)
+            psum += (x[SINK_C_E] - vc)/model->st_hs_den_x;
+          if (j == 0)
+            psum += (x[SINK_C_W] - vc)/model->st_hs_den_x;
+        }
+        else if (is_pcb) {
+          psum += (ambient - vc)/model->st_pcb_amb;
+          if (i == 0)
+            psum += (x[PCB_C_N] - vc)/model->st_pcb_den_y;
+          if (i == nr-1)
+            psum += (x[PCB_C_S] - vc)/model->st_pcb_den_y;
+          if (j == nc-1)
+            psum += (x[PCB_C_E] - vc)/model->st_pcb_den_x;
+          if (j == 0)
+            psum += (x[PCB_C_W] - vc)/model->st_pcb_den_x;
+        }
+        else if (is_sub) {
+          if (i == 0)
+            psum += (x[SUB_N] - vc)/model->st_sub_den_y;
+          if (i == nr-1)
+            psum += (x[SUB_S] - vc)/model->st_sub_den_y;
+          if (j == nc-1)
+            psum += (x[SUB_E] - vc)/model->st_sub_den_x;
+          if (j == 0)
+            psum += (x[SUB_W] - vc)/model->st_sub_den_x;
+        }
+        else if (is_solder) {
+          if (i == 0)
+            psum += (x[SOLDER_N] - vc)/model->st_solder_den_y;
+          if (i == nr-1)
+            psum += (x[SOLDER_S] - vc)/model->st_solder_den_y;
+          if (j == nc-1)
+            psum += (x[SOLDER_E] - vc)/model->st_solder_den_x;
+          if (j == 0)
+            psum += (x[SOLDER_W] - vc)/model->st_solder_den_x;
+        }
+
+        dn[idx] = (pn[idx] + psum)/cap[idx];
+      }
+  }
+  /* package (extra) nodes */
+  slope_fn_pack(model, v, p, dv);
+}
+
 /* compute the slope vector for the grid cells. the transient
  * equation is CdV + sum{(T - Ti)/Ri} = P
  * so, slope = dV = [P + sum{(Ti-T)/Ri}]/C
  */
 void slope_fn_grid(grid_model_t *model, double *v, grid_model_vector_t *p, double *dv)
 {
+  /* microchannel models keep the general path: their couplings go
+   * through the fluid network and are not captured by the stencil.
+   */
+  if (!model->use_microchannels && model->stencil_ready &&
+      model->stencil_n == model->rows*model->cols*model->n_layers) {
+    slope_fn_grid_fast(model, v, p, dv);
+    return;
+  }
+
+  {
   int n, i, j;
   /* sum of the currents(power values)	*/
   double psum;
@@ -3598,23 +3847,38 @@ void slope_fn_grid(grid_model_t *model, double *v, grid_model_vector_t *p, doubl
       }
   /* for each grid cell	*/
   slope_fn_pack(model, v, p, dv);
+  }
 }
 
 void compute_temp_grid(grid_model_t *model, double *power, double *temp, double time_elapsed)
 {
   double t, h, new_h;
   int extra_nodes;
+  int total_nodes;
   grid_model_vector_t *p;
 
   if (model->config.model_secondary)
     extra_nodes = EXTRA + EXTRA_SEC;
   else
     extra_nodes = EXTRA;
+  total_nodes = model->rows * model->cols * model->n_layers + extra_nodes;
 
   if (!model->r_ready || !model->c_ready)
     fatal("grid model not ready\n");
 
-  p = new_grid_model_vector(model);
+  /* reuse one grid power vector across calls instead of allocating a
+   * full cuboid on every compute_temp
+   */
+  if (!model->work_power)
+    model->work_power = new_grid_model_vector(model);
+  p = model->work_power;
+
+  /* build the stencil caches lazily. they are invalidated whenever the
+   * resistive circuit is rebuilt (see populate_R_model_grid)
+   */
+  if (!model->use_microchannels && !model->stencil_ready)
+    grid_build_stencil(model);
+  grid_ensure_rk_scratch(model, total_nodes);
 
   /* package nodes' power numbers	*/
   set_internal_power_grid(model, power);
@@ -3668,39 +3932,40 @@ void compute_temp_grid(grid_model_t *model, double *power, double *temp, double 
    * do it in multiple steps with the correct step size at each time
    * provided by rk4.
    */
+  {
+    double *y = model->last_trans->cuboid[0][0];
 
    #if VERBOSE > 1
     int rk4_calls = 0;
    #endif
 
-  for (t = 0, new_h = MIN_STEP; t < time_elapsed && new_h >= MIN_STEP*DELTA; t+=h) {
-      h = new_h;
-      /* pass the entire grid and the tail of package nodes
-       * as a 1-d array
-       */
-      new_h = rk4(model, model->last_trans->cuboid[0][0],  p,
-                  /* array size = grid size + EXTRA	*/
-                  model->rows * model->cols * model->n_layers + extra_nodes, &h,
-                  model->last_trans->cuboid[0][0],
-                  /* the slope function callback is typecast accordingly */
-                  (slope_fn_ptr) slope_fn_grid);
-      new_h = MIN(new_h, time_elapsed-t-h);
+    for (t = 0, new_h = MIN_STEP; t < time_elapsed && new_h >= MIN_STEP*DELTA; t+=h) {
+        h = new_h;
+        /* pass the entire grid and the tail of package nodes
+         * as a 1-d array
+         */
+        new_h = rk4(model, y, p, total_nodes, &h, y,
+                    model->rk_k1, model->rk_t1, model->rk_t2, model->rk_ytemp,
+                    model->rk_core_k2, model->rk_core_k3,
+                    model->rk_core_k4, model->rk_core_t,
+                    /* the slope function callback is typecast accordingly */
+                    (slope_fn_ptr) slope_fn_grid);
+        new_h = MIN(new_h, time_elapsed-t-h);
 
-#if VERBOSE > 1
-      rk4_calls++;
-#endif
-  }
+  #if VERBOSE > 1
+        rk4_calls++;
+  #endif
+    }
 
   #if VERBOSE > 1
     fprintf(stdout, "no. of rk4 calls during compute_temp: %d\n", rk4_calls+1);
   #endif
+  }
 
 #endif
 
   /* map the temperature numbers back	*/
   xlate_temp_g2b(model, model->last_temp, model->last_trans);
-
-  free_grid_model_vector(p);
 }
 
 /* debug print	*/

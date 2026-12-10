@@ -176,6 +176,34 @@ typedef struct grid_model_t_st
   /* block temperatures	*/
   double *last_temp;
 
+  /* persistent power vector reused across compute_temp calls (the
+   * old code allocated and freed a full grid vector on every call)
+   */
+  grid_model_vector_t *work_power;
+
+  /* persistent RK4 scratch space, reused on every transient step */
+  double *rk_k1, *rk_t1, *rk_t2, *rk_ytemp;
+  double *rk_core_k2, *rk_core_k3, *rk_core_k4, *rk_core_t;
+  int rk_scratch_n;
+
+  /* precomputed per-cell neighbour resistances and capacitances used
+   * by the stencil-based slope evaluation. storing them once avoids
+   * the find_res()/find_cap_3D() pointer-chasing on every slope call
+   * while keeping the exact same per-cell arithmetic (and divisions).
+   */
+  int stencil_ready;
+  int stencil_n;
+  double *st_r_n, *st_r_s, *st_r_e, *st_r_w, *st_r_a, *st_r_b;
+  double *st_cap;
+  /* boundary coupling denominators for the spreader/sink layers and,
+   * when enabled, the secondary-path layers
+   */
+  double st_sp_den_x, st_sp_den_y;
+  double st_hs_den_x, st_hs_den_y;
+  double st_pcb_amb, st_pcb_den_x, st_pcb_den_y;
+  double st_sub_den_x, st_sub_den_y;
+  double st_solder_den_x, st_solder_den_y;
+
   /* to allow for resizing	*/
   int base_n_units;
 

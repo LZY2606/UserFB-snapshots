@@ -12,6 +12,10 @@
 #include "flp.h"
 #include "util.h"
 
+/* forward declarations of the transient-solver helpers defined below */
+static void block_build_csr(block_model_t *model);
+static void block_ensure_rk_scratch(block_model_t *model);
+
 /*
  * allocate memory for the matrices. placeholder can be an empty
  * floorplan frame with only the names of the functional units
@@ -374,6 +378,9 @@ void populate_C_model_block(block_model_t *model, flp_t *flp)
 	/* we are always going to use the eqn dT + A^-1 * B T = A^-1 * POWER. so, store  C = A^-1 * B	*/
 	diagmatmult(c, inva, b, NL*n+EXTRA);
 
+	/* the c matrix changed: rebuild its sparse copy */
+	block_build_csr(model);
+
 	/*	done	*/
 	model->c_ready = TRUE;
 }
@@ -410,6 +417,75 @@ void steady_state_temp_block(block_model_t *model, double *power, double *temp)
 	lusolve(model->lu, model->n_nodes, model->p, power, temp, 1);
 }
 
+/* build a CSR (compressed sparse row) copy of the dense c matrix.
+ * c is heavily sparse (each node only couples to its thermal neighbours)
+ * but is stored as a full n by n matrix. the CSR copy lets the slope
+ * evaluation skip structural zeros without changing the order of the
+ * floating point operations on the stored (nonzero) entries.
+ */
+static void block_build_csr(block_model_t *model)
+{
+	int n = model->n_nodes;
+	int i, j, k, nnz = 0;
+
+	for (i = 0; i < n; i++)
+		for (j = 0; j < n; j++)
+			if (model->c[i][j] != 0.0)
+				nnz++;
+
+	free(model->csr_rowptr);
+	free(model->csr_col);
+	free(model->csr_val);
+	free(model->slope_t);
+
+	model->csr_rowptr = (int *) calloc(n + 1, sizeof(int));
+	model->csr_col = (int *) calloc(nnz, sizeof(int));
+	model->csr_val = dvector(nnz);
+	model->slope_t = dvector(n);
+	if (!model->csr_rowptr || !model->csr_col)
+		fatal("memory allocation error\n");
+
+	k = 0;
+	for (i = 0; i < n; i++) {
+		model->csr_rowptr[i] = k;
+		for (j = 0; j < n; j++)
+			if (model->c[i][j] != 0.0) {
+				model->csr_col[k] = j;
+				model->csr_val[k] = model->c[i][j];
+				k++;
+			}
+	}
+	model->csr_rowptr[n] = k;
+	model->csr_nnz = nnz;
+}
+
+/* (re)allocate the persistent RK4 scratch vectors for the current size */
+static void block_ensure_rk_scratch(block_model_t *model)
+{
+	int n = model->n_nodes;
+	if (model->rk_scratch_n == n)
+		return;
+
+	free_dvector(model->rk_k1);
+	free_dvector(model->rk_t1);
+	free_dvector(model->rk_t2);
+	free_dvector(model->rk_ytemp);
+	free_dvector(model->rk_core_k2);
+	free_dvector(model->rk_core_k3);
+	free_dvector(model->rk_core_k4);
+	free_dvector(model->rk_core_t);
+
+	model->rk_k1 = dvector(n);
+	model->rk_t1 = dvector(n);
+	model->rk_t2 = dvector(n);
+	model->rk_ytemp = dvector(n);
+	model->rk_core_k2 = dvector(n);
+	model->rk_core_k3 = dvector(n);
+	model->rk_core_k4 = dvector(n);
+	model->rk_core_t = dvector(n);
+	model->rk_scratch_n = n;
+}
+
 /* compute the slope vector dy for the transient equation
  * dy + cy = p. useful in the transient solver
  */
@@ -417,27 +493,35 @@ void slope_fn_block(block_model_t *model, double *y, double *p, double *dy)
 {
 	/* shortcuts	*/
 	int n = model->n_nodes;
-	double **c = model->c;
 
 	/* for our equation, dy = p - cy */
 	#if (MATHACCEL == MA_INTEL || MATHACCEL == MA_APPLE)
+	double **c = model->c;
 	/* dy = p	*/
 	cblas_dcopy(n, p, 1, dy, 1);
 	/* dy = dy - c*y = p - c*y */
 	cblas_dgemv(CblasRowMajor, CblasNoTrans, n, n, -1, c[0],
 				n, y, 1, 1, dy, 1);
 	#elif (MATHACCEL == MA_AMD || MATHACCEL == MA_SUN)
+	double **c = model->c;
 	/* dy = p	*/
 	dcopy(n, p, 1, dy, 1);
 	/* dy = dy - c*y = p - c*y */
 	dgemv('T', n, n, -1, c[0], n, y, 1, 1, dy, 1);
 	#else
-	int i;
-	double *t = dvector(n);
-	matvectmult(t, c, y, n);
+	int i, k;
+	double *t = model->slope_t;
+	/* sparse mat-vect: same per-row accumulation order as the dense
+	 * matvectmult routine, with structural zeros skipped
+	 */
+	for (i = 0; i < n; i++) {
+		double s = 0.0;
+		for (k = model->csr_rowptr[i]; k < model->csr_rowptr[i+1]; k++)
+			s += model->csr_val[k] * y[model->csr_col[k]];
+		t[i] = s;
+	}
 	for (i = 0; i < n; i++)
 		dy[i] = p[i]-t[i];
-	free_dvector(t);
 	#endif
 }
 
@@ -459,6 +543,8 @@ void compute_temp_block(block_model_t *model, double *power, double *temp, doubl
 	if (temp == model->t_vector)
 		fatal("output same as scratch pad\n");
 
+	block_ensure_rk_scratch(model);
+
 	/* set power numbers for the virtual nodes */
 	set_internal_power_block(model, power);
 
@@ -474,7 +560,11 @@ void compute_temp_block(block_model_t *model, double *power, double *temp, doubl
 		h = new_h;
 		new_h = rk4(model, temp, model->t_vector, model->n_nodes, &h,
 		/* the slope function callback is typecast accordingly */
-					temp, (slope_fn_ptr) slope_fn_block);
+					temp,
+					model->rk_k1, model->rk_t1, model->rk_t2, model->rk_ytemp,
+					model->rk_core_k2, model->rk_core_k3,
+					model->rk_core_k4, model->rk_core_t,
+					(slope_fn_ptr) slope_fn_block);
 		new_h = MIN(new_h, time_elapsed-t-h);
 		#if VERBOSE > 1
 		i++;
@@ -519,6 +609,24 @@ void resize_thermal_model_block(block_model_t *model, int n_units)
 	resize_dmatrix(model->b, model->n_nodes, model->n_nodes);
 	resize_dmatrix(model->c, model->n_nodes, model->n_nodes);
 	resize_dmatrix(model->lu, model->n_nodes, model->n_nodes);
+
+	/* the c matrix contents are stale until C is repopulated. drop
+	 * every cached structure that was derived from the old size
+	 */
+	free(model->csr_rowptr); model->csr_rowptr = NULL;
+	free(model->csr_col); model->csr_col = NULL;
+	free_dvector(model->csr_val); model->csr_val = NULL;
+	free_dvector(model->slope_t); model->slope_t = NULL;
+	model->csr_nnz = 0;
+	free_dvector(model->rk_k1); model->rk_k1 = NULL;
+	free_dvector(model->rk_t1); model->rk_t1 = NULL;
+	free_dvector(model->rk_t2); model->rk_t2 = NULL;
+	free_dvector(model->rk_ytemp); model->rk_ytemp = NULL;
+	free_dvector(model->rk_core_k2); model->rk_core_k2 = NULL;
+	free_dvector(model->rk_core_k3); model->rk_core_k3 = NULL;
+	free_dvector(model->rk_core_k4); model->rk_core_k4 = NULL;
+	free_dvector(model->rk_core_t); model->rk_core_t = NULL;
+	model->rk_scratch_n = 0;
 }
 
 /* sets the temperature of a vector 'temp' allocated using 'hotspot_vector'	*/
@@ -854,6 +962,22 @@ void delete_block_model(block_model_t *model)
 	free_dmatrix(model->lu);
 
 	free_imatrix(model->border);
+
+	/* persistent RK4 scratch */
+	free_dvector(model->rk_k1);
+	free_dvector(model->rk_t1);
+	free_dvector(model->rk_t2);
+	free_dvector(model->rk_ytemp);
+	free_dvector(model->rk_core_k2);
+	free_dvector(model->rk_core_k3);
+	free_dvector(model->rk_core_k4);
+	free_dvector(model->rk_core_t);
+
+	/* sparse c matrix cache */
+	free(model->csr_rowptr);
+	free(model->csr_col);
+	free_dvector(model->csr_val);
+	free_dvector(model->slope_t);
 
 	free(model);
 }

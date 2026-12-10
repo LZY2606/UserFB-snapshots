@@ -49,6 +49,20 @@ typedef struct block_model_t_st
 	double **len, **g;
 	int **border;
 
+	/* persistent RK4 scratch space (allocated lazily, reused on
+	 * every transient step so the solver never allocates mid-run)
+	 */
+	double *rk_k1, *rk_t1, *rk_t2, *rk_ytemp;
+	double *rk_core_k2, *rk_core_k3, *rk_core_k4, *rk_core_t;
+	int rk_scratch_n;
+
+	/* CSR copy of the (sparse) c matrix used by the slope function */
+	int csr_nnz;
+	int *csr_rowptr;
+	int *csr_col;
+	double *csr_val;
+	double *slope_t;
+
 	/* total no. of nodes	*/
 	int n_nodes;
 	/* total no. of blocks	*/

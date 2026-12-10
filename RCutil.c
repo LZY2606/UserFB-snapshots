@@ -436,15 +436,14 @@ double backward_euler(SuperMatrix *G, diagonal_matrix_t *C, double *T, double *P
  * the solution in yout. For details, see the discussion in "Numerical
  * Recipes in C", Chapter 16, from
  * http://www.nrbook.com/a/bookcpdf/c16-1.pdf
+ *
+ * the k2, k3, k4 and t scratch vectors are supplied by the caller so
+ * that repeated transient steps do not pay for an allocation each time.
  */
-void rk4_core(void *model, double *y, double *k1, void *p, int n, double h, double *yout, slope_fn_ptr f)
+void rk4_core(void *model, double *y, double *k1, void *p, int n, double h, double *yout,
+	          double *k2, double *k3, double *k4, double *t, slope_fn_ptr f)
 {
 	int i;
-	double *t, *k2, *k3, *k4;
-	k2 = dvector(n);
-	k3 = dvector(n);
-	k4 = dvector(n);
-	t = dvector(n);
 
 	/* k2 is the slope at the trial midpoint (t) found using
 	 * slope k1 (which is at the starting point).
@@ -523,11 +522,6 @@ void rk4_core(void *model, double *y, double *k1, void *p, int n, double h, doub
 	for (i =0; i < n; i++)
 		yout[i] = y[i] + h * (k1[i] + 2*k2[i] + 2*k3[i] + k4[i])/6.0;
 	#endif
-
-	free_dvector(k2);
-	free_dvector(k3);
-	free_dvector(k4);
-	free_dvector(t);
 }
 
 /*
@@ -535,21 +529,22 @@ void rk4_core(void *model, double *y, double *k1, void *p, int n, double h, doub
  * It integrates and solves the ODE dy + cy = p between
  * t and t+h. It returns the correct step size to be used
  * next time. slope function f is the call back used to
- * evaluate the derivative at each point
+ * evaluate the derivative at each point.
+ *
+ * the four scratch vectors are owned by the caller and reused across
+ * every call, so the step-size control loop performs no allocation.
  */
 #define RK4_SAFETY		0.95
 #define RK4_MAXUP		5.0
 #define RK4_MAXDOWN		10.0
 #define RK4_PRECISION	0.01
-double rk4(void *model, double *y, void *p, int n, double *h, double *yout, slope_fn_ptr f)
+double rk4(void *model, double *y, void *p, int n, double *h, double *yout,
+	       double *k1, double *t1, double *t2, double *ytemp,
+	       double *core_k2, double *core_k3, double *core_k4, double *core_t,
+	       slope_fn_ptr f)
 {
 	int i;
-	double *k1, *t1, *t2, *ytemp, max, new_h = (*h);
-
-	k1 = dvector(n);
-	t1 = dvector(n);
-	t2 = dvector(n);
-	ytemp = dvector(n);
+	double max, new_h = (*h);
 
 	/* evaluate the slope k1 at the beginning */
 	(*f)(model, y, p, k1);
@@ -559,16 +554,19 @@ double rk4(void *model, double *y, void *p, int n, double *h, double *yout, slop
 		(*h) = new_h;
 
 		/* try RK4 once with normal step size	*/
-		rk4_core(model, y, k1, p, n, (*h), ytemp, f);
+		rk4_core(model, y, k1, p, n, (*h), ytemp,
+		         core_k2, core_k3, core_k4, core_t, f);
 
 		/* repeat it with two half-steps	*/
-		rk4_core(model, y, k1, p, n, (*h)/2.0, t1, f);
+		rk4_core(model, y, k1, p, n, (*h)/2.0, t1,
+		         core_k2, core_k3, core_k4, core_t, f);
 
 		/* y after 1st half-step is in t1. re-evaluate k1 for this	*/
 		(*f)(model, t1, p, k1);
 
 		/* get output of the second half-step in t2	*/
-		rk4_core(model, t1, k1, p, n, (*h)/2.0, t2, f);
+		rk4_core(model, t1, k1, p, n, (*h)/2.0, t2,
+		         core_k2, core_k3, core_k4, core_t, f);
 
 		/* find the max diff between these two results:
 		 * use t1 to store the diff
@@ -628,12 +626,6 @@ double rk4(void *model, double *y, void *p, int n, double *h, double *yout, slop
 	#else
 	copy_dvector(yout, ytemp, n);
 	#endif
-
-	/* clean up */
-	free_dvector(k1);
-	free_dvector(t1);
-	free_dvector(t2);
-	free_dvector(ytemp);
 
 	/* return the step-size	*/
 	return new_h;
