@@ -30,6 +30,38 @@ typedef struct {
 
     /* Using array reference to avoid redundant loop */
     int *periodic_axes;
+
+    /* Reusable work array for the fallback sorted-overlap matching. */
+    int *match_found;
+
+    /* Spatial hash for neighbor lookup with the unchanged distance predicate.
+     * Atom indices stored in the grid refer to pos_sorted/types_sorted. The
+     * grid lives in fractional coordinates so periodic wrapping is exact. It
+     * is a direct-indexed CSR grid: a bucket is reached by arithmetic on the
+     * grid coordinates, there are no collision chains, and atoms in a bucket
+     * are stored contiguously for cache locality. */
+    double hash_symprec;      /* tolerance the grid was built with */
+    double hash_bmin[3];      /* fractional grid origin (aperiodic axes) */
+    double hash_inv_edge[3];  /* inverse grid spacing per fractional axis */
+    double hash_edge[3];      /* grid spacing per fractional axis */
+    double hash_delta[3];     /* largest fractional displacement per axis that
+                                 can still be within symprec */
+    int hash_n[3];            /* grid cells along each axis */
+    int hash_periodic[3];     /* 1 for periodic axes, 0 otherwise */
+    int hash_nbuckets;
+    int *hash_bucket_start;   /* CSR offsets, length hash_nbuckets + 1 */
+    int *hash_bucket_atoms;   /* atom indices, length size */
+    int *hash_bucket_count;   /* build scratch, length hash_nbuckets */
+    /* 1 when no same-type atom pair lies within 2*symprec, guaranteeing every
+     * query has at most one within-symprec match. */
+    int hash_uniqueness_certain;
+
+    /* Cache of rot . pos_sorted for the rotation currently being tested, so the
+     * matrix product is evaluated once per rotation rather than once per
+     * candidate translation. */
+    int rot_cached;
+    int cached_rot[3][3];
+    double (*rotated_base)[3];
 } OverlapChecker;
 
 OverlapChecker *ovl_overlap_checker_init(Cell const *cell);

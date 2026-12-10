@@ -34,7 +34,8 @@ static int identity[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
 
 static int get_index_with_least_atoms(Cell const *cell);
 static VecDBL *get_translation(int const rot[3][3], Cell const *cell,
-                               double const symprec, int const is_identity);
+                               double const symprec, int const is_identity,
+                               OverlapChecker *provided);
 static Symmetry *get_operations(Cell const *primitive, double const symprec,
                                 double const angle_symprec);
 static Symmetry *reduce_operation(Cell const *primitive,
@@ -46,7 +47,8 @@ static int search_translation_part(int atoms_found[], Cell const *cell,
                                    int const rot[3][3],
                                    int const min_atom_index,
                                    double const origin[3], double const symprec,
-                                   int const is_identity);
+                                   int const is_identity,
+                                   OverlapChecker *provided);
 static int search_pure_translations(int atoms_found[], Cell const *cell,
                                     double const trans[3],
                                     double const symprec);
@@ -73,13 +75,15 @@ static double get_angle(double const metric[3][3], int const i, int const j);
 /* I have not tested if it is better in efficiency. */
 static VecDBL *get_layer_translation(int const rot[3][3], Cell const *cell,
                                      double const symprec,
-                                     int const is_identity);
+                                     int const is_identity,
+                                     OverlapChecker *provided);
 static int search_layer_translation_part(int atoms_found[], Cell const *cell,
                                          int const rot[3][3],
                                          int const min_atom_index,
                                          double const origin[3],
                                          double const symprec,
-                                         int const is_identity);
+                                         int const is_identity,
+                                         OverlapChecker *provided);
 static int search_layer_pure_translations(int atoms_found[], Cell const *cell,
                                           double const trans[3],
                                           int const periodic_axes[2],
@@ -221,9 +225,9 @@ VecDBL *sym_get_pure_translation(Cell const *cell, double const symprec) {
     multi = 0;
     pure_trans = NULL;
     if (cell->aperiodic_axis == -1) {
-        pure_trans = get_translation(identity, cell, symprec, 1);
+        pure_trans = get_translation(identity, cell, symprec, 1, NULL);
     } else {
-        pure_trans = get_layer_translation(identity, cell, symprec, 1);
+        pure_trans = get_layer_translation(identity, cell, symprec, 1, NULL);
     }
     if (pure_trans == NULL) {
         debug_print("spglib: get_translation failed.\n");
@@ -396,9 +400,11 @@ static Symmetry *reduce_operation(Cell const *primitive,
 
 /* Look for the translations which satisfy the input symmetry operation. */
 /* This function is heaviest in this code. */
-/* Return NULL if failed */
+/* Return NULL if failed. A shared checker may be supplied for reuse across
+ * rotations. */
 static VecDBL *get_translation(int const rot[3][3], Cell const *cell,
-                               double const symprec, int const is_identity) {
+                               double const symprec, int const is_identity,
+                               OverlapChecker *provided) {
     int i, j, k, min_atom_index, num_trans;
     int *is_found;
     double origin[3];
@@ -431,7 +437,8 @@ static VecDBL *get_translation(int const rot[3][3], Cell const *cell,
     mat_multiply_matrix_vector_id3(origin, rot, cell->position[min_atom_index]);
 
     num_trans = search_translation_part(is_found, cell, rot, min_atom_index,
-                                        origin, symprec, is_identity);
+                                        origin, symprec, is_identity,
+                                        provided);
     if (num_trans == -1 || num_trans == 0) {
         goto ret;
     }
@@ -458,19 +465,27 @@ ret:
     return trans;
 }
 
-/* Returns -1 on failure. */
+/* Returns -1 on failure. When provided is non-NULL it is reused across
+ * rotations; otherwise a checker is created and freed locally. */
 static int search_translation_part(int atoms_found[], Cell const *cell,
                                    int const rot[3][3],
                                    int const min_atom_index,
                                    double const origin[3], double const symprec,
-                                   int const is_identity) {
+                                   int const is_identity,
+                                   OverlapChecker *provided) {
     int i, j, num_trans, is_overlap;
     double trans[3];
     OverlapChecker *checker;
+    int owns_checker;
 
     checker = NULL;
+    owns_checker = 0;
 
-    if ((checker = ovl_overlap_checker_init(cell)) == NULL) {
+    if (provided != NULL) {
+        checker = provided;
+    } else if ((checker = ovl_overlap_checker_init(cell)) != NULL) {
+        owns_checker = 1;
+    } else {
         return -1;
     }
 
@@ -503,13 +518,15 @@ static int search_translation_part(int atoms_found[], Cell const *cell,
         }
     }
 
-    ovl_overlap_checker_free(checker);
-    checker = NULL;
+    if (owns_checker) {
+        ovl_overlap_checker_free(checker);
+    }
     return num_trans;
 
 err:
-    ovl_overlap_checker_free(checker);
-    checker = NULL;
+    if (owns_checker) {
+        ovl_overlap_checker_free(checker);
+    }
     return -1;
 }
 
@@ -637,7 +654,8 @@ static int get_index_with_least_atoms(Cell const *cell) {
 /* Return NULL if failed */
 static VecDBL *get_layer_translation(int const rot[3][3], Cell const *cell,
                                      double const symprec,
-                                     int const is_identity) {
+                                     int const is_identity,
+                                     OverlapChecker *provided) {
     int i, j, k, min_atom_index, num_trans;
     int *is_found;
     double origin[3];
@@ -670,7 +688,8 @@ static VecDBL *get_layer_translation(int const rot[3][3], Cell const *cell,
     mat_multiply_matrix_vector_id3(origin, rot, cell->position[min_atom_index]);
 
     num_trans = search_layer_translation_part(
-        is_found, cell, rot, min_atom_index, origin, symprec, is_identity);
+        is_found, cell, rot, min_atom_index, origin, symprec, is_identity,
+        provided);
     if (num_trans == -1 || num_trans == 0) {
         goto ret;
     }
@@ -699,20 +718,28 @@ ret:
     return trans;
 }
 
-/* Returns -1 on failure. */
+/* Returns -1 on failure. When provided is non-NULL it is reused across
+ * rotations; otherwise a checker is created and freed locally. */
 static int search_layer_translation_part(int atoms_found[], Cell const *cell,
                                          int const rot[3][3],
                                          int const min_atom_index,
                                          double const origin[3],
                                          double const symprec,
-                                         int const is_identity) {
+                                         int const is_identity,
+                                         OverlapChecker *provided) {
     int i, j, num_trans, is_overlap;
     double trans[3];
     OverlapChecker *checker;
+    int owns_checker;
 
     checker = NULL;
+    owns_checker = 0;
 
-    if ((checker = ovl_overlap_checker_init(cell)) == NULL) {
+    if (provided != NULL) {
+        checker = provided;
+    } else if ((checker = ovl_overlap_checker_init(cell)) != NULL) {
+        owns_checker = 1;
+    } else {
         return -1;
     }
 
@@ -745,13 +772,15 @@ static int search_layer_translation_part(int atoms_found[], Cell const *cell,
         }
     }
 
-    ovl_overlap_checker_free(checker);
-    checker = NULL;
+    if (owns_checker) {
+        ovl_overlap_checker_free(checker);
+    }
     return num_trans;
 
 err:
-    ovl_overlap_checker_free(checker);
-    checker = NULL;
+    if (owns_checker) {
+        ovl_overlap_checker_free(checker);
+    }
     return -1;
 }
 
@@ -815,11 +844,13 @@ static Symmetry *get_space_group_operations(PointSymmetry const *lattice_sym,
     int i, j, num_sym, total_num_sym;
     VecDBL **trans;
     Symmetry *symmetry;
+    OverlapChecker *shared_checker;
 
     debug_print("get_space_group_operations (tolerance = %f):\n", symprec);
 
     trans = NULL;
     symmetry = NULL;
+    shared_checker = NULL;
 
     if ((trans = (VecDBL **)malloc(sizeof(VecDBL *) * lattice_sym->size)) ==
         NULL) {
@@ -831,12 +862,21 @@ static Symmetry *get_space_group_operations(PointSymmetry const *lattice_sym,
         trans[i] = NULL;
     }
 
+    /* One checker serves every rotation: its sorted cell, spatial grid and
+     * rotated-position cache are built once and reused, while each candidate
+     * translation only changes the translation part. */
+    if ((shared_checker = ovl_overlap_checker_init(primitive)) == NULL) {
+        free(trans);
+        return NULL;
+    }
+
     total_num_sym = 0;
 
     if (primitive->aperiodic_axis == -1) {
         for (i = 0; i < lattice_sym->size; i++) {
             if ((trans[i] = get_translation(lattice_sym->rot[i], primitive,
-                                            symprec, 0)) != NULL) {
+                                            symprec, 0,
+                                            shared_checker)) != NULL) {
                 debug_print("  match translation %d/%d; tolerance = %f\n",
                             i + 1, lattice_sym->size, symprec);
 
@@ -846,7 +886,8 @@ static Symmetry *get_space_group_operations(PointSymmetry const *lattice_sym,
     } else {
         for (i = 0; i < lattice_sym->size; i++) {
             if ((trans[i] = get_layer_translation(
-                     lattice_sym->rot[i], primitive, symprec, 0)) != NULL) {
+                     lattice_sym->rot[i], primitive, symprec, 0,
+                     shared_checker)) != NULL) {
                 debug_print("  match translation %d/%d; tolerance = %f\n",
                             i + 1, lattice_sym->size, symprec);
 
@@ -854,6 +895,9 @@ static Symmetry *get_space_group_operations(PointSymmetry const *lattice_sym,
             }
         }
     }
+
+    ovl_overlap_checker_free(shared_checker);
+    shared_checker = NULL;
 
     if ((symmetry = sym_alloc_symmetry(total_num_sym)) == NULL) {
         goto ret;
