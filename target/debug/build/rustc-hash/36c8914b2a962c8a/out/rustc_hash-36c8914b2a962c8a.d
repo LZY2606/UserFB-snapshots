@@ -1,0 +1,6 @@
+/Users/lzy/pro/UserFB/workspace/C01165/attempts/20261210T163237955088Z/repo/target/debug/build/rustc-hash/36c8914b2a962c8a/out/rustc_hash-36c8914b2a962c8a.d: /Users/lzy/pro/UserFB/workspace/C01165/attempts/20261210T163237955088Z/cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.4/src/lib.rs /Users/lzy/pro/UserFB/workspace/C01165/attempts/20261210T163237955088Z/cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.4/src/seeded_state.rs
+
+/Users/lzy/pro/UserFB/workspace/C01165/attempts/20261210T163237955088Z/repo/target/debug/build/rustc-hash/36c8914b2a962c8a/out/librustc_hash-36c8914b2a962c8a.rmeta: /Users/lzy/pro/UserFB/workspace/C01165/attempts/20261210T163237955088Z/cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.4/src/lib.rs /Users/lzy/pro/UserFB/workspace/C01165/attempts/20261210T163237955088Z/cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.4/src/seeded_state.rs
+
+/Users/lzy/pro/UserFB/workspace/C01165/attempts/20261210T163237955088Z/cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.4/src/lib.rs:
+/Users/lzy/pro/UserFB/workspace/C01165/attempts/20261210T163237955088Z/cache/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.4/src/seeded_state.rs:
