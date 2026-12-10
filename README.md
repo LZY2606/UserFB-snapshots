@@ -40,9 +40,10 @@ func main() {
 
 The existing Go library that has a comparable implementation of this is
 [`github.com/jmcvetta/randutil`][1], which optimizes for the single operation
-case. In contrast, this library creates a presorted cache optimized for binary
-search, allowing repeated selections from the same set to be significantly
-faster, especially for large data sets.
+case. In contrast, this library builds a presorted alias table (Walker's alias
+method), so each selection is constant time regardless of the number of
+choices, making repeated selections from the same set significantly faster,
+especially for large data sets.
 
 [1]: https://github.com/jmcvetta/randutil
 
@@ -78,5 +79,7 @@ of Go, use weightedrand [v2](https://github.com/mroth/weightedrand/tree/v2).
 
 ## Credits
 
-To better understand the algorithm used in this library (as well as the one used
-in randutil) check out this great blog post: [Weighted random generation in Python](https://eli.thegreenplace.net/2010/01/22/weighted-random-generation-in-python/).
+To better understand the weighted selection algorithms behind this library
+(and the one used in randutil), check out this great blog post: [Weighted
+random generation in Python](https://eli.thegreenplace.net/2010/01/22/weighted-random-generation-in-python/),
+and for the alias method, [Walker's alias method](https://en.wikipedia.org/wiki/Alias_method).
