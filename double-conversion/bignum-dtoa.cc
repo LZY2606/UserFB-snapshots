@@ -34,6 +34,175 @@
 
 namespace double_conversion {
 
+// Powers of five, 5^0 .. 5^27, as 64-bit values. A 53-bit significand times a
+// power of five from this table always fits into 64 bits (see
+// kMaxSignificandTimesPow5 below), which is what makes the exact-decimal
+// fast path below possible.
+static const uint64_t kPow5[] = {
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 00000001),  // 5^0
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 00000005),  // 5^1
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 00000019),  // 5^2
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 0000007d),  // 5^3
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 00000271),  // 5^4
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 00000c35),  // 5^5
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 00003d09),  // 5^6
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 0001312d),  // 5^7
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 0005f5e1),  // 5^8
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 001dcd65),  // 5^9
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 009502f9),  // 5^10
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 02e90edd),  // 5^11
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 0e8d4a51),  // 5^12
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 48c27395),  // 5^13
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000001, 6bcc41e9),  // 5^14
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000007, 1afd498d),  // 5^15
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000023, 86f26fc1),  // 5^16
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x000000b1, a2bc2ec5),  // 5^17
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000378, 2dace9d9),  // 5^18
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00001158, e460913d),  // 5^19
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x000056bc, 75e2d631),  // 5^20
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x0001b1ae, 4d6e2ef5),  // 5^21
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00087867, 8326eac9),  // 5^22
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x002a5a05, 8fc295ed),  // 5^23
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00d3c21b, cecceda1),  // 5^24
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x0422ca8b, 0a00a425),  // 5^25
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x14adf4b7, 320334b9),  // 5^26
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x6765c793, fa10079d),  // 5^27
+};
+
+// floor((2^64 - 1) / 5^q). Multiplying an odd 53-bit significand by 5^q
+// stays within 64 bits exactly when the significand does not exceed this
+// bound.
+static const uint64_t kMaxSignificandTimesPow5[] = {
+  DOUBLE_CONVERSION_UINT64_2PART_C(0xffffffff, ffffffff),  // q=0
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x33333333, 33333333),  // q=1
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x0a3d70a3, d70a3d70),  // q=2
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x020c49ba, 5e353f7c),  // q=3
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x0068db8b, ac710cb2),  // q=4
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x0014f8b5, 88e368f0),  // q=5
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x000431bd, e82d7b63),  // q=6
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x0000d6bf, 94d5e57a),  // q=7
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00002af3, 1dc46118),  // q=8
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000897, 05f4136b),  // q=9
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x000001b7, cdfd9d7b),  // q=10
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000057, f5ff85e5),  // q=11
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000011, 9799812d),  // q=12
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000003, 84b84d09),  // q=13
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, b424dc35),  // q=14
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 24075f3d),  // q=15
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 0734aca5),  // q=16
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 0170ef54),  // q=17
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 0049c977),  // q=18
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 000ec1e4),  // q=19
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 0002f394),  // q=20
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 0000971d),  // q=21
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 00001e39),  // q=22
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 0000060b),  // q=23
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 00000135),  // q=24
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 0000003d),  // q=25
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 0000000c),  // q=26
+  DOUBLE_CONVERSION_UINT64_2PART_C(0x00000000, 00000002),  // q=27
+};
+
+// Exact-decimal fast path for PRECISION mode.
+//
+// A double v > 0 is v = m * 2^e with an integer significand m.  After
+// stripping the trailing binary zeroes from m (making it odd) two cases remain
+// for which v has a short, exactly representable decimal form:
+//
+//   * e >= 0:  v = (m << e), an integer that fits into 64 bits for the values
+//     this path accepts.
+//   * e < 0:   v = m * 5^q / 10^q with q = -e.  For an odd m of at most 53
+//     bits the product m * 5^q still fits into 64 bits as long as q is small
+//     (see kMaxSignificandTimesPow5).
+//
+// In both cases v = W * 10^-q for an integer W that fits into 64 bits, so the
+// digits can be produced with plain 64-bit arithmetic instead of the bignum
+// machinery.  The digits, the rounding (halfway cases round away from zero)
+// and the resulting decimal point are identical to what GenerateCountedDigits
+// produces from the exact rational, which is what makes the substitution
+// safe.
+//
+// Returns false when the value is not of this shape; the caller then falls
+// back to the regular bignum code.
+static bool ExactDecimalDigits(double v,
+                               int requested_digits,
+                               Vector<char> buffer,
+                               int* length,
+                               int* decimal_point) {
+  Double d(v);
+  uint64_t significand = d.Significand();
+  int exponent = d.Exponent();
+  // Strip trailing binary zeroes. The value is unchanged, but the exponent
+  // rises and m becomes odd, which keeps m * 5^q small.
+  while ((significand & 1) == 0) {
+    significand >>= 1;
+    exponent++;
+  }
+
+  uint64_t w;
+  int q;
+  if (exponent >= 0) {
+    if (exponent > 63) return false;
+    if (significand > (DOUBLE_CONVERSION_UINT64_2PART_C(0xffffffff, ffffffff)
+                           >> exponent)) {
+      return false;
+    }
+    w = significand << exponent;
+    q = 0;
+  } else {
+    q = -exponent;
+    if (q > 27) return false;
+    if (significand > kMaxSignificandTimesPow5[q]) return false;
+    w = significand * kPow5[q];
+  }
+
+  // Extract the decimal digits of W, most significant first.
+  char digits[20];
+  int l = 0;
+  do {
+    digits[l++] = static_cast<char>('0' + (w % 10));
+    w /= 10;
+  } while (w != 0);
+  // Reverse into most-significant-first order.
+  for (int i = 0, j = l - 1; i < j; ++i, --j) {
+    char tmp = digits[i];
+    digits[i] = digits[j];
+    digits[j] = tmp;
+  }
+
+  // v = digits * 10^(decimal_point - l), where decimal_point = l - q.
+  int point = l - q;
+  int count = requested_digits;
+  int copied = l < count ? l : count;
+  for (int i = 0; i < copied; ++i) buffer[i] = digits[i];
+  if (count > copied) {
+    for (int i = copied; i < count; ++i) buffer[i] = '0';
+  }
+  // Round halfway cases away from zero. Only the first dropped digit matters:
+  // '5' or more means the remainder is at least half of the last kept unit.
+  if (l > count && digits[count] >= '5') {
+    int i = count - 1;
+    for (;;) {
+      if (i < 0) {
+        // Carry past the top digit: 999..9 + 1 => 1000..0.
+        buffer[0] = '1';
+        ++point;
+        break;
+      }
+      if (buffer[i] != '9') {
+        buffer[i]++;
+        break;
+      }
+      buffer[i] = '0';
+      --i;
+    }
+  }
+  *length = count;
+  *decimal_point = point;
+  return true;
+}
+
+
 static int NormalizedExponent(uint64_t significand, int exponent) {
   DOUBLE_CONVERSION_ASSERT(significand != 0);
   while ((significand & Double::kHiddenBit) == 0) {
@@ -95,6 +264,11 @@ void BignumDtoa(double v, BignumDtoaMode mode, int requested_digits,
     buffer[0] = '\0';
     *length = 0;
     *decimal_point = 0;
+    return;
+  }
+  if (mode == BIGNUM_DTOA_PRECISION &&
+      ExactDecimalDigits(v, requested_digits, buffer, length, decimal_point)) {
+    buffer[*length] = '\0';
     return;
   }
   uint64_t significand;
