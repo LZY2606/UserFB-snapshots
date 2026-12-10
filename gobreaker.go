@@ -201,11 +201,15 @@ func (cb *CircuitBreaker[T]) State() State {
 	return state
 }
 
-// Counts returns internal counters
+// Counts returns internal counters. The rolling window is advanced to the
+// current time first, so a periodic reader observes exactly the requests
+// whose start time is still inside the window and the results that have
+// already returned.
 func (cb *CircuitBreaker[T]) Counts() Counts {
 	cb.mutex.Lock()
 	defer cb.mutex.Unlock()
 
+	cb.currentState(time.Now())
 	return cb.counts.Counts
 }
 

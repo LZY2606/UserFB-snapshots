@@ -13,15 +13,43 @@ var (
 	ErrNoSharedState = errors.New("no shared state")
 )
 
+// SharedEvent result kinds on the wire (JSON shared state).
+const (
+	sharedEventSuccess uint8 = 0
+	sharedEventFailure uint8 = 1
+)
+
+// SharedEvent is one completed success/failure result kept in completion
+// order. Age is the bucket tick in which the request was started.
+type SharedEvent struct {
+	Age  uint64 `json:"age"`
+	Kind uint8  `json:"kind"` // sharedEventSuccess or sharedEventFailure
+}
+
+func toSharedEventKind(kind uint8) uint8 {
+	if kind == eventFailure {
+		return sharedEventFailure
+	}
+	return sharedEventSuccess
+}
+
+func fromSharedEventKind(kind uint8) uint8 {
+	if kind == sharedEventFailure {
+		return eventFailure
+	}
+	return eventSuccess
+}
+
 // SharedState represents the shared state of DistributedCircuitBreaker.
 type SharedState struct {
-	State      State     `json:"state"`
-	Generation uint64    `json:"generation"`
-	Age        uint64    `json:"age"`
-	Counts     Counts    `json:"counts"`
-	Buckets    []Counts  `json:"buckets"`
-	Start      time.Time `json:"start"`
-	Expiry     time.Time `json:"expiry"`
+	State      State         `json:"state"`
+	Generation uint64        `json:"generation"`
+	Age        uint64        `json:"age"`
+	Counts     Counts        `json:"counts"`
+	Buckets    []Counts      `json:"buckets"`
+	Events     []SharedEvent `json:"events,omitempty"`
+	Start      time.Time     `json:"start"`
+	Expiry     time.Time     `json:"expiry"`
 }
 
 // SharedDataStore stores the shared state of DistributedCircuitBreaker.
@@ -149,8 +177,38 @@ func (dcb *DistributedCircuitBreaker[T]) inject(shared SharedState) {
 	dcb.counts.Counts = shared.Counts
 	dcb.counts.age = shared.Age
 	dcb.counts.buckets = copyBuckets(shared.Buckets)
+	dcb.counts.events = eventsFromShared(shared)
+	dcb.counts.rebuildFromEvents()
 	dcb.start = shared.Start
 	dcb.expiry = shared.Expiry
+}
+
+func eventsFromShared(shared SharedState) []resultEvent {
+	if len(shared.Events) > 0 {
+		events := make([]resultEvent, len(shared.Events))
+		for i, event := range shared.Events {
+			events[i] = resultEvent{age: event.Age, kind: fromSharedEventKind(event.Kind)}
+		}
+		return events
+	}
+
+	// Backward compatibility with shared state written by older versions,
+	// which only persisted the aggregate consecutive counters. Reconstruct
+	// the current trailing run at the shared age so a reader keeps reporting
+	// the same run until the window advances or new results arrive.
+	var events []resultEvent
+	if shared.Counts.ConsecutiveFailures > 0 {
+		events = make([]resultEvent, 0, shared.Counts.ConsecutiveFailures)
+		for i := uint32(0); i < shared.Counts.ConsecutiveFailures; i++ {
+			events = append(events, resultEvent{age: shared.Age, kind: eventFailure})
+		}
+	} else if shared.Counts.ConsecutiveSuccesses > 0 {
+		events = make([]resultEvent, 0, shared.Counts.ConsecutiveSuccesses)
+		for i := uint32(0); i < shared.Counts.ConsecutiveSuccesses; i++ {
+			events = append(events, resultEvent{age: shared.Age, kind: eventSuccess})
+		}
+	}
+	return events
 }
 
 func copyBuckets(buckets []Counts) []Counts {
@@ -163,6 +221,18 @@ func copyBuckets(buckets []Counts) []Counts {
 	return counts
 }
 
+func copyEvents(events []resultEvent) []SharedEvent {
+	if len(events) == 0 {
+		return nil
+	}
+
+	copied := make([]SharedEvent, len(events))
+	for i, event := range events {
+		copied[i] = SharedEvent{Age: event.age, Kind: toSharedEventKind(event.kind)}
+	}
+	return copied
+}
+
 func (dcb *DistributedCircuitBreaker[T]) extract() SharedState {
 	dcb.mutex.Lock()
 	defer dcb.mutex.Unlock()
@@ -173,6 +243,7 @@ func (dcb *DistributedCircuitBreaker[T]) extract() SharedState {
 		Age:        dcb.counts.age,
 		Counts:     dcb.counts.Counts,
 		Buckets:    copyBuckets(dcb.counts.buckets),
+		Events:     copyEvents(dcb.counts.liveEvents()),
 		Start:      dcb.start,
 		Expiry:     dcb.expiry,
 	}
