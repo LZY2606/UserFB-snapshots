@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 
+### Changed
+- The bootstrap resampling used to compute confidence intervals is now seeded deterministically from
+  the sample data, so analyzing the same data twice (e.g. with `--load-baseline`) produces identical
+  estimates and confidence intervals instead of varying from run to run.
+- Reduced CPU time and memory allocations of the analysis phase: bootstrap statistics no longer
+  allocate per resample, and the kernel density estimate used for plots only evaluates the sample
+  points that can contribute to the sum.
+
 ## [0.7.0] - 2025-07-25
 - Bump version of criterion-plot to align dependencies.
 

@@ -93,6 +93,21 @@ pub enum Tails {
     Two,
 }
 
+/// Splits `nresamples` resamples into chunks of at most `per_chunk` resamples
+/// each, returning `(chunk_count, per_chunk)`.
+///
+/// Each chunk is resampled from its own deterministically seeded RNG, so the
+/// chunks can be processed in any order - and on any thread pool - without
+/// affecting the resulting bootstrap distributions.
+pub(crate) fn resample_chunks(nresamples: usize) -> (usize, usize) {
+    if nresamples == 0 {
+        return (0, 0);
+    }
+    let chunk_count = (nresamples as f64).sqrt().ceil() as usize;
+    let per_chunk = nresamples.div_ceil(chunk_count);
+    (chunk_count, per_chunk)
+}
+
 fn dot<A>(xs: &[A], ys: &[A]) -> A
 where
     A: Float,
@@ -100,6 +115,18 @@ where
     xs.iter()
         .zip(ys)
         .fold(A::cast(0), |acc, (&x, &y)| acc + x * y)
+}
+
+// NB This function assumes that there are no `NaN`s in the values
+pub(crate) fn compare<T>(a: &T, b: &T) -> std::cmp::Ordering
+where
+    T: PartialOrd,
+{
+    match a.partial_cmp(b) {
+        Some(o) => o,
+        // Arbitrary way to handle NaNs that should never happen
+        None => std::cmp::Ordering::Equal,
+    }
 }
 
 fn sum<A>(xs: &[A]) -> A

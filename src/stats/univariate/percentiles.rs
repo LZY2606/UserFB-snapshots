@@ -1,6 +1,40 @@
 use crate::stats::float::Float;
 use cast::usize;
 
+/// Computes the percentile at `p`% of an already sorted slice.
+///
+/// This is the same interpolation that `Percentiles::at` uses; it is exposed
+/// within the crate so that percentiles can be computed on reusable scratch
+/// buffers without allocating a `Percentiles`.
+///
+/// Safety:
+///
+/// - Make sure that `p` is in the range `[0, 100]`
+/// - Make sure that `sorted` is non-empty and sorted in ascending order
+pub(crate) fn percentile_of_sorted<A>(sorted: &[A], p: A) -> A
+where
+    A: Float,
+    usize: cast::From<A, Output = Result<usize, cast::Error>>,
+{
+    let _100 = A::cast(100);
+    debug_assert!(p >= A::cast(0) && p <= _100);
+    debug_assert!(!sorted.is_empty());
+    let len = sorted.len() - 1;
+
+    if p == _100 {
+        sorted[len]
+    } else {
+        let rank = (p / _100) * A::cast(len);
+        let integer = rank.floor();
+        let fraction = rank - integer;
+        let n = usize(integer).unwrap();
+        let &floor = unsafe { sorted.get_unchecked(n) };
+        let &ceiling = unsafe { sorted.get_unchecked(n + 1) };
+
+        floor + (ceiling - floor) * fraction
+    }
+}
+
 /// A "view" into the percentiles of a sample
 pub struct Percentiles<A>(Box<[A]>)
 where
@@ -18,23 +52,7 @@ where
     ///
     /// - Make sure that `p` is in the range `[0, 100]`
     unsafe fn at_unchecked(&self, p: A) -> A {
-        let _100 = A::cast(100);
-        debug_assert!(p >= A::cast(0) && p <= _100);
-        debug_assert!(!self.0.is_empty());
-        let len = self.0.len() - 1;
-
-        if p == _100 {
-            self.0[len]
-        } else {
-            let rank = (p / _100) * A::cast(len);
-            let integer = rank.floor();
-            let fraction = rank - integer;
-            let n = usize(integer).unwrap();
-            let &floor = self.0.get_unchecked(n);
-            let &ceiling = self.0.get_unchecked(n + 1);
-
-            floor + (ceiling - floor) * fraction
-        }
+        percentile_of_sorted(&self.0, p)
     }
 
     /// Returns the percentile at `p`%

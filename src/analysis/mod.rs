@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::path::Path;
 
 use crate::stats::bivariate::regression::Slope;
@@ -34,6 +35,25 @@ macro_rules! elapsed {
 }
 
 mod compare;
+
+thread_local! {
+    // Reusable buffer for the percentile computations in the bootstrap
+    // statistics below. Keeping it around between resamples avoids allocating
+    // a fresh vector for every single resample.
+    static PERCENTILE_SCRATCH: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+}
+
+// Computes the same statistics as `Sample::percentiles`/`median_abs_dev`
+// would, but without allocating per call. The results are bitwise identical.
+fn median_of(sample: &Sample<f64>) -> f64 {
+    PERCENTILE_SCRATCH
+        .with(|scratch| sample.percentile_with_scratch(50.0, &mut scratch.borrow_mut()))
+}
+
+fn median_abs_dev_of(sample: &Sample<f64>, median: f64) -> f64 {
+    PERCENTILE_SCRATCH
+        .with(|scratch| sample.median_abs_dev_with_scratch(median, &mut scratch.borrow_mut()))
+}
 
 // Common analysis procedure
 pub(crate) fn common<M: Measurement, T: ?Sized>(
@@ -301,8 +321,8 @@ fn estimates(avg_times: &Sample<f64>, config: &BenchmarkConfig) -> (Distribution
     fn stats(sample: &Sample<f64>) -> (f64, f64, f64, f64) {
         let mean = sample.mean();
         let std_dev = sample.std_dev(Some(mean));
-        let median = sample.percentiles().median();
-        let mad = sample.median_abs_dev(Some(median));
+        let median = median_of(sample);
+        let mad = median_abs_dev_of(sample, median);
 
         (mean, std_dev, median, mad)
     }

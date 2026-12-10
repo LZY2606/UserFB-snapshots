@@ -18,11 +18,11 @@ impl<'a, A> Resamples<'a, A>
 where
     A: 'a + Float,
 {
-    pub fn new(sample: &'a Sample<A>) -> Resamples<'a, A> {
+    pub fn new(sample: &'a Sample<A>, seed: u128) -> Resamples<'a, A> {
         let slice = sample;
 
         Resamples {
-            rng: new_rng(),
+            rng: new_rng(seed),
             sample: slice,
             stage: None,
         }
@@ -76,7 +76,7 @@ mod test {
             if size > 1 {
                 let v: Vec<_> = (0..size).map(|i| i as f32).collect();
                 let sample = Sample::new(&v);
-                let mut resamples = Resamples::new(sample);
+                let mut resamples = Resamples::new(sample, 0);
                 let sample = v.iter().map(|&x| x as i64).collect::<HashSet<_>>();
 
                 TestResult::from_bool((0..nresamples).all(|_| {
@@ -99,7 +99,7 @@ mod test {
         let size = 1000;
         let v: Vec<_> = (0..size).map(|i| i as f32).collect();
         let sample = Sample::new(&v);
-        let mut resamples = Resamples::new(sample);
+        let mut resamples = Resamples::new(sample, 0);
 
         // Hypothetically, we might see one duplicate, but more than one is likely to be a bug.
         let mut num_duplicated = 0;

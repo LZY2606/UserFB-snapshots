@@ -96,14 +96,25 @@ fn main() {
             let d = out.join(id).join(dir);
             std::fs::create_dir_all(&d).unwrap();
             std::fs::write(d.join("sample.json"), sample.to_string()).unwrap();
-            std::fs::write(d.join("estimates.json"), placeholder_estimates().to_string()).unwrap();
+            std::fs::write(
+                d.join("estimates.json"),
+                placeholder_estimates().to_string(),
+            )
+            .unwrap();
         }
     }
 
-    let mut args: Vec<String> = ["--bench", "--load-baseline", "new", "--baseline", "before", "--noplot"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let mut args: Vec<String> = [
+        "--bench",
+        "--load-baseline",
+        "new",
+        "--baseline",
+        "before",
+        "--noplot",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
     if let Ok(n) = std::env::var("REANALYZE_NRESAMPLES") {
         args.push("--nresamples".into());
         args.push(n);
@@ -123,7 +134,12 @@ fn main() {
     let mut highs = Vec::new();
     for id in &ids {
         let (lo, pt, hi) = read_change(&out, id);
-        println!("{id}  {:+9.4}  {:+9.4}  {:+9.4}", lo * 100.0, pt * 100.0, hi * 100.0);
+        println!(
+            "{id}  {:+9.4}  {:+9.4}  {:+9.4}",
+            lo * 100.0,
+            pt * 100.0,
+            hi * 100.0
+        );
         lows.push(lo * 100.0);
         highs.push(hi * 100.0);
     }

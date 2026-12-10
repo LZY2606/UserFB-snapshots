@@ -18,9 +18,9 @@ where
     X: 'a + Float,
     Y: 'a + Float,
 {
-    pub fn new(data: Data<'a, X, Y>) -> Resamples<'a, X, Y> {
+    pub fn new(data: Data<'a, X, Y>, seed: u128) -> Resamples<'a, X, Y> {
         Resamples {
-            rng: new_rng(),
+            rng: new_rng(seed),
             data: (data.x(), data.y()),
             stage: None,
         }

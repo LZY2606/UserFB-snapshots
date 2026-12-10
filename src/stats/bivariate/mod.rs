@@ -6,10 +6,13 @@ mod resamples;
 
 use crate::stats::bivariate::resamples::Resamples;
 use crate::stats::float::Float;
+use crate::stats::rand_util::{chunk_seed, SeedHasher, BIVARIATE_STREAM};
+use crate::stats::resample_chunks;
 use crate::stats::tuple::{Tuple, TupledDistributionsBuilder};
 use crate::stats::univariate::Sample;
 #[cfg(feature = "rayon")]
-use rayon::iter::{IntoParallelIterator, ParallelIterator};
+use rayon::prelude::*;
+use std::cmp;
 
 /// Bivariate `(X, Y)` data
 ///
@@ -73,41 +76,35 @@ where
         T::Distributions: Send,
         T::Builder: Send,
     {
+        let (chunk_count, per_chunk) = resample_chunks(nresamples);
+        let base_seed = SeedHasher::new(BIVARIATE_STREAM)
+            .write(self.0)
+            .write(self.1)
+            .finish();
+
+        let chunk = |i: usize| {
+            let start = i * per_chunk;
+            let end = cmp::min(start + per_chunk, nresamples);
+
+            let mut resamples = Resamples::new(*self, chunk_seed(base_seed, i));
+            let mut sub_distributions: T::Builder = TupledDistributionsBuilder::new(end - start);
+
+            for _ in start..end {
+                sub_distributions.push(statistic(resamples.next()));
+            }
+            sub_distributions
+        };
+
         #[cfg(feature = "rayon")]
-        {
-            (0..nresamples)
-                .into_par_iter()
-                .map_init(
-                    || Resamples::new(*self),
-                    |resamples, _| statistic(resamples.next()),
-                )
-                .fold(
-                    || T::Builder::new(0),
-                    |mut sub_distributions, sample| {
-                        sub_distributions.push(sample);
-                        sub_distributions
-                    },
-                )
-                .reduce(
-                    || T::Builder::new(0),
-                    |mut a, mut b| {
-                        a.extend(&mut b);
-                        a
-                    },
-                )
-                .complete()
-        }
+        let chunks: Vec<T::Builder> = (0..chunk_count).into_par_iter().map(chunk).collect();
         #[cfg(not(feature = "rayon"))]
-        {
-            let mut resamples = Resamples::new(*self);
-            (0..nresamples)
-                .map(|_| statistic(resamples.next()))
-                .fold(T::Builder::new(0), |mut sub_distributions, sample| {
-                    sub_distributions.push(sample);
-                    sub_distributions
-                })
-                .complete()
+        let chunks: Vec<T::Builder> = (0..chunk_count).map(chunk).collect();
+
+        let mut distributions = T::Builder::new(nresamples);
+        for mut chunk in chunks {
+            distributions.extend(&mut chunk);
         }
+        distributions.complete()
     }
 
     /// Returns a view into the `X` data

@@ -108,7 +108,7 @@ fn estimates<M: Measurement>(
     fn stats(a: &Sample<f64>, b: &Sample<f64>) -> (f64, f64) {
         (
             a.mean() / b.mean() - 1.,
-            a.percentiles().median() / b.percentiles().median() - 1.,
+            super::median_of(a) / super::median_of(b) - 1.,
         )
     }
 

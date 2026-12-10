@@ -1,7 +1,11 @@
-use std::{mem, ops};
+use std::{cmp, mem, ops};
 
+use crate::stats::compare;
 use crate::stats::float::Float;
+use crate::stats::rand_util::{chunk_seed, SeedHasher, UNIVARIATE_STREAM};
+use crate::stats::resample_chunks;
 use crate::stats::tuple::{Tuple, TupledDistributionsBuilder};
+use crate::stats::univariate::percentiles::percentile_of_sorted;
 use crate::stats::univariate::Percentiles;
 use crate::stats::univariate::Resamples;
 #[cfg(feature = "rayon")]
@@ -114,28 +118,46 @@ where
     where
         usize: cast::From<A, Output = Result<usize, cast::Error>>,
     {
-        use std::cmp::Ordering;
-
-        // NB This function assumes that there are no `NaN`s in the sample
-        fn cmp<T>(a: &T, b: &T) -> Ordering
-        where
-            T: PartialOrd,
-        {
-            match a.partial_cmp(b) {
-                Some(o) => o,
-                // Arbitrary way to handle NaNs that should never happen
-                None => Ordering::Equal,
-            }
-        }
-
         let mut v = self.to_vec().into_boxed_slice();
         #[cfg(feature = "rayon")]
-        v.par_sort_unstable_by(cmp);
+        v.par_sort_unstable_by(compare);
         #[cfg(not(feature = "rayon"))]
-        v.sort_unstable_by(cmp);
+        v.sort_unstable_by(compare);
 
         // NB :-1: to intra-crate privacy rules
         unsafe { mem::transmute(v) }
+    }
+
+    /// Returns the percentile at `p`% of the sample, using `scratch` as a
+    /// reusable buffer to avoid allocating.
+    ///
+    /// The result is identical to `self.percentiles().at(p)`; `scratch` is
+    /// clobbered in the process.
+    pub(crate) fn percentile_with_scratch(&self, p: A, scratch: &mut Vec<A>) -> A
+    where
+        usize: cast::From<A, Output = Result<usize, cast::Error>>,
+    {
+        scratch.clear();
+        scratch.extend_from_slice(self);
+        scratch.sort_unstable_by(compare);
+
+        percentile_of_sorted(scratch, p)
+    }
+
+    /// Returns the median absolute deviation of the sample, using `scratch`
+    /// as a reusable buffer to avoid allocating.
+    ///
+    /// The result is identical to `self.median_abs_dev(Some(median))`;
+    /// `scratch` is clobbered in the process.
+    pub(crate) fn median_abs_dev_with_scratch(&self, median: A, scratch: &mut Vec<A>) -> A
+    where
+        usize: cast::From<A, Output = Result<usize, cast::Error>>,
+    {
+        scratch.clear();
+        scratch.extend(self.iter().map(|&x| (x - median).abs()));
+        scratch.sort_unstable_by(compare);
+
+        percentile_of_sorted(scratch, A::cast(50)) * A::cast(1.4826)
     }
 
     /// Returns the standard deviation of the sample
@@ -211,41 +233,32 @@ where
         T::Distributions: Send,
         T::Builder: Send,
     {
+        let (chunk_count, per_chunk) = resample_chunks(nresamples);
+        let base_seed = SeedHasher::new(UNIVARIATE_STREAM).write(self).finish();
+
+        let chunk = |i: usize| {
+            let start = i * per_chunk;
+            let end = cmp::min(start + per_chunk, nresamples);
+
+            let mut resamples = Resamples::new(self, chunk_seed(base_seed, i));
+            let mut sub_distributions: T::Builder = TupledDistributionsBuilder::new(end - start);
+
+            for _ in start..end {
+                sub_distributions.push(statistic(resamples.next()));
+            }
+            sub_distributions
+        };
+
         #[cfg(feature = "rayon")]
-        {
-            (0..nresamples)
-                .into_par_iter()
-                .map_init(
-                    || Resamples::new(self),
-                    |resamples, _| statistic(resamples.next()),
-                )
-                .fold(
-                    || T::Builder::new(0),
-                    |mut sub_distributions, sample| {
-                        sub_distributions.push(sample);
-                        sub_distributions
-                    },
-                )
-                .reduce(
-                    || T::Builder::new(0),
-                    |mut a, mut b| {
-                        a.extend(&mut b);
-                        a
-                    },
-                )
-                .complete()
-        }
+        let chunks: Vec<T::Builder> = (0..chunk_count).into_par_iter().map(chunk).collect();
         #[cfg(not(feature = "rayon"))]
-        {
-            let mut resamples = Resamples::new(self);
-            (0..nresamples)
-                .map(|_| statistic(resamples.next()))
-                .fold(T::Builder::new(0), |mut sub_distributions, sample| {
-                    sub_distributions.push(sample);
-                    sub_distributions
-                })
-                .complete()
+        let chunks: Vec<T::Builder> = (0..chunk_count).map(chunk).collect();
+
+        let mut distributions = T::Builder::new(nresamples);
+        for mut chunk in chunks {
+            distributions.extend(&mut chunk);
         }
+        distributions.complete()
     }
 
     #[cfg(test)]
@@ -270,5 +283,81 @@ impl<A> ops::Deref for Sample<A> {
 
     fn deref(&self) -> &[A] {
         &self.0
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use quickcheck::quickcheck;
+    use quickcheck::TestResult;
+
+    use crate::stats::univariate::Sample;
+
+    quickcheck! {
+        // The scratch-based percentile must be bitwise identical to the
+        // allocating `percentiles().at(p)`
+        fn percentile_with_scratch(size: u8, start: u8) -> TestResult {
+            let size = size as usize;
+            let start = start as usize;
+            if let Some(v) = crate::stats::test::vec::<f64>(size, start) {
+                let sample = Sample::new(&v[start..]);
+                let percentiles = sample.percentiles();
+                let mut scratch = Vec::new();
+
+                TestResult::from_bool(
+                    [0.0, 2.5, 25.0, 50.0, 75.0, 97.5, 100.0]
+                        .iter()
+                        .all(|&p| {
+                            let expected = percentiles.at(p);
+                            let actual = sample.percentile_with_scratch(p, &mut scratch);
+                            actual.to_bits() == expected.to_bits()
+                        }),
+                )
+            } else {
+                TestResult::discard()
+            }
+        }
+    }
+
+    quickcheck! {
+        // The scratch-based MAD must be bitwise identical to
+        // `median_abs_dev`
+        fn median_abs_dev_with_scratch(size: u8, start: u8) -> TestResult {
+            let size = size as usize;
+            let start = start as usize;
+            if let Some(v) = crate::stats::test::vec::<f64>(size, start) {
+                let sample = Sample::new(&v[start..]);
+                let median = sample.percentiles().median();
+                let expected = sample.median_abs_dev(Some(median));
+                let mut scratch = Vec::new();
+                let actual = sample.median_abs_dev_with_scratch(median, &mut scratch);
+
+                TestResult::from_bool(actual.to_bits() == expected.to_bits())
+            } else {
+                TestResult::discard()
+            }
+        }
+    }
+
+    #[test]
+    fn bootstrap_is_reproducible() {
+        // Bootstrapping the same sample twice must produce identical
+        // distributions
+        let v: Vec<f64> = (0..100).map(|i| (i * i) as f64).collect();
+        let sample = Sample::new(&v);
+
+        let first = sample.bootstrap(1000, |s| (s.mean(), s.std_dev(None)));
+        let second = sample.bootstrap(1000, |s| (s.mean(), s.std_dev(None)));
+
+        assert!(first
+            .0
+            .iter()
+            .map(|&x| x.to_bits())
+            .eq(second.0.iter().map(|&x| x.to_bits())));
+        assert!(first
+            .1
+            .iter()
+            .map(|&x| x.to_bits())
+            .eq(second.1.iter().map(|&x| x.to_bits())));
     }
 }

@@ -3,10 +3,17 @@
 pub mod kernel;
 
 use self::kernel::Kernel;
+use crate::stats::compare;
 use crate::stats::float::Float;
 use crate::stats::univariate::Sample;
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
+
+// The kernel is only evaluated for sample points within this many bandwidths
+// of the estimation point. For the Gaussian kernel, the density at 10
+// bandwidths is exp(-50) / sqrt(2 pi) < 1e-22, so the dropped contributions
+// are far below the resolution of an f64 sum over the sample.
+const WINDOW_BANDWIDTHS: f64 = 10.0;
 
 /// Univariate kernel density estimator
 pub struct Kde<'a, A, K>
@@ -17,6 +24,7 @@ where
     bandwidth: A,
     kernel: K,
     sample: &'a Sample<A>,
+    sorted_sample: Box<[A]>,
 }
 
 impl<'a, A, K> Kde<'a, A, K>
@@ -27,10 +35,17 @@ where
     /// Creates a new kernel density estimator from the `sample`, using a kernel and estimating
     /// the bandwidth using the method `bw`
     pub fn new(sample: &'a Sample<A>, kernel: K, bw: Bandwidth) -> Kde<'a, A, K> {
+        let mut sorted_sample = sample.to_vec().into_boxed_slice();
+        #[cfg(feature = "rayon")]
+        sorted_sample.par_sort_unstable_by(compare);
+        #[cfg(not(feature = "rayon"))]
+        sorted_sample.sort_unstable_by(compare);
+
         Kde {
             bandwidth: bw.estimate(sample),
             kernel,
             sample,
+            sorted_sample,
         }
     }
 
@@ -57,11 +72,16 @@ where
     /// Estimates the probability density of `x`
     pub fn estimate(&self, x: A) -> A {
         let _0 = A::cast(0);
-        let slice = self.sample;
         let h = self.bandwidth;
-        let n = A::cast(slice.len());
+        let n = A::cast(self.sample.len());
 
-        let sum = slice
+        // Only the sample points within `WINDOW_BANDWIDTHS` bandwidths can
+        // contribute to the sum; the rest evaluate to (effectively) zero.
+        let window = A::cast(WINDOW_BANDWIDTHS as f32) * h;
+        let start = self.sorted_sample.partition_point(|&x_i| x_i < x - window);
+        let end = self.sorted_sample.partition_point(|&x_i| x_i <= x + window);
+
+        let sum = self.sorted_sample[start..end]
             .iter()
             .fold(_0, |acc, &x_i| acc + self.kernel.evaluate((x - x_i) / h));
 
