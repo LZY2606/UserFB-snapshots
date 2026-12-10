@@ -181,42 +181,77 @@ def histogramdd(sample, bins, range, weights=None):
     """
 
     if isinstance(sample, np.ndarray):
-        _sample = tuple(np.atleast_2d(sample.T))
+        # The C extension accepts the (N, D) array directly and describes
+        # its columns via pointer/stride/type triples; avoid the per-call
+        # transpose and tuple of atleast_2d views used previously.
+        _sample = sample
+        if _sample.dtype.kind not in NUMERICAL_TYPES:
+            raise TypeError(
+                "input is not or cannot be converted to a numerical array"
+            )
+    elif type(sample) is tuple and len(sample) > 0:
+        # Hottest path: a tuple of existing, at-least-1-D ndarrays needs no
+        # copies or atleast_1d calls; the C extension borrows them directly.
+        all_arrays = True
+        for x in sample:
+            if not isinstance(x, np.ndarray) or x.ndim == 0:
+                all_arrays = False
+                break
+        if all_arrays:
+            _sample = sample
+            for x in _sample:
+                if x.dtype.kind not in NUMERICAL_TYPES:
+                    raise TypeError(
+                        "input is not or cannot be converted to a numerical array"
+                    )
+        else:
+            _sample = None
     else:
-        # handle special case in 1D
+        _sample = None
+
+    if _sample is None:
+        # Lists, tuples containing 0-D arrays or array_like items, and the
+        # 1-D real-scalar case get normalized exactly as before.
         if isinstance(sample[0], numbers.Real):
             _sample = (np.atleast_1d(sample),)
         else:
-            _sample = tuple([np.atleast_1d(x) for x in sample])
-
-    for x in _sample:
-        if x.dtype.kind not in NUMERICAL_TYPES:
-            raise TypeError("input is not or cannot be converted to a numerical array")
-
-    ndim = len(_sample)
-
-    if isinstance(bins, numbers.Integral):
-        _bins = bins * np.ones(ndim, dtype=np.intp)
-    else:
-        _bins = np.array(bins, dtype=np.intp)
-    if len(_bins) != ndim:
-        raise ValueError("number of bin counts does not match number of dimensions")
-    if np.any(_bins <= 0):
-        raise ValueError("all bin numbers should be strictly positive")
-
-    _range = np.zeros((ndim, 2), dtype=np.double)
-
-    if not len(range) == ndim:
-        raise ValueError("number of ranges does not equal number of dimensions")
-    for i, r in enumerate(range):
-        if not len(r) == 2:
-            raise ValueError(
-                "should pass a minimum and maximum value for each dimension"
+            need_convert = any(
+                not isinstance(x, np.ndarray) or x.ndim == 0 for x in sample
             )
-        if r[0] >= r[1]:
-            raise ValueError("each range should be strictly increasing")
-        _range[i][0] = r[0]
-        _range[i][1] = r[1]
+            if need_convert:
+                _sample = tuple(np.atleast_1d(x) for x in sample)
+            else:
+                _sample = tuple(sample)
+        for x in _sample:
+            if x.dtype.kind not in NUMERICAL_TYPES:
+                raise TypeError(
+                    "input is not or cannot be converted to a numerical array"
+                )
+
+    if type(bins) is int:
+        _bins = bins
+    elif isinstance(bins, numbers.Integral):
+        # numpy integer scalars and other Integral implementations
+        _bins = bins
+    else:
+        # The C extension accepts 1-D integer arrays and plain sequences
+        # directly and performs the same length/positivity validation.
+        _bins = bins
+        if isinstance(_bins, np.ndarray):
+            # Mirror the previous np.array(bins, dtype=np.intp): integer
+            # arrays pass through, but float arrays are truncated rather
+            # than rejected by the C layer's safe-cast rule.
+            if not np.can_cast(_bins.dtype, np.intp, casting="safe"):
+                _bins = np.asarray(_bins, dtype=np.intp)
+        elif not isinstance(_bins, (tuple, list)):
+            _bins = np.asarray(_bins, dtype=np.intp)
+
+    # The C extension accepts arrays and plain nested sequences directly
+    # and performs the same shape/monotonicity validation.
+    if isinstance(range, (np.ndarray, tuple, list)):
+        _range = range
+    else:
+        _range = np.asarray(range, dtype=np.double)
 
     if weights is None:
         return _histogramdd(_sample, _bins, _range)

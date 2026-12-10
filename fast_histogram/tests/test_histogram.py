@@ -534,3 +534,108 @@ def test_histogramdd_mismatched_lengths(use_weights):
     w = np.array([1.0, 2.0]) if use_weights else None
     with pytest.raises(RuntimeError, match="Lengths"):
         histogramdd((a, b), bins=10, range=[(0, 10), (0, 10)], weights=w)
+
+
+@pytest.mark.parametrize("dtype", ["<f4", ">f4", "<f8", ">f8"])
+@pytest.mark.parametrize("use_weights", [False, True])
+def test_histogramdd_nan_and_inf_excluded(dtype, use_weights):
+    # Any sample that is NaN or +/-inf in any dimension must never be
+    # counted, matching histogram1d/histogram2d exactly.
+    rng = np.random.default_rng(123)
+    x = rng.normal(size=300).astype(dtype)
+    y = rng.normal(size=300).astype(dtype)
+    x[::37] = np.nan
+    y[::41] = np.nan
+    x[::53] = np.inf
+    y[::59] = -np.inf
+    r = [(-3.0, 3.0), (-3.0, 3.0)]
+    w = rng.normal(size=300) if use_weights else None
+
+    dd = histogramdd((x, y), bins=(12, 12), range=r, weights=w)
+    d2 = histogram2d(x, y, bins=(12, 12), range=r, weights=w)
+    # The reported discrepancy: dd and 2d used to disagree on NaN events.
+    np.testing.assert_array_equal(dd, d2)
+
+    finite = np.isfinite(x) & np.isfinite(y)
+    inside = finite & (x >= -3.0) & (x < 3.0) & (y >= -3.0) & (y < 3.0)
+    if use_weights:
+        assert np.isclose(dd.sum(), w[inside].sum())
+    else:
+        assert dd.sum() == inside.sum()
+
+
+def test_histogramdd_nan_three_dimensions():
+    # A NaN in any one dimension must exclude the whole sample in 3-D.
+    rng = np.random.default_rng(9)
+    ev = rng.normal(size=(200, 3)).astype(np.float32)
+    ev[5, 2] = np.nan
+    ev[6, 0] = np.inf
+    ev[7, 1] = -np.inf
+    r3 = [(-3.0, 3.0), (-3.0, 3.0), (-3.0, 3.0)]
+    h = histogramdd(ev, bins=(8, 8, 8), range=r3)
+    inside = np.isfinite(ev).all(axis=1)
+    for j in range(3):
+        inside &= (ev[:, j] >= -3.0) & (ev[:, j] < 3.0)
+    assert h.sum() == inside.sum()
+    assert h.dtype == np.float64 and h.shape == (8, 8, 8)
+
+
+@pytest.mark.parametrize("dtype", ["<f4", "<f8", ">f4", ">f8", np.int32, np.int64])
+def test_histogramdd_input_forms_equivalent(dtype):
+    rng = np.random.default_rng(7)
+    if np.dtype(dtype).kind == "f":
+        a = rng.normal(size=(250, 3)).astype(dtype)
+    else:
+        a = rng.integers(-3, 4, size=(250, 3)).astype(dtype)
+    bins = (7, 7, 5)
+    r3 = [(-4.0, 4.0), (-4.0, 4.0), (-4.0, 4.0)]
+
+    tuple_form = histogramdd((a[:, 0], a[:, 1], a[:, 2]), bins, r3)
+    array_form = histogramdd(a, bins, r3)
+    f_form = histogramdd(np.asfortranarray(a), bins, r3)
+    list_form = histogramdd([a[:, 0], a[:, 1], a[:, 2]], bins, r3)
+
+    np.testing.assert_array_equal(array_form, tuple_form)
+    np.testing.assert_array_equal(f_form, tuple_form)
+    np.testing.assert_array_equal(list_form, tuple_form)
+    # strided / reversed views of the same data count identically
+    rev = a[::-1]
+    np.testing.assert_array_equal(
+        histogramdd(rev, bins, r3),
+        histogramdd((rev[:, 0].copy(), rev[:, 1].copy(), rev[:, 2].copy()),
+                    bins, r3),
+    )
+    stepped = a[::2]
+    np.testing.assert_array_equal(
+        histogramdd(stepped, bins, r3),
+        histogramdd((stepped[:, 0].copy(), stepped[:, 1].copy(),
+                     stepped[:, 2].copy()), bins, r3),
+    )
+
+
+def test_histogramdd_boundary_placement():
+    # Lower bound is included, upper bound excluded, a value immediately
+    # below the upper edge lands in the final bin.
+    xmin, xmax, nx = -4.0, 4.0, 8
+    x = np.array([xmin, np.nextafter(xmin, np.inf), 0.0,
+                  np.nextafter(xmax, -np.inf), xmax,
+                  np.nextafter(xmax, np.inf)], dtype=np.float64)
+    h = histogramdd((x,), bins=nx, range=[(xmin, xmax)])
+    assert h[0] == 2          # exact lower edge and the next value up
+    assert h[-1] == 1         # value hugging the upper edge
+    assert h.sum() == 4       # the two values >= xmax are excluded
+    # identical arithmetic through the (N, 1) array interface
+    np.testing.assert_array_equal(h, histogramdd(x.reshape(-1, 1), nx,
+                                                 [(xmin, xmax)]))
+
+
+def test_histogramdd_zero_d_and_empty():
+    # 0-D scalar arrays behave like a single-element 1-D array.
+    h = histogramdd(np.array(0.5), bins=10, range=[(0.0, 1.0)])
+    np.testing.assert_array_equal(
+        h, histogram1d(np.array([0.5]), bins=10, range=(0.0, 1.0))
+    )
+    h0 = histogramdd(np.zeros((0, 3), np.float32), bins=(4, 4, 4),
+                     range=[(-1.0, 1.0)] * 3)
+    assert h0.shape == (4, 4, 4) and h0.dtype == np.float64
+    assert np.count_nonzero(h0) == 0
