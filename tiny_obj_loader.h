@@ -5490,14 +5490,21 @@ class StreamReader {
 #endif
 
   StreamReader(const char *buf, size_t length)
-      : buf_(buf), length_(length), idx_(0), line_num_(1), col_num_(1) {}
+      : buf_(buf), length_(length), idx_(0), line_num_(1), col_num_(1),
+        base_(0), total_(length), is_(NULL), stream_done_(true) {}
 
-  // Non-copyable, non-movable: buf_ may point into owned_buf_.
+  // Non-copyable, non-movable: buf_ may point into pending_/owned_buf_.
   StreamReader(const StreamReader &) /* = delete */;
   StreamReader &operator=(const StreamReader &) /* = delete */;
 
-  // Build from std::istream by reading all content into an internal buffer.
-  explicit StreamReader(std::istream &is) : buf_(NULL), length_(0), idx_(0), line_num_(1), col_num_(1) {
+  // Build from std::istream.
+  //
+  // Seeking streams are consumed lazily, in blocks, so the input is never
+  // duplicated in memory as a whole.  The byte-level semantics of the
+  // previous fully-buffered reader are preserved exactly.
+  explicit StreamReader(std::istream &is)
+      : buf_(NULL), length_(0), idx_(0), line_num_(1), col_num_(1),
+        base_(0), total_(0), is_(NULL), stream_done_(false) {
     const size_t max_stream_bytes = TINYOBJLOADER_STREAM_READER_MAX_BYTES;
     std::streampos start_pos = is.tellg();
     bool can_seek = (start_pos != std::streampos(-1));
@@ -5513,8 +5520,6 @@ class StreamReader {
           ss << "input stream too large for this platform (" << remaining_ull
              << " bytes exceeds size_t max " << (std::numeric_limits<size_t>::max)() << ")\n";
           push_error(ss.str());
-          buf_ = "";
-          length_ = 0;
           return;
         }
         size_t remaining_size = static_cast<size_t>(remaining_ull);
@@ -5523,21 +5528,19 @@ class StreamReader {
           ss << "input stream too large (" << remaining_size
              << " bytes exceeds limit " << max_stream_bytes << " bytes)\n";
           push_error(ss.str());
-          buf_ = "";
-          length_ = 0;
           return;
         }
-        owned_buf_.resize(remaining_size);
-        if (remaining_size > 0) {
-          is.read(&owned_buf_[0], static_cast<std::streamsize>(remaining_size));
-        }
-        size_t actually_read = static_cast<size_t>(is.gcount());
-        owned_buf_.resize(actually_read);
+        // Lazy mode: keep the stream and read it on demand.
+        is_ = &is;
+        total_ = remaining_size;
+        return;
       }
+      is.seekg(start_pos);
     }
-    if (!can_seek || owned_buf_.empty()) {
-      // Stream doesn't support seeking, or seek probing failed.
-      if (can_seek) is.seekg(start_pos);
+
+    // Non-seekable stream: read it fully (bounded by the stream limit), as
+    // before.  This keeps exact byte semantics for pipes and custom streams.
+    {
       is.clear();
       std::vector<char> content;
       char chunk[4096];
@@ -5553,8 +5556,6 @@ class StreamReader {
              << " bytes)\n";
           push_error(ss.str());
           owned_buf_.clear();
-          buf_ = "";
-          length_ = 0;
           return;
         }
         content.insert(content.end(), chunk, chunk + n);
@@ -5564,87 +5565,113 @@ class StreamReader {
     }
     buf_ = owned_buf_.empty() ? "" : &owned_buf_[0];
     length_ = owned_buf_.size();
+    total_ = length_;
+    stream_done_ = true;
   }
 
-  bool eof() const { return idx_ >= length_; }
-  size_t tell() const { return idx_; }
-  size_t size() const { return length_; }
+  bool eof() const {
+    materialize();
+    return idx_ >= length_;
+  }
+  size_t tell() const {
+    materialize();
+    return idx_;
+  }
+  size_t size() const {
+    materialize();
+    return total_;
+  }
   size_t line_num() const { return line_num_; }
   size_t col_num() const { return col_num_; }
 
   char peek() const {
+    materialize();
     if (idx_ >= length_) return '\0';
-    return buf_[idx_];
+    return buf_[idx_ - base_];
   }
 
   char get() {
+    materialize();
     if (idx_ >= length_) return '\0';
-    char c = buf_[idx_++];
+    char c = buf_[idx_ - base_];
+    idx_++;
     if (c == '\n') { line_num_++; col_num_ = 1; } else { col_num_++; }
     return c;
   }
 
   void advance(size_t n) {
+    materialize();
     for (size_t i = 0; i < n && idx_ < length_; i++) {
-      if (buf_[idx_] == '\n') { line_num_++; col_num_ = 1; } else { col_num_++; }
+      if (buf_[idx_ - base_] == '\n') { line_num_++; col_num_ = 1; } else { col_num_++; }
       idx_++;
     }
   }
 
   void skip_space() {
-    while (idx_ < length_ && (buf_[idx_] == ' ' || buf_[idx_] == '\t')) {
-      col_num_++;
-      idx_++;
-    }
+    materialize();
+    const char *p = buf_ + (idx_ - base_);
+    size_t rem = length_ - idx_;
+    size_t n = 0;
+    while (n < rem && (p[n] == ' ' || p[n] == '\t')) n++;
+    col_num_ += n;
+    idx_ += n;
   }
 
   void skip_space_and_cr() {
-    while (idx_ < length_ && (buf_[idx_] == ' ' || buf_[idx_] == '\t' || buf_[idx_] == '\r')) {
-      col_num_++;
-      idx_++;
-    }
+    materialize();
+    const char *p = buf_ + (idx_ - base_);
+    size_t rem = length_ - idx_;
+    size_t n = 0;
+    while (n < rem && (p[n] == ' ' || p[n] == '\t' || p[n] == '\r')) n++;
+    col_num_ += n;
+    idx_ += n;
   }
 
   void skip_line() {
-    while (idx_ < length_) {
-      char c = buf_[idx_];
-      if (c == '\n') {
-        idx_++;
-        line_num_++;
-        col_num_ = 1;
-        return;
-      }
-      if (c == '\r') {
-        idx_++;
-        if (idx_ < length_ && buf_[idx_] == '\n') {
-          idx_++;
-        }
-        line_num_++;
-        col_num_ = 1;
-        return;
-      }
-      col_num_++;
+    materialize();
+    const char *p = buf_ + (idx_ - base_);
+    size_t rem = length_ - idx_;
+    size_t n = 0;
+    char c = 0;
+    while (n < rem) {
+      c = p[n];
+      if (c == '\n' || c == '\r') break;
+      n++;
+    }
+    if (n >= rem) {
+      // Still inside the buffered window: the rest of it is the line.
+      col_num_ += n;
+      idx_ += n;
+      return;
+    }
+    idx_ += n + 1;
+    if (c == '\r' && idx_ < length_ && buf_[idx_ - base_] == '\n') {
       idx_++;
     }
+    line_num_++;
+    col_num_ = 1;
   }
 
   bool at_line_end() const {
+    materialize();
     if (idx_ >= length_) return true;
-    char c = buf_[idx_];
+    char c = buf_[idx_ - base_];
     return (c == '\n' || c == '\r' || c == '\0');
   }
 
   // Rest of the current line, without advancing.
   std::string peek_line() const {
+    materialize();
     size_t i = idx_;
-    while (i < length_ && buf_[i] != '\n' && buf_[i] != '\r') i++;
-    return std::string(buf_ + idx_, i - idx_);
+    while (i < length_ && buf_[i - base_] != '\n' && buf_[i - base_] != '\r') i++;
+    return std::string(buf_ + (idx_ - base_), i - idx_);
   }
 
   std::string read_line() {
+    materialize();
     std::string result;
     while (idx_ < length_) {
-      char c = buf_[idx_];
+      char c = buf_[idx_ - base_];
       if (c == '\n' || c == '\r') break;
       result += c;
       col_num_++;
@@ -5655,10 +5682,11 @@ class StreamReader {
 
   // Reads a whitespace-delimited token. Used by tests and as a general utility.
   std::string read_token() {
+    materialize();
     skip_space();
     std::string result;
     while (idx_ < length_) {
-      char c = buf_[idx_];
+      char c = buf_[idx_ - base_];
       if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\0') break;
       result += c;
       col_num_++;
@@ -5668,42 +5696,66 @@ class StreamReader {
   }
 
   bool match(const char *prefix, size_t len) const {
+    materialize();
     if (idx_ >= length_ || len > length_ - idx_) return false;
-    return (memcmp(buf_ + idx_, prefix, len) == 0);
+    return (memcmp(buf_ + (idx_ - base_), prefix, len) == 0);
   }
 
   bool char_at(size_t offset, char c) const {
+    materialize();
     if (idx_ >= length_ || offset >= length_ - idx_) return false;
-    return buf_[idx_ + offset] == c;
+    return buf_[idx_ - base_ + offset] == c;
   }
 
   char peek_at(size_t offset) const {
+    materialize();
     if (idx_ >= length_ || offset >= length_ - idx_) return '\0';
-    return buf_[idx_ + offset];
+    return buf_[idx_ - base_ + offset];
   }
 
   const char *current_ptr() const {
+    materialize();
     if (idx_ >= length_) return "";
-    return buf_ + idx_;
+    return buf_ + (idx_ - base_);
   }
 
+  // Bytes left in the whole input (the previous fully-buffered reader
+  // semantics; used by callers for loop bounds).
   size_t remaining() const {
+    materialize();
+    return (idx_ < total_) ? (total_ - idx_) : 0;
+  }
+
+  // Bytes available contiguously in the current window (safe to scan).
+  size_t window_remaining() const {
+    materialize();
     return (idx_ < length_) ? (length_ - idx_) : 0;
+  }
+
+  // Moves the cursor forward over bytes known not to contain '\n'.
+  void advance_plain(size_t n) {
+    size_t avail = (idx_ < length_) ? (length_ - idx_) : 0;
+    if (n > avail) n = avail;
+    col_num_ += n;
+    idx_ += n;
   }
 
   // Returns the full text of the current line (for diagnostic display).
   std::string current_line_text() const {
-    // Scan backward to find line start
+    materialize();
+    // Scan backward to find line start (never before the buffered window).
     size_t line_start = idx_;
-    while (line_start > 0 && buf_[line_start - 1] != '\n' && buf_[line_start - 1] != '\r') {
+    while (line_start > base_ && buf_[line_start - 1 - base_] != '\n' &&
+           buf_[line_start - 1 - base_] != '\r') {
       line_start--;
     }
     // Scan forward to find line end
     size_t line_end = idx_;
-    while (line_end < length_ && buf_[line_end] != '\n' && buf_[line_end] != '\r') {
+    while (line_end < length_ && buf_[line_end - base_] != '\n' &&
+           buf_[line_end - base_] != '\r') {
       line_end++;
     }
-    return std::string(buf_ + line_start, line_end - line_start);
+    return std::string(buf_ + (line_start - base_), line_end - line_start);
   }
 
   // Clang-style formatted error with file:line:col and caret.
@@ -5754,15 +5806,81 @@ class StreamReader {
   void clear_errors() { errors_.clear(); }
 
  private:
-  const char *buf_;
-  size_t length_;
-  size_t idx_;
-  size_t line_num_;
-  size_t col_num_;
+  // Ensure the current byte (idx_) is present in the buffered window.
+  //
+  // For a lazy std::istream, input is read in large blocks and the window
+  // exposed to the parser always ends immediately after a line terminator
+  // (or at EOF), so a token can never straddle two windows; parsing stays
+  // byte-for-byte identical to the previous fully-buffered reader.  The
+  // window is a *view* into the read buffer (no copy per window): the
+  // consumed prefix is compacted away only when the buffer is refilled.
+  void materialize() const {
+    if (is_ == NULL || idx_ < length_) return;
+    if (stream_done_ && pending_pos_ >= pending_.size()) {
+      length_ = idx_;
+      return;
+    }
+    // All of pending_[0, pending_pos_) has been consumed.  Discard it so the
+    // buffer starts at the logical byte `idx_` (= `base_`).
+    if (pending_pos_ > 0) {
+      pending_.erase(0, pending_pos_);
+      pending_pos_ = 0;
+    }
+    base_ = idx_;
+    for (;;) {
+      size_t pos = pending_.find_last_of("\r\n");
+      if (pos != std::string::npos) {
+        size_t end = pos + 1;
+        // A trailing '\r' may be the first half of a CRLF pair; if the next
+        // byte is not buffered yet, read on so the pair stays together.
+        if (pending_[pos] == '\r' && end == pending_.size() && !stream_done_) {
+          readBlock();
+          continue;
+        }
+        pending_pos_ = end;
+        break;
+      }
+      if (stream_done_) {
+        // Final line without a terminator: expose the remaining bytes.
+        pending_pos_ = pending_.size();
+        break;
+      }
+      readBlock();
+    }
+    buf_ = pending_.empty() ? "" : &pending_[0];
+    length_ = base_ + pending_pos_;
+  }
+
+  // Appends the next block of raw bytes to pending_.
+  void readBlock() const {
+    // Compact the consumed prefix before growing the buffer.
+    if (pending_pos_ > 0) {
+      pending_.erase(0, pending_pos_);
+      pending_pos_ = 0;
+    }
+    const size_t kBlockSize = 65536;
+    size_t old_size = pending_.size();
+    pending_.resize(old_size + kBlockSize);
+    is_->read(&pending_[old_size], static_cast<std::streamsize>(kBlockSize));
+    std::streamsize got = is_->gcount();
+    pending_.resize(old_size + (got > 0 ? static_cast<size_t>(got) : 0));
+    if (got < static_cast<std::streamsize>(kBlockSize)) stream_done_ = true;
+  }
+
+  mutable const char *buf_;  // current buffered window (points into pending_ or owned_buf_)
+  mutable size_t length_;    // absolute end offset of the buffered window
+  mutable size_t idx_;       // absolute cursor position
+  mutable size_t line_num_;
+  mutable size_t col_num_;
+  mutable size_t base_;      // absolute offset of buf_[0]
+  mutable size_t total_;     // known total size when eager, else length_ when done
+  std::istream *is_;         // lazy source (NULL when fully buffered)
+  mutable bool stream_done_;
+  mutable std::string pending_;
+  mutable size_t pending_pos_ = 0;
   std::vector<char> owned_buf_;
   std::vector<std::string> errors_;
 };
-
 #ifdef TINYOBJLOADER_USE_MMAP
 // RAII wrapper for memory-mapped file I/O.
 // Opens a file and maps it into memory; the mapping is released on destruction.
@@ -5867,6 +5985,12 @@ struct vertex_index_t {
 
 // Internal data structure for face representation
 // index + smoothing group.
+//
+// Faces are stored in a flat arena (`PrimGroup::face_indices` plus the
+// per-face `face_record_t` table) so that a file with millions of faces does
+// not perform one heap allocation per face.  `vertex_indices` is a small
+// inline buffer used by the polygon triangulation code; it is filled from the
+// arena on demand.
 struct face_t {
   unsigned int
       smoothing_group_id;  // smoothing group id. 0 = smoothing groupd is off.
@@ -5874,6 +5998,22 @@ struct face_t {
   std::vector<vertex_index_t> vertex_indices;  // face vertex indices.
 
   face_t() : smoothing_group_id(0), pad_(0) {}
+};
+
+// Per-face record in the flat face arena.  `offset`/`count` locate the face's
+// vertex_index_t entries in PrimGroup::face_indices.
+struct face_record_t {
+  // Compact 32-bit fields: offsets are bounded by the number of face index
+  // entries, which is bounded by the 256 MiB input limit.
+  uint32_t offset;
+  uint32_t count;
+  unsigned int smoothing_group_id;
+
+  face_record_t() : offset(0), count(0), smoothing_group_id(0) {}
+  face_record_t(size_t o, size_t c, unsigned int sg)
+      : offset(static_cast<uint32_t>(o)),
+        count(static_cast<uint32_t>(c)),
+        smoothing_group_id(sg) {}
 };
 
 // Internal data structure for line representation
@@ -5908,11 +6048,30 @@ struct obj_shape {
 //
 // Manages group of primitives(face, line, points, ...)
 struct PrimGroup {
-  std::vector<face_t> faceGroup;
+  // Flat storage: all face vertex indices of the group, in face order, plus
+  // one record per face.  The buffers are kept across groups (only their size
+  // is reset) so repeated `g`/`usemtl` switches do not reallocate.
+  std::vector<vertex_index_t> face_indices;
+  size_t face_indices_used;  // number of live entries in face_indices
+  std::vector<face_record_t> faceGroup;
+
+  // Upper bounds on the flattened output of `faceGroup`, accumulated while
+  // parsing so exporting does not need a second pass over the faces.
+  size_t out_face_count;
+  size_t out_index_count;
+
   std::vector<__line_t> lineGroup;
   std::vector<__points_t> pointsGroup;
 
+  PrimGroup()
+      : face_indices_used(0), out_face_count(0), out_index_count(0) {}
+
   void clear() {
+    // Keep face_indices' capacity: a following group reuses the buffer from
+    // the start and overwrites the stale entries.
+    face_indices_used = 0;
+    out_face_count = 0;
+    out_index_count = 0;
     faceGroup.clear();
     lineGroup.clear();
     pointsGroup.clear();
@@ -5921,6 +6080,7 @@ struct PrimGroup {
   bool IsEmpty() const {
     return faceGroup.empty() && lineGroup.empty() && pointsGroup.empty();
   }
+
 
   // TODO(syoyo): bspline, surface, ...
 };
@@ -6587,7 +6747,7 @@ static inline std::string sr_parseString(StreamReader &sr) {
 static inline int sr_parseInt(StreamReader &sr) {
   sr.skip_space();
   const char *start = sr.current_ptr();
-  size_t rem = sr.remaining();
+  size_t rem = sr.window_remaining();
   size_t len = 0;
   while (len < rem) {
     char c = start[len];
@@ -6622,7 +6782,7 @@ static inline int sr_parseInt(StreamReader &sr) {
 static inline real_t sr_parseReal(StreamReader &sr, double default_value = 0.0) {
   sr.skip_space();
   const char *start = sr.current_ptr();
-  size_t rem = sr.remaining();
+  size_t rem = sr.window_remaining();
   size_t len = 0;
   while (len < rem) {
     char c = start[len];
@@ -6640,7 +6800,7 @@ static inline real_t sr_parseReal(StreamReader &sr, double default_value = 0.0) 
 static inline bool sr_parseReal(StreamReader &sr, real_t *out) {
   sr.skip_space();
   const char *start = sr.current_ptr();
-  size_t rem = sr.remaining();
+  size_t rem = sr.window_remaining();
   size_t len = 0;
   while (len < rem) {
     char c = start[len];
@@ -6714,7 +6874,7 @@ static inline bool sr_parseInt(StreamReader &sr, int *out, std::string *err,
                                const std::string &filename) {
   sr.skip_space();
   const char *start = sr.current_ptr();
-  size_t rem = sr.remaining();
+  size_t rem = sr.window_remaining();
   size_t len = 0;
   while (len < rem) {
     char c = start[len];
@@ -6773,7 +6933,7 @@ static inline bool sr_parseReal(StreamReader &sr, real_t *out,
                                  const std::string &filename) {
   sr.skip_space();
   const char *start = sr.current_ptr();
-  size_t rem = sr.remaining();
+  size_t rem = sr.window_remaining();
   size_t len = 0;
   while (len < rem) {
     char c = start[len];
@@ -6890,43 +7050,73 @@ static tag_sizes sr_parseTagTriple(StreamReader &sr) {
   return ts;
 }
 
-static inline int sr_parseIntNoSkip(StreamReader &sr) {
-  const char *start = sr.current_ptr();
-  size_t rem = sr.remaining();
+// Raw (window-direct) integer parse mirroring strtol() + the int range check.
+// `p`/`rem` describe the contiguous window starting at the cursor; `*used` is
+// set to the number of bytes consumed.  Matches the previous
+// strtol(tmp, &end, 10) semantics: a token whose value is out of int range
+// (or that is only a sign) yields 0.
+static inline int sr_scanInt(const char *p, size_t rem, size_t *used) {
   size_t len = 0;
-  if (len < rem && (start[len] == '+' || start[len] == '-')) len++;
-  while (len < rem && start[len] >= '0' && start[len] <= '9') len++;
-  int i = 0;
-  if (len > 0) {
-    char tmp[64];
-    size_t copy_len = len < 63 ? len : 63;
-    if (copy_len != len) {
-      sr.advance(len);
-      return 0;
+  if (len < rem && (p[len] == '+' || p[len] == '-')) len++;
+  while (len < rem && p[len] >= '0' && p[len] <= '9') len++;
+  *used = len;
+  if (len == 0) return 0;
+  size_t digits_start = (p[0] == '+' || p[0] == '-') ? 1 : 0;
+  if (len <= 63 && len > digits_start) {
+    unsigned long long acc = 0;
+    bool overflow = false;
+    for (size_t k = digits_start; k < len; k++) {
+      if (acc > 1844674407370955161ULL) { overflow = true; break; }
+      acc = acc * 10 + static_cast<unsigned long long>(p[k] - '0');
     }
-    memcpy(tmp, start, copy_len);
-    tmp[copy_len] = '\0';
-    errno = 0;
-    char *endptr = NULL;
-    long val = strtol(tmp, &endptr, 10);
-    if (errno == 0 && endptr != tmp && *endptr == '\0' &&
-        val <= (std::numeric_limits<int>::max)() &&
-        val >= (std::numeric_limits<int>::min)()) {
-      i = static_cast<int>(val);
+    if (!overflow) {
+      bool neg = (p[0] == '-');
+      const unsigned long long int_max =
+          static_cast<unsigned long long>((std::numeric_limits<int>::max)());
+      const unsigned long long int_min_abs = int_max + 1ULL;
+      if ((!neg && acc <= int_max) || (neg && acc <= int_min_abs)) {
+        return neg ? static_cast<int>(-static_cast<long long>(acc))
+                   : static_cast<int>(acc);
+      }
     }
   }
-  sr.advance(len);
-  return i;
+  return 0;
+}
+
+static inline int sr_parseIntNoSkip(StreamReader &sr) {
+  const char *p = sr.current_ptr();
+  size_t rem = sr.window_remaining();
+  size_t used = 0;
+  int v = sr_scanInt(p, rem, &used);
+  sr.advance_plain(used);
+  return v;
 }
 
 static inline void sr_skipUntil(StreamReader &sr, const char *delims) {
-  while (!sr.eof()) {
-    char c = sr.peek();
+  const char *p = sr.current_ptr();
+  size_t rem = sr.window_remaining();
+  size_t n = 0;
+  while (n < rem) {
+    char c = p[n];
+    bool stop = false;
     for (const char *d = delims; *d; d++) {
-      if (c == *d) return;
+      if (c == *d) { stop = true; break; }
     }
-    sr.advance(1);
+    if (stop) break;
+    n++;
   }
+  sr.advance_plain(n);
+}
+
+// fixIndex() wrapper whose hot path (a positive, in-range index, which is
+// what large exports overwhelmingly contain) avoids the cold warning code.
+static inline bool sr_fixIndex(int idx, int n, int *ret, bool allow_zero,
+                               const warning_context &context) {
+  if (idx > 0) {
+    *ret = idx - 1;
+    return true;
+  }
+  return fixIndex(idx, n, ret, allow_zero, context);
 }
 
 static bool sr_parseTriple(StreamReader &sr, int vsize, int vnsize, int vtsize,
@@ -6936,7 +7126,7 @@ static bool sr_parseTriple(StreamReader &sr, int vsize, int vnsize, int vtsize,
   vertex_index_t vi(-1);
 
   sr.skip_space();
-  if (!fixIndex(sr_parseIntNoSkip(sr), vsize, &vi.v_idx, false, context)) {
+  if (!sr_fixIndex(sr_parseIntNoSkip(sr), vsize, &vi.v_idx, false, context)) {
     return false;
   }
 
@@ -6950,7 +7140,7 @@ static bool sr_parseTriple(StreamReader &sr, int vsize, int vnsize, int vtsize,
   // i//k
   if (!sr.eof() && sr.peek() == '/') {
     sr.advance(1);
-    if (!fixIndex(sr_parseIntNoSkip(sr), vnsize, &vi.vn_idx, true, context)) {
+    if (!sr_fixIndex(sr_parseIntNoSkip(sr), vnsize, &vi.vn_idx, true, context)) {
       return false;
     }
     sr_skipUntil(sr, "/ \t\r\n");
@@ -6959,7 +7149,7 @@ static bool sr_parseTriple(StreamReader &sr, int vsize, int vnsize, int vtsize,
   }
 
   // i/j/k or i/j
-  if (!fixIndex(sr_parseIntNoSkip(sr), vtsize, &vi.vt_idx, true, context)) {
+  if (!sr_fixIndex(sr_parseIntNoSkip(sr), vtsize, &vi.vt_idx, true, context)) {
     return false;
   }
 
@@ -6971,12 +7161,89 @@ static bool sr_parseTriple(StreamReader &sr, int vsize, int vnsize, int vtsize,
 
   // i/j/k
   sr.advance(1);
-  if (!fixIndex(sr_parseIntNoSkip(sr), vnsize, &vi.vn_idx, true, context)) {
+  if (!sr_fixIndex(sr_parseIntNoSkip(sr), vnsize, &vi.vn_idx, true, context)) {
     return false;
   }
   sr_skipUntil(sr, "/ \t\r\n");
 
   (*ret) = vi;
+  return true;
+}
+
+// One index field of a face triple, already scanned out of the window.
+// Returns false when the field needs the generic parser's attention (a
+// trailing non-separator, an empty or out-of-int-range field, or a
+// non-positive index that fixIndex() has to resolve or warn about).
+static inline bool sr_fieldFast(const char *p, size_t rem, size_t *used,
+                                int *value) {
+  if (rem == 0) return false;
+  size_t u = 0;
+  int v = sr_scanInt(p, rem, &u);
+  if (u == 0) return false;
+  // Only a clean separator may follow the digits; anything else is consumed
+  // by sr_skipUntil() in the generic parser and can change how the following
+  // fields are read, so those cases go through the generic path.
+  if (u < rem) {
+    char c = p[u];
+    if (c != '/' && c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+      return false;
+    }
+  }
+  // Non-positive indices need fixIndex()'s warning/relative handling.
+  if (v <= 0) return false;
+  *used = u;
+  *value = v;
+  return true;
+}
+
+// Fast face-index triple parser.  It scans the three integer fields directly
+// out of the contiguous window and only falls back to the generic
+// sr_parseTriple() (which also emits warnings) for the rare fields that need
+// it.  Cursor movement and warning order are identical to sr_parseTriple().
+static bool sr_parseTripleFast(StreamReader &sr, int vsize, int vnsize,
+                               int vtsize, vertex_index_t *ret,
+                               const warning_context &context) {
+  if (!ret) return false;
+
+  const char *p = sr.current_ptr();
+  size_t rem = sr.window_remaining();
+  size_t used = 0;
+  while (used < rem && (p[used] == ' ' || p[used] == '\t')) used++;
+  int vals[3] = {0, 0, 0};
+  int nfields = 0;      // number of '/' separated fields actually present
+  bool trailing_slash = false;
+  bool fast = true;
+  for (int f = 0; f < 3 && used < rem; f++) {
+    int v = 0;
+    size_t u = 0;
+    if (!sr_fieldFast(p + used, rem - used, &u, &v)) { fast = false; break; }
+    vals[f] = v;
+    used += u;
+    nfields = f + 1;
+    if (used < rem && p[used] == '/') {
+      used++;
+      trailing_slash = true;
+    } else {
+      trailing_slash = false;
+      break;
+    }
+  }
+  if (!fast || trailing_slash) {
+    // The cursor has not moved yet; let the generic parser reproduce the
+    // exact byte-level behaviour (warnings, junk skipping, error positions).
+    return sr_parseTriple(sr, vsize, vnsize, vtsize, ret, context);
+  }
+  sr.advance_plain(used);
+
+  vertex_index_t vi(-1);
+  if (!sr_fixIndex(vals[0], vsize, &vi.v_idx, false, context)) return false;
+  if (nfields >= 2) {
+    if (!sr_fixIndex(vals[1], vtsize, &vi.vt_idx, true, context)) return false;
+  }
+  if (nfields >= 3) {
+    if (!sr_fixIndex(vals[2], vnsize, &vi.vn_idx, true, context)) return false;
+  }
+  *ret = vi;
   return true;
 }
 
@@ -7218,6 +7485,18 @@ inline TinyObjPoint WorldToLocal(const TinyObjPoint &a, const TinyObjPoint &u,
   return TinyObjPoint(dot(a, u), dot(a, v), dot(a, w));
 }
 
+// Grow `v` to hold at least `needed` elements without shrinking it.
+// Geometric growth keeps appends amortized O(1) and bounds the transient
+// copy much better than element-wise growth would.
+template <typename T>
+static inline void shape_reserve(std::vector<T> &v, size_t needed) {
+  if (needed <= v.capacity()) return;
+  // Geometric growth for amortized O(1) appends (and a much smaller
+  // transient copy than growing one element at a time would need).
+  size_t grown = v.capacity() ? v.capacity() + (v.capacity() >> 1) : 1024;
+  v.reserve(grown > needed ? grown : needed);
+}
+
 // TODO(syoyo): refactor function.
 static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
                                 const std::vector<tag_t> &tags,
@@ -7232,11 +7511,49 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
 
   // polygon
   if (!prim_group.faceGroup.empty()) {
+    // Reserve the flattened output up front.  Exact-capacity growth avoids
+    // the large transient spike a geometric-growth sequence would create on
+    // files that consist of a single huge group.
+    {
+      // Bounds accumulated while parsing this face group (exact for the
+      // common triangulation path; a slight overestimate otherwise).
+      size_t max_indices = prim_group.out_index_count;
+      size_t max_faces = prim_group.out_face_count;
+      if (!triangulate) {
+        // Without triangulation each face emits its vertices as one face;
+        // the parsed counters assume triangulated output, so recompute the
+        // (cheap) exact bounds from the record table.
+        max_indices = 0;
+        max_faces = 0;
+        for (size_t i = 0; i < prim_group.faceGroup.size(); i++) {
+          size_t n = prim_group.faceGroup[i].count;
+          if (n < 3) continue;
+          max_faces++;
+          max_indices += n;
+        }
+      }
+      // Amortized geometric growth: single-group files start from empty and
+      // reserve once; repeated material flushes into one shape keep using
+      // the larger of the amortized and required capacity.
+      shape_reserve(shape->mesh.indices,
+                    shape->mesh.indices.size() + max_indices);
+      shape_reserve(shape->mesh.num_face_vertices,
+                    shape->mesh.num_face_vertices.size() + max_faces);
+      shape_reserve(shape->mesh.material_ids,
+                    shape->mesh.material_ids.size() + max_faces);
+      shape_reserve(shape->mesh.smoothing_group_ids,
+                    shape->mesh.smoothing_group_ids.size() + max_faces);
+    }
     // Flatten vertices and indices
     for (size_t i = 0; i < prim_group.faceGroup.size(); i++) {
-      const face_t &face = prim_group.faceGroup[i];
+      const face_record_t &record = prim_group.faceGroup[i];
+      const vertex_index_t *fi =
+          prim_group.face_indices.empty()
+              ? NULL
+              : &prim_group.face_indices[0] + record.offset;
+      const unsigned int smoothing_group_id = record.smoothing_group_id;
 
-      size_t npolys = face.vertex_indices.size();
+      size_t npolys = record.count;
 
       if (npolys < 3) {
         // Face must have 3+ vertices.
@@ -7248,10 +7565,10 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
 
       if (triangulate && npolys != 3) {
         if (npolys == 4) {
-          vertex_index_t i0 = face.vertex_indices[0];
-          vertex_index_t i1 = face.vertex_indices[1];
-          vertex_index_t i2 = face.vertex_indices[2];
-          vertex_index_t i3 = face.vertex_indices[3];
+          vertex_index_t i0 = fi[0];
+          vertex_index_t i1 = fi[1];
+          vertex_index_t i2 = fi[2];
+          vertex_index_t i3 = fi[3];
 
           if (i0.v_idx < 0 || i1.v_idx < 0 || i2.v_idx < 0 || i3.v_idx < 0) {
             if (warn) {
@@ -7358,8 +7675,8 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
           shape->mesh.material_ids.push_back(material_id);
           shape->mesh.material_ids.push_back(material_id);
 
-          shape->mesh.smoothing_group_ids.push_back(face.smoothing_group_id);
-          shape->mesh.smoothing_group_ids.push_back(face.smoothing_group_id);
+          shape->mesh.smoothing_group_ids.push_back(smoothing_group_id);
+          shape->mesh.smoothing_group_ids.push_back(smoothing_group_id);
 
         } else {
 #ifdef TINYOBJLOADER_USE_MAPBOX_EARCUT
@@ -7367,7 +7684,7 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
           {
             bool valid_poly = true;
             for (size_t k = 0; k < npolys; ++k) {
-              size_t vi = size_t(face.vertex_indices[k].v_idx);
+              size_t vi = size_t(fi[k].v_idx);
               if ((3 * vi + 2) >= v.size()) {
                 valid_poly = false;
                 break;
@@ -7381,18 +7698,18 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
             }
           }
 
-          vertex_index_t i0 = face.vertex_indices[0];
+          vertex_index_t i0 = fi[0];
           vertex_index_t i0_2 = i0;
 
           // TMW change: Find the normal axis of the polygon using Newell's
           // method
           TinyObjPoint n;
           for (size_t k = 0; k < npolys; ++k) {
-            i0 = face.vertex_indices[k % npolys];
+            i0 = fi[k % npolys];
             size_t vi0 = size_t(i0.v_idx);
 
             size_t j = (k + 1) % npolys;
-            i0_2 = face.vertex_indices[j];
+            i0_2 = fi[j];
             size_t vi0_2 = size_t(i0_2.v_idx);
 
             real_t v0x = v[vi0 * 3 + 0];
@@ -7450,7 +7767,7 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
 
           // Fill polygon data(facevarying vertices).
           for (size_t k = 0; k < npolys; k++) {
-            i0 = face.vertex_indices[k];
+            i0 = fi[k];
             size_t vi0 = size_t(i0.v_idx);
 
             assert(((3 * vi0 + 2) < v.size()));
@@ -7475,21 +7792,21 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
           for (size_t k = 0; k < indices.size() / 3; k++) {
             {
               index_t idx0, idx1, idx2;
-              idx0.vertex_index = face.vertex_indices[indices[3 * k + 0]].v_idx;
+              idx0.vertex_index = fi[indices[3 * k + 0]].v_idx;
               idx0.normal_index =
-                  face.vertex_indices[indices[3 * k + 0]].vn_idx;
+                  fi[indices[3 * k + 0]].vn_idx;
               idx0.texcoord_index =
-                  face.vertex_indices[indices[3 * k + 0]].vt_idx;
-              idx1.vertex_index = face.vertex_indices[indices[3 * k + 1]].v_idx;
+                  fi[indices[3 * k + 0]].vt_idx;
+              idx1.vertex_index = fi[indices[3 * k + 1]].v_idx;
               idx1.normal_index =
-                  face.vertex_indices[indices[3 * k + 1]].vn_idx;
+                  fi[indices[3 * k + 1]].vn_idx;
               idx1.texcoord_index =
-                  face.vertex_indices[indices[3 * k + 1]].vt_idx;
-              idx2.vertex_index = face.vertex_indices[indices[3 * k + 2]].v_idx;
+                  fi[indices[3 * k + 1]].vt_idx;
+              idx2.vertex_index = fi[indices[3 * k + 2]].v_idx;
               idx2.normal_index =
-                  face.vertex_indices[indices[3 * k + 2]].vn_idx;
+                  fi[indices[3 * k + 2]].vn_idx;
               idx2.texcoord_index =
-                  face.vertex_indices[indices[3 * k + 2]].vt_idx;
+                  fi[indices[3 * k + 2]].vt_idx;
 
               shape->mesh.indices.push_back(idx0);
               shape->mesh.indices.push_back(idx1);
@@ -7498,21 +7815,21 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
               shape->mesh.num_face_vertices.push_back(3);
               shape->mesh.material_ids.push_back(material_id);
               shape->mesh.smoothing_group_ids.push_back(
-                  face.smoothing_group_id);
+                  smoothing_group_id);
             }
           }
 
 #else  // Built-in ear clipping triangulation
-          vertex_index_t i0 = face.vertex_indices[0];
+          vertex_index_t i0 = fi[0];
           vertex_index_t i1(-1);
-          vertex_index_t i2 = face.vertex_indices[1];
+          vertex_index_t i2 = fi[1];
 
           // find the two axes to work in
           size_t axes[2] = {1, 2};
           for (size_t k = 0; k < npolys; ++k) {
-            i0 = face.vertex_indices[(k + 0) % npolys];
-            i1 = face.vertex_indices[(k + 1) % npolys];
-            i2 = face.vertex_indices[(k + 2) % npolys];
+            i0 = fi[(k + 0) % npolys];
+            i1 = fi[(k + 1) % npolys];
+            i2 = fi[(k + 2) % npolys];
             size_t vi0 = size_t(i0.v_idx);
             size_t vi1 = size_t(i1.v_idx);
             size_t vi2 = size_t(i2.v_idx);
@@ -7561,7 +7878,8 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
             }
           }
 
-          face_t remainingFace = face;  // copy
+          // Copy-only working set for ear clipping.
+          std::vector<vertex_index_t> remainingFace(fi, fi + npolys);
           size_t guess_vert = 0;
           vertex_index_t ind[3];
           real_t vx[3];
@@ -7569,16 +7887,15 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
 
           // How many iterations can we do without decreasing the remaining
           // vertices.
-          size_t remainingIterations = face.vertex_indices.size();
-          size_t previousRemainingVertices =
-              remainingFace.vertex_indices.size();
+          size_t remainingIterations = npolys;
+          size_t previousRemainingVertices = remainingFace.size();
 
-          while (remainingFace.vertex_indices.size() > 3 &&
+          while (remainingFace.size() > 3 &&
                  remainingIterations > 0) {
             // std::cout << "remainingIterations " << remainingIterations <<
             // "\n";
 
-            npolys = remainingFace.vertex_indices.size();
+            npolys = remainingFace.size();
             if (guess_vert >= npolys) {
               guess_vert -= npolys;
             }
@@ -7594,7 +7911,7 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
             }
 
             for (size_t k = 0; k < 3; k++) {
-              ind[k] = remainingFace.vertex_indices[(guess_vert + k) % npolys];
+              ind[k] = remainingFace[(guess_vert + k) % npolys];
               size_t vi = size_t(ind[k].v_idx);
               if (((vi * 3 + axes[0]) >= v.size()) ||
                   ((vi * 3 + axes[1]) >= v.size())) {
@@ -7635,13 +7952,13 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
             for (size_t otherVert = 3; otherVert < npolys; ++otherVert) {
               size_t idx = (guess_vert + otherVert) % npolys;
 
-              if (idx >= remainingFace.vertex_indices.size()) {
+              if (idx >= remainingFace.size()) {
                 // std::cout << "???0\n";
                 // ???
                 continue;
               }
 
-              size_t ovi = size_t(remainingFace.vertex_indices[idx].v_idx);
+              size_t ovi = size_t(remainingFace[idx].v_idx);
 
               if (((ovi * 3 + axes[0]) >= v.size()) ||
                   ((ovi * 3 + axes[1]) >= v.size())) {
@@ -7684,25 +8001,23 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
               shape->mesh.num_face_vertices.push_back(3);
               shape->mesh.material_ids.push_back(material_id);
               shape->mesh.smoothing_group_ids.push_back(
-                  face.smoothing_group_id);
+                  smoothing_group_id);
             }
 
             // remove v1 from the list
             size_t removed_vert_index = (guess_vert + 1) % npolys;
             while (removed_vert_index + 1 < npolys) {
-              remainingFace.vertex_indices[removed_vert_index] =
-                  remainingFace.vertex_indices[removed_vert_index + 1];
+              remainingFace[removed_vert_index] =
+                  remainingFace[removed_vert_index + 1];
               removed_vert_index += 1;
             }
-            remainingFace.vertex_indices.pop_back();
+            remainingFace.pop_back();
           }
 
-          // std::cout << "remainingFace.vi.size = " <<
-          // remainingFace.vertex_indices.size() << "\n";
-          if (remainingFace.vertex_indices.size() == 3) {
-            i0 = remainingFace.vertex_indices[0];
-            i1 = remainingFace.vertex_indices[1];
-            i2 = remainingFace.vertex_indices[2];
+          if (remainingFace.size() == 3) {
+            i0 = remainingFace[0];
+            i1 = remainingFace[1];
+            i2 = remainingFace[2];
             {
               index_t idx0, idx1, idx2;
               idx0.vertex_index = i0.v_idx;
@@ -7722,7 +8037,7 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
               shape->mesh.num_face_vertices.push_back(3);
               shape->mesh.material_ids.push_back(material_id);
               shape->mesh.smoothing_group_ids.push_back(
-                  face.smoothing_group_id);
+                  smoothing_group_id);
             }
           }
 #endif
@@ -7730,9 +8045,9 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
       } else {
         for (size_t k = 0; k < npolys; k++) {
           index_t idx;
-          idx.vertex_index = face.vertex_indices[k].v_idx;
-          idx.normal_index = face.vertex_indices[k].vn_idx;
-          idx.texcoord_index = face.vertex_indices[k].vt_idx;
+          idx.vertex_index = fi[k].v_idx;
+          idx.normal_index = fi[k].vn_idx;
+          idx.texcoord_index = fi[k].vt_idx;
           shape->mesh.indices.push_back(idx);
         }
 
@@ -7740,7 +8055,7 @@ static bool exportGroupsToShape(shape_t *shape, const PrimGroup &prim_group,
             static_cast<unsigned int>(npolys));
         shape->mesh.material_ids.push_back(material_id);  // per face
         shape->mesh.smoothing_group_ids.push_back(
-            face.smoothing_group_id);  // per face
+            smoothing_group_id);  // per face
       }
     }
 
@@ -8523,6 +8838,12 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
   int greatest_vn_idx = -1;
   int greatest_vt_idx = -1;
 
+  // Running start of the next face's vertices in prim_group.face_indices.
+  // Unlike the per-group offset in face_record_t, this never rewinds when a
+  // material switch flushes the current (face-only) group, so parsing keeps
+  // appending instead of overwriting already-exported data.
+  size_t face_start = 0;
+
   shape_t shape;
 
   bool found_all_colors = true;
@@ -8611,10 +8932,8 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
       skin_weight_t sw;
       sw.vertex_id = vid;
 
-      size_t vw_loop_max = sr.remaining() + 1;
-      size_t vw_loop_iter = 0;
-      while (!sr.at_line_end() && sr.peek() != '#' &&
-             vw_loop_iter < vw_loop_max) {
+      while (!sr.at_line_end() &&
+             !sr.eof() && sr.peek() != '#') {
         real_t j, w;
         sr_parseReal2(&j, &w, sr, -1.0);
 
@@ -8640,7 +8959,6 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
 
         sw.weightValues.push_back(jw);
         sr.skip_space_and_cr();
-        vw_loop_iter++;
       }
 
       vw.push_back(sw);
@@ -8656,10 +8974,8 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
 
       __line_t line;
 
-      size_t l_loop_max = sr.remaining() + 1;
-      size_t l_loop_iter = 0;
-      while (!sr.at_line_end() && sr.peek() != '#' &&
-             l_loop_iter < l_loop_max) {
+      while (!sr.at_line_end() &&
+             !sr.eof() && sr.peek() != '#') {
         vertex_index_t vi;
         if (!sr_parseTriple(sr, size_to_int(v.size() / 3),
                          size_to_int(vn.size() / 3),
@@ -8673,7 +8989,6 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
 
         line.vertex_indices.push_back(vi);
         sr.skip_space_and_cr();
-        l_loop_iter++;
       }
 
       prim_group.lineGroup.push_back(line);
@@ -8687,10 +9002,8 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
 
       __points_t pts;
 
-      size_t p_loop_max = sr.remaining() + 1;
-      size_t p_loop_iter = 0;
-      while (!sr.at_line_end() && sr.peek() != '#' &&
-             p_loop_iter < p_loop_max) {
+      while (!sr.at_line_end() &&
+             !sr.eof() && sr.peek() != '#') {
         vertex_index_t vi;
         if (!sr_parseTriple(sr, size_to_int(v.size() / 3),
                          size_to_int(vn.size() / 3),
@@ -8704,7 +9017,6 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
 
         pts.vertex_indices.push_back(vi);
         sr.skip_space_and_cr();
-        p_loop_iter++;
       }
 
       prim_group.pointsGroup.push_back(pts);
@@ -8717,19 +9029,15 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
       sr.advance(2);
       sr.skip_space();
 
-      face_t face;
+      size_t face_offset = face_start;
+      size_t face_end = face_offset;
 
-      face.smoothing_group_id = current_smoothing_id;
-      face.vertex_indices.reserve(3);
-
-      size_t f_loop_max = sr.remaining() + 1;
-      size_t f_loop_iter = 0;
-      while (!sr.at_line_end() && sr.peek() != '#' &&
-             f_loop_iter < f_loop_max) {
+      while (!sr.at_line_end() &&
+             !sr.eof() && sr.peek() != '#') {
         vertex_index_t vi;
-        if (!sr_parseTriple(sr, size_to_int(v.size() / 3),
-                         size_to_int(vn.size() / 3),
-                         size_to_int(vt.size() / 2), &vi, context)) {
+        if (!sr_parseTripleFast(sr, size_to_int(v.size() / 3),
+                                size_to_int(vn.size() / 3),
+                                size_to_int(vt.size() / 2), &vi, context)) {
           if (err) {
             (*err) += sr.format_error(filename,
                 "failed to parse `f' line (invalid vertex index)");
@@ -8743,12 +9051,27 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
         greatest_vt_idx =
             greatest_vt_idx > vi.vt_idx ? greatest_vt_idx : vi.vt_idx;
 
-        face.vertex_indices.push_back(vi);
+        if (face_end < prim_group.face_indices.size()) {
+          prim_group.face_indices[face_end] = vi;
+        } else {
+          prim_group.face_indices.push_back(vi);
+        }
+        face_end++;
         sr.skip_space_and_cr();
-        f_loop_iter++;
       }
+      prim_group.face_indices_used = face_end;
+      face_start = face_end;
 
-      prim_group.faceGroup.push_back(face);
+      {
+        size_t n = face_end - face_offset;
+        prim_group.faceGroup.push_back(
+            face_record_t(face_offset, n, current_smoothing_id));
+        if (n >= 3) {
+          size_t out_faces = (n == 3) ? 1 : (n - 2);
+          prim_group.out_face_count += out_faces;
+          prim_group.out_index_count += (n == 3) ? 3 : 3 * out_faces;
+        }
+      }
       sr.skip_line();
       continue;
     }
@@ -8772,6 +9095,9 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
       if (newMaterialId != material) {
         exportGroupsToShape(&shape, prim_group, tags, material, name,
                             triangulate, v, warn);
+        // Face storage is retained for reuse: new faces are appended past
+        // `face_start`, so data already exported is never overwritten and
+        // the capacity is reused across material switches.
         prim_group.faceGroup.clear();
         material = newMaterialId;
       }
@@ -8858,17 +9184,15 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
 
       // material = -1;
       prim_group.clear();
+      face_start = 0;
 
       std::vector<std::string> names;
 
-      size_t g_loop_max = sr.remaining() + 1;
-      size_t g_loop_iter = 0;
-      while (!sr.at_line_end() && sr.peek() != '#' &&
-             g_loop_iter < g_loop_max) {
+      while (!sr.at_line_end() &&
+             !sr.eof() && sr.peek() != '#') {
         std::string str = sr_parseString(sr);
         names.push_back(str);
         sr.skip_space_and_cr();
-        g_loop_iter++;
       }
 
       // names[0] must be 'g'
@@ -8913,6 +9237,7 @@ static bool LoadObjInternal(attrib_t *attrib, std::vector<shape_t> *shapes,
 
       // material = -1;
       prim_group.clear();
+      face_start = 0;
       shape = shape_t();
 
       sr.advance(2);
@@ -9270,10 +9595,8 @@ static bool LoadObjWithCallbackInternal(StreamReader &sr,
       sr.skip_space();
 
       indices.clear();
-      size_t cf_loop_max = sr.remaining() + 1;
-      size_t cf_loop_iter = 0;
-      while (!sr.at_line_end() && sr.peek() != '#' &&
-             cf_loop_iter < cf_loop_max) {
+      while (!sr.at_line_end() &&
+             !sr.eof() && sr.peek() != '#') {
         vertex_index_t vi = sr_parseRawTriple(sr);
 
         index_t idx;
@@ -9283,7 +9606,6 @@ static bool LoadObjWithCallbackInternal(StreamReader &sr,
 
         indices.push_back(idx);
         sr.skip_space_and_cr();
-        cf_loop_iter++;
       }
 
       if (callback.index_cb && indices.size() > 0) {
@@ -9390,14 +9712,11 @@ static bool LoadObjWithCallbackInternal(StreamReader &sr,
     if (sr.peek() == 'g' && (sr.peek_at(1) == ' ' || sr.peek_at(1) == '\t')) {
       names.clear();
 
-      size_t cg_loop_max = sr.remaining() + 1;
-      size_t cg_loop_iter = 0;
-      while (!sr.at_line_end() && sr.peek() != '#' &&
-             cg_loop_iter < cg_loop_max) {
+      while (!sr.at_line_end() &&
+             !sr.eof() && sr.peek() != '#') {
         std::string str = sr_parseString(sr);
         names.push_back(str);
         sr.skip_space_and_cr();
-        cg_loop_iter++;
       }
 
       assert(names.size() > 0);
