@@ -2,14 +2,12 @@ package plot
 
 import (
 	"encoding/json"
-	"fmt"
 	"html/template"
 	"io"
 	"math"
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	vegeta "github.com/tsenart/vegeta/v12/lib"
 	"github.com/tsenart/vegeta/v12/lib/lttb"
@@ -42,27 +40,17 @@ func ErrorLabeler(r *vegeta.Result) (label string) {
 }
 
 // labeledSeries groups timeSeries by a label function applied to
-// each incoming result. It re-orders and buffers out-of-order results
-// by their sequence number before adding them to the labeled timeSeries.
+// each incoming result. Results may be added in any order; they are sorted
+// by timestamp when the plot data is generated.
 type labeledSeries struct {
-	began  time.Time
-	seq    uint64
-	buf    map[uint64]point
+	origin *attackOrigin
 	series map[string]*timeSeries
 	label  Labeler
 }
 
-// a point to be added to a timeSeries.
-type point struct {
-	ts  *timeSeries
-	seq uint64
-	t   time.Time
-	v   float64
-}
-
 func newLabeledSeries(label Labeler) *labeledSeries {
 	return &labeledSeries{
-		buf:    map[uint64]point{},
+		origin: &attackOrigin{},
 		series: map[string]*timeSeries{},
 		label:  label,
 	}
@@ -73,40 +61,11 @@ func (ls *labeledSeries) add(r *vegeta.Result) (err error) {
 
 	ts, ok := ls.series[label]
 	if !ok {
-		ts = newTimeSeries(r.Attack, label)
+		ts = newTimeSeries(r.Attack, label, ls.origin)
 		ls.series[label] = ts
 	}
 
-	p := point{
-		ts:  ts,
-		seq: r.Seq,
-		t:   r.Timestamp,
-		v:   r.Latency.Seconds() * 1000,
-	}
-
-	if ls.buf[p.seq] = p; p.seq != ls.seq {
-		return nil // buffer
-	} else if ls.seq == 0 {
-		ls.began = r.Timestamp // first point in attack
-	}
-
-	for len(ls.buf) > 0 {
-		p, ok := ls.buf[ls.seq]
-		if !ok {
-			break
-		}
-		delete(ls.buf, ls.seq)
-
-		// timestamp in ms precision
-		err = p.ts.add(uint64(p.t.Sub(ls.began))/1e6, p.v)
-		if err != nil {
-			return fmt.Errorf("point with sequence number %d in %v", p.seq, err)
-		}
-
-		ls.seq++
-	}
-
-	return nil
+	return ts.add(r.Timestamp.UnixNano(), r.Latency.Seconds()*1000, r.Seq)
 }
 
 // Opt is a functional option type for Plot.
@@ -156,11 +115,6 @@ func (p *Plot) Add(r *vegeta.Result) error {
 
 // Close closes the HTML plot for writing.
 func (p *Plot) Close() {
-	for _, as := range p.series {
-		for _, ts := range as.series {
-			ts.data.Finish()
-		}
-	}
 }
 
 // WriteTo writes the HTML plot to the give io.Writer.
@@ -267,16 +221,12 @@ func labelColors(labels []string) []string {
 
 // See http://dygraphs.com/data.html
 func (p *Plot) data() (dataPoints, []string, error) {
-	var (
-		series []*timeSeries
-		count  int
-	)
+	var series []*timeSeries
 
 	for _, as := range p.series {
 		for _, s := range as.series {
 			if s != nil {
 				series = append(series, s)
-				count += s.len
 			}
 		}
 	}
@@ -285,7 +235,7 @@ func (p *Plot) data() (dataPoints, []string, error) {
 		size   = 1 + len(series)
 		nan    = math.NaN()
 		labels = make([]string, size)
-		data   = make(dataPoints, 0, count)
+		data   = make(dataPoints, 0)
 	)
 
 	labels[0] = "Seconds"
