@@ -351,8 +351,8 @@ int factorize(double **a, int n, double *w, int *indx)
     int    i, imax, j, k;
     double big, dum, sum, temp;
 
-    for (i = 1; i <= n; i++) 
-    { 
+    for (i = 1; i <= n; i++)
+    {
 	/*Loop over rows to get the implicit scaling information.*/
 	big = 0.0;
 	for (j = 1;j <= n;j++)

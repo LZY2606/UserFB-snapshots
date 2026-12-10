@@ -12,6 +12,16 @@
 **  LAST UPDATE:   Refer to git history
 ******************************************************************************/
 
+//  One compact bytecode operation (same semantics as an ExprNode postfix
+//  entry; the flat array is evaluated in a tight loop without linked-list
+//  pointer chasing).
+typedef struct MathOp
+{
+    int    opcode;                // operator code (see mathexpr.c)
+    int    ivar;                  // variable index for opcode 8
+    double fvalue;                // constant value for opcode 7
+} MathOp;
+
 //  Node in a tokenized math expression list
 struct ExprNode
 {
@@ -20,6 +30,8 @@ struct ExprNode
     double fvalue;                // numerical value
     struct ExprNode *prev;        // previous node
     struct ExprNode *next;        // next node
+    MathOp *bc;                   // compact flat bytecode (head node only)
+    int    nbc;                   // number of bytecode operations
 };
 typedef struct ExprNode MathExpr;
 
@@ -28,6 +40,11 @@ typedef struct Project *MSXproject;
 
 //  Creates a tokenized math expression from a string
 MathExpr* mathexpr_create(MSXproject MSX, char* s, int (*getVar) (MSXproject, char *));
+
+//  Builds the compact flat bytecode for an expression (idempotent).  Must be
+//  called after all object setup is complete, since some legacy index
+//  fix-ups touch the parsed nodes while terms are being added.
+void mathexpr_compile(MathExpr* expr);
 
 //  Evaluates a tokenized math expression
 double mathexpr_eval(MSXproject MSX, MathExpr* expr, double (*getVal) (MSXproject, int));

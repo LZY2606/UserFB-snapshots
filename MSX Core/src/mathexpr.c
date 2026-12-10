@@ -491,6 +491,8 @@ void traverseTree(ExprTree *tree, MathExpr **expr)
         node->ivar = tree->ivar;
         node->next = NULL;
         node->prev = (*expr);
+        node->bc = NULL;
+        node->nbc = 0;
         if (*expr) (*expr)->next = node;
         (*expr) = node;
         return;
@@ -511,8 +513,9 @@ void deleteTree(ExprTree *tree)
 
 //=============================================================================
 
-double mathexpr_eval(MSXproject MSX, MathExpr *expr, double (*getVariableValue) (MSXproject, int))
-//  Mathematica expression evaluation using a stack
+static double mathexpr_eval_linked(MSXproject MSX, MathExpr *expr, double (*getVariableValue) (MSXproject, int))
+//  Linked-list stack evaluator, retained as a fallback for expressions
+//  without a flat bytecode array.
 {
     
 // --- Note: the exprStack array must be declared locally and not globally
@@ -686,10 +689,171 @@ double mathexpr_eval(MSXproject MSX, MathExpr *expr, double (*getVariableValue) 
 
 //=============================================================================
 
+static double mathexpr_eval_bytecode(MSXproject MSX, const MathOp *code, int ncode,
+                                     double (*getVariableValue) (MSXproject, int))
+/**
+**  Purpose:
+**    Evaluates a compiled postfix bytecode array with a small value stack.
+**    The operation set and stack discipline are identical to
+**    mathexpr_eval_linked(), so results are exactly the same.
+*/
+{
+    double stk[MAX_STACK_SIZE];
+    double r1, r2;
+    int sp = 0;
+    int k;
+
+    for (k = 0; k < ncode; k++)
+    {
+        int opcode = code[k].opcode;
+        switch (opcode)
+        {
+            case 3:
+                r1 = stk[sp]; sp--;
+                r2 = stk[sp];
+                stk[sp] = r2 + r1;
+                break;
+            case 4:
+                r1 = stk[sp]; sp--;
+                r2 = stk[sp];
+                stk[sp] = r2 - r1;
+                break;
+            case 5:
+                r1 = stk[sp]; sp--;
+                r2 = stk[sp];
+                stk[sp] = r2 * r1;
+                break;
+            case 6:
+                r1 = stk[sp]; sp--;
+                r2 = stk[sp];
+                stk[sp] = r2 / r1;
+                break;
+            case 7:
+                stk[++sp] = code[k].fvalue;
+                break;
+            case 8:
+                r1 = (getVariableValue != NULL)
+                     ? getVariableValue(MSX, code[k].ivar) : 0.0;
+                stk[++sp] = r1;
+                break;
+            case 9:
+                stk[sp] = -stk[sp];
+                break;
+            case 10: stk[sp] = cos(stk[sp]);  break;
+            case 11: stk[sp] = sin(stk[sp]);  break;
+            case 12: stk[sp] = tan(stk[sp]);  break;
+            case 13: stk[sp] = 1.0/tan(stk[sp]); break;
+            case 14: stk[sp] = fabs(stk[sp]); break;
+            case 15:
+                r1 = stk[sp];
+                stk[sp] = (r1 < 0.0) ? -1.0 : ((r1 > 0.0) ? 1.0 : 0.0);
+                break;
+            case 16: stk[sp] = sqrt(stk[sp]); break;
+            case 17:
+                r1 = stk[sp];
+                stk[sp] = (r1 > 0) ? log(r1) : 0.0;
+                break;
+            case 18: stk[sp] = exp(stk[sp]); break;
+            case 19: stk[sp] = asin(stk[sp]); break;
+            case 20: stk[sp] = acos(stk[sp]); break;
+            case 21: stk[sp] = atan(stk[sp]); break;
+            case 22: stk[sp] = 1.57079632679489661923 - atan(stk[sp]); break;
+            case 23:
+                r1 = stk[sp];
+                stk[sp] = (exp(r1) - exp(-r1)) / 2.0;
+                break;
+            case 24:
+                r1 = stk[sp];
+                stk[sp] = (exp(r1) + exp(-r1)) / 2.0;
+                break;
+            case 25:
+                r1 = stk[sp];
+                stk[sp] = (exp(r1) - exp(-r1)) / (exp(r1) + exp(-r1));
+                break;
+            case 26:
+                r1 = stk[sp];
+                stk[sp] = (exp(r1) + exp(-r1)) / (exp(r1) - exp(-r1));
+                break;
+            case 27:
+                r1 = stk[sp];
+                stk[sp] = (r1 > 0) ? log10(r1) : 0.0;
+                break;
+            case 28:
+                r1 = stk[sp];
+                stk[sp] = (r1 <= 0.0) ? 0.0 : 1.0;
+                break;
+            case 31:
+                r1 = stk[sp];
+                r2 = stk[sp-1];
+                stk[sp-1] = exp(r1*log(r2));
+                sp--;
+                break;
+            default:
+                break;
+        }
+    }
+    return stk[sp];
+}
+
+//=============================================================================
+
+double mathexpr_eval(MSXproject MSX, MathExpr *expr, double (*getVariableValue) (MSXproject, int))
+//  Evaluates a compiled expression, using the flat bytecode when available
+//  and the original postfix linked list otherwise.  Bytecode is built on
+//  first use as a fallback for callers that do not invoke mathexpr_compile().
+{
+    if (expr != NULL && expr->bc == NULL)
+        mathexpr_compile(expr);
+    if (expr != NULL && expr->bc != NULL && expr->nbc > 0)
+        return mathexpr_eval_bytecode(MSX, expr->bc, expr->nbc, getVariableValue);
+    return mathexpr_eval_linked(MSX, expr, getVariableValue);
+}
+
+//=============================================================================
+
 void mathexpr_delete(MathExpr *expr)
 {
-    if (expr) mathexpr_delete(expr->next);
-    free(expr);
+    if (expr)
+    {
+        if (expr->bc) { free(expr->bc); expr->bc = NULL; }
+        mathexpr_delete(expr->next);
+        free(expr);
+    }
+}
+
+//=============================================================================
+
+void mathexpr_compile(MathExpr *head)
+/**
+**  Purpose:
+**    Copies the postfix linked list into a contiguous flat bytecode array
+**    that the hot evaluator can walk with a tight loop.  The linked list
+**    itself is retained for expression reconstruction and deletion.
+**
+**    This is normally invoked once from MSXchem_open() after the whole
+**    chemistry has been defined (some legacy variable-index fix-ups run
+**    while terms are added and mutate parsed nodes).  It is idempotent.
+*/
+{
+    int n = 0;
+    MathExpr *node;
+    MathOp *bc;
+
+    if (head == NULL || head->bc != NULL) return;
+    for (node = head; node != NULL; node = node->next) n++;
+    if (n <= 0) return;
+    bc = (MathOp *) malloc((size_t)n * sizeof(MathOp));
+    if (bc == NULL) return;   /* fall back to the linked-list evaluator */
+    n = 0;
+    for (node = head; node != NULL; node = node->next)
+    {
+        bc[n].opcode = node->opcode;
+        bc[n].ivar   = node->ivar;
+        bc[n].fvalue = node->fvalue;
+        n++;
+    }
+    head->bc = bc;
+    head->nbc = n;
 }
 
 //=============================================================================

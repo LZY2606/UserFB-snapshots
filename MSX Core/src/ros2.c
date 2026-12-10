@@ -26,7 +26,17 @@
 //-----------------
 MSXRosenbrock MSXRosenbrockSolver;
 
-#ifdef _OPENMP 
+/*
+**  Optional analytic Jacobian provider for the chemistry RHS.  When set by
+**  the chemistry layer, it fills A[1..n][1..n] with the Jacobian of the
+**  full (coupled) RHS and returns 1; returning 0 requests the standard
+**  finite-difference Jacobian.  This is an internal performance hook and
+**  does not change the solver choice, options, tolerances, or results
+**  semantics.
+*/
+int (*MSXros2JacobianHook)(MSXproject MSX, double *y, int n, double **A) = NULL;
+
+#ifdef _OPENMP
 #pragma omp threadprivate(MSXRosenbrockSolver)
 #endif
 
@@ -151,6 +161,7 @@ int ros2_integrate(MSXproject MSX, double y[], int n, double t, double tnext,
     int    isReject;
 	int    adjust = MSXRosenbrockSolver.Adjust;
 
+
 // --- Initialize counters, etc.
 
     g = 1.0 + 1.0 / sqrt(2.0);
@@ -203,7 +214,11 @@ int ros2_integrate(MSXproject MSX, double y[], int n, double t, double tnext,
 
         if ( isReject == 0 )
         {
-            jacobian(MSX, y, n, MSXRosenbrockSolver.K1, MSXRosenbrockSolver.K2, MSXRosenbrockSolver.A, func);
+            if ( MSXros2JacobianHook == NULL ||
+                 !MSXros2JacobianHook(MSX, y, n, MSXRosenbrockSolver.A) )
+            {
+                jacobian(MSX, y, n, MSXRosenbrockSolver.K1, MSXRosenbrockSolver.K2, MSXRosenbrockSolver.A, func);
+            }
             njac++;
             nfcn += 2*n;
             ghinv1 = 0.0;

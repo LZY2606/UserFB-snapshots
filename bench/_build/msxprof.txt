@@ -1,0 +1,7 @@
+expr_eval=2650237 expr_nodes=18901509 var_lookups=8386600
+rhs_pipe=13443 rhs_tank=8304
+equil_pipe_rhs=13443 equil_tank_rhs=8304 equil_pipe_outer=432 equil_tank_outer=144
+ros2_calls=576 ros2_steps=1350 ros2_accept=1350 ros2_reject=0 ros2_jac=1350
+newton_calls=22759 newton_iters=31056 newton_fail=0
+jac_calls=32406 jac_func_calls=391572 factorize_calls=32406
+time_newton=0.1182 time_jac=0.1960 time_expr=0.0000

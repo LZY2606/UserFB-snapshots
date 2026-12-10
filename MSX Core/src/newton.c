@@ -137,7 +137,7 @@ int newton_solve(MSXproject MSX, double x[], int n, int maxit, int numsig,
 
     // --- use up to maxit iterations to find a solution
 
-	for (k=1; k<=maxit; k++) 
+	for (k=1; k<=maxit; k++)
 	{
         // --- evaluate the Jacobian matrix
         jacobian(MSX, x, n, MSXNewtonSolver.F, MSXNewtonSolver.W, MSXNewtonSolver.J, func);

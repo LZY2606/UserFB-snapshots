@@ -22,6 +22,7 @@
 #include "rk5.h"
 #include "ros2.h"
 #include "newton.h"
+#include "msxutils.h"
 #include "msxfuncs.h"                                                          //1.1.00
 
 
@@ -33,12 +34,17 @@ int    MAXIT = 20;                     // Max. number of iterations used
 int    NUMSIG = 3;                     // Number of significant digits in
                                        // nonlinear equation solver error
 
+//  Algebraic solver workspace (defined in newton.c, thread-private under
+//  OpenMP); reused by the analytic-Jacobian equilibrium fast path.
+extern MSXNewton MSXNewtonSolver;
+
 //  Local variables
 //-----------------
 static Pseg   TheSeg;                  // Current water quality segment
 static int    TheLink;                 // Index of current link
 static int    TheNode;                 // Index of current node
 static int    TheTank;                 // Index of current tank                //1.1.00
+static int    TheRhsZone = LINK;       // LINK or NODE(tank) for the active RHS/hook
 static int    NumSpecies;              // Total number of species
 static int    NumPipeRateSpecies;      // Number of species with pipe rates
 static int    NumTankRateSpecies;      // Number of species with tank rates
@@ -59,9 +65,44 @@ static double HydVar[MAX_HYD_VARS];    // Values of hydraulic variables
 static double *F;                      // Function values                      //1.1.00
 static double *ChemC1;
 
+/*
+**  Memoization cache for intermediate TERM values evaluated while the
+**  rate expressions of a single RHS call are evaluated.  Every term is a
+**  pure function of the current concentration/constant/hydraulic state,
+**  which is fixed during that rate-expression loop, so a term referenced by
+**  several rate expressions (or by another term) is evaluated once and its
+**  exact value reused.  The cache is only consulted between
+**  MSXchem_termCacheBegin() and MSXchem_termCacheEnd().
+*/
+static double *TermCacheVal;
+static int    *TermCacheGen;
+static int     TermCacheN;
+static int     TermCacheEpoch;
+static int     TermCacheActive;
+
+void MSXchem_termCacheBegin(void)
+{
+    TermCacheActive = 1;
+    TermCacheEpoch++;
+    if (TermCacheEpoch <= 0)
+    {
+        if (TermCacheGen && TermCacheN > 0)
+            memset(TermCacheGen, 0, (size_t)(TermCacheN + 1) * sizeof(int));
+        TermCacheEpoch = 1;
+    }
+}
+
+void MSXchem_termCacheEnd(void)
+{
+    TermCacheActive = 0;
+}
+
 #ifdef _OPENMP
-#pragma omp threadprivate(TheSeg, TheLink, TheNode, TheTank, Yrate, Yequil, HydVar, F, ChemC1)
+#pragma omp threadprivate(TheSeg, TheLink, TheNode, TheTank, TheRhsZone, Yrate, Yequil, HydVar, F, ChemC1, TermCacheVal, TermCacheGen, TermCacheEpoch, TermCacheActive)
 #endif
+
+/* Hook provided by ros2.c for the analytic coupled Jacobian */
+extern int (*MSXros2JacobianHook)(MSXproject MSX, double *y, int n, double **A);
 
 //  Exported functions
 //--------------------
@@ -96,6 +137,9 @@ static void   getPipeEquil(MSXproject MSX, double t, double y[], int n, double f
 static void   getTankEquil(MSXproject MSX, double t, double y[], int n, double f[]);
 static int    isValidNumber(double x);                                         //(L.Rossman - 11/03/10)
 
+/* Analytic coupled-Jacobian hook implemented below and used by ros2.c */
+int MSXchem_ros2Jacobian(MSXproject MSX, double *y, int n, double **A);
+
 
 //=============================================================================
 
@@ -129,6 +173,9 @@ int  MSXchem_open(MSXproject MSX)
     Yrate = NULL;
     Yequil = NULL;
     NumSpecies = MSX->Nobjects[SPECIES];
+    TermCacheN = MSX->Nobjects[TERM];
+    TermCacheEpoch = 0;
+    TermCacheActive = 0;
     m = NumSpecies + 1;
     PipeRateSpecies = (int*)calloc(m, sizeof(int));
     TankRateSpecies = (int*)calloc(m, sizeof(int));
@@ -151,6 +198,8 @@ int  MSXchem_open(MSXproject MSX)
     Yequil = (double*)calloc(m, sizeof(double));
     F = (double*)calloc(m, sizeof(double));                             //1.1.00
     ChemC1 = (double*)calloc(m, sizeof(double));
+    TermCacheVal = (double*)calloc(TermCacheN + 1, sizeof(double));
+    TermCacheGen = (int*)calloc(TermCacheN + 1, sizeof(int));
 #ifdef _OPENMP
 #pragma omp critical
     {
@@ -159,6 +208,8 @@ int  MSXchem_open(MSXproject MSX)
         CALL(errcode, MEMCHECK(Yequil));
         CALL(errcode, MEMCHECK(F));
         CALL(errcode, MEMCHECK(ChemC1));
+        CALL(errcode, MEMCHECK(TermCacheVal));
+        CALL(errcode, MEMCHECK(TermCacheGen));
 #ifdef _OPENMP
     }
 #endif
@@ -207,6 +258,7 @@ int  MSXchem_open(MSXproject MSX)
     {
         if ( ros2_open(NumSpecies, 1) == FALSE )
             return ERR_INTEGRATOR_OPEN;
+        MSXros2JacobianHook = MSXchem_ros2Jacobian;
     }
 
 // --- open the algebraic eqn. solver
@@ -220,6 +272,17 @@ int  MSXchem_open(MSXproject MSX)
     LastIndex[TERM] = LastIndex[SPECIES] + MSX->Nobjects[TERM];
     LastIndex[PARAMETER] = LastIndex[TERM] + MSX->Nobjects[PARAMETER];
     LastIndex[CONSTANT] = LastIndex[PARAMETER] + MSX->Nobjects[CONSTANT];
+
+    // --- build compact bytecode for every expression now that all
+    //     setup-time index fix-ups have been applied to the parsed trees
+
+    for (m = 1; m <= MSX->Nobjects[SPECIES]; m++)
+    {
+        mathexpr_compile(MSX->Species[m].pipeExpr);
+        mathexpr_compile(MSX->Species[m].tankExpr);
+    }
+    for (m = 1; m <= MSX->Nobjects[TERM]; m++)
+        mathexpr_compile(MSX->Term[m].expr);
 
 // --- compile chemistry function dynamic library if specified                 //1.1.00
 
@@ -242,6 +305,7 @@ void MSXchem_close(MSXproject MSX)
 **    MSX = the underlying MSXproject data struct.
 */
 {
+    MSXros2JacobianHook = NULL;
     if (MSX->Compiler)	MSXcompiler_close();                                   //1.1.00
     if (MSX->Solver == RK5) rk5_close();
     if (MSX->Solver == ROS2) ros2_close();
@@ -260,6 +324,9 @@ void MSXchem_close(MSXproject MSX)
     FREE(Yrate);
     FREE(Yequil);
     FREE(F);                                                                   //1.1.00
+    FREE(TermCacheVal);
+    FREE(TermCacheGen);
+    TermCacheActive = 0;
 #ifdef _OPENMP
     }
 #endif
@@ -609,6 +676,7 @@ int evalPipeReactions(MSXproject MSX, int k, long dt)
 // --- start with the most downstream pipe segment
 
     TheLink = k;
+    TheRhsZone = LINK;
     TheSeg = MSX->FirstSeg[TheLink];
     while ( TheSeg )
     {
@@ -731,6 +799,7 @@ int evalTankReactions(MSXproject MSX, int k, long dt)
 // --- evaluate each volume segment in the tank
 
     TheTank = k;
+    TheRhsZone = NODE;
     TheNode = MSX->Tank[k].node;
     i = MSX->Nobjects[LINK] + k;
     TheSeg = MSX->FirstSeg[i];
@@ -821,6 +890,484 @@ int evalTankReactions(MSXproject MSX, int k, long dt)
 }
 
 //=============================================================================
+//
+//  Fast algebraic-equilibrium solver
+//  ---------------------------------
+//  The generic Newton solver (newton_solve + finite-difference jacobian) is
+//  invoked once per RHS evaluation in FULL coupling and spends almost all of
+//  its time re-evaluating the small equilibrium expressions through the
+//  interpreter to build a central-difference Jacobian.  For the common case
+//  where the equilibrium expressions are pure arithmetic over species
+//  variables (the EPA chloramine acid/base model is entirely linear in the
+//  unknowns), the Jacobian is obtained exactly and in a single pass with
+//  forward-mode automatic differentiation over the compiled bytecode.  The
+//  same LU factorization/solve routines are then used for the Newton step.
+//  Any expression using unsupported opcodes or referencing intermediate
+//  terms / formula species falls back to the original finite-difference
+//  Newton path, so arbitrary user chemistry keeps working unchanged.
+//
+#define MSX_AD_MAXV   16     /* max equilibrium unknowns for the AD path   */
+#define MSX_AD_STACK  256    /* dual-value stack depth                     */
+
+typedef struct
+{
+    double v;                       /* scalar value                        */
+    double d[MSX_AD_MAXV];          /* derivatives w.r.t. the unknowns     */
+} AdDual;
+
+/*
+**  Evaluate one compiled equilibrium expression together with its gradient
+**  w.r.t. the ne unknown species.  eqPos[m] gives the derivative slot of
+**  species index m (or -1 when m is fixed during the equilibrium solve).
+**  Returns the scalar value, or NAN if the bytecode uses an unsupported
+**  operation (the caller then falls back to the generic Newton solver).
+**  Binary operations update the left stack slot in place to avoid copying
+**  the (derivative-bearing) stack records.
+*/
+static double adEvalExpr(MSXproject MSX, MathExpr *expr, int ne,
+                         const int *eqPos,
+                         double (*getVariableValue)(MSXproject, int),
+                         double *grad)
+{
+    AdDual stk[MSX_AD_STACK];
+    const MathOp *code;
+    int ncode, sp = 0, k, i;
+
+    if (expr == NULL || expr->bc == NULL) return NAN;
+    code = expr->bc;
+    ncode = expr->nbc;
+
+    for (k = 0; k < ncode; k++)
+    {
+        int op = code[k].opcode;
+        if (op == 7)                                   /* constant */
+        {
+            AdDual *z;
+            if (++sp >= MSX_AD_STACK) return NAN;
+            z = &stk[sp];
+            z->v = code[k].fvalue;
+            for (i = 0; i < ne; i++) z->d[i] = 0.0;
+        }
+        else if (op == 8)                              /* variable */
+        {
+            int iv = code[k].ivar;
+            AdDual *z;
+            if (++sp >= MSX_AD_STACK) return NAN;
+            z = &stk[sp];
+            z->v = getVariableValue(MSX, iv);
+            for (i = 0; i < ne; i++) z->d[i] = 0.0;
+            if (iv >= 1 && iv <= MSX->Nobjects[SPECIES] && eqPos[iv] >= 0)
+                z->d[eqPos[iv]] = 1.0;
+        }
+        else if (op == 9)                              /* unary minus */
+        {
+            AdDual *a = &stk[sp];
+            a->v = -a->v;
+            for (i = 0; i < ne; i++) a->d[i] = -a->d[i];
+        }
+        else if (op == 3 || op == 4 || op == 5 || op == 6)
+        {
+            int L = sp - 1, R = sp;
+            double lv, rv;
+            if (sp < 2) return NAN;
+            lv = stk[L].v;
+            rv = stk[R].v;
+            if (op == 3)
+            {
+                stk[L].v = lv + rv;
+                for (i = 0; i < ne; i++) stk[L].d[i] += stk[R].d[i];
+            }
+            else if (op == 4)
+            {
+                stk[L].v = lv - rv;
+                for (i = 0; i < ne; i++) stk[L].d[i] -= stk[R].d[i];
+            }
+            else if (op == 5)
+            {
+                stk[L].v = lv * rv;
+                for (i = 0; i < ne; i++)
+                    stk[L].d[i] = rv * stk[L].d[i] + lv * stk[R].d[i];
+            }
+            else
+            {
+                double invb = 1.0 / rv;
+                stk[L].v = lv * invb;
+                for (i = 0; i < ne; i++)
+                    stk[L].d[i] = (stk[L].d[i] * rv - lv * stk[R].d[i])
+                                   * invb * invb;
+            }
+            sp--;
+        }
+        else
+        {
+            return NAN;                                /* unsupported opcode */
+        }
+    }
+    if (sp != 1) return NAN;
+    for (i = 0; i < ne; i++) grad[i] = stk[1].d[i];
+    return stk[1].v;
+}
+
+/*
+**  Returns 1 when all equilibrium expressions can be differentiated by the
+**  AD evaluator (pure arithmetic over species variables only).
+*/
+static int equilAdSupported(MSXproject MSX, int ne, const int *eqSp, int zone)
+{
+    int j, k;
+    if (ne <= 0 || ne > MSX_AD_MAXV) return 0;
+    for (j = 1; j <= ne; j++)
+    {
+        int m = eqSp[j];
+        MathExpr *ex = (zone == LINK) ? MSX->Species[m].pipeExpr
+                                      : MSX->Species[m].tankExpr;
+        if (ex == NULL || ex->bc == NULL) return 0;
+        for (k = 0; k < ex->nbc; k++)
+        {
+            int op = ex->bc[k].opcode;
+            if (op == 7 || op == 9 || op == 3 || op == 4 || op == 5 || op == 6)
+                continue;
+            if (op == 8)
+            {
+                int iv = ex->bc[k].ivar;
+                if (iv > MSX->Nobjects[SPECIES])
+                {
+                    /* A reference to an intermediate TERM could depend on
+                       the unknowns; parameters/constants/hydraulic vars are
+                       fixed and harmless. */
+                    if (iv <= LastIndex[TERM]) return 0;
+                }
+                else if (MSX->Species[iv].pipeExprType == FORMULA ||
+                         MSX->Species[iv].tankExprType == FORMULA)
+                {
+                    return 0;
+                }
+            }
+            else
+                return 0;
+        }
+    }
+    return 1;
+}
+
+/*
+**  Solves the ne equilibrium equations with one Newton iteration per pass
+**  using the AD Jacobian.  On success writes the solution into c[] and
+**  ChemC1[] and returns 0; returns -1 if the AD path cannot be used or the
+**  matrix is singular (the caller then runs the generic Newton solver).
+*/
+static int evalEquilAd(MSXproject MSX, int zone, double *c, int ne,
+                       const int *eqSp,
+                       double (*getVariableValue)(MSXproject, int))
+{
+    double y[MSX_AD_MAXV + 1];
+    double fv[MSX_AD_MAXV];
+    double grad[MSX_AD_MAXV];
+    int iter, i, j, m;
+    int nsp = MSX->Nobjects[SPECIES];
+
+    if (!equilAdSupported(MSX, ne, eqSp, zone)) return -1;
+
+    {
+        int posMap[nsp + 1];                 /* species index -> derivative slot */
+        for (i = 0; i <= nsp; i++) posMap[i] = -1;
+        for (j = 1; j <= ne; j++)
+        {
+            m = eqSp[j];
+            y[j] = c[m];
+            posMap[m] = j - 1;
+            ChemC1[m] = y[j];
+        }
+
+        for (iter = 0; iter < 6; iter++)
+        {
+            double corr = 0.0, yscale = 0.0;
+            for (i = 1; i <= ne; i++)
+            {
+                MathExpr *ex = (zone == LINK) ? MSX->Species[eqSp[i]].pipeExpr
+                                              : MSX->Species[eqSp[i]].tankExpr;
+                double v = adEvalExpr(MSX, ex, ne, posMap, getVariableValue, grad);
+                if (!isfinite(v)) return -1;
+                fv[i - 1] = v;
+                for (j = 0; j < ne; j++) MSXNewtonSolver.J[i][j + 1] = grad[j];
+            }
+            for (i = 1; i <= ne; i++) MSXNewtonSolver.F[i] = -fv[i - 1];
+            if (!factorize(MSXNewtonSolver.J, ne, MSXNewtonSolver.W,
+                           MSXNewtonSolver.Indx))
+                return -1;
+            solve(MSXNewtonSolver.J, ne, MSXNewtonSolver.Indx, MSXNewtonSolver.F);
+
+            for (i = 1; i <= ne; i++)
+            {
+                double d = MSXNewtonSolver.F[i];
+                y[i] += d;
+                if (fabs(d) > corr) corr = fabs(d);
+                if (fabs(y[i]) > yscale) yscale = fabs(y[i]);
+                ChemC1[eqSp[i]] = y[i];
+            }
+            if (corr <= 1.0e-11 * (1.0 + yscale)) break;
+        }
+
+        for (j = 1; j <= ne; j++)
+        {
+            m = eqSp[j];
+            c[m] = y[j];
+            ChemC1[m] = y[j];
+        }
+    }
+    return 0;
+}
+
+//=============================================================================
+//
+//  Analytic coupled Jacobian for the ROS2 integrator
+//  --------------------------------------------------
+//  The ROS2 solver normally builds its Jacobian with central finite
+//  differences: 2*n full RHS evaluations per step, each of which re-runs
+//  the equilibrium coupling.  For the expression-driven chemistry we can
+//  instead differentiate the whole coupled RHS once with forward-mode AD
+//  over the compiled expression DAG (including intermediate TERMs, whose
+//  own expressions are differentiated recursively) and then propagate the
+//  equilibrium constraints through the implicit-function relation
+//       d y_eq / d y_rate = - J_eq^{-1} * d R_eq / d y_rate .
+//  The result is the exact Jacobian of the FULL-coupled rate RHS and costs a
+//  small fraction of the finite-difference storm.  Anything outside the
+//  arithmetic DAG makes the hook return 0 and the solver uses finite
+//  differences exactly as before.
+//
+
+/*
+**  General forward-mode AD over one compiled expression (or TERM tree).
+**  slotOfSpecies[m] is the derivative slot of species m (or -1).  TERM
+**  variable nodes are differentiated recursively.  Returns the scalar
+**  value; NAN if an unsupported opcode is encountered.
+*/
+static double adDualEval(MSXproject MSX, MathExpr *expr, int nd,
+                         const int *slotOfSpecies,
+                         double (*getVariableValue)(MSXproject, int),
+                         double *grad, int depth)
+{
+    AdDual stk[MSX_AD_STACK];
+    const MathOp *code;
+    int ncode, sp = 0, k, i;
+
+    if (expr == NULL || expr->bc == NULL || nd > MSX_AD_MAXV || depth > 6)
+        return NAN;
+    code = expr->bc;
+    ncode = expr->nbc;
+
+    for (k = 0; k < ncode; k++)
+    {
+        int op = code[k].opcode;
+        if (op == 7)
+        {
+            AdDual *z;
+            if (++sp >= MSX_AD_STACK) return NAN;
+            z = &stk[sp];
+            z->v = code[k].fvalue;
+            for (i = 0; i < nd; i++) z->d[i] = 0.0;
+        }
+        else if (op == 8)
+        {
+            int iv = code[k].ivar;
+            AdDual *z;
+            if (++sp >= MSX_AD_STACK) return NAN;
+            z = &stk[sp];
+            for (i = 0; i < nd; i++) z->d[i] = 0.0;
+            if (iv >= 1 && iv <= MSX->Nobjects[SPECIES])
+            {
+                z->v = getVariableValue(MSX, iv);   /* reads ChemC1 */
+                if (slotOfSpecies[iv] >= 0)
+                    z->d[slotOfSpecies[iv]] = 1.0;
+            }
+            else if (iv > MSX->Nobjects[SPECIES] && iv <= LastIndex[TERM])
+            {
+                int t = iv - LastIndex[SPECIES];
+                double tg[MSX_AD_MAXV];
+                double tv = adDualEval(MSX, MSX->Term[t].expr, nd,
+                                       slotOfSpecies, getVariableValue, tg, depth + 1);
+                if (!isfinite(tv)) return NAN;
+                z->v = tv;
+                for (i = 0; i < nd; i++) z->d[i] = tg[i];
+            }
+            else
+            {
+                /* parameter / constant / hydraulic variable: fixed */
+                z->v = getVariableValue(MSX, iv);
+            }
+        }
+        else if (op == 9)
+        {
+            AdDual *a = &stk[sp];
+            a->v = -a->v;
+            for (i = 0; i < nd; i++) a->d[i] = -a->d[i];
+        }
+        else if (op == 3 || op == 4 || op == 5 || op == 6)
+        {
+            int L = sp - 1, R = sp;
+            double lv, rv;
+            if (sp < 2) return NAN;
+            lv = stk[L].v;
+            rv = stk[R].v;
+            if (op == 3)
+            {
+                stk[L].v = lv + rv;
+                for (i = 0; i < nd; i++) stk[L].d[i] += stk[R].d[i];
+            }
+            else if (op == 4)
+            {
+                stk[L].v = lv - rv;
+                for (i = 0; i < nd; i++) stk[L].d[i] -= stk[R].d[i];
+            }
+            else if (op == 5)
+            {
+                stk[L].v = lv * rv;
+                for (i = 0; i < nd; i++)
+                    stk[L].d[i] = rv * stk[L].d[i] + lv * stk[R].d[i];
+            }
+            else
+            {
+                double invb = 1.0 / rv;
+                stk[L].v = lv * invb;
+                for (i = 0; i < nd; i++)
+                    stk[L].d[i] = (stk[L].d[i] * rv - lv * stk[R].d[i])
+                                   * invb * invb;
+            }
+            sp--;
+        }
+        else
+            return NAN;
+    }
+    if (sp != 1) return NAN;
+    for (i = 0; i < nd; i++) grad[i] = stk[1].d[i];
+    return stk[1].v;
+}
+
+/*
+**  Recursive arithmetic-only check over an expression and the TERMs it
+**  references.
+*/
+static int dagArithmeticOnly(MSXproject MSX, MathExpr *ex, int depth)
+{
+    int k;
+    if (ex == NULL || ex->bc == NULL || depth > 6) return 0;
+    for (k = 0; k < ex->nbc; k++)
+    {
+        int op = ex->bc[k].opcode;
+        if (op == 3 || op == 4 || op == 5 || op == 6 || op == 7 || op == 9)
+            continue;
+        if (op == 8)
+        {
+            int iv = ex->bc[k].ivar;
+            if (iv > MSX->Nobjects[SPECIES] && iv <= LastIndex[TERM])
+            {
+                int t = iv - LastIndex[SPECIES];
+                if (!dagArithmeticOnly(MSX, MSX->Term[t].expr, depth + 1))
+                    return 0;
+            }
+            /* species/parameter/constant/hydraulic variables are fine */
+        }
+        else
+            return 0;
+    }
+    return 1;
+}
+
+/*
+**  ROS2 analytic-Jacobian hook (see ros2.c).  Returns 1 and fills A when
+**  the analytic coupled Jacobian is available; 0 otherwise (finite
+**  differences are used by the caller).
+*/
+int MSXchem_ros2Jacobian(MSXproject MSX, double *y, int n, double **A)
+{
+    int isPipe = (TheRhsZone == LINK);
+    int nr  = isPipe ? NumPipeRateSpecies  : NumTankRateSpecies;
+    int ne  = isPipe ? NumPipeEquilSpecies : NumTankEquilSpecies;
+    int *rateSp = isPipe ? PipeRateSpecies  : TankRateSpecies;
+    int *eqSp   = isPipe ? PipeEquilSpecies : TankEquilSpecies;
+    double (*getVal)(MSXproject, int) =
+        isPipe ? getPipeVariableValue : getTankVariableValue;
+    int nsp = MSX->Nobjects[SPECIES];
+    int *slotMap;
+    double reqRate[MSX_AD_MAXV][MSX_AD_MAXV];
+    double dEq[MSX_AD_MAXV][MSX_AD_MAXV];
+    double grad[MSX_AD_MAXV];
+    int i, j, k;
+
+    if (n != nr || n <= 0 || ne <= 0 || n + ne > MSX_AD_MAXV) return 0;
+
+    /* all rate and equilibrium expressions (and their terms) must be AD-able */
+    for (i = 1; i <= n; i++)
+    {
+        MathExpr *ex = isPipe ? MSX->Species[rateSp[i]].pipeExpr
+                              : MSX->Species[rateSp[i]].tankExpr;
+        if (!dagArithmeticOnly(MSX, ex, 0)) return 0;
+    }
+    for (i = 1; i <= ne; i++)
+    {
+        MathExpr *ex = isPipe ? MSX->Species[eqSp[i]].pipeExpr
+                              : MSX->Species[eqSp[i]].tankExpr;
+        if (!dagArithmeticOnly(MSX, ex, 0)) return 0;
+    }
+
+    /* 1. sync the differential state into the shared concentration vector */
+    for (i = 1; i <= n; i++) ChemC1[rateSp[i]] = y[i];
+
+    /* 2. solve the algebraic equilibrium closure at this state (AD Newton;
+          leaves the exact Jeq LU-factorized in MSXNewtonSolver.J) */
+    if (evalEquilAd(MSX, TheRhsZone, ChemC1, ne, eqSp, getVal) != 0)
+        return 0;
+
+    /* 3. partial derivatives of the equilibrium residuals w.r.t. the rate
+          species: ReqRate[eq row][rate col] */
+    slotMap = (int *) malloc(((size_t)nsp + 1) * sizeof(int));
+    if (slotMap == NULL) return 0;
+    for (i = 0; i <= nsp; i++) slotMap[i] = -1;
+    for (j = 1; j <= n; j++) slotMap[rateSp[j]] = j - 1;
+    for (i = 1; i <= ne; i++)
+    {
+        MathExpr *ex = isPipe ? MSX->Species[eqSp[i]].pipeExpr
+                              : MSX->Species[eqSp[i]].tankExpr;
+        if (!isfinite(adDualEval(MSX, ex, n, slotMap, getVal, grad, 0)))
+        { free(slotMap); return 0; }
+        for (j = 0; j < n; j++) reqRate[i - 1][j] = grad[j];
+    }
+
+    /* 4. d y_eq / d y_rate = - Jeq^-1 ReqRate (factor Jeq once, n RHS) */
+    if (!factorize(MSXNewtonSolver.J, ne, MSXNewtonSolver.W,
+                   MSXNewtonSolver.Indx))
+    { free(slotMap); return 0; }
+    for (j = 0; j < n; j++)
+    {
+        for (i = 1; i <= ne; i++) MSXNewtonSolver.F[i] = -reqRate[i - 1][j];
+        solve(MSXNewtonSolver.J, ne, MSXNewtonSolver.Indx, MSXNewtonSolver.F);
+        for (k = 0; k < ne; k++) dEq[k][j] = MSXNewtonSolver.F[k + 1];
+    }
+
+    /* 5. differentiate the rate RHS w.r.t. all n rate + ne equil species
+          and apply the equilibrium chain rule */
+    for (i = 0; i <= nsp; i++) slotMap[i] = -1;
+    for (j = 1; j <= n; j++) slotMap[rateSp[j]] = j - 1;          /* slots 0..n-1 */
+    for (k = 1; k <= ne; k++) slotMap[eqSp[k]] = n + (k - 1);    /* slots n.. */
+    for (i = 1; i <= n; i++)
+    {
+        MathExpr *ex = isPipe ? MSX->Species[rateSp[i]].pipeExpr
+                              : MSX->Species[rateSp[i]].tankExpr;
+        if (!isfinite(adDualEval(MSX, ex, n + ne, slotMap, getVal, grad, 0)))
+        { free(slotMap); return 0; }
+        for (j = 1; j <= n; j++)
+        {
+            double aij = grad[j - 1];                 /* direct rate/rate */
+            for (k = 0; k < ne; k++)
+                aij += grad[n + k] * dEq[k][j - 1];  /* via equilibrium */
+            A[i][j] = aij;
+        }
+    }
+    free(slotMap);
+    return 1;
+}
+
+//=============================================================================
 
 int evalPipeEquil(MSXproject MSX, double *c)
 /**
@@ -841,12 +1388,18 @@ int evalPipeEquil(MSXproject MSX, double *c)
     int i, m;
     int errcode;
     for (m=1; m<=NumSpecies; m++) ChemC1[m] = c[m];
+
+    // --- fast analytic-Jacobian path for arithmetic equilibrium chemistry
+    if (evalEquilAd(MSX, LINK, c, NumPipeEquilSpecies, PipeEquilSpecies,
+                    getPipeVariableValue) == 0)
+        return 0;
+
     for (i=1; i<=NumPipeEquilSpecies; i++)
     {
         m = PipeEquilSpecies[i];
         Yequil[i] = c[m];
     }
-    
+
     errcode = newton_solve(MSX, Yequil, NumPipeEquilSpecies, MAXIT, NUMSIG,
                            getPipeEquil);
     if ( errcode < 0 ) return ERR_NEWTON;
@@ -881,6 +1434,12 @@ int evalTankEquil(MSXproject MSX, double *c)
     int i, m;
     int errcode;
     for (m=1; m<=NumSpecies; m++) ChemC1[m] = c[m];
+
+    // --- fast analytic-Jacobian path for arithmetic equilibrium chemistry
+    if (evalEquilAd(MSX, NODE, c, NumTankEquilSpecies, TankEquilSpecies,
+                    getTankVariableValue) == 0)
+        return 0;
+
     for (i=1; i<=NumTankEquilSpecies; i++)
     {
         m = TankEquilSpecies[i];
@@ -1027,8 +1586,16 @@ double getPipeVariableValue(MSXproject MSX, int i)
     else if ( i <= LastIndex[TERM] )
     {
         i -= LastIndex[TERM-1];
+        if ( TermCacheActive && TermCacheGen[i] == TermCacheEpoch )
+            return TermCacheVal[i];
 		x = mathexpr_eval(MSX, MSX->Term[i].expr, getPipeVariableValue);
-        return MSXerr_validate(MSX, x, i, 0, TERM);                                 //1.1.00
+        x = MSXerr_validate(MSX, x, i, 0, TERM);                                 //1.1.00
+        if ( TermCacheActive )
+        {
+            TermCacheGen[i] = TermCacheEpoch;
+            TermCacheVal[i] = x;
+        }
+        return x;
     }
 
 // --- reaction parameter indexes come after that
@@ -1100,8 +1667,16 @@ double getTankVariableValue(MSXproject MSX, int i)
     else if ( i <= LastIndex[TERM] )
     {
         i -= LastIndex[TERM-1];
+        if ( TermCacheActive && TermCacheGen[i] == TermCacheEpoch )
+            return TermCacheVal[i];
 		x = mathexpr_eval(MSX, MSX->Term[i].expr, getTankVariableValue);
-        return MSXerr_validate(MSX, x, i, 0, TERM);                                 //1.1.00
+        x = MSXerr_validate(MSX, x, i, 0, TERM);                                 //1.1.00
+        if ( TermCacheActive )
+        {
+            TermCacheGen[i] = TermCacheEpoch;
+            TermCacheVal[i] = x;
+        }
+        return x;
     }
 
 // --- next come reaction parameters associated with Tank nodes
@@ -1182,12 +1757,14 @@ void getPipeDcDt(MSXproject MSX, double t, double y[], int n, double deriv[])
 
 // --- evaluate each pipe reaction expression
 
+    MSXchem_termCacheBegin();
     for (i=1; i<=n; i++)
     {
         m = PipeRateSpecies[i];
 		x = mathexpr_eval(MSX, MSX->Species[m].pipeExpr, getPipeVariableValue);
         deriv[i] = MSXerr_validate(MSX, x, m, LINK, RATE);                          //1.1.00
     }
+    MSXchem_termCacheEnd();
 }
 
 //=============================================================================
@@ -1245,12 +1822,14 @@ void getTankDcDt(MSXproject MSX, double t, double y[], int n, double deriv[])
 
 // --- evaluate each tank reaction expression
 
+    MSXchem_termCacheBegin();
     for (i=1; i<=n; i++)
     {
         m = TankRateSpecies[i];
 		x = mathexpr_eval(MSX, MSX->Species[m].tankExpr, getTankVariableValue);
         deriv[i] = MSXerr_validate(MSX, x, m, TANK, RATE);                          //1.1.00
     }
+    MSXchem_termCacheEnd();
 }
 
 //=============================================================================
