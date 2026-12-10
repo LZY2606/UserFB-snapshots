@@ -196,7 +196,11 @@ lzsa_status_t lzsa_decompress_stream(lzsa_stream_t *pInStream, lzsa_stream_t *pO
                nDecompressedSize = nBlockSize;
             }
             else {
-               nDecompressedSize = lzsa_decompressor_expand_block(pInBlock, nBlockSize, pOutData, BLOCK_SIZE, BLOCK_SIZE, nFormatVersion, nFlags);
+               /* Only the previously decompressed block (nPrevDecompressedSize bytes, or the
+                * dictionary) is valid back-reference history. Hand the block decompressor a
+                * window that starts exactly there, so that matches reaching further back are
+                * rejected instead of silently reading stale heap data. */
+               nDecompressedSize = lzsa_decompressor_expand_block(pInBlock, nBlockSize, pOutData + BLOCK_SIZE - nPrevDecompressedSize, nPrevDecompressedSize, BLOCK_SIZE, nFormatVersion, nFlags);
                if (nDecompressedSize < 0) {
                   nDecompressionError = LZSA_ERROR_DECOMPRESSION;
                   break;
@@ -213,6 +217,9 @@ lzsa_status_t lzsa_decompress_stream(lzsa_stream_t *pInStream, lzsa_stream_t *pO
             }
          }
          else {
+            /* Truncated block data: the stream is damaged, report an error
+             * instead of silently succeeding with a short output */
+            nDecompressionError = LZSA_ERROR_SRC;
             break;
          }
 

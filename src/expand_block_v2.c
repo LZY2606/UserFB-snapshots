@@ -99,6 +99,114 @@ static inline FORCE_INLINE int lzsa_build_len_v2(const unsigned char **ppInBlock
 }
 
 /**
+ * Measure the decompressed size of one LZSA2 data block, without decompressing it
+ *
+ * Walks the exact same token/length parsing (including nibble state) as
+ * lzsa_decompressor_expand_block_v2(), so any block this function accepts is
+ * accepted by the decompressor and vice versa. Stops as soon as the decompressed
+ * size exceeds nCapSize.
+ *
+ * @param pInBlock pointer to compressed data
+ * @param nBlockSize size of compressed data, in bytes
+ * @param nCapSize size cap, in bytes
+ *
+ * @return exact decompressed size in bytes if it does not exceed nCapSize, nCapSize + 1
+ *         if it does, or -1 for error (malformed block)
+ */
+int lzsa_decompressor_measure_block_v2(const unsigned char *pInBlock, const int nBlockSize, const int nCapSize) {
+   const unsigned char *pInBlockEnd = pInBlock + nBlockSize;
+   int nCurNibbles = 0;
+   unsigned char nibbles = 0;
+   unsigned int nTotalSize = 0;
+   int nHasMatchOffset = 0;
+
+   while (pInBlock < pInBlockEnd) {
+      const unsigned char token = *pInBlock++;
+      unsigned int nLiterals = (unsigned int)((token & 0x18) >> 3);
+
+      if (nLiterals == LITERALS_RUN_LEN_V2) {
+         if (lzsa_build_len_v2(&pInBlock, pInBlockEnd, &nCurNibbles, &nibbles, &nLiterals))
+            return -1;
+      }
+
+      if (nLiterals != 0) {
+         if ((pInBlock + nLiterals) <= pInBlockEnd) {
+            pInBlock += nLiterals;
+            nTotalSize += nLiterals;
+            if (nTotalSize > (unsigned int)nCapSize)
+               return nCapSize + 1;
+         }
+         else {
+            return -1;
+         }
+      }
+
+      if (pInBlock < pInBlockEnd) { /* The last token in the block does not include match information */
+         const unsigned char nOffsetMode = token & 0xc0;
+         unsigned int nValue;
+         unsigned int nMatchLen;
+
+         switch (nOffsetMode) {
+         case 0x00:
+            /* 5 bit offset: one nibble */
+            if (lzsa_get_nibble_v2(&pInBlock, pInBlockEnd, &nCurNibbles, &nibbles, &nValue))
+               return -1;
+            nHasMatchOffset = 1;
+            break;
+
+         case 0x40:
+            /* 9 bit offset: one byte (known to be present) */
+            pInBlock++;
+            nHasMatchOffset = 1;
+            break;
+
+         case 0x80:
+            /* 13 bit offset: one nibble + one byte */
+            if (lzsa_get_nibble_v2(&pInBlock, pInBlockEnd, &nCurNibbles, &nibbles, &nValue))
+               return -1;
+            if (pInBlock >= pInBlockEnd)
+               return -1;
+            pInBlock++;
+            nHasMatchOffset = 1;
+            break;
+
+         default:
+            /* Check if this is a 16 bit offset or a rep-match */
+            if ((token & 0x20) == 0) {
+               /* 16 bit offset: two bytes */
+               pInBlock++;
+               if (pInBlock >= pInBlockEnd)
+                  return -1;
+               pInBlock++;
+               nHasMatchOffset = 1;
+            }
+            break;
+         }
+
+         nMatchLen = (unsigned int)(token & 0x07) + MIN_MATCH_SIZE_V2;
+         if (nMatchLen == (MATCH_RUN_LEN_V2 + MIN_MATCH_SIZE_V2)) {
+            if (lzsa_build_len_v2(&pInBlock, pInBlockEnd, &nCurNibbles, &nibbles, &nMatchLen))
+               return -1;
+            if (nMatchLen == 0)
+               break;
+         }
+
+         if (!nHasMatchOffset) {
+            /* Rep-match before any match offset was established in this block
+             * (checked after the end-of-block marker test, like the decompressor) */
+            return -1;
+         }
+
+         nTotalSize += nMatchLen;
+         if (nTotalSize > (unsigned int)nCapSize)
+            return nCapSize + 1;
+      }
+   }
+
+   return (int)nTotalSize;
+}
+
+/**
  * Decompress one LZSA2 data block
  *
  * @param pInBlock pointer to compressed data
@@ -173,6 +281,8 @@ int lzsa_decompressor_expand_block_v2(const unsigned char *pInBlock, const int n
             /* 13 bit offset */
             if (lzsa_get_nibble_v2(&pInBlock, pInBlockEnd, &nCurNibbles, &nibbles, &nValue))
                return -1;
+            if (pInBlock >= pInBlockEnd)
+               return -1;
             nMatchOffset = (unsigned int)(*pInBlock++);
             nMatchOffset |= (nValue << 9);
             nMatchOffset |= (((unsigned int)(token & 0x20)) << 3);
@@ -208,6 +318,14 @@ int lzsa_decompressor_expand_block_v2(const unsigned char *pInBlock, const int n
                      return -1;
                   if (nMatchLen == 0)
                      break;
+               }
+
+               if (nMatchOffset == 0) {
+                  /* Rep-match before any match offset was established in this block:
+                   * there is nothing to repeat, this is invalid. (Checked only here,
+                   * after the end-of-block marker test: the raw-block EOD command
+                   * carries a rep-offset field that is to be ignored.) */
+                  return -1;
                }
 
                if ((pSrc + nMatchLen) <= pOutDataEnd) {

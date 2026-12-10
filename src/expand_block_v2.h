@@ -46,4 +46,16 @@
  */
 int lzsa_decompressor_expand_block_v2(const unsigned char *pInBlock, const int nBlockSize, unsigned char *pOutData, const int nOutDataOffset, const int nBlockMaxSize);
 
+/**
+ * Measure the decompressed size of one LZSA2 data block, without decompressing it
+ *
+ * @param pInBlock pointer to compressed data
+ * @param nBlockSize size of compressed data, in bytes
+ * @param nCapSize size cap, in bytes
+ *
+ * @return exact decompressed size in bytes if it does not exceed nCapSize, nCapSize + 1
+ *         if it does, or -1 for error
+ */
+int lzsa_decompressor_measure_block_v2(const unsigned char *pInBlock, const int nBlockSize, const int nCapSize);
+
 #endif /* _EXPAND_BLOCK_V2_H */

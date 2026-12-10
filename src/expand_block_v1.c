@@ -110,6 +110,70 @@ static inline FORCE_INLINE int lzsa_build_match_len_v1(const unsigned char **ppI
 }
 
 /**
+ * Measure the decompressed size of one LZSA1 data block, without decompressing it
+ *
+ * Walks the exact same token/length parsing as lzsa_decompressor_expand_block_v1(),
+ * so any block this function accepts is accepted by the decompressor and vice versa.
+ * Stops as soon as the decompressed size exceeds nCapSize.
+ *
+ * @param pInBlock pointer to compressed data
+ * @param nBlockSize size of compressed data, in bytes
+ * @param nCapSize size cap, in bytes
+ *
+ * @return exact decompressed size in bytes if it does not exceed nCapSize, nCapSize + 1
+ *         if it does, or -1 for error (malformed block)
+ */
+int lzsa_decompressor_measure_block_v1(const unsigned char *pInBlock, const int nBlockSize, const int nCapSize) {
+   const unsigned char *pInBlockEnd = pInBlock + nBlockSize;
+   unsigned int nTotalSize = 0;
+
+   while (pInBlock < pInBlockEnd) {
+      const unsigned char token = *pInBlock++;
+      unsigned int nLiterals = (unsigned int)((token & 0x70) >> 4);
+
+      if (nLiterals == LITERALS_RUN_LEN_V1) {
+         if (lzsa_build_literals_len_v1(&pInBlock, pInBlockEnd, &nLiterals))
+            return -1;
+      }
+
+      if (nLiterals != 0) {
+         if ((pInBlock + nLiterals) <= pInBlockEnd) {
+            pInBlock += nLiterals;
+            nTotalSize += nLiterals;
+            if (nTotalSize > (unsigned int)nCapSize)
+               return nCapSize + 1;
+         }
+         else {
+            return -1;
+         }
+      }
+
+      if ((pInBlock + 1) < pInBlockEnd) { /* The last token in the block does not include match information */
+         unsigned int nMatchLen;
+
+         /* Skip match offset (1-2 bytes, both are known to be present) */
+         pInBlock++;
+         if (token & 0x80)
+            pInBlock++;
+
+         nMatchLen = (unsigned int)(token & 0x0f) + MIN_MATCH_SIZE_V1;
+         if (nMatchLen == (MATCH_RUN_LEN_V1 + MIN_MATCH_SIZE_V1)) {
+            if (lzsa_build_match_len_v1(&pInBlock, pInBlockEnd, &nMatchLen))
+               return -1;
+            if (nMatchLen == 0)
+               break;
+         }
+
+         nTotalSize += nMatchLen;
+         if (nTotalSize > (unsigned int)nCapSize)
+            return nCapSize + 1;
+      }
+   }
+
+   return (int)nTotalSize;
+}
+
+/**
  * Decompress one LZSA1 data block
  *
  * @param pInBlock pointer to compressed data

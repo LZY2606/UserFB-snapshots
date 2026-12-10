@@ -33,10 +33,24 @@
 #include <stdlib.h>
 #include <string.h>
 #include "expand_inmem.h"
+#include "expand_block_v1.h"
+#include "expand_block_v2.h"
 #include "lib.h"
 #include "frame.h"
 
 #define BLOCK_SIZE 65536
+
+/* Compressed blocks smaller than this are scanned token by token to determine
+ * their exact decompressed size; larger ones are simply accounted as one full
+ * 64 Kb block, which keeps this call essentially free for regular 64 Kb-block
+ * files while staying tight for streams made of small blocks. */
+#define MEASURE_BLOCK_THRESHOLD 4096
+
+/* When a block is measured, stop scanning as soon as its decompressed size
+ * exceeds this cap: anything larger is accounted as a full 64 Kb block. The cap
+ * is twice the largest block produced by 4 Kb-read streaming compression, so
+ * small-block streams are still measured exactly. */
+#define MEASURE_SIZE_CAP 8192
 
 /**
  * Get maximum decompressed size of compressed data
@@ -51,6 +65,7 @@ size_t lzsa_get_max_decompressed_size_inmem(const unsigned char *pFileData, size
    const unsigned char *pEndFileData = pCurFileData + nFileSize;
    int nFormatVersion = 0;
    size_t nMaxDecompressedSize = 0;
+   int nEndOfData = 0;
    const int nHeaderSize = lzsa_get_header_size();
 
    /* Check header */
@@ -71,17 +86,50 @@ size_t lzsa_get_max_decompressed_size_inmem(const unsigned char *pFileData, size
          return -1;
       pCurFileData += nFrameSize;
 
-      if (!nBlockDataSize)
+      if (!nBlockDataSize) {
+         nEndOfData = 1;
          break;
+      }
 
-      /* Add one potentially full block to the decompressed size */
-      nMaxDecompressedSize += BLOCK_SIZE;
+      /* A block never holds more than 64 Kb of compressed or decompressed data */
+      if (nBlockDataSize > BLOCK_SIZE)
+         return -1;
 
       if ((pCurFileData + nBlockDataSize) > pEndFileData)
          return -1;
 
+      if (nIsUncompressed) {
+         /* Uncompressed block: exact size */
+         nMaxDecompressedSize += nBlockDataSize;
+      }
+      else if (nBlockDataSize <= MEASURE_BLOCK_THRESHOLD) {
+         /* Small compressed block: measure its decompressed size, giving up
+          * (and accounting a full block) as soon as it exceeds the cap */
+         int nDecompressedSize;
+
+         if (nFormatVersion == 1)
+            nDecompressedSize = lzsa_decompressor_measure_block_v1(pCurFileData, (int)nBlockDataSize, MEASURE_SIZE_CAP);
+         else
+            nDecompressedSize = lzsa_decompressor_measure_block_v2(pCurFileData, (int)nBlockDataSize, MEASURE_SIZE_CAP);
+
+         if (nDecompressedSize < 0)
+            return -1;
+
+         if (nDecompressedSize > MEASURE_SIZE_CAP)
+            nMaxDecompressedSize += BLOCK_SIZE;
+         else
+            nMaxDecompressedSize += (size_t)nDecompressedSize;
+      }
+      else {
+         /* Large compressed block: add one potentially full block to the decompressed size */
+         nMaxDecompressedSize += BLOCK_SIZE;
+      }
+
       pCurFileData += nBlockDataSize;
    }
+
+   if (!nEndOfData)
+      return -1;
 
    return nMaxDecompressedSize;
 }
@@ -104,10 +152,12 @@ size_t lzsa_decompress_inmem(unsigned char *pFileData, unsigned char *pOutBuffer
    unsigned char *pCurOutBuffer = pOutBuffer;
    const unsigned char *pEndOutBuffer = pCurOutBuffer + nMaxOutBufferSize;
    int nPreviousBlockSize;
+   int nEndOfData = 0;
    const int nHeaderSize = lzsa_get_header_size();
 
    if (nFlags & LZSA_FLAG_RAW_BLOCK) {
-      return (size_t)lzsa_decompressor_expand_block(pFileData, (int)nFileSize, pOutBuffer, 0, (int)nMaxOutBufferSize, *pFormatVersion, nFlags);
+      const size_t nRawMaxSize = (nMaxOutBufferSize < (size_t)BLOCK_SIZE) ? nMaxOutBufferSize : (size_t)BLOCK_SIZE;
+      return (size_t)lzsa_decompressor_expand_block(pFileData, (int)nFileSize, pOutBuffer, 0, (int)nRawMaxSize, *pFormatVersion, nFlags);
    }
 
    /* Check header */
@@ -129,35 +179,46 @@ size_t lzsa_decompress_inmem(unsigned char *pFileData, unsigned char *pOutBuffer
          return -1;
       pCurFileData += nFrameSize;
 
-      if (!nBlockDataSize)
+      if (!nBlockDataSize) {
+         nEndOfData = 1;
          break;
+      }
+
+      /* A block never holds more than 64 Kb of compressed or decompressed data */
+      if (nBlockDataSize > BLOCK_SIZE)
+         return -1;
+
+      if ((pCurFileData + nBlockDataSize) > pEndFileData)
+         return -1;
 
       if (!nIsUncompressed) {
          int nDecompressedSize;
+         size_t nRemainingOutSize = (size_t)(pEndOutBuffer - pCurOutBuffer);
+         const int nBlockMaxSize = (nRemainingOutSize < (size_t)BLOCK_SIZE) ? (int)nRemainingOutSize : BLOCK_SIZE;
 
-         /* Decompress block */
-         if ((pCurFileData + nBlockDataSize) > pEndFileData)
-            return -1;
-
-         nDecompressedSize = lzsa_decompressor_expand_block(pCurFileData, nBlockDataSize, pCurOutBuffer - nPreviousBlockSize, nPreviousBlockSize, (int)(pEndOutBuffer - pCurOutBuffer + nPreviousBlockSize), *pFormatVersion, nFlags);
+         /* Decompress block; back-references may not reach further back than the previous block */
+         nDecompressedSize = lzsa_decompressor_expand_block(pCurFileData, (int)nBlockDataSize, pCurOutBuffer - nPreviousBlockSize, nPreviousBlockSize, nBlockMaxSize, *pFormatVersion, nFlags);
          if (nDecompressedSize < 0)
             return -1;
 
          pCurOutBuffer += nDecompressedSize;
-         nPreviousBlockSize = nDecompressedSize;
+         if (nDecompressedSize)
+            nPreviousBlockSize = nDecompressedSize;
       }
       else {
          /* Copy uncompressed block */
-         if ((pCurFileData + nBlockDataSize) > pEndFileData)
-            return -1;
          if ((pCurOutBuffer + nBlockDataSize) > pEndOutBuffer)
             return -1;
          memcpy(pCurOutBuffer, pCurFileData, nBlockDataSize);
          pCurOutBuffer += nBlockDataSize;
+         nPreviousBlockSize = (int)nBlockDataSize;
       }
 
       pCurFileData += nBlockDataSize;
    }
+
+   if (!nEndOfData)
+      return -1;
 
    return (int)(pCurOutBuffer - pOutBuffer);
 }
