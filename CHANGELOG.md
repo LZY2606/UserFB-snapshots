@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `ExponentialBackOff` no longer skews randomized intervals toward the low end of the documented range for intervals longer than a few seconds: the mapping of the random value onto the range could overflow once the range no longer fit in 32 bits, which pulled the mean down and made the upper half of the capped-phase range unreachable.
+- `ExponentialBackOff` no longer truncates the nominal interval during growth, which biased the mean of later attempts low when the initial interval is a few nanoseconds (e.g. 7ns with multiplier 1.5). The growth is exact; only the returned duration is rounded.
+- `NextBackOff` is several times faster and does not allocate.
+
 ## [7.0.3] - 2026-11-01
 
 ### Fixed
