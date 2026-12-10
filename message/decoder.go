@@ -19,6 +19,14 @@ import (
 
 type Decoder struct {
 	r io.Reader
+
+	// Reusable message wrappers for the hot audio/video path. A Decoder is
+	// used serially and every message is handled before the next Decode call,
+	// so a single wrapper per type can be recycled instead of allocating one
+	// per message. Only the Payload reader (which points at the live chunk
+	// stream) is refreshed.
+	audioMsg *AudioMessage
+	videoMsg *VideoMessage
 }
 
 func NewDecoder(r io.Reader) *Decoder {
@@ -172,17 +180,21 @@ func (dec *Decoder) decodeSetPeerBandwidth(msg *Message) error {
 }
 
 func (dec *Decoder) decodeAudioMessage(msg *Message) error {
-	*msg = &AudioMessage{
-		Payload: dec.r, // Share an ownership of the reader
+	if dec.audioMsg == nil {
+		dec.audioMsg = &AudioMessage{}
 	}
+	dec.audioMsg.Payload = dec.r
+	*msg = dec.audioMsg
 
 	return nil
 }
 
 func (dec *Decoder) decodeVideoMessage(msg *Message) error {
-	*msg = &VideoMessage{
-		Payload: dec.r, // Share an ownership of the reader
+	if dec.videoMsg == nil {
+		dec.videoMsg = &VideoMessage{}
 	}
+	dec.videoMsg.Payload = dec.r
+	*msg = dec.videoMsg
 
 	return nil
 }

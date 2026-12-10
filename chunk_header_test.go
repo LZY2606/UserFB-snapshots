@@ -14,6 +14,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func newChunkStreamerReader(r interface {
+	Read([]byte) (int, error)
+}) *ChunkStreamerReader {
+	return &ChunkStreamerReader{
+		reader: r,
+		buf:    make([]byte, chunkStreamerReaderBufferSize),
+	}
+}
+
 func TestChunkBasicHeader(t *testing.T) {
 	type testCase struct {
 		name   string
@@ -129,9 +138,9 @@ func TestChunkBasicHeader(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 
-				r := bytes.NewReader(tc.binary)
+				r := newChunkStreamerReader(bytes.NewReader(tc.binary))
 				var mh chunkBasicHeader
-				err := decodeChunkBasicHeader(r, nil, &mh)
+				err := decodeChunkBasicHeader(r, &mh)
 				require.Nil(t, err)
 				require.Equal(t, tc.value, &mh)
 			})
@@ -244,10 +253,12 @@ func TestChunkMessageHeader(t *testing.T) {
 			name: "extended boundary fmt 0",
 			fmt:  0,
 			value: &chunkMessageHeader{
-				timestamp:       extendedBoundary.timestamp,
-				messageLength:   extendedBoundary.messageLength,
-				messageTypeID:   extendedBoundary.messageTypeID,
-				messageStreamID: extendedBoundary.messageStreamID,
+				timestamp:            extendedBoundary.timestamp,
+				messageLength:        extendedBoundary.messageLength,
+				messageTypeID:        extendedBoundary.messageTypeID,
+				messageStreamID:      extendedBoundary.messageStreamID,
+				hasExtendedTimestamp: true,
+				extendedTimestamp:    extendedBoundary.timestamp,
 			},
 			binary: []byte{
 				// Timestamp MARKER(BigEndian, 24bits)
@@ -266,9 +277,11 @@ func TestChunkMessageHeader(t *testing.T) {
 			name: "extended boundary fmt 1",
 			fmt:  1,
 			value: &chunkMessageHeader{
-				timestampDelta: extendedBoundary.timestampDelta,
-				messageLength:  extendedBoundary.messageLength,
-				messageTypeID:  extendedBoundary.messageTypeID,
+				timestampDelta:       extendedBoundary.timestampDelta,
+				messageLength:        extendedBoundary.messageLength,
+				messageTypeID:        extendedBoundary.messageTypeID,
+				hasExtendedTimestamp: true,
+				extendedTimestamp:    extendedBoundary.timestampDelta,
 			},
 			binary: []byte{
 				// Timestamp Delta MARKER(BigEndian, 24bits)
@@ -285,7 +298,9 @@ func TestChunkMessageHeader(t *testing.T) {
 			name: "extended boundary fmt 2",
 			fmt:  2,
 			value: &chunkMessageHeader{
-				timestampDelta: extendedBoundary.timestampDelta,
+				timestampDelta:       extendedBoundary.timestampDelta,
+				hasExtendedTimestamp: true,
+				extendedTimestamp:    extendedBoundary.timestampDelta,
 			},
 			binary: []byte{
 				// Timestamp Delta MARKER(BigEndian, 24bits)
@@ -299,10 +314,12 @@ func TestChunkMessageHeader(t *testing.T) {
 			name: "extended fmt 0",
 			fmt:  0,
 			value: &chunkMessageHeader{
-				timestamp:       extended.timestamp,
-				messageLength:   extended.messageLength,
-				messageTypeID:   extended.messageTypeID,
-				messageStreamID: extended.messageStreamID,
+				timestamp:            extended.timestamp,
+				messageLength:        extended.messageLength,
+				messageTypeID:        extended.messageTypeID,
+				messageStreamID:      extended.messageStreamID,
+				hasExtendedTimestamp: true,
+				extendedTimestamp:    extended.timestamp,
 			},
 			binary: []byte{
 				// Timestamp MARKER(BigEndian, 24bits)
@@ -321,9 +338,11 @@ func TestChunkMessageHeader(t *testing.T) {
 			name: "extended fmt 1",
 			fmt:  1,
 			value: &chunkMessageHeader{
-				timestampDelta: extended.timestampDelta,
-				messageLength:  extended.messageLength,
-				messageTypeID:  extended.messageTypeID,
+				timestampDelta:       extended.timestampDelta,
+				messageLength:        extended.messageLength,
+				messageTypeID:        extended.messageTypeID,
+				hasExtendedTimestamp: true,
+				extendedTimestamp:    extended.timestampDelta,
 			},
 			binary: []byte{
 				// Timestamp Delta MARKER(BigEndian, 24bits)
@@ -340,7 +359,9 @@ func TestChunkMessageHeader(t *testing.T) {
 			name: "extended fmt 2",
 			fmt:  2,
 			value: &chunkMessageHeader{
-				timestampDelta: extended.timestampDelta,
+				timestampDelta:       extended.timestampDelta,
+				hasExtendedTimestamp: true,
+				extendedTimestamp:    extended.timestampDelta,
 			},
 			binary: []byte{
 				// Timestamp Delta MARKER(BigEndian, 24bits)
@@ -380,9 +401,9 @@ func TestChunkMessageHeader(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 
-				r := bytes.NewReader(tc.binary)
+				r := newChunkStreamerReader(bytes.NewReader(tc.binary))
 				var mh chunkMessageHeader
-				err := decodeChunkMessageHeader(r, tc.fmt, nil, &mh)
+				err := decodeChunkMessageHeader(r, tc.fmt, false, &mh)
 				require.Nil(t, err)
 				require.Equal(t, tc.value, &mh)
 			})

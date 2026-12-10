@@ -50,9 +50,8 @@ type ChunkStreamer struct {
 
 	controlStreamWriter func(chunkStreamID int, timestamp uint32, msg message.Message) error
 
-	cacheBuffer []byte
-	config      *StreamControlStateConfig
-	logger      logrus.FieldLogger
+	config *StreamControlStateConfig
+	logger logrus.FieldLogger
 }
 
 func NewChunkStreamer(r io.Reader, w io.Writer, config *StreamControlStateConfig) *ChunkStreamer {
@@ -63,6 +62,7 @@ func NewChunkStreamer(r io.Reader, w io.Writer, config *StreamControlStateConfig
 	cs := &ChunkStreamer{
 		r: &ChunkStreamerReader{
 			reader: r,
+			buf:    make([]byte, chunkStreamerReaderBufferSize),
 		},
 		w: &ChunkStreamerWriter{
 			writer: w,
@@ -84,9 +84,8 @@ func NewChunkStreamer(r io.Reader, w io.Writer, config *StreamControlStateConfig
 
 		done: make(chan struct{}),
 
-		cacheBuffer: make([]byte, 64*1024), // cache 64KB
-		config:      config,
-		logger:      logrus.StandardLogger(),
+		config: config,
+		logger: logrus.StandardLogger(),
 	}
 	cs.writerSched.streamer = cs
 	go cs.schedWriteLoop()
@@ -107,7 +106,7 @@ func (cs *ChunkStreamer) Read(cmsg *ChunkMessage) (int, uint32, error) {
 
 	cmsg.StreamID = reader.messageStreamID
 
-	return reader.basicHeader.chunkStreamID, uint32(reader.timestamp), nil
+	return reader.basicHeader.chunkStreamID, reader.timestamp, nil
 }
 
 func (cs *ChunkStreamer) Write(
@@ -192,90 +191,60 @@ func (cs *ChunkStreamer) Close() error {
 	return cs.writerSched.Close()
 }
 
-// returns nil reader when chunk is fragmented.
+// readChunk parses one chunk (header + payload). It returns the chunk stream
+// reader with completed=true only when a whole message has been assembled;
+// otherwise the same reader must be fed more chunks.
 func (cs *ChunkStreamer) readChunk() (*ChunkStreamReader, error) {
 	var bh chunkBasicHeader
-	if err := decodeChunkBasicHeader(cs.r, cs.cacheBuffer, &bh); err != nil {
+	if err := decodeChunkBasicHeader(cs.r, &bh); err != nil {
 		return nil, err
 	}
-	//cs.logger.Debugf("(READ) BasicHeader = %+v", bh)
-
-	var mh chunkMessageHeader
-	if err := decodeChunkMessageHeader(cs.r, bh.fmt, cs.cacheBuffer, &mh); err != nil {
-		return nil, err
-	}
-	//cs.logger.Debugf("(READ) MessageHeader = %+v", mh)
 
 	reader, err := cs.prepareChunkReader(bh.chunkStreamID)
 	if err != nil {
 		return nil, errors.Wrapf(err, "Failed to prepare chunk reader")
 	}
-	if reader.completed {
-		reader.buf.Reset()
-		reader.completed = false
+
+	if err := decodeChunkMessageHeader(cs.r, bh.fmt, reader.messageHeader.hasExtendedTimestamp, &reader.messageHeader); err != nil {
+		return nil, err
 	}
 
 	reader.basicHeader = bh
-	reader.messageHeader = mh
 
-	switch bh.fmt {
-	case 0:
-		reader.timestamp = mh.timestamp
-		reader.timestampDelta = 0 // reset
-		reader.messageLength = mh.messageLength
-		reader.messageTypeID = mh.messageTypeID
-		reader.messageStreamID = mh.messageStreamID
-
-	case 1:
-		reader.timestampDelta = mh.timestampDelta
-		reader.messageLength = mh.messageLength
-		reader.messageTypeID = mh.messageTypeID
-
-	case 2:
-		reader.timestampDelta = mh.timestampDelta
-
-	case 3:
-		// DO NOTHING
-
-	default:
-		panic("unsupported chunk") // TODO: fix
-	}
-
-	//cs.logger.Debugf("(READ) MessageLength = %d, Current = %d", reader.messageLength, reader.buf.Len())
-
-	expectLen := int(reader.messageLength) - reader.buf.Len()
-	if expectLen <= 0 {
-		panic("invalid state") // TODO fix
-	}
-
-	if uint32(expectLen) > cs.peerState.chunkSize {
-		expectLen = int(cs.peerState.chunkSize)
-	}
-	//cs.logger.Debugf("(READ) Length = %d", expectLen)
-
-	lr := io.LimitReader(cs.r, int64(expectLen))
-	if _, err := io.CopyBuffer(&reader.buf, lr, cs.cacheBuffer); err != nil {
+	if err := reader.beginMessage(bh.fmt); err != nil {
 		return nil, err
 	}
-	//cs.logger.Debugf("(READ) Buffer: %+v", reader.buf.Bytes())
 
-	if int(reader.messageLength)-reader.buf.Len() != 0 {
-		// fragmented
+	// Sanity-check the declared length before trusting it for chunk sizing.
+	if reader.messageLength > MaxChunkSize {
+		return nil, errors.Errorf("rtmp: message length exceeds limit: length = %d, limit = %d",
+			reader.messageLength, MaxChunkSize)
+	}
+
+	chunkLen := reader.remaining()
+	if chunkLen <= 0 {
+		return nil, errors.New("rtmp: invalid chunk state: no payload expected on this chunk stream")
+	}
+	if uint32(chunkLen) > cs.peerState.chunkSize {
+		chunkLen = int(cs.peerState.chunkSize)
+	}
+
+	if err := reader.appendChunk(cs.r, chunkLen); err != nil {
+		return nil, err
+	}
+
+	if reader.remaining() != 0 {
+		// fragmented: more type 3 chunks are needed.
 		return reader, nil
 	}
 
-	// read completed, update timestamp
-	reader.timestamp += reader.timestampDelta
-	reader.completed = true
-
+	// Whole message assembled.
+	reader.finish()
 	return reader, nil
 }
 
 func (cs *ChunkStreamer) writeChunk(writer *ChunkStreamWriter) (bool, error) {
 	cs.updateWriterHeader(writer)
-
-	//cs.logger.Debugf("(WRITE) Headers: Basic = %+v / Message = %+v", writer.basicHeader, writer.messageHeader)
-	//cs.logger.Debugf("(WRITE) Buffer: %+v", writer.buf.Bytes())
 
 	expectLen := writer.buf.Len()
 	if uint32(expectLen) > cs.selfState.chunkSize {
@@ -329,9 +298,26 @@ func (cs *ChunkStreamer) updateWriterHeader(writer *ChunkStreamWriter) {
 	writer.messageHeader.timestampDelta = writer.timestampDelta
 	writer.messageHeader.timestamp = writer.timestamp
 
+	// Refresh the extended-timestamp encoding state for whichever field the
+	// chosen header format carries. A type 3 chunk repeats the previous
+	// header, so it keeps whatever extended-timestamp state the preceding
+	// type 0/1/2 chunk established (RTMP spec 5.3.1.3).
+	switch fmt {
+	case 0:
+		writer.messageHeader.hasExtendedTimestamp = writer.messageHeader.timestamp >= 0xffffff
+		writer.messageHeader.extendedTimestamp = writer.messageHeader.timestamp
+	case 1, 2:
+		writer.messageHeader.hasExtendedTimestamp = writer.messageHeader.timestampDelta >= 0xffffff
+		writer.messageHeader.extendedTimestamp = writer.messageHeader.timestampDelta
+	case 3:
+		// Retain the previous extended-timestamp state.
+	}
+
 	if writer.messageHeader.messageStreamID != writer.messageStreamID {
 		fmt = 0
 		writer.messageHeader.messageStreamID = writer.messageStreamID
+		writer.messageHeader.hasExtendedTimestamp = writer.messageHeader.timestamp >= 0xffffff
+		writer.messageHeader.extendedTimestamp = writer.messageHeader.timestamp
 	}
 	writer.basicHeader.fmt = fmt
 }
@@ -425,6 +411,11 @@ func (cs *ChunkStreamer) prepareChunkWriter(chunkStreamID int) (*ChunkStreamWrit
 
 func (cs *ChunkStreamer) sendAck(readBytes uint32) error {
 	cs.logger.Debugf("Sending Ack...: Bytes = %d", readBytes)
+	// A standalone streamer (tests, tools) may have no control stream wired.
+	// Real connections always install one via the conn layer.
+	if cs.controlStreamWriter == nil {
+		return nil
+	}
 	// TODO: fix timestamp
 	return cs.controlStreamWriter(ctrlMsgChunkStreamID, 0, &message.Ack{
 		SequenceNumber: readBytes,

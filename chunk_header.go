@@ -15,33 +15,32 @@ import (
 
 type chunkBasicHeader struct {
 	fmt           byte
-	chunkStreamID int /* [0, 65599] */
+	chunkStreamID int /* [2, 65599] */
 }
 
-func decodeChunkBasicHeader(r io.Reader, buf []byte, bh *chunkBasicHeader) error {
-	if buf == nil || len(buf) < 3 {
-		buf = make([]byte, 3)
-	}
-
-	if _, err := io.ReadAtLeast(r, buf[:1], 1); err != nil {
+func decodeChunkBasicHeader(r *ChunkStreamerReader, bh *chunkBasicHeader) error {
+	b0, err := r.readByte()
+	if err != nil {
 		return err
 	}
 
-	fmtTy := (buf[0] & 0xc0) >> 6 // 0b11000000 >> 6
-	csID := int(buf[0] & 0x3f)    // 0b00111111
+	fmtTy := (b0 & 0xc0) >> 6 // 0b11000000 >> 6
+	csID := int(b0 & 0x3f)    // 0b00111111
 
 	switch csID {
 	case 0:
-		if _, err := io.ReadAtLeast(r, buf[1:2], 1); err != nil {
+		b1, err := r.readByte()
+		if err != nil {
 			return err
 		}
-		csID = int(buf[1]) + 64
+		csID = int(b1) + 64
 
 	case 1:
-		if _, err := io.ReadAtLeast(r, buf[1:], 2); err != nil {
+		var b [2]byte
+		if err := r.readFull(b[:]); err != nil {
 			return err
 		}
-		csID = int(buf[2])*256 + int(buf[1]) + 64
+		csID = int(b[1])*256 + int(b[0]) + 64
 	}
 
 	bh.fmt = fmtTy
@@ -51,26 +50,26 @@ func decodeChunkBasicHeader(r io.Reader, buf []byte, bh *chunkBasicHeader) error
 }
 
 func encodeChunkBasicHeader(w io.Writer, mh *chunkBasicHeader) error {
-	buf := make([]byte, 3)
-	buf[0] = byte(mh.fmt&0x03) << 6 // 0b00000011 << 6
+	var buf [3]byte
+	buf[0] = byte(mh.fmt&0x03) << 6
 
 	switch {
 	case mh.chunkStreamID >= 2 && mh.chunkStreamID <= 63:
-		buf[0] |= byte(mh.chunkStreamID & 0x3f) // 0x00111111
-		_, err := w.Write(buf[:1])              // TODO: should check length?
+		buf[0] |= byte(mh.chunkStreamID & 0x3f)
+		_, err := w.Write(buf[:1])
 		return err
 
 	case mh.chunkStreamID >= 64 && mh.chunkStreamID <= 319:
-		buf[0] |= byte(0 & 0x3f) // 0x00111111
+		buf[0] |= 0
 		buf[1] = byte(mh.chunkStreamID - 64)
-		_, err := w.Write(buf[:2]) // TODO: should check length?
+		_, err := w.Write(buf[:2])
 		return err
 
 	case mh.chunkStreamID >= 320 && mh.chunkStreamID <= 65599:
-		buf[0] |= byte(1 & 0x3f) // 0x00111111
+		buf[0] |= 1
 		buf[1] = byte(int(mh.chunkStreamID-64) % 256)
 		buf[2] = byte(int(mh.chunkStreamID-64) / 256)
-		_, err := w.Write(buf) // TODO: should check length?
+		_, err := w.Write(buf[:])
 		return err
 
 	default:
@@ -84,155 +83,187 @@ type chunkMessageHeader struct {
 	messageLength   uint32 // fmt = 0 | 1
 	messageTypeID   byte   // fmt = 0 | 1
 	messageStreamID uint32 // fmt = 0
+
+	// Extended timestamp state. The marker 0xFFFFFF in the 24-bit field means
+	// the real value follows in a 32-bit extended timestamp field. Type 3
+	// chunks carry that field too when the previous chunk on the same stream
+	// used it (RTMP spec 5.3.1.3).
+	hasExtendedTimestamp bool
+	extendedTimestamp    uint32
 }
 
-func decodeChunkMessageHeader(r io.Reader, fmt byte, buf []byte, mh *chunkMessageHeader) error {
-	if buf == nil || len(buf) < 11 {
-		buf = make([]byte, 11)
-	}
-	cache32bits := make([]byte, 4)
+// decodeChunkMessageHeader parses the message header of a chunk. prevExt is
+// the extended-timestamp flag of the preceding chunk on the same chunk
+// stream, which decides whether a type 3 chunk has an extended timestamp
+// field. The flag effective for this chunk is written back into
+// mh.hasExtendedTimestamp.
+func decodeChunkMessageHeader(r *ChunkStreamerReader, fmtType byte, prevExt bool, mh *chunkMessageHeader) error {
+	*mh = chunkMessageHeader{}
 
-	switch fmt {
+	var b [11]byte
+	switch fmtType {
 	case 0:
-		if _, err := io.ReadAtLeast(r, buf[:11], 11); err != nil {
+		if err := r.readFull(b[:11]); err != nil {
 			return err
 		}
 
-		copy(cache32bits[1:], buf[0:3]) // 24bits BE
-		mh.timestamp = binary.BigEndian.Uint32(cache32bits)
-		copy(cache32bits[1:], buf[3:6]) // 24bits BE
-		mh.messageLength = binary.BigEndian.Uint32(cache32bits)
-		mh.messageTypeID = buf[6]                                  // 8bits
-		mh.messageStreamID = binary.LittleEndian.Uint32(buf[7:11]) // 32bits
+		mh.timestamp = uint32(b[0])<<16 | uint32(b[1])<<8 | uint32(b[2])
+		mh.messageLength = uint32(b[3])<<16 | uint32(b[4])<<8 | uint32(b[5])
+		mh.messageTypeID = b[6]
+		mh.messageStreamID = binary.LittleEndian.Uint32(b[7:11])
 
 		if mh.timestamp == 0xffffff {
-			_, err := io.ReadAtLeast(r, cache32bits, 4)
-			if err != nil {
+			var ext [4]byte
+			if err := r.readFull(ext[:]); err != nil {
 				return err
 			}
-			mh.timestamp = binary.BigEndian.Uint32(cache32bits)
+			mh.hasExtendedTimestamp = true
+			mh.extendedTimestamp = binary.BigEndian.Uint32(ext[:])
+			mh.timestamp = mh.extendedTimestamp
 		}
 
 	case 1:
-		if _, err := io.ReadAtLeast(r, buf[:7], 7); err != nil {
+		if err := r.readFull(b[:7]); err != nil {
 			return err
 		}
 
-		copy(cache32bits[1:], buf[0:3]) // 24bits BE
-		mh.timestampDelta = binary.BigEndian.Uint32(cache32bits)
-		copy(cache32bits[1:], buf[3:6]) // 24bits BE
-		mh.messageLength = binary.BigEndian.Uint32(cache32bits)
-		mh.messageTypeID = buf[6] // 8bits
+		mh.timestampDelta = uint32(b[0])<<16 | uint32(b[1])<<8 | uint32(b[2])
+		mh.messageLength = uint32(b[3])<<16 | uint32(b[4])<<8 | uint32(b[5])
+		mh.messageTypeID = b[6]
 
 		if mh.timestampDelta == 0xffffff {
-			_, err := io.ReadAtLeast(r, cache32bits, 4)
-			if err != nil {
+			var ext [4]byte
+			if err := r.readFull(ext[:]); err != nil {
 				return err
 			}
-			mh.timestampDelta = binary.BigEndian.Uint32(cache32bits)
+			mh.hasExtendedTimestamp = true
+			mh.extendedTimestamp = binary.BigEndian.Uint32(ext[:])
+			mh.timestampDelta = mh.extendedTimestamp
 		}
 
 	case 2:
-		if _, err := io.ReadAtLeast(r, buf[:3], 3); err != nil {
+		if err := r.readFull(b[:3]); err != nil {
 			return err
 		}
 
-		copy(cache32bits[1:], buf[0:3]) // 24bits BE
-		mh.timestampDelta = binary.BigEndian.Uint32(cache32bits)
+		mh.timestampDelta = uint32(b[0])<<16 | uint32(b[1])<<8 | uint32(b[2])
 
 		if mh.timestampDelta == 0xffffff {
-			_, err := io.ReadAtLeast(r, cache32bits, 4)
-			if err != nil {
+			var ext [4]byte
+			if err := r.readFull(ext[:]); err != nil {
 				return err
 			}
-			mh.timestampDelta = binary.BigEndian.Uint32(cache32bits)
+			mh.hasExtendedTimestamp = true
+			mh.extendedTimestamp = binary.BigEndian.Uint32(ext[:])
+			mh.timestampDelta = mh.extendedTimestamp
 		}
 
 	case 3:
-		// DO NOTHING
+		// A type 3 chunk has no message header fields, but it still has an
+		// extended timestamp field when the previous chunk on this stream had
+		// one. The value is informational (state is continued), it only has
+		// to be consumed to keep the stream in sync.
+		if prevExt {
+			var ext [4]byte
+			if err := r.readFull(ext[:]); err != nil {
+				return err
+			}
+			mh.hasExtendedTimestamp = true
+			mh.extendedTimestamp = binary.BigEndian.Uint32(ext[:])
+		}
 
 	default:
-		panic("Unexpected fmt")
+		return fmt.Errorf("unexpected chunk format type: %d", fmtType)
 	}
 
 	return nil
 }
 
-func encodeChunkMessageHeader(w io.Writer, fmt byte, mh *chunkMessageHeader) error {
-	buf := make([]byte, 11+4)
-	cache32bits := make([]byte, 4)
-	ext := false
+func encodeChunkMessageHeader(w io.Writer, fmtType byte, mh *chunkMessageHeader) error {
+	var buf [15]byte
 
-	switch fmt {
+	switch fmtType {
 	case 0:
 		buflen := 11
 		ts := mh.timestamp
+		ext := false
 		if ts >= 0xffffff {
 			ts = 0xffffff
 			ext = true
 			buflen += 4
 		}
 
-		binary.BigEndian.PutUint32(cache32bits, ts)
-		copy(buf[0:3], cache32bits[1:]) // 24 bits BE
-		binary.BigEndian.PutUint32(cache32bits, mh.messageLength)
-		copy(buf[3:6], cache32bits[1:]) // 24 bits BE
-		buf[6] = mh.messageTypeID       // 8bits
+		buf[0] = byte(ts >> 16)
+		buf[1] = byte(ts >> 8)
+		buf[2] = byte(ts)
+		buf[3] = byte(mh.messageLength >> 16)
+		buf[4] = byte(mh.messageLength >> 8)
+		buf[5] = byte(mh.messageLength)
+		buf[6] = mh.messageTypeID
 		binary.LittleEndian.PutUint32(buf[7:11], mh.messageStreamID)
 
 		if ext {
 			binary.BigEndian.PutUint32(buf[11:], mh.timestamp)
 		}
 
-		_, err := w.Write(buf[:buflen]) // TODO: should check length?
+		_, err := w.Write(buf[:buflen])
 		return err
 
 	case 1:
 		buflen := 7
 		td := mh.timestampDelta
+		ext := false
 		if td >= 0xffffff {
 			td = 0xffffff
 			ext = true
 			buflen += 4
 		}
 
-		binary.BigEndian.PutUint32(cache32bits, td)
-		copy(buf[0:3], cache32bits[1:]) // 24bits BE
-		binary.BigEndian.PutUint32(cache32bits, mh.messageLength)
-		copy(buf[3:6], cache32bits[1:]) // 24bits BE
-		buf[6] = mh.messageTypeID       // 8bits
+		buf[0] = byte(td >> 16)
+		buf[1] = byte(td >> 8)
+		buf[2] = byte(td)
+		buf[3] = byte(mh.messageLength >> 16)
+		buf[4] = byte(mh.messageLength >> 8)
+		buf[5] = byte(mh.messageLength)
+		buf[6] = mh.messageTypeID
 
 		if ext {
 			binary.BigEndian.PutUint32(buf[7:], mh.timestampDelta)
 		}
 
-		_, err := w.Write(buf[:buflen]) // TODO: should check length?
+		_, err := w.Write(buf[:buflen])
 		return err
 
 	case 2:
 		buflen := 3
 		td := mh.timestampDelta
+		ext := false
 		if td >= 0xffffff {
 			td = 0xffffff
 			ext = true
 			buflen += 4
 		}
 
-		binary.BigEndian.PutUint32(cache32bits, td)
-		copy(buf[0:3], cache32bits[1:]) // 24bits BE
+		buf[0] = byte(td >> 16)
+		buf[1] = byte(td >> 8)
+		buf[2] = byte(td)
 
 		if ext {
 			binary.BigEndian.PutUint32(buf[3:], mh.timestampDelta)
 		}
 
-		_, err := w.Write(buf[:buflen]) // TODO: should check length?
+		_, err := w.Write(buf[:buflen])
 		return err
 
 	case 3:
-		// DO NOTHING
+		if mh.hasExtendedTimestamp {
+			binary.BigEndian.PutUint32(buf[:4], mh.extendedTimestamp)
+			_, err := w.Write(buf[:4])
+			return err
+		}
 		return nil
 
 	default:
-		panic("Unexpected fmt")
+		return fmt.Errorf("unexpected chunk format type: %d", fmtType)
 	}
 }

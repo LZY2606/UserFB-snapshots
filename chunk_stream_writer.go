@@ -8,6 +8,7 @@
 package rtmp
 
 import (
+	"bytes"
 	"context"
 	"sync"
 )
@@ -15,6 +16,9 @@ import (
 type ChunkStreamWriter struct {
 	ChunkStreamReader
 
+	// buf accumulates the encoded message and is consumed chunk by chunk
+	// while the message is being flushed. It is reused for the next message.
+	buf      bytes.Buffer
 	doneCh   chan struct{}
 	closeCh  chan struct{}
 	lastErr  error
@@ -24,6 +28,11 @@ type ChunkStreamWriter struct {
 
 func (w *ChunkStreamWriter) Write(b []byte) (int, error) {
 	return w.buf.Write(b)
+}
+
+// Read feeds the scheduler's io.CopyN while flushing a message.
+func (w *ChunkStreamWriter) Read(b []byte) (int, error) {
+	return w.buf.Read(b)
 }
 
 func (w *ChunkStreamWriter) Wait(ctx context.Context) error {
