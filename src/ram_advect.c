@@ -37,6 +37,11 @@ void AdvectRAM_cpu(real dt, Field *F) {
   int ll;
   int llxp;
   int m;
+  int m_ofs;
+  int nmid;
+  int lo;
+  int hi;
+  int mid;
   int id_star;
   int id_starp;
   int l_star;
@@ -70,20 +75,30 @@ void AdvectRAM_cpu(real dt, Field *F) {
 #endif
 //<#>
       ll = l;
-      llxp = lxp; 
-      
-      id_star = 0;    //p(i)
-      while (id_star < size_x-1 && xmin(id_star+1) <= phistarmin[ll]) id_star++;
-      id_starp = 0;   //p(i+1)
-      while (id_starp < size_x-1 && xmin(id_starp+1) <= phistarmin[llxp]) id_starp++;
-      
+      llxp = lxp;
+
+      // The mesh is periodic in X with exactly size_x cells.  Locate the
+      // source cells of the two faces by a binary search on the (possibly
+      // non-uniform) face positions; a linear scan here is O(Nx) per face
+      // and makes the whole remap O(Nx^2).
+      lo = 0; hi = size_x-1;
+      while (lo < hi) {
+        mid = (lo + hi) >> 1;
+        if (xmin(mid+1) <= phistarmin[ll]) lo = mid+1; else hi = mid;
+      }
+      id_star = lo;
+      lo = 0; hi = size_x-1;
+      while (lo < hi) {
+        mid = (lo + hi) >> 1;
+        if (xmin(mid+1) <= phistarmin[llxp]) lo = mid+1; else hi = mid;
+      }
+      id_starp = lo;
+
       l_star   = id_star  + j*pitch + k*stride;
       l_starp  = id_starp + j*pitch + k*stride;
-      
+
       umin_total  = (id_starp-id_star);
       while(umin_total < 0) umin_total += size_x;
-
-      //idm = (int) ( umin_total/(umin_total+1e-17) );
 
       if(umin_total == 0){
 	      deltax0  = ( phistarmin[lxp]-phistarmin[ll]);
@@ -102,13 +117,24 @@ void AdvectRAM_cpu(real dt, Field *F) {
 
       deltax  = phistarmin[ll]-xmed(id_star);
 
-      aux[ll]  = f[l_star]*deltax0; 
+      aux[ll]  = f[l_star]*deltax0;
       aux[ll] += 0.5*slopes[l_star]*(deltax1*deltax1-deltax*deltax);
 
-      aux[ll] += f[l_starp]*deltax2; 
+      aux[ll] += f[l_starp]*deltax2;
       aux[ll] += 0.5*slopes[l_starp]*(deltax3*deltax3-deltax4*deltax4);
 
-      for(m=id_star+1; m<id_starp; m++) aux[ll] += f[m+j*pitch+k*stride]*(xmin(m+1)-xmin(m));
+      // Sum over the cells strictly between the two source cells.  The
+      // periodic chain ids+1 .. ids+umin_total-1 must wrap at size_x;
+      // a plain "m < id_starp" loop silently skips the whole chain when
+      // the interval straddles the periodic seam (id_starp <= id_star),
+      // which loses mass and carves gaps next to the blob.
+      nmid = umin_total - 1;
+      m_ofs = id_star;
+      for (m=0; m<nmid; m++) {
+        m_ofs++;
+        if (m_ofs >= size_x) m_ofs -= size_x;
+        aux[ll] += f[m_ofs+j*pitch+k*stride]*(xmin(m_ofs+1)-xmin(m_ofs));
+      }
 
       aux[ll] /= (xmin(i+1)-xmin(i));
 //<\#>

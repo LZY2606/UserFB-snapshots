@@ -37,6 +37,8 @@ void AdvectRAMlin_cpu(real dt, Field *F) {
   int ll;
   int llxp;
   int m;
+  int m_ofs;
+  int nmid;
   int id_star;
   int id_starp;
   int l_star;
@@ -106,7 +108,15 @@ void AdvectRAMlin_cpu(real dt, Field *F) {
       aux[ll] += f[l_starp]*deltax2; 
       aux[ll] += 0.5*slopes[l_starp]*(deltax3*deltax3-deltax4*deltax4);
 
-      for(m=id_star+1; m<id_starp; m++) aux[ll] += f[m+j*pitch+k*stride]*(xmin(m+1)-xmin(m));
+      // Sum the cells strictly between the two source cells, wrapping at
+      // the periodic seam (id_starp <= id_star means the interval crosses it).
+      nmid = umin_total - 1;
+      m_ofs = id_star;
+      for(m=0; m<nmid; m++) {
+        m_ofs++;
+        if (m_ofs >= size_x) m_ofs -= size_x;
+        aux[ll] += f[m_ofs+j*pitch+k*stride]*(xmin(m_ofs+1)-xmin(m_ofs));
+      }
 
       aux[ll] /= (xmin(i+1)-xmin(i));
 //<\#>
