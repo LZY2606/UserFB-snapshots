@@ -61,7 +61,7 @@ func plotCmd() command {
 }
 
 func plotRun(files []string, threshold int, title, output string) error {
-	dec, mc, err := decoder(files)
+	decs, mc, err := decoders(files)
 	defer mc.Close()
 	if err != nil {
 		return err
@@ -82,16 +82,24 @@ func plotRun(files []string, threshold int, title, output string) error {
 		plot.Label(plot.ErrorLabeler),
 	)
 
+	// Decode each input file as an independent source so that results
+	// from different files (with their own sequence number spaces and
+	// time bases) are correctly merged into the same plot.
 decode:
-	for {
-		select {
-		case <-sigch:
-			break decode
-		default:
+	for _, dec := range decs {
+		p.NewSource()
+
+		for {
+			select {
+			case <-sigch:
+				break decode
+			default:
+			}
+
 			var r vegeta.Result
 			if err = dec.Decode(&r); err != nil {
 				if err == io.EOF {
-					break decode
+					break
 				}
 				return err
 			}

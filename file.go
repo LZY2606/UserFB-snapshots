@@ -25,6 +25,14 @@ func file(name string, create bool) (*os.File, error) {
 }
 
 func decoder(files []string) (vegeta.Decoder, io.Closer, error) {
+	decs, closer, err := decoders(files)
+	if err != nil {
+		return nil, closer, err
+	}
+	return vegeta.NewRoundRobinDecoder(decs...), closer, nil
+}
+
+func decoders(files []string) ([]vegeta.Decoder, io.Closer, error) {
 	closer := make(multiCloser, 0, len(files))
 	decs := make([]vegeta.Decoder, 0, len(files))
 	for _, f := range files {
@@ -41,7 +49,7 @@ func decoder(files []string) (vegeta.Decoder, io.Closer, error) {
 		decs = append(decs, dec)
 		closer = append(closer, rc)
 	}
-	return vegeta.NewRoundRobinDecoder(decs...), closer, nil
+	return decs, closer, nil
 }
 
 type multiCloser []io.Closer

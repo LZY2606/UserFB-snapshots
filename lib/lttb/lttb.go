@@ -54,15 +54,32 @@ func Downsample(count, threshold int, it Iter) ([]Point, error) {
 		current = next
 	}
 
-	// Always add the last point unmodified
-	if points, err = it(count - len(samples)); err != nil {
-		return nil, err
-	} else if len(points) == 0 {
-		points = current
+	// Always add the last point unmodified. The remaining points are
+	// drained in bounded chunks to limit memory usage, as only the
+	// last one of them is needed.
+	var last Point
+	ok := false
+	for remaining := count - len(samples); remaining > 0; remaining -= len(points) {
+		n := remaining
+		if n > 1024 {
+			n = 1024
+		}
+
+		if points, err = it(n); err != nil {
+			return nil, err
+		} else if len(points) == 0 {
+			break
+		}
+
+		last, ok = points[len(points)-1], true
 	}
 
-	if len(points) > 0 {
-		samples = append(samples, points[len(points)-1])
+	if !ok && len(current) > 0 {
+		last, ok = current[len(current)-1], true
+	}
+
+	if ok {
+		samples = append(samples, last)
 	}
 
 	return samples, nil

@@ -20,7 +20,7 @@ import (
 type Plot struct {
 	title     string
 	threshold int
-	series    map[string]*labeledSeries
+	sources   []map[string]*labeledSeries
 	label     Labeler
 }
 
@@ -43,7 +43,8 @@ func ErrorLabeler(r *vegeta.Result) (label string) {
 
 // labeledSeries groups timeSeries by a label function applied to
 // each incoming result. It re-orders and buffers out-of-order results
-// by their sequence number before adding them to the labeled timeSeries.
+// of a single input source by their sequence number before adding
+// them to the labeled timeSeries.
 type labeledSeries struct {
 	began  time.Time
 	seq    uint64
@@ -132,7 +133,7 @@ func Label(l Labeler) Opt {
 // New returns a Plot with the given Opts applied.
 // If no Label opt is given, ErrorLabeler will be used as default.
 func New(opts ...Opt) *Plot {
-	p := &Plot{series: map[string]*labeledSeries{}}
+	p := &Plot{sources: []map[string]*labeledSeries{{}}}
 	for _, opt := range opts {
 		opt(p)
 	}
@@ -144,21 +145,36 @@ func New(opts ...Opt) *Plot {
 	return p
 }
 
+// NewSource makes the Plot treat subsequently Added results as belonging
+// to a new, independent input source (e.g. another results file) with its
+// own sequence number space and time base. The time series of all sources
+// with the same attack name are merged together when the Plot is rendered,
+// with the X axis starting at the earliest request of all of them.
+func (p *Plot) NewSource() {
+	if len(p.sources[len(p.sources)-1]) == 0 {
+		return // don't add a source before the current one saw any results
+	}
+	p.sources = append(p.sources, map[string]*labeledSeries{})
+}
+
 // Add adds the given Result to the Plot time series.
 func (p *Plot) Add(r *vegeta.Result) error {
-	s, ok := p.series[r.Attack]
+	source := p.sources[len(p.sources)-1]
+	s, ok := source[r.Attack]
 	if !ok {
 		s = newLabeledSeries(p.label)
-		p.series[r.Attack] = s
+		source[r.Attack] = s
 	}
 	return s.add(r)
 }
 
 // Close closes the HTML plot for writing.
 func (p *Plot) Close() {
-	for _, as := range p.series {
-		for _, ts := range as.series {
-			ts.data.Finish()
+	for _, source := range p.sources {
+		for _, as := range source {
+			for _, ts := range as.series {
+				ts.data.Finish()
+			}
 		}
 	}
 }
@@ -267,16 +283,58 @@ func labelColors(labels []string) []string {
 
 // See http://dygraphs.com/data.html
 func (p *Plot) data() (dataPoints, []string, error) {
+	// began holds the earliest time base seen for each attack
+	// across all input sources.
+	began := map[string]time.Time{}
+	for _, source := range p.sources {
+		for attack, s := range source {
+			if s.began.IsZero() {
+				continue
+			}
+			if b, ok := began[attack]; !ok || s.began.Before(b) {
+				began[attack] = s.began
+			}
+		}
+	}
+
+	// mergedSeries groups the runs of a single labeled series of an
+	// attack across all input sources.
+	type mergedSeries struct {
+		attack, label string
+		count         int
+		runs          []run
+	}
+
 	var (
-		series []*timeSeries
-		count  int
+		series []*mergedSeries
+		index  = map[struct{ attack, label string }]*mergedSeries{}
+		count  int // points after downsampling
 	)
 
-	for _, as := range p.series {
-		for _, s := range as.series {
-			if s != nil {
-				series = append(series, s)
-				count += s.len
+	for _, source := range p.sources {
+		for attack, s := range source {
+			var offset uint64 // milliseconds
+			if !s.began.IsZero() {
+				offset = uint64(s.began.Sub(began[attack])) / 1e6
+			}
+
+			for label, ts := range s.series {
+				key := struct{ attack, label string }{attack, label}
+				ms, ok := index[key]
+				if !ok {
+					ms = &mergedSeries{attack: attack, label: label}
+					index[key] = ms
+					series = append(series, ms)
+				}
+
+				ms.count += ts.len
+				ms.runs = append(ms.runs, run{ts: ts, offset: offset})
+
+				if n := ts.len; p.threshold <= 0 || n <= p.threshold {
+					count += n
+				} else {
+					count += p.threshold
+				}
 			}
 		}
 	}
@@ -296,7 +354,7 @@ func (p *Plot) data() (dataPoints, []string, error) {
 	})
 
 	for i, s := range series {
-		points, err := lttb.Downsample(s.len, p.threshold, s.iter())
+		points, err := lttb.Downsample(s.count, p.threshold, mergeRuns(s.runs))
 		if err != nil {
 			return nil, nil, err
 		}
