@@ -11,6 +11,7 @@
 
 #include <system.h>
 #include <chm.h>
+#include <limits.h>
 
 /* prototypes */
 static struct mschmd_header * chmd_open(
@@ -60,6 +61,35 @@ static int read_off64(
   struct mspack_file *fh);
 static off_t read_encint(
   const unsigned char **p, const unsigned char *end, int *err);
+
+/* largest positive value an off_t can hold. SIZEOF_OFF_T is supplied by
+ * the build system (or by the compiler flags used to build the tests). */
+#if SIZEOF_OFF_T >= 8
+# define CHM_OFF_MAX ((off_t) 0x7FFFFFFFFFFFFFFFLL)
+#else
+# define CHM_OFF_MAX ((off_t) 0x7FFFFFFF)
+#endif
+
+/* adds two non-negative offsets without signed overflow. Returns 0 on
+ * success and stores the sum in *result, non-zero if the sum overflows. */
+static int chm_off_add(off_t a, off_t b, off_t *result) {
+  if (a < 0 || b < 0 || a > CHM_OFF_MAX - b) return 1;
+  *result = a + b;
+  return 0;
+}
+
+/* Returns non-zero if a directory entry with the given name/section/
+ * offset/length is one that chmd_read_headers() would keep in the file
+ * lists. fast_find() uses the same rules so it can never report an entry
+ * that a complete directory listing would not return. */
+static int chm_entry_accepted(const unsigned char *name, unsigned int name_len,
+                              unsigned int section, off_t offset, off_t length)
+{
+  if (name_len < 2 || !name[0] || !name[1]) return 0;
+  if (section > 1) return 0;
+  if (offset == 0 && length == 0 && name[name_len - 1] == '/') return 0;
+  return 1;
+}
 
 /* filenames of the system files used for decompression.
  * Content and ControlData are essential.
@@ -325,8 +355,12 @@ static int chmd_read_headers(struct mspack_system *sys, struct mspack_file *fh,
     return MSPACK_ERR_DATAFORMAT;
   }
 
-  /* compare declared CHM file size against actual size */
-  if (!mspack_sys_filelen(sys, fh, &filelen)) {
+  /* compare declared CHM file size against actual size. Only do the
+   * subtraction when both lengths are non-negative; a corrupted FileLen
+   * can be a huge/negative 64-bit value and the later sanity checks
+   * reject the header anyway. */
+  if (!mspack_sys_filelen(sys, fh, &filelen) &&
+      chm->length >= 0 && filelen >= 0) {
     if (chm->length > filelen) {
       sys->message(fh, "WARNING; file possibly truncated by %" LD " bytes",
                    chm->length - filelen);
@@ -455,12 +489,15 @@ static int chmd_read_headers(struct mspack_system *sys, struct mspack_file *fh,
     num_entries = EndGetI16(end);
 
     while (num_entries--) {
+      off_t name_len_raw;
       unsigned int name_len, section;
       off_t offset, length;
-      name_len = read_encint(&p, end, &err);
-      if (err || (name_len > (unsigned int) (end - p))) goto encint_err;
+      name_len_raw = read_encint(&p, end, &err);
+      if (err || name_len_raw < 0 ||
+          name_len_raw > (off_t) (end - p)) goto encint_err;
+      name_len = (unsigned int) name_len_raw;
       name = p; p += name_len;
-      section = read_encint(&p, end, &err);
+      section = (unsigned int) read_encint(&p, end, &err);
       offset = read_encint(&p, end, &err);
       length = read_encint(&p, end, &err);
       if (err) goto encint_err;
@@ -543,33 +580,89 @@ static int chmd_fast_find(struct mschm_decompressor *base,
 {
     struct mschm_decompressor_p *self = (struct mschm_decompressor_p *) base;
     struct mspack_system *sys;
-    struct mspack_file *fh;
+    struct mspack_file *fh = NULL;
+    struct mschmd_file *lf;
     /* p and end are initialised to prevent MSVC warning about "potentially"
      * uninitialised usage. This is provably untrue, but MS won't fix:
      * https://developercommunity.visualstudio.com/content/problem/363489/c4701-false-positive-warning.html */
-    const unsigned char *chunk, *p = NULL, *end = NULL;
-    int err = MSPACK_ERR_OK, result = -1;
-    unsigned int n, sec;
+    const unsigned char *chunk = NULL, *p = NULL, *end = NULL;
+    unsigned char *seen = NULL;
+    size_t seen_size;
+    int err = MSPACK_ERR_OK, result = -1, steps;
+    unsigned int n, sec, name_len;
+    int fname_len;
 
-    if (!self || !chm || !f_ptr || (f_size != sizeof(struct mschmd_file))) {
+    if (!self || !chm || !filename || !f_ptr || (f_size != sizeof(struct mschmd_file))) {
         return MSPACK_ERR_ARGS;
     }
     sys = self->system;
+    fname_len = (int) strlen(filename);
 
     /* clear the results structure */
     memset(f_ptr, 0, f_size);
 
-    if (!(fh = sys->open(sys, chm->filename, MSPACK_SYS_OPEN_READ))) {
-        return MSPACK_ERR_OPEN;
+    /* A header produced by a full open() already carries the complete
+     * directory listing. Answer from that authoritative list so that
+     * fast_find() can never return an entry whose name, section, offset
+     * or length disagrees with the listing, even if the on-disk index
+     * chunks are corrupted. */
+    for (lf = chm->files; lf; lf = lf->next) {
+        if (compare(filename, lf->filename, fname_len,
+                    (int) strlen(lf->filename)) == 0) {
+            f_ptr->section = lf->section;
+            f_ptr->offset  = lf->offset;
+            f_ptr->length  = lf->length;
+            return self->error = MSPACK_ERR_OK;
+        }
+    }
+    for (lf = chm->sysfiles; lf; lf = lf->next) {
+        if (compare(filename, lf->filename, fname_len,
+                    (int) strlen(lf->filename)) == 0) {
+            f_ptr->section = lf->section;
+            f_ptr->offset  = lf->offset;
+            f_ptr->length  = lf->length;
+            return self->error = MSPACK_ERR_OK;
+        }
     }
 
-    /* go through PMGI chunk hierarchy to reach PMGL chunk */
+    /* A fast_open() header has no file list, so search the on-disk index. */
+    if (!(fh = sys->open(sys, chm->filename, MSPACK_SYS_OPEN_READ))) {
+        return self->error = MSPACK_ERR_OPEN;
+    }
+
+    /* Bitmap of chunk numbers already visited, to break corrupted index
+     * or NextChunk cycles. It is tiny (at most num_chunks bits) and is
+     * freed before returning; allocation failure falls back to the step
+     * bounds below. */
+    seen_size = (size_t) ((chm->num_chunks + 7) / 8);
+    if (seen_size != 0) {
+        seen = (unsigned char *) sys->alloc(sys, seen_size);
+        if (seen) memset(seen, 0, seen_size);
+    }
+
+#define CHM_SEEN_MARK(num) do {                                             \
+        unsigned int chm_seen_n = (unsigned int) (num);                     \
+        if (seen && chm_seen_n < chm->num_chunks)                           \
+            seen[chm_seen_n >> 3] |= (unsigned char)                        \
+                (1u << (chm_seen_n & 7));                                   \
+    } while (0)
+#define CHM_SEEN_TEST(num) (seen != NULL &&                                 \
+        ((seen[(unsigned int)(num) >> 3] >> ((unsigned int)(num) & 7)) & 1))
+
     if (chm->index_root < chm->num_chunks) {
+        /* go through PMGI chunk hierarchy to reach a PMGL chunk */
         n = chm->index_root;
-        for (;;) {
+        for (steps = 0; steps < (int) chm->num_chunks; steps++) {
+            if (CHM_SEEN_TEST(n)) {
+                D(("PMGI index cycle"))
+                err = MSPACK_ERR_DATAFORMAT;
+                goto out;
+            }
+            CHM_SEEN_MARK(n);
+
             if (!(chunk = read_chunk(self, chm, fh, n))) {
-                sys->close(fh);
-                return self->error;
+                err = self->error;
+                goto out;
             }
 
             /* search PMGI/PMGL chunk. exit early if no entry found */
@@ -580,52 +673,96 @@ static int chmd_fast_find(struct mschm_decompressor *base,
             /* found result. loop around for next chunk if this is PMGI */
             if (chunk[3] == 0x4C) break;
 
-            n = read_encint(&p, end, &err);
+            n = (unsigned int) read_encint(&p, end, &err);
             if (err) goto encint_err;
+            if (n >= chm->num_chunks || CHM_SEEN_TEST(n)) {
+                D(("bad or cyclic PMGI child chunk"))
+                err = MSPACK_ERR_DATAFORMAT;
+                goto out;
+            }
+        }
+
+        /* the step bound was exhausted while still inside the PMGI tree,
+         * which means a cycle or an impossibly deep/corrupt index */
+        if (result > 0 && !(chunk && chunk[3] == 0x4C)) {
+            err = MSPACK_ERR_DATAFORMAT;
+            goto out;
         }
     }
     else {
-        /* PMGL chunks only, search from first_pmgl to last_pmgl */
-        for (n = chm->first_pmgl; n <= chm->last_pmgl;
-             n = EndGetI32(&chunk[pmgl_NextChunk]))
-        {
+        /* PMGL chunks only, search from first_pmgl and follow the
+         * NextChunk chain. Every visited chunk is marked and the number
+         * of iterations is bounded by num_chunks, so a corrupted chain
+         * can never make this loop run forever. */
+        n = chm->first_pmgl;
+        for (steps = 0; steps < (int) chm->num_chunks; steps++) {
+            if (n > chm->last_pmgl || n >= chm->num_chunks) break;
+            if (CHM_SEEN_TEST(n)) {
+                D(("PMGL NextChunk cycle"))
+                err = MSPACK_ERR_DATAFORMAT;
+                goto out;
+            }
+            CHM_SEEN_MARK(n);
+
             if (!(chunk = read_chunk(self, chm, fh, n))) {
                 err = self->error;
-                break;
+                goto out;
             }
 
             /* search PMGL chunk. exit if file found */
             if ((result = search_chunk(chm, chunk, filename, &p, &end)) > 0) {
                 break;
             }
-
-            /* stop simple infinite loops: can't visit the same chunk twice */
-            if (n == EndGetI32(&chunk[pmgl_NextChunk])) {
-                break;
+            if (result < 0) {
+                err = MSPACK_ERR_DATAFORMAT;
+                goto out;
             }
+
+            /* not found in this chunk: follow its NextChunk link */
+            n = EndGetI32(&chunk[pmgl_NextChunk]);
         }
     }
 
-    /* if we found a file, read it */
-    if (result > 0) {
-        sec = read_encint(&p, end, &err);
-        f_ptr->section  = (sec == 0) ? (struct mschmd_section *) &chm->sec0
-                                     : (struct mschmd_section *) &chm->sec1;
+    /* if we found a PMGL entry, read its section, offset and length */
+    if (result > 0 && chunk && chunk[3] == 0x4C) {
+        sec = (unsigned int) read_encint(&p, end, &err);
         f_ptr->offset = read_encint(&p, end, &err);
         f_ptr->length = read_encint(&p, end, &err);
         if (err) goto encint_err;
+
+        /* Apply exactly the acceptance rules used while building the
+         * full listing. Anything the directory walk would have ignored
+         * (invalid section, blank/one-char name, directory marker) is
+         * reported as "not found" rather than as a phantom entry. */
+        name_len = (unsigned int) fname_len;
+        if (!chm_entry_accepted((const unsigned char *) filename, name_len,
+                                sec, f_ptr->offset, f_ptr->length)) {
+            memset(f_ptr, 0, f_size);
+            err = MSPACK_ERR_OK;
+        }
+        else {
+            f_ptr->section = (sec == 0) ? (struct mschmd_section *) &chm->sec0
+                                         : (struct mschmd_section *) &chm->sec1;
+            err = MSPACK_ERR_OK;
+        }
     }
     else if (result < 0) {
         err = MSPACK_ERR_DATAFORMAT;
     }
+    /* result == 0: the entry is definitely not present; f_ptr stays
+     * zeroed with section == NULL, as documented for fast_find(). */
 
-    sys->close(fh);
+out:
+    if (fh) sys->close(fh);
+    if (seen) sys->free(seen);
+#undef CHM_SEEN_MARK
+#undef CHM_SEEN_TEST
     return self->error = err;
 
- encint_err:
-    D(("bad encint in PGMI/PGML chunk"))
-    sys->close(fh);
-    return self->error = MSPACK_ERR_DATAFORMAT;
+encint_err:
+    D(("bad encint in PMGI/PMGL chunk"))
+    err = MSPACK_ERR_DATAFORMAT;
+    goto out;
 }
 
 /* reads the given chunk into memory, storing it in a chunk cache
@@ -733,25 +870,30 @@ static int search_chunk(struct mschmd_header *chm,
      *    proceed to step 2
      */
     qr_size     = EndGetI32(&chunk[pmgl_QuickRefSize]);
+    if (qr_size > chm->chunk_size) {
+        D(("quickref size > chunk size"))
+        return -1;
+    }
     start       = &chunk[chm->chunk_size - 2];
     end         = &chunk[chm->chunk_size - qr_size];
     num_entries = EndGetI16(start);
-    qr_density  = 1 + (1 << chm->density);
-    qr_entries  = (num_entries + qr_density-1) / qr_density;
+    /* density is file-controlled: never shift by >= the width of the
+     * type and do not let qr_density overflow. A huge density simply
+     * leaves one quick-reference group. */
+    qr_density  = (chm->density >= 31) ? 0xFFFFFFFFu
+                                       : (1u << chm->density) + 1u;
+    qr_entries  = (unsigned int) (((unsigned long long) num_entries +
+                                   qr_density - 1) / qr_density);
 
     if (num_entries == 0) {
         D(("chunk has no entries"))
         return -1;
     }
 
-    if (qr_size > chm->chunk_size) {
-        D(("quickref size > chunk size"))
-        return -1;
-    }
-
     *result_end = end;
 
-    if (((int)qr_entries * 2) > (start - end)) {
+    if (((unsigned long long) qr_entries * 2) >
+        (unsigned long long) (start - end)) {
         D(("WARNING; more quickrefs than quickref space"))
         qr_entries = 0; /* but we can live with it */
     }
@@ -908,6 +1050,7 @@ static int chmd_extract(struct mschm_decompressor *base,
   struct mschmd_header *chm;
   struct mspack_file *fh;
   off_t bytes;
+  off_t start;
 
   if (!self) return MSPACK_ERR_ARGS;
   if (!file || !file->section) return self->error = MSPACK_ERR_ARGS;
@@ -920,6 +1063,7 @@ static int chmd_extract(struct mschm_decompressor *base,
     if (!self->d) return self->error = MSPACK_ERR_NOMEMORY;
     self->d->chm       = chm;
     self->d->offset    = 0;
+    self->d->reset_interval = 0;
     self->d->state     = NULL;
     self->d->infh      = NULL;
     self->d->outfh     = NULL;
@@ -954,41 +1098,79 @@ static int chmd_extract(struct mschm_decompressor *base,
 
   switch (file->section->id) {
   case 0: /* Uncompressed section file */
-    /* simple seek + copy */
-    if (sys->seek(self->d->infh, chm->sec0.offset + file->offset,
-                  MSPACK_SYS_SEEK_START))
+    /* simple seek + copy. All coordinate arithmetic is checked so that
+     * corrupted offsets/lengths cannot overflow signed off_t or drive a
+     * runaway copy loop. */
+    if (file->offset < 0 || file->length < 0 ||
+        chm_off_add(chm->sec0.offset, file->offset, &start))
     {
-      self->error = MSPACK_ERR_SEEK;
+      self->error = MSPACK_ERR_DATAFORMAT;
+      break;
     }
-    else {
-      unsigned char buf[512];
+    {
+      off_t filelen = -1;
       off_t length = file->length;
-      off_t maxlen = chm->length - sys->tell(self->d->infh);
-      if (length > maxlen) {
-        sys->message(fh, "WARNING; file is %" LD " bytes longer than CHM file",
-                     length - maxlen);
+      if (mspack_sys_filelen(sys, self->d->infh, &filelen) != MSPACK_ERR_OK ||
+          filelen < 0) {
+        filelen = chm->length; /* fall back to the declared CHM length */
       }
-      while (length > 0) {
-        int run = sizeof(buf);
-        if ((off_t)run > length) run = (int)length;
-        if (sys->read(self->d->infh, &buf[0], run) != run) {
-          self->error = MSPACK_ERR_READ;
-          break;
+      if (filelen >= 0 && start > filelen) {
+        self->error = MSPACK_ERR_DATAFORMAT;
+        break;
+      }
+      if (filelen >= 0 && length > filelen - start) {
+        sys->message(fh, "WARNING; file is %" LD " bytes longer than CHM file",
+                     length - (filelen - start));
+        length = filelen - start; /* copy only the bytes actually present */
+      }
+      if (sys->seek(self->d->infh, start, MSPACK_SYS_SEEK_START)) {
+        self->error = MSPACK_ERR_SEEK;
+        break;
+      }
+      {
+        unsigned char buf[512];
+        while (length > 0) {
+          int run = sizeof(buf);
+          if ((off_t)run > length) run = (int)length;
+          if (sys->read(self->d->infh, &buf[0], run) != run) {
+            self->error = MSPACK_ERR_READ;
+            break;
+          }
+          if (sys->write(fh, &buf[0], run) != run) {
+            self->error = MSPACK_ERR_WRITE;
+            break;
+          }
+          length -= run;
         }
-        if (sys->write(fh, &buf[0], run) != run) {
-          self->error = MSPACK_ERR_WRITE;
-          break;
-        }
-        length -= run;
       }
     }
     break;
 
   case 1: /* MSCompressed section file */
-    /* (re)initialise compression state if not yet initialised,
-     * or we have advanced too far and have to backtrack
-     */
-    if (!self->d->state || (file->offset < self->d->offset)) {
+  {
+    off_t cur_off = self->d->offset;
+
+    /* Extraction calls arrive in the caller's directory (listing) order,
+     * which is generally not the offset order of files inside the LZX
+     * stream. The decoder can (re)start at the nearest reset boundary at
+     * or before any target offset, so choose the cheaper route per file:
+     *  - no live state, or a target behind the delivered position:
+     *    (re)initialise from the reset table (the classic backtrack);
+     *  - a large forward gap with a live stream: restart at the reset
+     *    point nearest the target instead of decompressing and discarding
+     *    the whole gap.
+     * This keeps byte reads in listing order close to offset-order reads,
+     * and every restart uses the same decode/skip path as a backward jump,
+     * so extracted bytes are unchanged. It adds no persistent memory. */
+    int need_restart = (!self->d->state || file->offset < cur_off);
+    if (!need_restart && self->d->reset_interval > 0 &&
+        file->offset >= cur_off) {
+      off_t gap  = file->offset - cur_off;
+      off_t into = file->offset % self->d->reset_interval;
+      if (gap > into + LZX_FRAME_SIZE) need_restart = 1;
+    }
+
+    if (need_restart) {
       if (self->d->state) {
         lzxd_free(self->d->state);
         self->d->state = NULL;
@@ -997,7 +1179,8 @@ static int chmd_extract(struct mschm_decompressor *base,
     }
 
     /* check file offset is not impossible */
-    if (file->offset > self->d->length) {
+    if (file->offset < 0 || file->length < 0 ||
+        file->offset > self->d->length) {
         self->error = MSPACK_ERR_DECRUNCH;
         break;
     }
@@ -1010,9 +1193,12 @@ static int chmd_extract(struct mschm_decompressor *base,
 
     /* get to correct offset. */
     self->d->outfh = NULL;
-    if ((bytes = file->offset - self->d->offset)) {
-      self->error = lzxd_decompress(self->d->state, bytes);
+    bytes = file->offset - self->d->offset;
+    if (bytes < 0) {
+      self->error = MSPACK_ERR_DECRUNCH;
+      break;
     }
+    if (bytes) self->error = lzxd_decompress(self->d->state, bytes);
 
     /* if getting to the correct offset was error free, unpack file */
     if (!self->error) {
@@ -1021,7 +1207,9 @@ static int chmd_extract(struct mschm_decompressor *base,
       if (length > maxlen) {
         sys->message(fh, "WARNING; file is %" LD " bytes longer than "
                      "compressed section", length - maxlen);
-        length = maxlen + 1; /* should decompress but still error out */
+        /* ask for one byte beyond the available span so the decoder
+         * reports truncation; stay overflow-safe at the off_t limit */
+        length = (maxlen < CHM_OFF_MAX) ? maxlen + 1 : maxlen;
       }
       self->d->outfh = fh;
       self->error = lzxd_decompress(self->d->state, length);
@@ -1037,6 +1225,7 @@ static int chmd_extract(struct mschm_decompressor *base,
       self->d->state = NULL;
     }
     break;
+  }
   }
 
   sys->close(fh);
@@ -1070,11 +1259,13 @@ static int chmd_sys_write(struct mspack_file *file, void *buffer, int bytes) {
 static int chmd_init_decomp(struct mschm_decompressor_p *self,
                             struct mschmd_file *file)
 {
-  int window_size, window_bits, reset_interval, entry, err;
   struct mspack_system *sys = self->system;
   struct mschmd_sec_mscompressed *sec;
   unsigned char *data;
-  off_t length, offset;
+  off_t length, offset, reset_interval, inoff;
+  unsigned long long ri_raw, ws_raw, ri_bytes, ws_bytes;
+  unsigned int entry;
+  int window_bits, reset_frames, err;
 
   sec = (struct mschmd_sec_mscompressed *) file->section;
 
@@ -1102,15 +1293,20 @@ static int chmd_init_decomp(struct mschm_decompressor_p *self,
     return self->error = MSPACK_ERR_SIGNATURE;
   }
 
-  /* read reset_interval and window_size and validate version number */
+  /* read reset_interval and window_size and validate version number.
+   * All file-controlled values are widened to 64-bit before scaling so
+   * that corrupted fields cannot overflow signed arithmetic. */
+  ri_raw = EndGetI32(&data[lzxcd_ResetInterval]);
+  ws_raw = EndGetI32(&data[lzxcd_WindowSize]);
   switch (EndGetI32(&data[lzxcd_Version])) {
   case 1:
-    reset_interval = EndGetI32(&data[lzxcd_ResetInterval]);
-    window_size    = EndGetI32(&data[lzxcd_WindowSize]);
+    ri_bytes = ri_raw;
+    ws_bytes = ws_raw;
     break;
   case 2:
-    reset_interval = EndGetI32(&data[lzxcd_ResetInterval]) * LZX_FRAME_SIZE;
-    window_size    = EndGetI32(&data[lzxcd_WindowSize])    * LZX_FRAME_SIZE;
+    /* version 2 stores counts of 32KiB LZX frames */
+    ri_bytes = ri_raw * (unsigned long long) LZX_FRAME_SIZE;
+    ws_bytes = ws_raw * (unsigned long long) LZX_FRAME_SIZE;
     break;
   default:
     D(("bad controldata version"))
@@ -1122,7 +1318,7 @@ static int chmd_init_decomp(struct mschm_decompressor_p *self,
   sys->free(data);
 
   /* find window_bits from window_size */
-  switch (window_size) {
+  switch (ws_bytes) {
   case 0x008000: window_bits = 15; break;
   case 0x010000: window_bits = 16; break;
   case 0x020000: window_bits = 17; break;
@@ -1135,22 +1331,42 @@ static int chmd_init_decomp(struct mschm_decompressor_p *self,
     return self->error = MSPACK_ERR_DATAFORMAT;
   }
 
-  /* validate reset_interval */
-  if (reset_interval == 0 || reset_interval % LZX_FRAME_SIZE) {
+  /* validate reset_interval: positive, a whole number of LZX frames and
+   * representable as off_t */
+  if (ri_bytes == 0 || (ri_bytes % LZX_FRAME_SIZE) != 0 ||
+      ri_bytes > (unsigned long long) CHM_OFF_MAX) {
     D(("bad controldata reset interval"))
     return self->error = MSPACK_ERR_DATAFORMAT;
   }
+  reset_interval = (off_t) ri_bytes;
+  reset_frames = (int) (ri_bytes / LZX_FRAME_SIZE);
+  if (reset_frames <= 0) {
+    return self->error = MSPACK_ERR_DATAFORMAT;
+  }
+  self->d->reset_interval = reset_interval;
 
-  /* which reset table entry would we like? */
-  entry = file->offset / reset_interval;
-  /* convert from reset interval multiple (usually 64k) to 32k frames */
-  entry *= reset_interval / LZX_FRAME_SIZE;
+  /* frame index of the nearest reset boundary at or before the file
+   * offset: interval index times frames per interval. Compute in
+   * unsigned 64-bit and clamp to unsigned int; read_reset_table()'s
+   * NumEntries check rejects an out-of-range index. */
+  if (file->offset < 0) {
+    return self->error = MSPACK_ERR_DATAFORMAT;
+  }
+  {
+    unsigned long long fo = (unsigned long long) file->offset;
+    unsigned long long fe = (fo / ri_bytes) *
+                            (ri_bytes / (unsigned long long) LZX_FRAME_SIZE);
+    entry = (fe > 0xFFFFFFFFu) ? 0xFFFFFFFFu : (unsigned int) fe;
+  }
 
   /* read the reset table entry */
   if (read_reset_table(self, sec, entry, &length, &offset)) {
     /* the uncompressed length given in the reset table is dishonest.
      * the uncompressed data is always padded out from the given
      * uncompressed length up to the next reset interval */
+    if (length < 0 || length > CHM_OFF_MAX - reset_interval + 1) {
+      return self->error = MSPACK_ERR_DATAFORMAT;
+    }
     length += reset_interval - 1;
     length &= -reset_interval;
   }
@@ -1161,17 +1377,30 @@ static int chmd_init_decomp(struct mschm_decompressor_p *self,
     offset = 0;
     err = read_spaninfo(self, sec, &length);
     if (err) return self->error = err;
+    if (length <= 0) return self->error = MSPACK_ERR_DATAFORMAT;
   }
 
   /* get offset of compressed data stream:
    * = offset of uncompressed section from start of file
    * + offset of compressed stream from start of uncompressed section
    * + offset of chosen reset interval from start of compressed stream */
-  self->d->inoffset = file->section->chm->sec0.offset + sec->content->offset + offset;
+  if (chm_off_add(file->section->chm->sec0.offset,
+                  sec->content->offset, &inoff) ||
+      chm_off_add(inoff, offset, &self->d->inoffset)) {
+    D(("compressed stream offset overflow"))
+    return self->error = MSPACK_ERR_DATAFORMAT;
+  }
 
   /* set start offset and overall remaining stream length */
-  self->d->offset = entry * LZX_FRAME_SIZE;
+  if ((unsigned long long) entry * (unsigned long long) LZX_FRAME_SIZE >
+      (unsigned long long) CHM_OFF_MAX) {
+    return self->error = MSPACK_ERR_DATAFORMAT;
+  }
+  self->d->offset = (off_t) entry * LZX_FRAME_SIZE;
   self->d->length = length;
+  if (length < self->d->offset) {
+    return self->error = MSPACK_ERR_DATAFORMAT;
+  }
   length -= self->d->offset;
 
   /* initialise LZX stream */
@@ -1179,7 +1408,7 @@ static int chmd_init_decomp(struct mschm_decompressor_p *self,
                              self->d->infh,
                              (struct mspack_file *) self,
                              window_bits,
-                             reset_interval / LZX_FRAME_SIZE,
+                             reset_frames,
                              4096, length, 0);
   if (!self->d->state) self->error = MSPACK_ERR_NOMEMORY;
   return self->error;
@@ -1198,14 +1427,15 @@ static int read_reset_table(struct mschm_decompressor_p *self,
                             off_t *length_ptr, off_t *offset_ptr)
 {
     struct mspack_system *sys = self->system;
-    unsigned char *data;
-    unsigned int pos, entrysize;
+    unsigned char hdr[lzxrt_headerSIZEOF], entrybuf[8];
+    unsigned int entrysize, tableoff, numentries;
+    off_t rt_base, entry_off;
 
     /* do we have a ResetTable file? */
     int err = find_sys_file(self, sec, &sec->rtable, rtable_name);
     if (err) return 0;
 
-    /* read ResetTable file */
+    /* read ResetTable file header */
     if (sec->rtable->length < lzxrt_headerSIZEOF) {
         D(("ResetTable file is too short"))
         return 0;
@@ -1215,55 +1445,59 @@ static int read_reset_table(struct mschm_decompressor_p *self,
         return 0;
     }
 
-    if (!(data = read_sys_file(self, sec->rtable))) {
-        D(("can't read reset table"))
+    /* The ResetTable is a section-0 file; read its fixed-size header and
+     * then the single entry we need instead of pulling the whole table
+     * into memory (the table grows with the LZX stream). */
+    if (chm_off_add(sec->base.chm->sec0.offset, sec->rtable->offset, &rt_base) ||
+        sys->seek(self->d->infh, rt_base, MSPACK_SYS_SEEK_START) ||
+        sys->read(self->d->infh, hdr, lzxrt_headerSIZEOF) != lzxrt_headerSIZEOF)
+    {
+        D(("can't read reset table header"))
         return 0;
     }
 
     /* check sanity of reset table */
-    if (EndGetI32(&data[lzxrt_FrameLen]) != LZX_FRAME_SIZE) {
+    if (EndGetI32(&hdr[lzxrt_FrameLen]) != LZX_FRAME_SIZE) {
         D(("bad reset table frame length"))
-        sys->free(data);
         return 0;
     }
 
     /* get the uncompressed length of the LZX stream */
-    if (read_off64(length_ptr, &data[lzxrt_UncompLen], sys, self->d->infh)) {
-        sys->free(data);
+    if (read_off64(length_ptr, &hdr[lzxrt_UncompLen], sys, self->d->infh)) {
         return 0;
     }
 
-    entrysize = EndGetI32(&data[lzxrt_EntrySize]);
-    pos = EndGetI32(&data[lzxrt_TableOffset]) + (entry * entrysize);
+    entrysize  = EndGetI32(&hdr[lzxrt_EntrySize]);
+    tableoff   = EndGetI32(&hdr[lzxrt_TableOffset]);
+    numentries = EndGetI32(&hdr[lzxrt_NumEntries]);
 
-    /* ensure reset table entry for this offset exists */
-    if (entry < EndGetI32(&data[lzxrt_NumEntries]) &&
-        pos <= (sec->rtable->length - entrysize))
-    {
-        switch (entrysize) {
-        case 4:
-            *offset_ptr = EndGetI32(&data[pos]);
-            err = 0;
-            break;
-        case 8:
-            err = read_off64(offset_ptr, &data[pos], sys, self->d->infh);
-            break;
-        default:
-            D(("reset table entry size neither 4 nor 8"))
-            err = 1;
-            break;
+    /* ensure reset table entry for this offset exists and the entry
+     * occupies bytes inside the ResetTable file */
+    if ((entrysize == 4 || entrysize == 8) && entry < numentries) {
+        unsigned long long epos = (unsigned long long) tableoff +
+                                  (unsigned long long) entry * entrysize;
+        if (epos <= (unsigned long long) sec->rtable->length - entrysize &&
+            !chm_off_add(rt_base, (off_t) epos, &entry_off) &&
+            !sys->seek(self->d->infh, entry_off, MSPACK_SYS_SEEK_START))
+        {
+            if (entrysize == 4) {
+                if (sys->read(self->d->infh, entrybuf, 4) == 4) {
+                    *offset_ptr = EndGetI32(entrybuf);
+                    return 1;
+                }
+            }
+            else {
+                if (sys->read(self->d->infh, entrybuf, 8) == 8 &&
+                    !read_off64(offset_ptr, entrybuf, sys, self->d->infh))
+                {
+                    return 1;
+                }
+            }
         }
     }
-    else {
-        D(("bad reset interval"))
-        err = 1;
-    }
 
-    /* free the reset table */
-    sys->free(data);
-
-    /* return success */
-    return (err == 0);
+    D(("bad reset interval"))
+    return 0;
 }
 
 /***************************************
@@ -1364,21 +1598,25 @@ static unsigned char *read_sys_file(struct mschm_decompressor_p *self,
 {
   struct mspack_system *sys = self->system;
   unsigned char *data = NULL;
+  off_t seek_off;
   int len;
 
   if (!file || !file->section || (file->section->id != 0)) {
     self->error = MSPACK_ERR_DATAFORMAT;
     return NULL;
   }
-
+  if (file->length < 0 || file->length > (off_t) INT_MAX) {
+    self->error = MSPACK_ERR_DATAFORMAT;
+    return NULL;
+  }
   len = (int) file->length;
 
   if (!(data = (unsigned char *) sys->alloc(sys, (size_t) len))) {
     self->error = MSPACK_ERR_NOMEMORY;
     return NULL;
   }
-  if (sys->seek(self->d->infh, file->section->chm->sec0.offset
-                + file->offset, MSPACK_SYS_SEEK_START))
+  if (chm_off_add(file->section->chm->sec0.offset, file->offset, &seek_off) ||
+      sys->seek(self->d->infh, seek_off, MSPACK_SYS_SEEK_START))
   {
     self->error = MSPACK_ERR_SEEK;
     sys->free(data);

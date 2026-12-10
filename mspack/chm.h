@@ -107,6 +107,7 @@ struct mschmd_decompress_state {
   off_t length;                      /* uncompressed length of LZX stream    */
   off_t offset;                      /* uncompressed offset within stream    */
   off_t inoffset;                    /* offset in input file                 */
+  off_t reset_interval;              /* LZX reset interval in output bytes   */
   struct lzxd_stream *state;         /* LZX decompressor state               */
   struct mspack_system_o sys;        /* special I/O code for decompressor    */
   struct mspack_file *infh;          /* input file handle                    */
