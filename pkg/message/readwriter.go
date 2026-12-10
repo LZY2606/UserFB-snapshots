@@ -1,7 +1,6 @@
 package message
 
 import (
-	"bytes"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -269,16 +268,25 @@ type decEncoderField struct {
 type ReadWriter struct {
 	Message Message
 
-	fields       []*decEncoderField
-	sizeNormal   byte
-	sizeExtended byte
-	elemType     reflect.Type
-	crcExtra     byte
+	fields          []*decEncoderField
+	sizeNormal      byte
+	sizeExtended    byte
+	elemType        reflect.Type
+	crcExtra        byte
+	hasStringFields bool
 }
 
 // Initialize initializes a ReadWriter.
 func (rw *ReadWriter) Initialize() error {
 	rw.elemType = reflect.TypeOf(rw.Message).Elem()
+
+	rw.hasStringFields = false
+	for i := 0; i < rw.elemType.NumField(); i++ {
+		if rw.elemType.Field(i).Type == reflect.TypeFor[string]() {
+			rw.hasStringFields = true
+			break
+		}
+	}
 
 	rw.fields = make([]*decEncoderField, rw.elemType.NumField())
 
@@ -429,6 +437,11 @@ func (rw *ReadWriter) CRCExtra() byte {
 	return rw.crcExtra
 }
 
+// HasStringFields reports whether the message contains string fields.
+func (rw *ReadWriter) HasStringFields() bool {
+	return rw.hasStringFields
+}
+
 // Read converts a *MessageRaw into a Message.
 func (rw *ReadWriter) Read(m *MessageRaw, isV2 bool) (Message, error) {
 	payload := m.Payload
@@ -439,7 +452,18 @@ func (rw *ReadWriter) Read(m *MessageRaw, isV2 bool) (Message, error) {
 		// in this latter case it must be filled with zeros to support empty-byte de-truncation
 		// and extension fields
 		if len(payload) < int(rw.sizeExtended) {
-			payload = append(payload, bytes.Repeat([]byte{0x00}, int(rw.sizeExtended)-len(payload))...)
+			// use a stack buffer, in order to avoid an allocation per message.
+			// MAVLink payloads are at most 255 bytes, so 256 is always enough;
+			// the dynamic branch is a safety net for non-standard definitions.
+			if int(rw.sizeExtended) <= 256 {
+				var padded [256]byte
+				copy(padded[:], payload)
+				payload = padded[:int(rw.sizeExtended)]
+			} else {
+				padded := make([]byte, int(rw.sizeExtended))
+				copy(padded, payload)
+				payload = padded
+			}
 		}
 	} else {
 		// in V1 buffer must fit message perfectly
@@ -484,6 +508,26 @@ func (rw *ReadWriter) size(isV2 bool) uint8 {
 // Write converts a Message into a *MessageRaw.
 func (rw *ReadWriter) Write(msg Message, isV2 bool) *MessageRaw {
 	buf := make([]byte, rw.size(isV2))
+	start := rw.writeTo(buf, msg, isV2)
+
+	return &MessageRaw{
+		ID:      msg.GetID(),
+		Payload: start,
+	}
+}
+
+// WriteTo encodes a Message into dst and returns the resulting payload.
+// dst must be at least Size(isV2) bytes long. It allows reusing the buffer
+// across encodings.
+func (rw *ReadWriter) WriteTo(msg Message, isV2 bool, dst []byte) []byte {
+	return rw.writeTo(dst[:rw.size(isV2)], msg, isV2)
+}
+
+func (rw *ReadWriter) writeTo(buf []byte, msg Message, isV2 bool) []byte {
+	// the buffer can be reused across calls, hence it must be cleared: string
+	// fields are copied without zeroing their trailing bytes.
+	clear(buf)
+
 	start := buf
 
 	// encode field by field
@@ -515,8 +559,5 @@ func (rw *ReadWriter) Write(msg Message, isV2 bool) *MessageRaw {
 		buf = removeEmptyBytes(buf)
 	}
 
-	return &MessageRaw{
-		ID:      msg.GetID(),
-		Payload: buf,
-	}
+	return buf
 }

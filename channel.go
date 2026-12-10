@@ -106,7 +106,11 @@ func (ch *Channel) initialize() error {
 		DialectRW:      ch.node.dialectRW,
 		InKey:          ch.node.InKey,
 	}
-	err = ch.frameReadWriter.Initialize()
+	if ch.isDatagram {
+		err = ch.frameReadWriter.InitializeDatagram()
+	} else {
+		err = ch.frameReadWriter.Initialize()
+	}
 	if err != nil {
 		return err
 	}

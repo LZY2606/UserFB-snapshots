@@ -27,6 +27,17 @@ type ReadWriter struct {
 
 // Initialize initializes ReadWriter.
 func (rw *ReadWriter) Initialize() error {
+	return rw.initialize(false)
+}
+
+// InitializeDatagram initializes ReadWriter so that frames are read without
+// resynchronizing across packet boundaries. It is meant for datagram
+// endpoints, where the transport already delimits frames.
+func (rw *ReadWriter) InitializeDatagram() error {
+	return rw.initialize(true)
+}
+
+func (rw *ReadWriter) initialize(datagram bool) error {
 	if rw.ByteReadWriter == nil {
 		return fmt.Errorf("ByteReadWriter not provided")
 	}
@@ -35,6 +46,7 @@ func (rw *ReadWriter) Initialize() error {
 		BufByteReader: bufio.NewReaderSize(rw.ByteReadWriter, bufferSize),
 		DialectRW:     rw.DialectRW,
 		InKey:         rw.InKey,
+		datagram:      datagram,
 	}
 	err := r.Initialize()
 	if err != nil {

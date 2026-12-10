@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/binary"
+	"io"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/bluenviron/gomavlib/v4/pkg/dialect"
 	"github.com/bluenviron/gomavlib/v4/pkg/message"
+	"github.com/bluenviron/gomavlib/v4/pkg/x25"
 )
 
 type (
@@ -489,4 +491,224 @@ func TestReaderErrorSignatureTimestamp(t *testing.T) {
 
 	_, err = reader.Read()
 	require.EqualError(t, err, "signature timestamp is too old")
+}
+
+// buildStreamFrame builds a raw v1 or v2 frame without using the writer, so
+// that tests can craft arbitrary sequences.
+func buildStreamFrame(v2 bool, seq byte, msgID uint32, payload []byte, crcExtra byte, signed bool) []byte {
+	var b []byte
+
+	flags := byte(0)
+	if v2 {
+		if signed {
+			flags = 1
+		}
+		b = []byte{V2MagicByte, byte(len(payload)), flags, 0, seq, 1, 1,
+			byte(msgID), byte(msgID >> 8), byte(msgID >> 16)}
+	} else {
+		b = []byte{V1MagicByte, byte(len(payload)), seq, 1, 1, byte(msgID)}
+	}
+
+	b = append(b, payload...)
+
+	var h x25.X25
+	h.Reset()
+	h.Write(b[1:])
+	h.Write([]byte{crcExtra})
+	sum := h.Sum16()
+	b = append(b, byte(sum), byte(sum>>8))
+
+	if signed {
+		f := &V2Frame{
+			IncompatibilityFlag: flags,
+			SequenceNumber:      seq,
+			SystemID:            1,
+			ComponentID:         1,
+			Message:             &message.MessageRaw{ID: msgID, Payload: payload},
+			Checksum:            sum,
+			SignatureLinkID:     1,
+			SignatureTimestamp:  20000000,
+		}
+		f.Signature = f.GenerateSignature(testStreamKey)
+		b = append(b, 1)
+		timestamp := f.SignatureTimestamp
+		for i := 0; i < 6; i++ {
+			b = append(b, byte(timestamp>>(8*i)))
+		}
+		b = append(b, f.Signature[:]...)
+	}
+
+	return b
+}
+
+var testStreamKey = NewV2Key(bytes.Repeat([]byte("\x4F"), 32))
+
+type chunkedReader struct {
+	data  []byte
+	chunk func() int
+}
+
+func (c *chunkedReader) Read(p []byte) (int, error) {
+	if len(c.data) == 0 {
+		return 0, io.EOF
+	}
+	n := min(c.chunk(), len(p), len(c.data))
+	copy(p, c.data[:n])
+	c.data = c.data[n:]
+	return n, nil
+}
+
+func TestReaderStreamResync(t *testing.T) {
+	payload := []byte("\x10\x10\x10\x10\x10")
+	crcExtra := testDialectRW.GetMessage(5).CRCExtra()
+
+	// a v1 frame followed by a truncated copy of itself (its tail is missing)
+	// and by more intact frames.
+	intact := buildStreamFrame(false, 0x27, 5, payload, crcExtra, false)
+	truncated := intact[:len(intact)-3]
+
+	var capture []byte
+	capture = append(capture, truncated...)
+	for i := 0; i < 20; i++ {
+		capture = append(capture, buildStreamFrame(false, byte(i), 5, payload, crcExtra, false)...)
+	}
+
+	reader := &Reader{
+		BufByteReader: bufio.NewReaderSize(bytes.NewReader(capture), bufferSize),
+		DialectRW:     testDialectRW,
+	}
+	err := reader.Initialize()
+	require.NoError(t, err)
+
+	received := 0
+	parseErrors := 0
+
+	for {
+		fr, err := reader.Read()
+		if err != nil {
+			if _, ok := err.(ReadError); ok {
+				parseErrors++
+				continue
+			}
+			break
+		}
+
+		require.Equal(t, byte(received), fr.GetSequenceNumber())
+		received++
+	}
+
+	require.Equal(t, 20, received)
+	require.GreaterOrEqual(t, parseErrors, 1)
+	require.LessOrEqual(t, parseErrors, 2)
+}
+
+func TestReaderStreamChunkInvariance(t *testing.T) {
+	payload := []byte("\x10\x10\x10\x10\x10")
+	crcExtra := testDialectRW.GetMessage(5).CRCExtra()
+
+	var capture []byte
+	for i := 0; i < 50; i++ {
+		capture = append(capture, buildStreamFrame(i%2 == 1, byte(i), 5, payload, crcExtra, false)...)
+		// insert junk between frames.
+		if i%7 == 3 {
+			capture = append(capture, 0x01, 0x02, 0x03)
+		}
+	}
+
+	readAll := func(chunk func() int) ([]byte, int) {
+		reader := &Reader{
+			BufByteReader: bufio.NewReaderSize(&chunkedReader{data: append([]byte(nil), capture...), chunk: chunk}, bufferSize),
+			DialectRW:     testDialectRW,
+		}
+		err := reader.Initialize()
+		require.NoError(t, err)
+
+		var seqs []byte
+		parseErrors := 0
+
+		for {
+			fr, err := reader.Read()
+			if err != nil {
+				if _, ok := err.(ReadError); ok {
+					parseErrors++
+					continue
+				}
+				break
+			}
+			seqs = append(seqs, fr.GetSequenceNumber())
+		}
+
+		return seqs, parseErrors
+	}
+
+	fixed := func(n int) func() int {
+		return func() int { return n }
+	}
+
+	randomChunks := func() func() int {
+		r := 7
+		return func() int {
+			r = (r*1103515245 + 12345) & 0x7fffffff
+			return 1 + r%13
+		}
+	}
+
+	expectedSeqs, expectedErrors := readAll(fixed(4096))
+
+	for _, chunk := range []func() int{fixed(1), fixed(2), fixed(3), fixed(7), randomChunks(), fixed(4096)} {
+		seqs, errs := readAll(chunk)
+		require.Equal(t, expectedSeqs, seqs)
+		require.Equal(t, expectedErrors, errs)
+	}
+
+	require.Len(t, expectedSeqs, 50)
+	require.Equal(t, 7, expectedErrors)
+}
+
+func TestReaderStreamSignatures(t *testing.T) {
+	payload := []byte{4, 0, 0, 0, 1, 2, 3, 5, 3}
+
+	var capture []byte
+	for i := 0; i < 10; i++ {
+		capture = append(capture, buildStreamFrame(true, byte(i), 0, payload, 0x50, true)...)
+	}
+
+	reader := &Reader{
+		BufByteReader: bufio.NewReaderSize(bytes.NewReader(capture), bufferSize),
+		InKey:         testStreamKey,
+	}
+	err := reader.Initialize()
+	require.NoError(t, err)
+
+	for i := 0; i < 10; i++ {
+		fr, err2 := reader.Read()
+		require.NoError(t, err2)
+		require.Equal(t, byte(i), fr.GetSequenceNumber())
+		require.NotNil(t, fr.(*V2Frame).Signature)
+	}
+}
+
+func TestReaderStreamUnknownMessage(t *testing.T) {
+	// message ID 40000 is not in the test dialect; its checksum cannot be
+	// verified, but the frame must still be returned as a MessageRaw.
+	payload := []byte("\x01\x02\x03\x04")
+
+	var capture []byte
+	for i := 0; i < 10; i++ {
+		capture = append(capture, buildStreamFrame(true, byte(i), 40000, payload, 0, false)...)
+	}
+
+	reader := &Reader{
+		BufByteReader: bufio.NewReaderSize(bytes.NewReader(capture), bufferSize),
+		DialectRW:     testDialectRW,
+	}
+	err := reader.Initialize()
+	require.NoError(t, err)
+
+	for i := 0; i < 10; i++ {
+		fr, err2 := reader.Read()
+		require.NoError(t, err2)
+		require.Equal(t, byte(i), fr.GetSequenceNumber())
+		require.Equal(t, &message.MessageRaw{ID: 40000, Payload: payload}, fr.GetMessage())
+	}
 }
