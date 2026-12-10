@@ -298,6 +298,30 @@ static unsigned ucvector_resize(ucvector* p, size_t size) {
   return ucvector_reserve(p, size);
 }
 
+#ifdef LODEPNG_COMPILE_DECODER
+/*Like ucvector_reserve, but never grow the allocation beyond 'limit' bytes.
+Returns 1 on success, 0 if the requested size is above the limit or on alloc failure.
+An allocation that would exceed the limit is left untouched, so a caller that
+merely wants to write a few more bytes can check this and report the size error
+instead of wasting the memory. Only used to bound decompression output. */
+static unsigned ucvector_reserve_limited(ucvector* p, size_t size, size_t limit) {
+  if(size > p->allocsize) {
+    size_t newsize;
+    void* data;
+    if(size > limit) return 0; /*above the requested limit: no allocation*/
+    if(lodepng_addofl(size, p->allocsize >> 1u, &newsize)) return 0;
+    if(newsize > limit) newsize = limit; /*never overshoot the limit*/
+    data = lodepng_realloc(p->data, newsize);
+    if(data) {
+      p->allocsize = newsize;
+      p->data = (unsigned char*)data;
+    }
+    else return 0; /*error: not enough memory*/
+  }
+  return 1; /*success*/
+}
+#endif /*LODEPNG_COMPILE_DECODER*/
+
 static ucvector ucvector_init(unsigned char* buffer, size_t size) {
   ucvector v;
   v.data = buffer;
@@ -1226,16 +1250,31 @@ static unsigned getTreeInflateDynamic(HuffmanTree* tree_ll, HuffmanTree* tree_d,
   return error;
 }
 
-/*inflate a block with dynamic of fixed Huffman tree. btype must be 1 or 2.*/
+/*inflate a block with dynamic of fixed Huffman tree. btype must be 1 or 2.
+max_output_size is the user setting (0 = no limit). output_limit is an internal
+hard limit for the produced data (0 = no limit); it is used by the PNG decoder to
+stop as soon as the output outgrows what the header allows, so that corrupt files
+cannot allocate megabytes. Reaching output_limit gives error 91 (which for this
+internal use means "decompressed size doesn't match prediction"). */
 static unsigned inflateHuffmanBlock(ucvector* out, LodePNGBitReader* reader,
-                                    unsigned btype, size_t max_output_size) {
+                                    unsigned btype, size_t max_output_size,
+                                    size_t output_limit) {
   unsigned error = 0;
   HuffmanTree tree_ll; /*the huffman tree for literal and length codes*/
   HuffmanTree tree_d; /*the huffman tree for distance codes*/
   const size_t reserved_size = 260; /* must be at least 258 for max length, and a few extra for adding a few extra literals */
+  size_t alloc_limit = (size_t)-1; /*allocation limit, includes the reserve slack*/
   int done = 0;
 
-  if(lodepng_addofls(out->size, reserved_size) || !ucvector_reserve(out, out->size + reserved_size)) return 83; /*alloc fail*/
+  if(output_limit) {
+    /*allow the reserve slack beyond the data limit, so a symbol can still be written and detected as too big*/
+    if(lodepng_addofl(output_limit, reserved_size, &alloc_limit)) alloc_limit = (size_t)-1;
+  }
+
+  if(lodepng_addofls(out->size, reserved_size)) return 83;
+  if(output_limit) {
+    if(!ucvector_reserve_limited(out, out->size + reserved_size, alloc_limit)) return 83; /*alloc fail*/
+  } else if(!ucvector_reserve(out, out->size + reserved_size)) return 83; /*alloc fail*/
 
   HuffmanTree_init(&tree_ll);
   HuffmanTree_init(&tree_d);
@@ -1314,8 +1353,22 @@ static unsigned inflateHuffmanBlock(ucvector* out, LodePNGBitReader* reader,
     } else /*if(code_ll == INVALIDSYMBOL)*/ {
       ERROR_BREAK(16); /*error: tried to read disallowed huffman symbol*/
     }
-    if(out->allocsize - out->size < reserved_size) {
-      if(lodepng_addofls(out->size, reserved_size) || !ucvector_reserve(out, out->size + reserved_size)) ERROR_BREAK(83); /*alloc fail*/
+    /*Check the output limit before reserving more memory, so that a stream that
+    produced too much data reports that (91) instead of running out of reserved
+    space (83). The reserve below is only needed to have room for the next symbols.
+    A user-set max_output_size takes precedence over the internal limit, so it keeps
+    reporting 109 for the caller that asked for it.*/
+    if(max_output_size && out->size > max_output_size) {
+      ERROR_BREAK(109); /*error, larger than max size*/
+    }
+    if(output_limit && out->size > output_limit) {
+      ERROR_BREAK(91); /*error, larger than what the PNG header allows*/
+    }
+    if(out->allocsize - out->size < reserved_size && !done) {
+      if(lodepng_addofls(out->size, reserved_size)) ERROR_BREAK(83); /*alloc fail*/
+      if(output_limit) {
+        if(!ucvector_reserve_limited(out, out->size + reserved_size, alloc_limit)) ERROR_BREAK(83); /*alloc fail*/
+      } else if(!ucvector_reserve(out, out->size + reserved_size)) ERROR_BREAK(83); /*alloc fail*/
     }
     /*check if any of the ensureBits above went out of bounds*/
     if(reader->bp > reader->bitsize) {
@@ -1323,9 +1376,6 @@ static unsigned inflateHuffmanBlock(ucvector* out, LodePNGBitReader* reader,
       (10=no endcode, 11=wrong jump outside of tree)*/
       /* TODO: revise error codes 10,11,50: the above comment is no longer valid */
       ERROR_BREAK(51); /*error, bit pointer jumps past memory*/
-    }
-    if(max_output_size && out->size > max_output_size) {
-      ERROR_BREAK(109); /*error, larger than max size*/
     }
   }
 
@@ -1336,10 +1386,13 @@ static unsigned inflateHuffmanBlock(ucvector* out, LodePNGBitReader* reader,
 }
 
 static unsigned inflateNoCompression(ucvector* out, LodePNGBitReader* reader,
-                                     const LodePNGDecompressSettings* settings) {
+                                     const LodePNGDecompressSettings* settings,
+                                     size_t output_limit) {
   size_t bytepos;
   size_t size = reader->size;
+  size_t outstart = out->size; /*size before this block is appended*/
   unsigned LEN, NLEN, error = 0;
+  size_t outend; /*out->size after this block would be appended*/
 
   /*go to first boundary of byte*/
   bytepos = (reader->bp + 7u) >> 3u;
@@ -1354,10 +1407,18 @@ static unsigned inflateNoCompression(ucvector* out, LodePNGBitReader* reader,
     return 21; /*error: NLEN is not one's complement of LEN*/
   }
 
-  if(lodepng_addofls(out->size, LEN) || !ucvector_resize(out, out->size + LEN)) return 83; /*alloc fail*/
+  if(lodepng_addofl(outstart, LEN, &outend)) return 83; /*alloc fail*/
+  /*With an output limit (only used by the PNG decoder), don't allocate a block
+  that would overshoot it. The error is given after the input bounds check below,
+  so a file whose block is truncated or invalid still gets its original error code.*/
+  if(output_limit && outend > output_limit) {
+    /*skip the allocation, the size check after reading the bounds reports it*/
+  } else if(!ucvector_resize(out, outend)) return 83; /*alloc fail*/
 
   /*read the literal data: LEN bytes are now stored in the out buffer*/
   if(bytepos + LEN > size) return 23; /*error: reading outside of in buffer*/
+
+  if(output_limit && outend > output_limit) return 91; /*error: larger than what the PNG header allows*/
 
   /*out->data can be NULL (when LEN is zero), and arithmetic on NULL ptr is undefined*/
   if(LEN) {
@@ -1372,7 +1433,8 @@ static unsigned inflateNoCompression(ucvector* out, LodePNGBitReader* reader,
 
 static unsigned lodepng_inflatev(ucvector* out,
                                  const unsigned char* in, size_t insize,
-                                 const LodePNGDecompressSettings* settings) {
+                                 const LodePNGDecompressSettings* settings,
+                                 size_t output_limit) {
   unsigned BFINAL = 0;
   LodePNGBitReader reader;
   unsigned error = LodePNGBitReader_init(&reader, in, insize);
@@ -1387,9 +1449,10 @@ static unsigned lodepng_inflatev(ucvector* out,
     BTYPE = readBits(&reader, 2);
 
     if(BTYPE == 3) return 20; /*error: invalid BTYPE*/
-    else if(BTYPE == 0) error = inflateNoCompression(out, &reader, settings); /*no compression*/
-    else error = inflateHuffmanBlock(out, &reader, BTYPE, settings->max_output_size); /*compression, BTYPE 01 or 10*/
+    if(BTYPE == 0) error = inflateNoCompression(out, &reader, settings, output_limit); /*no compression*/
+    else error = inflateHuffmanBlock(out, &reader, BTYPE, settings->max_output_size, output_limit); /*compression, BTYPE 01 or 10*/
     if(!error && settings->max_output_size && out->size > settings->max_output_size) error = 109;
+    if(!error && output_limit && out->size > output_limit) error = 91;
     if(error) break;
   }
 
@@ -1400,14 +1463,15 @@ unsigned lodepng_inflate(unsigned char** out, size_t* outsize,
                          const unsigned char* in, size_t insize,
                          const LodePNGDecompressSettings* settings) {
   ucvector v = ucvector_init(*out, *outsize);
-  unsigned error = lodepng_inflatev(&v, in, insize, settings);
+  unsigned error = lodepng_inflatev(&v, in, insize, settings, 0);
   *out = v.data;
   *outsize = v.size;
   return error;
 }
 
 static unsigned inflatev(ucvector* out, const unsigned char* in, size_t insize,
-                        const LodePNGDecompressSettings* settings) {
+                        const LodePNGDecompressSettings* settings,
+                        size_t output_limit) {
   if(settings->custom_inflate) {
     unsigned error = settings->custom_inflate(&out->data, &out->size, in, insize, settings);
     out->allocsize = out->size;
@@ -1419,7 +1483,7 @@ static unsigned inflatev(ucvector* out, const unsigned char* in, size_t insize,
     }
     return error;
   } else {
-    return lodepng_inflatev(out, in, insize, settings);
+    return lodepng_inflatev(out, in, insize, settings, output_limit);
   }
 }
 
@@ -2159,7 +2223,8 @@ static unsigned adler32(const unsigned char* data, size_t len) {
 
 static unsigned lodepng_zlib_decompressv(ucvector* out,
                                          const unsigned char* in, size_t insize,
-                                         const LodePNGDecompressSettings* settings) {
+                                         const LodePNGDecompressSettings* settings,
+                                         size_t output_limit) {
   unsigned error = 0;
   unsigned CM, CINFO, FDICT;
 
@@ -2186,13 +2251,18 @@ static unsigned lodepng_zlib_decompressv(ucvector* out,
     return 26;
   }
 
-  error = inflatev(out, in + 2, insize - 2, settings);
+  error = inflatev(out, in + 2, insize - 2, settings, output_limit);
   if(error) return error;
 
   if(!settings->ignore_adler32) {
     unsigned ADLER32 = lodepng_read32bitInt(&in[insize - 4]);
     unsigned checksum = adler32(out->data, out->size);
-    if(checksum != ADLER32) return 58; /*error, adler checksum not correct, data must be corrupted*/
+    if(checksum != ADLER32) {
+      /*for the PNG decoder, having more data than the header allows is the more
+      relevant problem than the checksum (which covers that extra data too)*/
+      if(output_limit && out->size > output_limit) return 91;
+      return 58; /*error, adler checksum not correct, data must be corrupted*/
+    }
   }
 
   return 0; /*no error*/
@@ -2202,14 +2272,17 @@ static unsigned lodepng_zlib_decompressv(ucvector* out,
 unsigned lodepng_zlib_decompress(unsigned char** out, size_t* outsize, const unsigned char* in,
                                  size_t insize, const LodePNGDecompressSettings* settings) {
   ucvector v = ucvector_init(*out, *outsize);
-  unsigned error = lodepng_zlib_decompressv(&v, in, insize, settings);
+  unsigned error = lodepng_zlib_decompressv(&v, in, insize, settings, 0);
   *out = v.data;
   *outsize = v.size;
   return error;
 }
 
-/*expected_size is expected output size, to avoid intermediate allocations. Set to 0 if not known. */
+/*expected_size is expected output size, to avoid intermediate allocations. Set to 0 if not known.
+output_limit is an internal hard limit for the output size (0 = no limit). It is only
+honoured by the built-in decoder: a custom zlib function keeps its own behaviour. */
 static unsigned zlib_decompress(unsigned char** out, size_t* outsize, size_t expected_size,
+                                size_t output_limit,
                                 const unsigned char* in, size_t insize, const LodePNGDecompressSettings* settings) {
   unsigned error;
   if(settings->custom_zlib) {
@@ -2223,11 +2296,34 @@ static unsigned zlib_decompress(unsigned char** out, size_t* outsize, size_t exp
   } else {
     ucvector v = ucvector_init(*out, *outsize);
     if(expected_size) {
-      /*reserve the memory to avoid intermediate reallocations*/
-      if(lodepng_addofls(*outsize, expected_size) || !ucvector_resize(&v, *outsize + expected_size)) return 83; /*alloc faile*/
+      /*Reserve the memory to avoid intermediate reallocations. When this call has a
+      hard output limit (the PNG decoder), only reserve up front when the predicted
+      size is plausible (deflate cannot expand data by more than a factor of about
+      1032 plus a small block header). A corrupt header claiming a huge image would
+      otherwise make this allocate a huge buffer before the decompressed data is even
+      known to be that big; in that case the buffer is grown on demand instead, so the
+      memory used is proportional to the bytes actually produced.
+
+      The reserve includes the inflator's 260 byte slack, so that inflating exactly
+      'expected_size' bytes does not need to grow the buffer (a growing realloc would
+      momentarily count both the old and new block towards the peak).*/
+      if(lodepng_addofls(*outsize, expected_size)) return 83; /*alloc fail*/
+      if(output_limit) {
+        size_t plausible, alloc_limit;
+        if(lodepng_mulofl(insize, 1032u, &plausible) || lodepng_addofl(plausible, 65536u, &plausible)) {
+          plausible = (size_t)-1;
+        }
+        if(expected_size <= plausible) {
+          size_t allocsize = expected_size;
+          if(lodepng_addofl(allocsize, 260, &allocsize)) allocsize = (size_t)-1;
+          if(lodepng_addofl(*outsize, allocsize, &allocsize)) return 83; /*alloc fail*/
+          if(lodepng_addofl(output_limit, 260, &alloc_limit)) alloc_limit = (size_t)-1;
+          if(!ucvector_reserve_limited(&v, allocsize, alloc_limit)) return 83; /*alloc fail*/
+        }
+      } else if(!ucvector_resize(&v, *outsize + expected_size)) return 83; /*alloc fail*/
       v.size = *outsize;
     }
-    error = lodepng_zlib_decompressv(&v, in, insize, settings);
+    error = lodepng_zlib_decompressv(&v, in, insize, settings, output_limit);
     *out = v.data;
     *outsize = v.size;
   }
@@ -2293,9 +2389,11 @@ static unsigned zlib_compress(unsigned char** out, size_t* outsize, const unsign
 
 #ifdef LODEPNG_COMPILE_DECODER
 static unsigned zlib_decompress(unsigned char** out, size_t* outsize, size_t expected_size,
+                                size_t output_limit,
                                 const unsigned char* in, size_t insize, const LodePNGDecompressSettings* settings) {
   if(!settings->custom_zlib) return 87; /*no custom zlib function provided */
   (void)expected_size;
+  (void)output_limit;
   return settings->custom_zlib(out, outsize, in, insize, settings);
 }
 #endif /*LODEPNG_COMPILE_DECODER*/
@@ -4736,6 +4834,79 @@ static void Adam7_deinterlace(unsigned char* out, const unsigned char* in, unsig
   }
 }
 
+/*For a source pixel index in the Adam7 pass layout, return its destination pixel
+index in the normal image layout. passstart gives the byte start of each pass; for
+bpp >= 8 it is a whole number of pixels. Every source pixel belongs to exactly one
+pass, so the pass is found by a linear scan (there are only 7). */
+static size_t Adam7_sourceToDest(size_t src, unsigned w, const unsigned passw[7],
+                                 const size_t passstart[8], size_t bytewidth) {
+  unsigned i;
+  for(i = 0; i != 7; ++i) {
+    size_t start = passstart[i] / bytewidth;
+    size_t end = passstart[i + 1] / bytewidth;
+    if(src < end) {
+      size_t local = src - start;
+      size_t y = local / passw[i];
+      size_t x = local % passw[i];
+      return ((size_t)ADAM7_IY[i] + y * ADAM7_DY[i]) * (size_t)w + ADAM7_IX[i] + x * ADAM7_DX[i];
+    }
+  }
+  return src; /*unreachable for well-formed layouts*/
+}
+
+/*Deinterlace an Adam7 image of bpp >= 8 in place: the buffer holds the pass data
+in pass order at the start, and becomes the normal image of w*h pixels. Unlike
+Adam7_deinterlace with separate buffers, this needs no second full-size allocation.
+
+Moving a pixel from its pass position to its image position is a permutation of
+the w*h pixels (every position is covered exactly once). It is applied with the
+classic cycle-following algorithm, holding one pixel in a small local temporary,
+so no additional pixel buffer is needed; a bitmap records completed cycles. The
+bitmap costs one bit per pixel, far less than a full image buffer. */
+static unsigned Adam7_deinterlaceInPlace(unsigned char* inout, unsigned w, unsigned h, unsigned bpp) {
+  unsigned passw[7], passh[7];
+  size_t filter_passstart[8], padded_passstart[8], passstart[8];
+  size_t bytewidth = bpp / 8u;
+  size_t numpixels;
+  size_t p;
+  unsigned char temp[8]; /*one pixel; bpp is at most 64 bits when >= 8 (RGBA 16-bit)*/
+
+  if(bytewidth == 0) return 31;
+  if(lodepng_mulofl((size_t)w, (size_t)h, &numpixels)) return 92;
+
+  Adam7_getpassvalues(passw, passh, filter_passstart, padded_passstart, passstart, w, h, bpp);
+  /*for bpp >= 8 padded_passstart and passstart coincide, and both are multiples of
+  bytewidth, so pixel indices below are exact*/
+  (void)padded_passstart;
+
+  {
+    size_t bitmap_size = (numpixels + 7u) >> 3u;
+    unsigned char* done = (unsigned char*)lodepng_malloc(bitmap_size ? bitmap_size : 1);
+    if(!done) return 83; /*alloc fail*/
+    lodepng_memset(done, 0, bitmap_size);
+
+    for(p = 0; p < numpixels; ++p) {
+      size_t cur = p;
+      size_t dst;
+      if(done[p >> 3u] & (unsigned char)(1u << (p & 7u))) continue;
+      lodepng_memcpy(temp, inout + cur * bytewidth, bytewidth);
+      do {
+        done[cur >> 3u] |= (unsigned char)(1u << (cur & 7u));
+        dst = Adam7_sourceToDest(cur, w, passw, passstart, bytewidth);
+        {
+          unsigned char next[8];
+          lodepng_memcpy(next, inout + dst * bytewidth, bytewidth);
+          lodepng_memcpy(inout + dst * bytewidth, temp, bytewidth);
+          lodepng_memcpy(temp, next, bytewidth);
+        }
+        cur = dst;
+      } while(cur != p);
+    }
+    lodepng_free(done);
+  }
+  return 0;
+}
+
 static void removePaddingBits(unsigned char* out, const unsigned char* in,
                               size_t olinebits, size_t ilinebits, unsigned h) {
   /*
@@ -4800,7 +4971,14 @@ static unsigned postProcessScanlines(unsigned char* out, unsigned char* in,
       }
     }
 
-    Adam7_deinterlace(out, in, w, h, bpp);
+    if(out == in && bpp >= 8) {
+      /*Deinterlace in place: for bpp >= 8 the compacted passes exactly fill the
+      output image, so writing the normal layout can overwrite the input in the
+      same buffer (see Adam7_deinterlaceInPlace).*/
+      CERROR_TRY_RETURN(Adam7_deinterlaceInPlace(in, w, h, bpp));
+    } else {
+      Adam7_deinterlace(out, in, w, h, bpp);
+    }
   }
 
   return 0;
@@ -4959,7 +5137,7 @@ static unsigned readChunk_zTXt(LodePNGInfo* info, const LodePNGDecoderSettings* 
     length = (unsigned)chunkLength - string2_begin;
     zlibsettings.max_output_size = decoder->max_text_size;
     /*will fail if zlib error, e.g. if length is too small*/
-    error = zlib_decompress(&str, &size, 0, &data[string2_begin],
+    error = zlib_decompress(&str, &size, 0, 0, &data[string2_begin],
                             length, &zlibsettings);
     /*error: compressed text larger than  decoder->max_text_size*/
     if(error && size > zlibsettings.max_output_size) error = 112;
@@ -5041,7 +5219,7 @@ static unsigned readChunk_iTXt(LodePNGInfo* info, const LodePNGDecoderSettings* 
       size_t size = 0;
       zlibsettings.max_output_size = decoder->max_text_size;
       /*will fail if zlib error, e.g. if length is too small*/
-      error = zlib_decompress(&str, &size, 0, &data[begin],
+      error = zlib_decompress(&str, &size, 0, 0, &data[begin],
                               length, &zlibsettings);
       /*error: compressed text larger than  decoder->max_text_size*/
       if(error && size > zlibsettings.max_output_size) error = 112;
@@ -5149,7 +5327,7 @@ static unsigned readChunk_iCCP(LodePNGInfo* info, const LodePNGDecoderSettings* 
 
   length = (unsigned)chunkLength - string2_begin;
   zlibsettings.max_output_size = decoder->max_icc_size;
-  error = zlib_decompress(&info->iccp_profile, &size, 0,
+  error = zlib_decompress(&info->iccp_profile, &size, 0, 0,
                           &data[string2_begin],
                           length, &zlibsettings);
   /*error: ICC profile larger than decoder->max_icc_size*/
@@ -5317,8 +5495,11 @@ static void decodeGeneric(unsigned char** out, unsigned* w, unsigned* h,
                           const unsigned char* in, size_t insize) {
   unsigned char IEND = 0;
   const unsigned char* chunk; /*points to beginning of next chunk*/
-  unsigned char* idat; /*the data from idat chunks, zlib compressed*/
+  unsigned char* idat = 0; /*the data from idat chunks, zlib compressed*/
   size_t idatsize = 0;
+  size_t idatalloc = 0;
+  const unsigned char* single_idat = 0; /*first IDAT data, valid if there's only one*/
+  unsigned idatcount = 0;
   unsigned char* scanlines = 0;
   size_t scanlines_size = 0, expected_size = 0;
   size_t outsize = 0;
@@ -5341,10 +5522,9 @@ static void decodeGeneric(unsigned char** out, unsigned* w, unsigned* h,
     CERROR_RETURN(state->error, 92); /*overflow possible due to amount of pixels*/
   }
 
-  /*the input filesize is a safe upper bound for the sum of idat chunks size*/
-  idat = (unsigned char*)lodepng_malloc(insize);
-  if(!idat) CERROR_RETURN(state->error, 83); /*alloc fail*/
-
+  /*The IDAT buffer is grown as chunks are found instead of reserving the full
+  input filesize up front: a file with a huge ancillary chunk should not make the
+  IDAT copy cost as much memory as the file itself.*/
   chunk = &in[33]; /*first byte of the first chunk after the header*/
 
   /*loop through the chunks, ignoring unknown chunks and stopping at IEND chunk.
@@ -5381,8 +5561,41 @@ static void decodeGeneric(unsigned char** out, unsigned* w, unsigned* h,
       size_t newsize;
       if(lodepng_addofl(idatsize, chunkLength, &newsize)) CERROR_BREAK(state->error, 95);
       if(newsize > insize) CERROR_BREAK(state->error, 95);
-      lodepng_memcpy(idat + idatsize, data, chunkLength);
-      idatsize += chunkLength;
+      idatcount++;
+      if(idatcount == 1) {
+        /*Typically there is a single IDAT chunk. In that case the compressed data is
+        used straight from the input buffer, without copying it (the copy below only
+        starts when a second IDAT chunk shows the data is split).*/
+        single_idat = data;
+        idatsize = chunkLength;
+      } else {
+        if(idatcount == 2) {
+          /*second chunk: materialize the copy, including the first chunk's data*/
+          idatalloc = idatsize + chunkLength;
+          if(idatalloc < idatsize) CERROR_BREAK(state->error, 95);
+          idat = (unsigned char*)lodepng_malloc(idatalloc ? idatalloc : 1);
+          if(!idat) CERROR_BREAK(state->error, 83); /*alloc fail*/
+          if(idatsize) lodepng_memcpy(idat, single_idat, idatsize);
+          single_idat = 0;
+          lodepng_memcpy(idat + idatsize, data, chunkLength);
+          idatsize += chunkLength;
+        } else {
+          if(newsize > idatalloc) {
+            /*grow to at least what is needed now, but no more than the input size*/
+            size_t newsize2;
+            unsigned char* data2;
+            if(lodepng_addofl(newsize, newsize >> 1u, &newsize2)) CERROR_BREAK(state->error, 95);
+            if(newsize2 > insize) newsize2 = insize;
+            if(newsize2 < newsize) newsize2 = newsize;
+            data2 = (unsigned char*)lodepng_realloc(idat, newsize2);
+            if(!data2) CERROR_BREAK(state->error, 83); /*alloc fail*/
+            idat = data2;
+            idatalloc = newsize2;
+          }
+          lodepng_memcpy(idat + idatsize, data, chunkLength);
+          idatsize += chunkLength;
+        }
+      }
 #ifdef LODEPNG_COMPILE_ANCILLARY_CHUNKS
       critical_pos = 3;
 #endif /*LODEPNG_COMPILE_ANCILLARY_CHUNKS*/
@@ -5493,9 +5706,10 @@ static void decodeGeneric(unsigned char** out, unsigned* w, unsigned* h,
     state->error = 106; /* error: PNG file must have PLTE chunk if color type is palette */
   }
 
+  /*Predict the decompressed size from the header, to allocate the exact size for the
+  output buffer and to stop decompression as soon as it grows beyond that.
+  If the decompressed size does not match the prediction, the image must be corrupt.*/
   if(!state->error) {
-    /*predict output size, to allocate exact size for output buffer to avoid more dynamic allocation.
-    If the decompressed size does not match the prediction, the image must be corrupt.*/
     if(state->info_png.interlace_method == 0) {
       unsigned bpp = lodepng_get_bpp(&state->info_png.color);
       expected_size = lodepng_get_raw_size_idat(*w, *h, bpp);
@@ -5511,20 +5725,53 @@ static void decodeGeneric(unsigned char** out, unsigned* w, unsigned* h,
       if(*w > 1) expected_size += lodepng_get_raw_size_idat((*w + 0) >> 1, (*h + 1) >> 1, bpp);
       expected_size += lodepng_get_raw_size_idat((*w + 0), (*h + 0) >> 1, bpp);
     }
+  }
 
-    state->error = zlib_decompress(&scanlines, &scanlines_size, expected_size, idat, idatsize, &state->decoder.zlibsettings);
+  if(!state->error) {
+    /*The output can never be larger than expected_size (it is checked for equality
+    below). Cap that limit further with a plausibility bound on how much data the
+    IDAT stream can inflate to: deflate cannot expand its input by more than a
+    factor of about 1032 (longest match length over the minimum distance) plus block
+    headers. A PNG whose header claims more than that must be corrupt, so this only
+    affects files that would be rejected anyway, but it bounds the memory used while
+    decoding them. The bound can never reject a genuine stream.*/
+    size_t limit = expected_size;
+    size_t plausible;
+    const unsigned char* idatptr = idat ? idat : single_idat;
+    size_t idatlen = idatsize;
+    if(lodepng_mulofl(idatlen, 1032u, &plausible) || lodepng_addofl(plausible, 65536u, &plausible)) {
+      plausible = (size_t)-1;
+    }
+    if(limit > plausible) limit = plausible;
+    state->error = zlib_decompress(&scanlines, &scanlines_size, expected_size, limit,
+                                   idatptr, idatlen, &state->decoder.zlibsettings);
   }
   if(!state->error && scanlines_size != expected_size) state->error = 91; /*decompressed size doesn't match prediction*/
   lodepng_free(idat);
 
   if(!state->error) {
     outsize = lodepng_get_raw_size(*w, *h, &state->info_png.color);
-    *out = (unsigned char*)lodepng_malloc(outsize);
-    if(!*out) state->error = 83; /*alloc fail*/
+    if(lodepng_get_bpp(&state->info_png.color) >= 8 && scanlines_size >= outsize) {
+      /*For >=8bpp images the decompressed scanlines, unfiltered (and for Adam7 then
+      deinterlaced) in place, become exactly the output image: hand the buffer over
+      instead of allocating a second full-size one and freeing the first. For bpp<8
+      padding bits must be removed into a fresh buffer, so those keep the second
+      allocation.*/
+      *out = scanlines;
+      scanlines = 0;
+    } else {
+      *out = (unsigned char*)lodepng_malloc(outsize);
+      if(!*out) state->error = 83; /*alloc fail*/
+    }
   }
   if(!state->error) {
-    lodepng_memset(*out, 0, outsize);
-    state->error = postProcessScanlines(*out, scanlines, *w, *h, &state->info_png);
+    if(scanlines == 0) {
+      /*the output is used as input here (in-place unfilter)*/
+      state->error = postProcessScanlines(*out, *out, *w, *h, &state->info_png);
+    } else {
+      lodepng_memset(*out, 0, outsize);
+      state->error = postProcessScanlines(*out, scanlines, *w, *h, &state->info_png);
+    }
   }
   lodepng_free(scanlines);
 }
@@ -7101,7 +7348,7 @@ unsigned decompress(std::vector<unsigned char>& out, const unsigned char* in, si
                     const LodePNGDecompressSettings& settings) {
   unsigned char* buffer = 0;
   size_t buffersize = 0;
-  unsigned error = zlib_decompress(&buffer, &buffersize, 0, in, insize, &settings);
+  unsigned error = zlib_decompress(&buffer, &buffersize, 0, 0, in, insize, &settings);
   if(buffer) {
     out.insert(out.end(), buffer, &buffer[buffersize]);
     lodepng_free(buffer);
