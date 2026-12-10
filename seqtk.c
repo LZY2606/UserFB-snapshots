@@ -666,14 +666,341 @@ int stk_gap(int argc, char *argv[])
 
 /* subseq */
 
+/* ---- subseq: buffered output ------------------------------------------ */
+
+typedef struct {
+	FILE *fp;
+	char *buf;
+	size_t cap, len;
+} subout_t;
+
+static void subout_flush(subout_t *o)
+{
+	if (o->len) {
+		fwrite(o->buf, 1, o->len, o->fp);
+		o->len = 0;
+	}
+}
+
+static void subout_put(subout_t *o, const void *p, size_t n)
+{
+	if (n == 0) return;
+	if (n > o->cap) {
+		subout_flush(o);
+		fwrite(p, 1, n, o->fp);
+		return;
+	}
+	if (o->len + n > o->cap) subout_flush(o);
+	memcpy(o->buf + o->len, p, n);
+	o->len += n;
+}
+
+static void subout_putc(subout_t *o, int c)
+{
+	if (o->len == o->cap) subout_flush(o);
+	o->buf[o->len++] = (char)c;
+}
+
+/* A sequence/quality slice [beg, beg+n), wrapped exactly as subseq always
+ * has: no wrapped newlines in tab mode; otherwise one before the first
+ * block, every `line' bases (line <= 0 means one block), and one at the end. */
+static void subout_data(subout_t *o, const char *s, int64_t beg, int64_t n, int line, int tab)
+{
+	if (n > 0) {
+		if (tab) {
+			subout_put(o, s + beg, (size_t)n);
+		} else if (line > 0) {
+			int64_t j = 0;
+			while (j < n) {
+				int64_t c = n - j;
+				if (c > line) c = line;
+				subout_putc(o, '\n');
+				subout_put(o, s + beg + j, (size_t)c);
+				j += c;
+			}
+		} else {
+			subout_putc(o, '\n');
+			subout_put(o, s + beg, (size_t)n);
+		}
+	}
+	subout_putc(o, '\n');
+}
+
+/* ---- subseq: streaming FASTA/Q reader --------------------------------- */
+
+/* Mirrors kseq_read()'s record semantics (FASTA and FASTQ mixed in one file,
+ * CRLF endings, blank lines, empty records, truncated quality strings) while
+ * scanning lines in place in the gzip buffer and copying sequence/quality
+ * bytes only for records the caller keeps.
+ *
+ * Every kseq subtlety is reproduced deliberately:
+ *  - a sequence line's first byte is consumed before the rest of the line;
+ *  - ks_getuntil2 drops a trailing '\r' when the accumulated string is
+ *    longer than one byte (a cumulative test for sequence/quality, since
+ *    those lines append to one growing string);
+ *  - the quality loop runs at least once, even for a zero-length sequence. */
+typedef struct {
+	kstream_t *ks;
+	int last_char;
+	int err;
+	unsigned char isspace_[256];
+} xseq_t;
+
+static void xs_init_space(xseq_t *x)
+{
+	int c;
+	for (c = 0; c < 256; ++c) x->isspace_[c] = isspace(c)? 1 : 0;
+}
+
+#define XS_BUFSIZE (1 << 16)
+
+static int xs_peek(kstream_t *ks)
+{
+	if (ks->begin >= ks->end) {
+		if (ks_err(ks)) return -3;
+		if (ks->is_eof) return -1;
+		ks->begin = 0;
+		ks->end = gzread(ks->f, ks->buf, XS_BUFSIZE);
+		if (ks->end == 0) { ks->is_eof = 1; return -1; }
+		if (ks->end < 0) { ks->is_eof = 1; return -3; }
+	}
+	return ks->buf[ks->begin];
+}
+
+static void xs_reserve(kstring_t *s, size_t need)
+{
+	if (s->m < need) {
+		size_t m = need;
+		kroundup64(m);
+		s->s = (char*)realloc(s->s, m);
+		s->m = m;
+	}
+}
+
+/* Read one line (bytes before '\n'): append to dst when non-NULL, and report
+ * the raw byte count and last byte (0 when the line is empty).  No CR handling
+ * here; callers apply kseq's cumulative rule.  Returns 1 for a line, 0 at EOF
+ * before any byte, -3 on a stream error. */
+static int xs_line_raw(kstream_t *ks, kstring_t *dst, size_t *pn, unsigned char *plast)
+{
+	size_t n = 0;
+	unsigned char last = 0;
+	int got = 0;
+	for (;;) {
+		unsigned char *nl;
+		size_t take;
+		if (ks->begin >= ks->end) {
+			if (ks_err(ks)) return -3;
+			if (ks->is_eof) break;
+			ks->begin = 0;
+			ks->end = gzread(ks->f, ks->buf, XS_BUFSIZE);
+			if (ks->end == 0) { ks->is_eof = 1; break; }
+			if (ks->end < 0) { ks->is_eof = 1; return -3; }
+		}
+		nl = (unsigned char*)memchr(ks->buf + ks->begin, '\n', ks->end - ks->begin);
+		take = nl? (size_t)(nl - (ks->buf + ks->begin)) : (size_t)(ks->end - ks->begin);
+		if (take) {
+			if (dst) {
+				xs_reserve(dst, dst->l + take + 1);
+				memcpy(dst->s + dst->l, ks->buf + ks->begin, take);
+				dst->l += take;
+			}
+			n += take;
+			last = ks->buf[ks->begin + take - 1];
+		}
+		got = 1;
+		ks->begin += take;
+		if (nl) { ++ks->begin; break; }
+	}
+	if (!got && ks_eof(ks)) { *pn = 0; *plast = 0; return 0; }
+	if (dst) {
+		if (dst->s == 0) { xs_reserve(dst, 1); dst->s[0] = 0; }
+		else dst->s[dst->l] = 0;
+	}
+	*pn = n;
+	*plast = last;
+	return 1;
+}
+
+/* Skip to just past the next '\n', counting the bytes before it.  Used for
+ * sequence/quality lines of records the caller does not keep.  Sets *plast
+ * to the last byte before the newline (0 if the line was empty) and returns
+ * 1 for a line, 0 at EOF before any byte, -3 on error. */
+static int xs_skip_line(kstream_t *ks, size_t *pn, unsigned char *plast)
+{
+	size_t n = 0;
+	unsigned char last = 0;
+	int got = 0;
+	for (;;) {
+		unsigned char *nl;
+		size_t take;
+		if (ks->begin >= ks->end) {
+			if (ks_err(ks)) return -3;
+			if (ks->is_eof) break;
+			ks->begin = 0;
+			ks->end = gzread(ks->f, ks->buf, XS_BUFSIZE);
+			if (ks->end == 0) { ks->is_eof = 1; break; }
+			if (ks->end < 0) { ks->is_eof = 1; return -3; }
+		}
+		nl = (unsigned char*)memchr(ks->buf + ks->begin, '\n', ks->end - ks->begin);
+		take = nl? (size_t)(nl - (ks->buf + ks->begin)) : (size_t)(ks->end - ks->begin);
+		if (take) { n += take; last = ks->buf[ks->begin + take - 1]; }
+		got = 1;
+		ks->begin += take;
+		if (nl) { ++ks->begin; break; }
+	}
+	if (!got && ks_eof(ks)) { *pn = 0; *plast = 0; return 0; }
+	*pn = n; *plast = last;
+	return 1;
+}
+
+/* kseq's name field: bytes up to the first whitespace byte, consumed. */
+static int64_t xs_name(xseq_t *x, kstream_t *ks, kstring_t *str, int *dret)
+{
+	int got = 0;
+	*dret = 0;
+	str->l = 0;
+	for (;;) {
+		int i, avail, rr = xs_peek(ks);
+		unsigned char *base;
+		if (rr == -3) return -3;
+		if (rr == -1) break;
+		base = ks->buf + ks->begin;
+		avail = ks->end - ks->begin;
+		for (i = 0; i < avail; ++i)
+			if (x->isspace_[base[i]]) break;
+		xs_reserve(str, str->l + i + 1);
+		memcpy(str->s + str->l, base, i);
+		str->l += i;
+		ks->begin += i;
+		got = 1;
+		if (i < avail) { *dret = ks->buf[ks->begin]; ++ks->begin; break; }
+	}
+	if (!got && ks_eof(ks)) return -1;
+	if (str->s == 0) xs_reserve(str, 1);
+	str->s[str->l] = 0;
+	return (int64_t)str->l;
+}
+
+/* Header of the next record; 1 with name/comment set, -1 at EOF, -3 error. */
+static int xs_header(xseq_t *x, kseq_t *seq)
+{
+	kstream_t *ks = x->ks;
+	int c, dret, rr;
+	if (x->err) return -3;
+	seq->comment.l = seq->seq.l = seq->qual.l = 0;
+	if (x->last_char == 0) {
+		for (;;) {
+			c = xs_peek(ks);
+			if (c == -1) return -1;
+			if (c == -3) return -3;
+			++ks->begin;
+			if (c == '>' || c == '@') break;
+		}
+		x->last_char = c;
+	}
+	rr = (int)xs_name(x, ks, &seq->name, &dret);
+	if (rr < 0) return rr;
+	if (dret != '\n') {
+		size_t n;
+		unsigned char last;
+		rr = xs_line_raw(ks, &seq->comment, &n, &last);
+		if (rr == -3) return -3;
+		if (n > 1 && last == '\r') { /* fresh string: per-line length test */
+			seq->comment.l--;
+			seq->comment.s[seq->comment.l] = 0;
+		}
+	}
+	return 1;
+}
+
+/* Body of the current record; sequence length (>=0), -2 truncated quality,
+ * -3 stream error.  Bytes are kept only when store is set. */
+static int64_t xs_body(xseq_t *x, kseq_t *seq, int store)
+{
+	kstream_t *ks = x->ks;
+	kstring_t *sb = store? &seq->seq : 0;
+	kstring_t *qb = store? &seq->qual : 0;
+	int64_t total = 0, q = 0;
+	int c, rr;
+
+	for (;;) {
+		size_t n;
+		unsigned char last;
+		int first;
+		c = xs_peek(ks);
+		if (c == -1) break;
+		if (c == -3) { x->err = 1; c = -1; break; }
+		if (c == '>' || c == '@') { ++ks->begin; x->last_char = c; break; }
+		if (c == '+') { ++ks->begin; break; }
+		if (c == '\n') { ++ks->begin; continue; }
+		/* first byte of this sequence line, as kseq's ks_getc() does */
+		first = c;
+		++ks->begin;
+		if (sb) {
+			xs_reserve(sb, (size_t)total + 2);
+			sb->s[sb->l++] = (char)first;
+		}
+		++total;
+		if (sb) {
+			rr = xs_line_raw(ks, sb, &n, &last);
+		} else {
+			rr = xs_skip_line(ks, &n, &last);
+		}
+		if (rr == -3) { x->err = 1; c = -1; break; }
+		if (rr == 1) { /* ks_getuntil2 saw at least one byte: apply CR rule */
+			last = n? last : (unsigned char)first;
+			total += (int64_t)n;
+			if (total > 1 && last == '\r') {
+				--total;
+				if (sb) sb->s[--sb->l] = 0;
+			}
+		} /* else: EOF right after the first byte; kseq keeps it untrimmed */
+		if (rr == 0) { c = -1; break; }
+	}
+	seq->seq.l = (size_t)total;
+	if (c != '+') {
+		seq->is_fastq = 0;
+		return total;
+	}
+
+	seq->is_fastq = 1;
+	x->last_char = 0;
+	for (;;) {
+		c = xs_peek(ks);
+		if (c == -1) return -2;               /* no quality string at all */
+		if (c == -3) { x->err = 1; return -2; }
+		++ks->begin;
+		if (c == '\n') break;
+	}
+	/* do { read a quality line } while (read ok && shorter than sequence) */
+	do {
+		size_t n;
+		unsigned char last;
+		rr = qb? xs_line_raw(ks, qb, &n, &last) : xs_skip_line(ks, &n, &last);
+		if (rr == -3) { x->err = 1; break; }
+		if (rr == 0) break;
+		q += (int64_t)n;
+		if (q > 1 && n && last == '\r') {
+			--q;
+			if (qb) qb->s[--qb->l] = 0;
+		}
+	} while (q < total);
+	seq->qual.l = (size_t)q;
+	if (q != total) return -2;
+	return total;
+}
+
 int stk_subseq(int argc, char *argv[])
 {
 	khash_t(reg) *h = kh_init(reg);
 	gzFile fp;
+	xseq_t *x;
 	kseq_t *seq;
-	int64_t l, i, j, seq_max = 0;
+	int64_t i, j, seq_max = 0;
 	int c, is_tab = 0, line = 0, do_strand = 0;
 	char *seq_buf = 0;
+	subout_t out;
 	khint_t k;
 	while ((c = getopt(argc, argv, "tl:s")) >= 0) {
 		switch (c) {
@@ -703,29 +1030,64 @@ int stk_subseq(int argc, char *argv[])
 		fprintf(stderr, "[E::%s] failed to open the input file/stream\n", __func__);
 		return 1;
 	}
-	seq = kseq_init(fp);
-	while ((l = kseq_read(seq)) >= 0) {
+	out.fp = stdout;
+	out.cap = 1 << 16;
+	out.len = 0;
+	out.buf = (char*)malloc(out.cap);
+	x = (xseq_t*)calloc(1, sizeof(xseq_t));
+	x->ks = ks_init(fp);
+	x->ks->buf = (unsigned char*)realloc(x->ks->buf, XS_BUFSIZE);
+	gzbuffer(fp, 1 << 17);
+	xs_init_space(x);
+	seq = kseq_init(fp); /* growable string fields for header and kept data */
+	while ((c = (int)xs_header(x, seq)) > 0) {
 		reglist_t *p;
+		int64_t len;
 		k = kh_get(reg, h, seq->name.s);
-		if (k == kh_end(h)) continue;
-		p = &kh_val(h, k);
+		p = k == kh_end(h)? 0 : &kh_val(h, k);
+		len = xs_body(x, seq, p != 0);
+		if (len < 0) break; /* truncated quality / read error: stop output */
+		if (p == 0) continue;
+		/* An interval requested by name only (end == INT64_MAX) would be
+		 * warned about for every index; the original discards those. */
 		for (i = 0; i < p->n; ++i) {
 			int64_t beg = p->a[i<<1], end = p->a[i<<1|1];
-			if (beg >= seq->seq.l) {
-				fprintf(stderr, "[subseq] %s: %ld >= %ld\n", seq->name.s, beg, seq->seq.l);
+			/* kseq stores end as size_t; an INT64_MAX/UINT64_MAX end means
+			 * "to the end of the record" and must clamp (unsigned compare, as
+			 * the original code compared int64_t with size_t). */
+			if ((uint64_t)beg >= (uint64_t)len) {
+				fprintf(stderr, "[subseq] %s: %ld >= %ld\n", seq->name.s, beg, len);
 				continue;
 			}
-			if (end > seq->seq.l) end = seq->seq.l;
+			if ((uint64_t)end > (uint64_t)len) end = len;
 			if (is_tab == 0) {
-				printf("%c%s", seq->qual.l == seq->seq.l? '@' : '>', seq->name.s);
+				char nb[64];
+				int nl;
+				subout_putc(&out, seq->qual.l == seq->seq.l? '@' : '>');
+				subout_put(&out, seq->name.s, seq->name.l);
 				if (beg > 0 || (int64_t)p->a[i<<1|1] != INT64_MAX) {
 					if (end == INT64_MAX) {
-						if (beg) printf(":%ld", beg+1);
-					} else printf(":%ld-%ld", beg+1, end);
+						if (beg) {
+							nl = snprintf(nb, sizeof nb, ":%ld", beg+1);
+							subout_put(&out, nb, (size_t)nl);
+						}
+					} else {
+						nl = snprintf(nb, sizeof nb, ":%ld-%ld", beg+1, end);
+						subout_put(&out, nb, (size_t)nl);
+					}
 				}
-				if (seq->comment.l) printf(" %s", seq->comment.s);
-			} else printf("%s\t%ld\t", seq->name.s, beg + 1);
-			if (end > seq->seq.l) end = seq->seq.l;
+				if (seq->comment.l) {
+					subout_putc(&out, ' ');
+					subout_put(&out, seq->comment.s, seq->comment.l);
+				}
+			} else {
+				char nb[64];
+				int nl;
+				subout_put(&out, seq->name.s, seq->name.l);
+				nl = snprintf(nb, sizeof nb, "\t%ld\t", beg + 1);
+				subout_put(&out, nb, (size_t)nl);
+			}
+			if (end > len) end = len;
 			if (do_strand && p->rev) { // TODO: the strand mode only works with FASTA
 				if (end - beg >= seq_max) {
 					seq_max = end - beg;
@@ -736,28 +1098,25 @@ int stk_subseq(int argc, char *argv[])
 					for (j = end - 1; j >= beg; --j)
 						seq_buf[end - 1 - j] = (uint8_t)seq->seq.s[j] >= 128? 'N' : comp_tab[(uint8_t)seq->seq.s[j]];
 				else memcpy(seq_buf, &seq->seq.s[beg], end - beg);
-				putchar('\n');
-				fwrite(seq_buf, 1, end - beg, stdout);
-				putchar('\n');
+				subout_putc(&out, '\n');
+				subout_put(&out, seq_buf, (size_t)(end - beg));
+				subout_putc(&out, '\n');
 			} else {
-				for (j = 0; j < end - beg; ++j) {
-					if (is_tab == 0 && (j == 0 || (line > 0 && j % line == 0))) putchar('\n');
-					putchar(seq->seq.s[j + beg]);
-				}
-				putchar('\n');
+				subout_data(&out, seq->seq.s, beg, end - beg, line, is_tab);
 				if (seq->qual.l != seq->seq.l || is_tab) continue;
-				printf("+");
-				for (j = 0; j < end - beg; ++j) {
-					if (j == 0 || (line > 0 && j % line == 0)) putchar('\n');
-					putchar(seq->qual.s[j + beg]);
-				}
-				putchar('\n');
+				subout_putc(&out, '+');
+				subout_data(&out, seq->qual.s, beg, end - beg, line, 0);
 			}
 		}
 	}
+	subout_flush(&out);
 	// free
+	free(out.buf);
 	free(seq_buf);
 	kseq_destroy(seq);
+	free(x->ks->buf);
+	free(x->ks);
+	free(x);
 	gzclose(fp);
 	stk_reg_destroy(h);
 	return 0;

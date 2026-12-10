@@ -1,0 +1,8 @@
+missing0	18	64
+r1	45	62
+r0	4	6
+r1
+missing0	32	85
+r1	26	30
+missing0
+r0	21	22

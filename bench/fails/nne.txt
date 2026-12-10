@@ -1,0 +1,9 @@
+[subseq] r2: 41 >= 23
+[subseq] r3: 0 >= 0
+[subseq] r3: 50 >= 0
+[subseq] r3: 21 >= 0
+[subseq] r0: 52 >= 12
+[subseq] r0: 52 >= 34
+[subseq] r0: 52 >= 8
+[subseq] r2: 41 >= 24
+[subseq] r2: 41 >= 16

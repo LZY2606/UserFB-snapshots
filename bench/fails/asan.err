@@ -1,0 +1,6 @@
+subseq: illegal option --  
+subseq: illegal option -- -
+[subseq] r4: 55 >= 23
+[subseq] r3: 32 >= 6
+[subseq] r3: 32 >= 8
+[subseq] r4: 55 >= 12
