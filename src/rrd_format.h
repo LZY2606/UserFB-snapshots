@@ -299,11 +299,25 @@ typedef struct live_head_t {
 #define LAST_DS_LEN 30  /* DO NOT CHANGE THIS ... */
 
 enum pdp_par_en { PDP_unkn_sec_cnt = 0, /* how many seconds of the current
-                                         * pdp value is unknown data? */
+                                         * pdp value is unknown data?
+                                         * Integer mirror of the exact
+                                         * fractional count kept in
+                                         * PDP_unkn_time; retained for the
+                                         * on-disk format, dump/restore and
+                                         * rrd_info. */
 
-    PDP_val
-};                      /* current value of the pdp.
-                           this depends on dst */
+    PDP_val,              /* current value of the pdp.
+                           * this depends on dst */
+
+    PDP_unkn_time         /* exact unknown duration of the current open PDP
+                           * in seconds (rrd_value_t/u_val). Sub-second
+                           * timestamps make the integer PDP_unkn_sec_cnt
+                           * insufficient; this spare scratch slot keeps the
+                           * full precision without changing the file format
+                           * or the size of pdp_prep_t. Files written by
+                           * older versions leave it zero and the integer
+                           * counter is used instead. */
+};
 
 typedef struct pdp_prep_t {
     char      last_ds[LAST_DS_LEN]; /* the last reading from the data

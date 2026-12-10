@@ -94,6 +94,7 @@ static int process_arg(
     unsigned long rra_begin,
     time_t *current_time,
     unsigned long *current_time_usec,
+    double *current_time_dbl,
     rrd_value_t *pdp_temp,
     rrd_value_t *pdp_new,
     unsigned long *rra_step_cnt,
@@ -113,6 +114,7 @@ static int parse_ds(
     unsigned long tmpl_cnt,
     time_t *current_time,
     unsigned long *current_time_usec,
+    double *current_time_dbl,
     int version);
 
 static int get_time_from_reading(
@@ -121,6 +123,7 @@ static int get_time_from_reading(
     char **updvals,
     time_t *current_time,
     unsigned long *current_time_usec,
+    double *current_time_dbl,
     int version);
 
 static int update_pdp_prep(
@@ -129,38 +132,57 @@ static int update_pdp_prep(
     rrd_value_t *pdp_new,
     double interval);
 
-static int calculate_elapsed_steps(
+/* Exact fractional-time PDP grid engine: turns one update interval into the
+ * closed PDP values of every grid cell it crosses and drives the CDP/RRA
+ * machinery for each closed cell. */
+static int advance_pdp_grid(
     rrd_t *rrd,
-    unsigned long current_time,
-    unsigned long current_time_usec,
+    rrd_file_t *rrd_file,
+    unsigned long rra_begin,
     double interval,
-    double *pre_int,
-    double *post_int,
-    unsigned long *proc_pdp_cnt);
-
-static void simple_update(
-    rrd_t *rrd,
-    double interval,
-    rrd_value_t *pdp_new);
-
-static int process_all_pdp_st(
-    rrd_t *rrd,
-    double interval,
-    double pre_int,
-    double post_int,
-    unsigned long elapsed_pdp_st,
+    double t_now,
     rrd_value_t *pdp_new,
-    rrd_value_t *pdp_temp);
+    rrd_value_t *pdp_temp,
+    unsigned long *rra_step_cnt,
+    unsigned long *skip_update,
+    rrd_info_t ** pcdp_summary,
+    int *schedule_smooth,
+    rrd_value_t **seasonal_coef,
+    rrd_value_t **last_seasonal_coef);
 
-static int process_pdp_st(
+/* Drive the CDP consolidation, aberrant/HW updates and RRA writes for one
+ * already computed closed PDP cell with absolute grid index K. */
+static int emit_closed_pdp(
     rrd_t *rrd,
-    unsigned long ds_idx,
-    double interval,
-    double pre_int,
-    double post_int,
-    long diff_pdp_st,
-    rrd_value_t *pdp_new,
-    rrd_value_t *pdp_temp);
+    rrd_file_t *rrd_file,
+    unsigned long rra_begin,
+    unsigned long K,
+    rrd_value_t *pdp_temp,
+    unsigned long *rra_step_cnt,
+    unsigned long *skip_update,
+    rrd_info_t ** pcdp_summary,
+    int *schedule_smooth,
+    rrd_value_t **seasonal_coef,
+    rrd_value_t **last_seasonal_coef);
+
+/* Fast path for a run of N consecutive closed PDP cells that all carry the
+ * same per-DS value (a single sample interval covering whole grid steps).
+ * Only plain consolidation RRAs (AVERAGE/MAX/MIN/LAST) are handled; returns 0
+ * after advancing every RRA exactly as the per-cell path would, or -1 on
+ * error. */
+static int emit_homogeneous_run(
+    rrd_t *rrd,
+    rrd_file_t *rrd_file,
+    unsigned long rra_begin,
+    unsigned long K_start,
+    unsigned long N,
+    rrd_value_t *vmid,
+    unsigned long *rra_step_cnt,
+    unsigned long *skip_update,
+    rrd_info_t ** pcdp_summary,
+    int *schedule_smooth,
+    rrd_value_t **seasonal_coef,
+    rrd_value_t **last_seasonal_coef);
 
 static int update_all_cdp_prep(
     rrd_t *rrd,
@@ -928,6 +950,7 @@ static int _rrd_updatex(
     rrd_t     rrd;
     time_t    current_time = 0;
     unsigned long current_time_usec = 0;    /* microseconds part of current time */
+    double    current_time_dbl = 0.0;       /* exact fractional seconds */
     char    **updvals;
     int       schedule_smooth = 0;
 
@@ -973,7 +996,8 @@ static int _rrd_updatex(
             break;
         }
         process_ret = process_arg(arg_copy, &rrd, rrd_file, rra_begin,
-                        &current_time, &current_time_usec, pdp_temp, pdp_new,
+                        &current_time, &current_time_usec, &current_time_dbl,
+                        pdp_temp, pdp_new,
                         rra_step_cnt, updvals, tmpl_idx, tmpl_cnt,
                         &pcdp_summary, version, skip_update,
                         &schedule_smooth);
@@ -1204,6 +1228,7 @@ static int process_arg(
     unsigned long rra_begin,
     time_t *current_time,
     unsigned long *current_time_usec,
+    double *current_time_dbl,
     rrd_value_t *pdp_temp,
     rrd_value_t *pdp_new,
     unsigned long *rra_step_cnt,
@@ -1217,21 +1242,28 @@ static int process_arg(
 {
     rrd_value_t *seasonal_coef = NULL, *last_seasonal_coef = NULL;
 
-    /* a vector of future Holt-Winters seasonal coefs */
-    unsigned long elapsed_pdp_st;
-
-    double    interval, pre_int, post_int;  /* interval between this and
-                                             * the last run */
-    unsigned long proc_pdp_cnt, pdp_idx;
+    double    interval;  /* interval between this and the last run, seconds */
     int ds_ret;
     if ((ds_ret = parse_ds(rrd, updvals, tmpl_idx, step_start, tmpl_cnt,
-                 current_time, current_time_usec, version)) != 0) {
+                 current_time, current_time_usec, current_time_dbl,
+                 version)) != 0) {
         return ds_ret;
     }
 
-    interval = (double) (*current_time - rrd->live_head->last_up)
-        + (double) ((long) *current_time_usec -
-                    (long) rrd->live_head->last_up_usec) / 1e6f;
+    /* Exact fractional-second interval.  The on-disk live head only stores
+     * whole seconds plus microseconds, which is sufficient because update
+     * timestamps are quantized to (at most) microsecond resolution; the
+     * parser keeps the original double in *current_time_dbl for the current
+     * argument. */
+    {
+        double t_prev = (double) rrd->live_head->last_up
+            + (double) rrd->live_head->last_up_usec * 1e-6;
+        interval = *current_time_dbl - t_prev;
+        if (interval <= 0.0) {
+            rrd_set_error("illegal update time progression");
+            return -1;
+        }
+    }
 
     /* process the data sources and update the pdp_prep
      * area accordingly */
@@ -1239,124 +1271,16 @@ static int process_arg(
         return -1;
     }
 
-    elapsed_pdp_st = calculate_elapsed_steps(rrd,
-                                             *current_time,
-                                             *current_time_usec, interval,
-                                             &pre_int, &post_int,
-                                             &proc_pdp_cnt);
+    if (advance_pdp_grid(rrd, rrd_file, rra_begin, interval,
+                         *current_time_dbl, pdp_new, pdp_temp,
+                         rra_step_cnt, skip_update, pcdp_summary,
+                         schedule_smooth, &seasonal_coef,
+                         &last_seasonal_coef) == -1) {
+        free(seasonal_coef);
+        free(last_seasonal_coef);
+        return -1;
+    }
 
-    /* has a pdp_st moment occurred since the last run ? */
-    if (elapsed_pdp_st == 0) {
-        /* no we have not passed a pdp_st moment. therefore update is simple */
-        simple_update(rrd, interval, pdp_new);
-    } else {
-
-        /* JKammler - bugfix start */
-        /* additional processing may be needed if elapsed time closes more than one PDP */
-        if(elapsed_pdp_st > 1) {
-            unsigned long sec_open_pdp; /* Seconds belonging to the most left open PDP */
-
-            /* process the most left PDP separately if it was open */
-            if((sec_open_pdp = ((unsigned long) pre_int) % rrd->stat_head->pdp_step) > 0) {
-
-                /* allocate temp storage for assigning values to most left open pdp */
-                rrd_value_t *open_pdp_new;
-                if ((open_pdp_new = (rrd_value_t *) malloc(sizeof(rrd_value_t) * rrd->stat_head->ds_cnt)) == NULL) {
-                    rrd_set_error("allocating open_pdp_new.");
-                    return -1;
-                }
-
-                /* assign ds-values proportionally to most left open PDP and all others */
-                for (unsigned int ds_idx = 0; ds_idx < rrd->stat_head->ds_cnt; ds_idx++) {
-                    if(!isnan(pdp_new[ds_idx]) && interval > 0) {
-                        open_pdp_new[ds_idx] = pdp_new[ds_idx] * (double) sec_open_pdp / interval;
-                        pdp_new[ds_idx] -= open_pdp_new[ds_idx];
-                    } else {
-                        open_pdp_new[ds_idx] = DNAN;
-                    }
-
-                    #ifdef DEBUG
-                    fprintf(stderr, "Split values ds[%lu]\t"
-                                "left_open_pdp %5.2f\t"
-                                "right_other_pdp %5.2f\n",
-                                ds_idx, open_pdp_new[ds_idx], pdp_new[ds_idx]);
-                    #endif
-                }
-
-                if (process_all_pdp_st(rrd,
-                                       (double) sec_open_pdp,  /* interval */
-                                       (double) sec_open_pdp,  /* pre_int */
-                                       0.0,                    /* post_int */
-                                       1L,                     /* elapsed_pdp_st */
-                                       open_pdp_new, pdp_temp) == -1) {
-                    return -1;
-                }
-
-                if (update_all_cdp_prep(rrd, rra_step_cnt,
-                                        rra_begin, rrd_file,
-                                        1L,  /* elapsed_pdp_st */
-                                        proc_pdp_cnt,
-                                        &last_seasonal_coef,
-                                        &seasonal_coef,
-                                        pdp_temp,
-                                        skip_update, schedule_smooth) == -1) {
-                    goto err_free_coefficients;
-                }
-
-                if (update_aberrant_cdps(rrd, rrd_file, rra_begin,
-                                         1L, /* elapsed_pdp_st */
-                                         pdp_temp,
-                                         &seasonal_coef) == -1) {
-                    goto err_free_coefficients;
-                }
-
-                if (write_to_rras(rrd, rrd_file, rra_step_cnt, rra_begin,
-                                  (rrd->live_head->last_up + sec_open_pdp), /* left PDP close time */
-                                  skip_update,
-                                  pcdp_summary) == -1) {
-                    goto err_free_coefficients;
-                }
-
-                /* modify times for processing remaining PDP's */
-                interval -= sec_open_pdp;
-                pre_int -= sec_open_pdp;
-                elapsed_pdp_st--;
-                proc_pdp_cnt++;
-
-                free(open_pdp_new);
-            }
-        } /* JKammler - bugfix end */
-
-        /* an pdp_st has occurred. */
-        if (process_all_pdp_st(rrd, interval,
-                               pre_int, post_int,
-                               elapsed_pdp_st, pdp_new, pdp_temp) == -1) {
-            return -1;
-        }
-        for (pdp_idx = 0; pdp_idx < elapsed_pdp_st; pdp_idx++) {
-            if (update_all_cdp_prep(rrd, rra_step_cnt,
-                                    rra_begin, rrd_file,
-                                    1L,
-                                    proc_pdp_cnt + pdp_idx,
-                                    &last_seasonal_coef,
-                                    &seasonal_coef,
-                                    pdp_temp,
-                                    skip_update, schedule_smooth) == -1) {
-                goto err_free_coefficients;
-            }
-            if (update_aberrant_cdps(rrd, rrd_file, rra_begin,
-                                     1L, pdp_temp,
-                                     &seasonal_coef) == -1) {
-                goto err_free_coefficients;
-            }
-            if (write_to_rras(rrd, rrd_file, rra_step_cnt, rra_begin,
-                              (time_t) ((proc_pdp_cnt + pdp_idx + 1) *
-                                        rrd->stat_head->pdp_step),
-                              skip_update, pcdp_summary) == -1) {
-                goto err_free_coefficients;
-            }
-        }
-    }                   /* endif a pdp_st has occurred */
     rrd->live_head->last_up = *current_time;
     rrd->live_head->last_up_usec = *current_time_usec;
 
@@ -1366,11 +1290,6 @@ static int process_arg(
     free(seasonal_coef);
     free(last_seasonal_coef);
     return 0;
-
-  err_free_coefficients:
-    free(seasonal_coef);
-    free(last_seasonal_coef);
-    return -1;
 }
 
 /*
@@ -1387,6 +1306,7 @@ static int parse_ds(
     unsigned long tmpl_cnt,
     time_t *current_time,
     unsigned long *current_time_usec,
+    double *current_time_dbl,
     int version)
 {
     char     *p;
@@ -1434,7 +1354,7 @@ static int parse_ds(
 
     return get_time_from_reading(rrd, timesyntax, updvals,
                               current_time, current_time_usec,
-                              version);
+                              current_time_dbl, version);
 }
 
 /*
@@ -1450,6 +1370,7 @@ static int get_time_from_reading(
     char **updvals,
     time_t *current_time,
     unsigned long *current_time_usec,
+    double *current_time_dbl,
     int version)
 {
     double    tmp;
@@ -1469,28 +1390,48 @@ static int get_time_from_reading(
                           "or 'end' makes no sense here: %s", updvals[0]);
             return -1;
         }
-        *current_time = mktime(&ds_tv.tm) +ds_tv.offset;
+        *current_time = mktime(&ds_tv.tm) + ds_tv.offset;
         *current_time_usec = 0; /* FIXME: how to handle usecs here ? */
+        *current_time_dbl = (double) *current_time;
     } else if (strcmp(updvals[0], "N") == 0) {
         gettimeofday(&tmp_time, 0);
         normalize_time(&tmp_time);
         *current_time = tmp_time.tv_sec;
-        *current_time_usec = tmp_time.tv_usec;
+        *current_time_usec = (unsigned long) tmp_time.tv_usec;
+        *current_time_dbl = (double) tmp_time.tv_sec
+            + (double) tmp_time.tv_usec * 1e-6;
     } else {
         if ( rrd_strtodbl( updvals[0], NULL, &tmp, "error while parsing time in get_time_from_reading") != 2) {
             return -1;
         };
         if (tmp < 0.0){
             gettimeofday(&tmp_time, 0);
-            tmp = (double)tmp_time.tv_sec + (double)tmp_time.tv_usec * 1e-6f + tmp;
+            tmp = (double)tmp_time.tv_sec + (double)tmp_time.tv_usec * 1e-6 + tmp;
         }
 
-        *current_time = floor(tmp);
-        *current_time_usec = (long) ((tmp - (double) *current_time) * 1e6f);
+        *current_time = (time_t) floor(tmp);
+        /* Round to the microsecond field instead of truncating with the
+         * float 1e6 constant; 1/64 s ticks are exact microsecond multiples
+         * and the rounding keeps the on-disk live head bit-consistent with
+         * the parsed timestamp. */
+        double frac = tmp - (double) *current_time;
+        long usec = (long) lround(frac * 1e6);
+        if (usec >= 1000000L) {
+            *current_time += 1;
+            usec -= 1000000L;
+        }
+        if (usec < 0)
+            usec = 0;
+        *current_time_usec = (unsigned long) usec;
+        *current_time_dbl = tmp;
     }
     /* don't do any correction for old version RRDs */
-    if (version < 3)
+    if (version < 3) {
         *current_time_usec = 0;
+        /* old files only store whole seconds; the grid math must use the
+         * same truncated time the legacy live head carries. */
+        *current_time_dbl = (double) *current_time;
+    }
 
     if (*current_time < rrd->live_head->last_up ||
         (*current_time == rrd->live_head->last_up &&
@@ -1671,242 +1612,441 @@ static int update_pdp_prep(
 }
 
 /*
- * How many PDP steps have elapsed since the last update? Returns the answer,
- * and stores the time between the last update and the last PDP in pre_time,
- * and the time between the last PDP and the current time in post_int.
+ * Run CDEF data sources over an already computed PDP vector.  A CDEF DS may
+ * only reference DS with a lower index number, so one ascending pass is
+ * sufficient (the same ordering the old per-DS PDP loop relied on).
  */
-static int calculate_elapsed_steps(
+static int apply_cdef_pdps(
     rrd_t *rrd,
-    unsigned long current_time,
-    unsigned long current_time_usec,
-    double interval,
-    double *pre_int,
-    double *post_int,
-    unsigned long *proc_pdp_cnt)
-{
-    unsigned long proc_pdp_st;  /* which pdp_st was the last to be processed */
-    unsigned long occu_pdp_st;  /* when was the pdp_st before the last update
-                                 * time */
-    unsigned long proc_pdp_age; /* how old was the data in the pdp prep area
-                                 * when it was last updated */
-    unsigned long occu_pdp_age; /* how long ago was the last pdp_step time */
-
-    /* when was the current pdp started */
-    proc_pdp_age = rrd->live_head->last_up % rrd->stat_head->pdp_step;
-    proc_pdp_st = rrd->live_head->last_up - proc_pdp_age;
-
-    /* when did the last pdp_st occur */
-    occu_pdp_age = current_time % rrd->stat_head->pdp_step;
-    occu_pdp_st = current_time - occu_pdp_age;
-
-    if (occu_pdp_st > proc_pdp_st) {
-        /* OK we passed the pdp_st moment */
-        *pre_int = (long) occu_pdp_st - rrd->live_head->last_up;    /* how much of the input data
-                                                                     * occurred before the latest
-                                                                     * pdp_st moment*/
-        *pre_int -= ((double) rrd->live_head->last_up_usec) / 1e6f; /* adjust usecs */
-        *post_int = occu_pdp_age;   /* how much after it */
-        *post_int += ((double) current_time_usec) / 1e6f;   /* adjust usecs */
-    } else {
-        *pre_int = interval;
-        *post_int = 0;
-    }
-
-    *proc_pdp_cnt = proc_pdp_st / rrd->stat_head->pdp_step;
-
-#ifdef DEBUG
-    printf("proc_pdp_age %lu\t"
-           "proc_pdp_st %lu\t"
-           "occu_pfp_age %lu\t"
-           "occu_pdp_st %lu\t"
-           "int %lf\t"
-           "pre_int %lf\t"
-           "post_int %lf\n", proc_pdp_age, proc_pdp_st,
-           occu_pdp_age, occu_pdp_st, interval, *pre_int, *post_int);
-#endif
-
-    /* compute the number of elapsed pdp_st moments */
-    return (occu_pdp_st - proc_pdp_st) / rrd->stat_head->pdp_step;
-}
-
-/*
- * Increment the PDP values by the values in pdp_new, or else initialize them.
- */
-static void simple_update(
-    rrd_t *rrd,
-    double interval,
-    rrd_value_t *pdp_new)
-{
-    int       i;
-
-    for (i = 0; i < (signed) rrd->stat_head->ds_cnt; i++) {
-        if (isnan(pdp_new[i])) {
-            /* this is not really accurate if we use subsecond data arrival time
-               should have thought of it when going subsecond resolution ...
-               sorry next format change we will have it! */
-            rrd->pdp_prep[i].scratch[PDP_unkn_sec_cnt].u_cnt +=
-                floor(interval);
-        } else {
-            if (isnan(rrd->pdp_prep[i].scratch[PDP_val].u_val)) {
-                rrd->pdp_prep[i].scratch[PDP_val].u_val = pdp_new[i];
-            } else {
-                rrd->pdp_prep[i].scratch[PDP_val].u_val += pdp_new[i];
-            }
-        }
-#ifdef DEBUG
-        fprintf(stderr,
-                "NO PDP  ds[%i]\t"
-                "value %10.2f\t"
-                "unkn_sec %5lu\n",
-                i,
-                rrd->pdp_prep[i].scratch[PDP_val].u_val,
-                rrd->pdp_prep[i].scratch[PDP_unkn_sec_cnt].u_cnt);
-#endif
-    }
-}
-
-/*
- * Call process_pdp_st for each DS.
- *
- * Returns 0 on success, -1 on error.
- */
-static int process_all_pdp_st(
-    rrd_t *rrd,
-    double interval,
-    double pre_int,
-    double post_int,
-    unsigned long elapsed_pdp_st,
-    rrd_value_t *pdp_new,
     rrd_value_t *pdp_temp)
 {
     unsigned long ds_idx;
 
-    /* in pdp_prep[].scratch[PDP_val].u_val we have collected
-       rate*seconds which occurred up to the last run.
-       pdp_new[] contains rate*seconds from the latest run.
-       pdp_temp[] will contain the rate for cdp */
-
     for (ds_idx = 0; ds_idx < rrd->stat_head->ds_cnt; ds_idx++) {
-        if (process_pdp_st(rrd, ds_idx, interval, pre_int, post_int,
-                           elapsed_pdp_st * rrd->stat_head->pdp_step,
-                           pdp_new, pdp_temp) == -1) {
+        rpnp_t   *rpnp;
+        rpnstack_t rpnstack;
+
+        if (dst_conv(rrd->ds_def[ds_idx].dst) != DST_CDEF)
+            continue;
+
+        rpnp = rpn_expand((rpn_cdefds_t *) &(rrd->ds_def[ds_idx].par[DS_cdef]));
+        if (rpnp == NULL)
+            return -1;
+
+        rpnstack_init(&rpnstack);
+
+        /* substitute data values for OP_VARIABLE nodes */
+        for (int i = 0; rpnp[i].op != OP_END; i++) {
+            if (rpnp[i].op == OP_VARIABLE) {
+                rpnp[i].op = OP_NUMBER;
+                rpnp[i].val = pdp_temp[rpnp[i].ptr];
+            }
+            /* just in case */
+            rpnp[i].extra = NULL;
+            rpnp[i].free_extra = NULL;
+        }
+        /* run the rpn calculator */
+        if (rpn_calc(rpnp, &rpnstack, 0, pdp_temp, ds_idx,
+                     rrd->stat_head->pdp_step) == -1) {
+            rpnp_freeextra(rpnp);
+            free(rpnp);
+            rpnstack_free(&rpnstack);
             return -1;
         }
-#ifdef DEBUG
-        fprintf(stderr, "PDP UPD ds[%lu]\t"
-                "elapsed_pdp_st %lu\t"
-                "pdp_temp %10.2f\t"
-                "new_prep %10.2f\t"
-                "new_unkn_sec %5lu\n",
-                ds_idx,
-                elapsed_pdp_st,
-                pdp_temp[ds_idx],
-                rrd->pdp_prep[ds_idx].scratch[PDP_val].u_val,
-                rrd->pdp_prep[ds_idx].scratch[PDP_unkn_sec_cnt].u_cnt);
-#endif
+        rpnp_freeextra(rpnp);
+        free(rpnp);
+        rpnstack_free(&rpnstack);
     }
     return 0;
 }
 
 /*
- * Process an update that occurs after one of the PDP moments.
- * Increments the PDP value, sets NAN if time greater than the
- * heartbeats have elapsed, processes CDEFs.
- *
- * Returns 0 on success, -1 on error.
+ * Apply the HEARTBEAT/STEP rule from doc/rrdcreate.pod to one grid cell:
+ * unknown time strictly greater than half the step makes the PDP UNKNOWN;
+ * otherwise the PDP is the mean rate over the known part of the cell.
  */
-static int process_pdp_st(
-    rrd_t *rrd,
-    unsigned long ds_idx,
-    double interval,
-    double pre_int,
-    double post_int,
-    long diff_pdp_st,   /* number of seconds in full steps passed since last update */
-    rrd_value_t *pdp_new,
-    rrd_value_t *pdp_temp)
+static rrd_value_t pdp_cell_value(
+    double known_integral,
+    double unknown_seconds,
+    double step_seconds)
 {
-    int       i;
+    if (unknown_seconds > step_seconds / 2.0)
+        return DNAN;
+    double known_seconds = step_seconds - unknown_seconds;
+    if (known_seconds <= 0.0)
+        return DNAN;
+    return known_integral / known_seconds;
+}
 
-    /* update pdp_prep to the current pdp_st. */
-    double    pre_unknown = 0.0;
-    unival   *scratch = rrd->pdp_prep[ds_idx].scratch;
-    unsigned long mrhb = rrd->ds_def[ds_idx].par[DS_mrhb_cnt].u_cnt;
-
-    rpnstack_t rpnstack;    /* used for COMPUTE DS */
-
-    rpnstack_init(&rpnstack);
-
-
-    if (isnan(pdp_new[ds_idx])) {
-        /* a final bit of unknown to be added before calculation
-           we use a temporary variable for this so that we
-           don't have to turn integer lines before using the value */
-        pre_unknown = pre_int;
-    } else {
-        if (isnan(scratch[PDP_val].u_val)) {
-            scratch[PDP_val].u_val = 0;
-        }
-        scratch[PDP_val].u_val += pdp_new[ds_idx] / interval * pre_int;
+/*
+ * Drive the CDP consolidation, Holt-Winters/aberrant updates and RRA writes
+ * for one closed PDP cell with absolute epoch-grid index K (cell K covers
+ * [K*pdp_step, (K+1)*pdp_step)).  This is the exact per-PDP driving pattern
+ * the update loop used historically, so CDP/HW/xff semantics are unchanged.
+ */
+static int emit_closed_pdp(
+    rrd_t *rrd,
+    rrd_file_t *rrd_file,
+    unsigned long rra_begin,
+    unsigned long K,
+    rrd_value_t *pdp_temp,
+    unsigned long *rra_step_cnt,
+    unsigned long *skip_update,
+    rrd_info_t ** pcdp_summary,
+    int *schedule_smooth,
+    rrd_value_t **seasonal_coef,
+    rrd_value_t **last_seasonal_coef)
+{
+    if (update_all_cdp_prep(rrd, rra_step_cnt,
+                            rra_begin, rrd_file,
+                            1L,
+                            K,
+                            last_seasonal_coef,
+                            seasonal_coef,
+                            pdp_temp,
+                            skip_update, schedule_smooth) == -1) {
+        return -1;
     }
-
-    /* if too much of the pdp_prep is unknown we dump it */
-    /* if the interval is larger than mrhb we get NAN */
-    if ((interval > mrhb) ||
-        (rrd->stat_head->pdp_step / 2.0 <
-         (signed) scratch[PDP_unkn_sec_cnt].u_cnt)) {
-        pdp_temp[ds_idx] = DNAN;
-    } else {
-        pdp_temp[ds_idx] = scratch[PDP_val].u_val /
-            ((double) (diff_pdp_st - scratch[PDP_unkn_sec_cnt].u_cnt) -
-             pre_unknown);
+    if (update_aberrant_cdps(rrd, rrd_file, rra_begin,
+                             1L, pdp_temp,
+                             seasonal_coef) == -1) {
+        return -1;
     }
-
-    /* process CDEF data sources; remember each CDEF DS can
-     * only reference other DS with a lower index number */
-    if (dst_conv(rrd->ds_def[ds_idx].dst) == DST_CDEF) {
-        rpnp_t   *rpnp;
-
-        rpnp =
-            rpn_expand((rpn_cdefds_t *) &(rrd->ds_def[ds_idx].par[DS_cdef]));
-        if(rpnp == NULL) {
-          rpnstack_free(&rpnstack);
-          return -1;
-        }
-        /* substitute data values for OP_VARIABLE nodes */
-        for (i = 0; rpnp[i].op != OP_END; i++) {
-            if (rpnp[i].op == OP_VARIABLE) {
-                rpnp[i].op = OP_NUMBER;
-                rpnp[i].val = pdp_temp[rpnp[i].ptr];
-            }
-	    /* just in case */
-	    rpnp[i].extra = NULL;
-	    rpnp[i].free_extra = NULL;
-        }
-        /* run the rpn calculator */
-        if (rpn_calc(rpnp, &rpnstack, 0, pdp_temp, ds_idx,rrd->stat_head->pdp_step) == -1) {
-	    rpnp_freeextra(rpnp);
-            free(rpnp);
-            rpnstack_free(&rpnstack);
-            return -1;
-        }
-	rpnp_freeextra(rpnp);
-        free(rpnp);
+    if (write_to_rras(rrd, rrd_file, rra_step_cnt, rra_begin,
+                      (time_t) ((K + 1UL) * rrd->stat_head->pdp_step),
+                      skip_update, pcdp_summary) == -1) {
+        return -1;
     }
-
-    /* make pdp_prep ready for the next run */
-    if (isnan(pdp_new[ds_idx])) {
-        /* this is not really accurate if we use subsecond data arrival time
-           should have thought of it when going subsecond resolution ...
-           sorry next format change we will have it! */
-        scratch[PDP_unkn_sec_cnt].u_cnt = floor(post_int);
-        scratch[PDP_val].u_val = DNAN;
-    } else {
-        scratch[PDP_unkn_sec_cnt].u_cnt = 0;
-        scratch[PDP_val].u_val = pdp_new[ds_idx] / interval * post_int;
-    }
-    rpnstack_free(&rpnstack);
     return 0;
 }
+
+/*
+ * Emit a run of N consecutive closed cells that share the same per-DS PDP
+ * value (a single sample interval covering whole grid steps).
+ *
+ * For archives that only use plain consolidation functions (AVERAGE, MAX,
+ * MIN, LAST) the CDP stream is advanced in chunks and completed rows are
+ * written straight into the round-robin arrays in one tight pass; this turns
+ * the 30-day backfill (millions of identical PDPs) from a per-cell
+ * function-call storm into O(completed CDPs + N simple accumulator steps).
+ * Holt-Winters family RRAs and the pcdp_summary API keep the exact
+ * per-cell driving path.
+ */
+static int emit_homogeneous_run(
+    rrd_t *rrd,
+    rrd_file_t *rrd_file,
+    unsigned long rra_begin,
+    unsigned long K_start,
+    unsigned long N,
+    rrd_value_t *vmid,
+    unsigned long *rra_step_cnt,
+    unsigned long *skip_update,
+    rrd_info_t ** pcdp_summary,
+    int *schedule_smooth,
+    rrd_value_t **seasonal_coef,
+    rrd_value_t **last_seasonal_coef)
+{
+    unsigned long i, ri, d;
+    int all_plain = 1;
+
+    for (ri = 0; ri < rrd->stat_head->rra_cnt; ri++) {
+        enum cf_en cf = rrd_cf_conv(rrd->rra_def[ri].cf_nam);
+        if (cf != CF_AVERAGE && cf != CF_MINIMUM &&
+            cf != CF_MAXIMUM && cf != CF_LAST) {
+            all_plain = 0;
+            break;
+        }
+    }
+
+    if (!all_plain || *pcdp_summary != NULL) {
+        for (i = 0; i < N; i++) {
+            if (emit_closed_pdp(rrd, rrd_file, rra_begin, K_start + i, vmid,
+                                rra_step_cnt, skip_update, pcdp_summary,
+                                schedule_smooth, seasonal_coef,
+                                last_seasonal_coef) == -1) {
+                return -1;
+            }
+        }
+        return 0;
+    }
+
+    /* Bulk path: replicate update_cdp()/write_to_rras() for the identical
+     * PDP stream, but walk each RRA once and write whole DS rows. */
+    const unsigned long D = rrd->stat_head->ds_cnt;
+    unsigned long rra_start = rra_begin;
+    rrd_value_t *row = (rrd_value_t *) malloc(sizeof(rrd_value_t) * D);
+    if (row == NULL) {
+        rrd_set_error("allocating bulk RRA row");
+        return -1;
+    }
+
+    for (ri = 0; ri < rrd->stat_head->rra_cnt; ri++) {
+        rra_def_t *rd = &rrd->rra_def[ri];
+        int cf = rrd_cf_conv(rd->cf_nam);
+        unsigned long m = rd->pdp_cnt;
+        unsigned long R = rd->row_cnt;
+        unsigned long cur_row = rrd->rra_ptr[ri].cur_row;
+        unsigned long K = K_start;
+        unsigned long remaining = N;
+
+        while (remaining > 0) {
+            unsigned long pos = K % m;
+            unsigned long win_left = m - pos;
+            unsigned long c = remaining < win_left ? remaining : win_left;
+
+            if (c < win_left) {
+                /* Run ends inside the current CDP window: fold the c
+                 * identical cells into the partial accumulator exactly like
+                 * the rra_step_cnt == 0 branch of update_cdp(). */
+                for (d = 0; d < D; d++) {
+                    unival *S = rrd->cdp_prep[ri * D + d].scratch;
+                    rrd_value_t v = vmid[d];
+                    for (i = 0; i < c; i++) {
+                        if (isnan(v))
+                            S[CDP_unkn_pdp_cnt].u_cnt += 1;
+                        else
+                            S[CDP_val].u_val =
+                                calculate_cdp_val(S[CDP_val].u_val, v, 1,
+                                                  cf, 0, 0);
+                    }
+                }
+                K += c;
+                remaining = 0;
+                break;
+            }
+
+            /* This chunk reaches the end of the CDP window: fold the first
+             * c-1 cells as non-completion cells, then run the completion
+             * branch for the last cell (its phase offset is 1). */
+            for (d = 0; d < D; d++) {
+                unival *S = rrd->cdp_prep[ri * D + d].scratch;
+                rrd_value_t v = vmid[d];
+                for (i = 0; i + 1 < c; i++) {
+                    if (isnan(v))
+                        S[CDP_unkn_pdp_cnt].u_cnt += 1;
+                    else
+                        S[CDP_val].u_val =
+                            calculate_cdp_val(S[CDP_val].u_val, v, 1,
+                                              cf, 0, 0);
+                }
+                if (isnan(v))
+                    S[CDP_unkn_pdp_cnt].u_cnt += 1;
+                if (S[CDP_unkn_pdp_cnt].u_cnt >
+                    (rrd_value_t) m * rd->par[RRA_cdp_xff_val].u_val) {
+                    S[CDP_primary_val].u_val = DNAN;
+                } else {
+                    initialize_cdp_val(S, cf, v, 1, m);
+                }
+                row[d] = S[CDP_primary_val].u_val;
+                S[CDP_val].u_val = initialize_carry_over(v, cf, 1, 1, m);
+                S[CDP_unkn_pdp_cnt].u_cnt = 0;
+            }
+
+            /* Advance the ring pointer (with wrap) and store the whole row
+             * in one write; row layout is DS-contiguous. */
+            cur_row++;
+            if (cur_row >= R)
+                cur_row = 0;
+            size_t row_pos = (size_t) rra_start
+                + (size_t) cur_row * D * sizeof(rrd_value_t);
+            if (rrd_seek(rrd_file, (off_t) row_pos, SEEK_SET) != 0) {
+                free(row);
+                return -1;
+            }
+            if (rrd_write(rrd_file, row,
+                          sizeof(rrd_value_t) * D)
+                != (ssize_t) (sizeof(rrd_value_t) * D)) {
+                rrd_set_error("writing rrd: %s", rrd_strerror(errno));
+                free(row);
+                return -1;
+            }
+
+            K += c;
+            remaining -= c;
+        }
+
+        rrd->rra_ptr[ri].cur_row = cur_row;
+        rra_start += (size_t) R * D * sizeof(rrd_value_t);
+    }
+
+    free(row);
+    return 0;
+}
+
+/*
+ * Fractional-time PDP grid engine.
+ *
+ * One update arrives at t_now after the previous update at t_prev
+ * (t_prev = t_now - interval).  update_pdp_prep() has already turned the
+ * reading into pdp_new[d] = rate_d * interval (the integrated amount over
+ * the whole inter-sample interval; DNAN marks an unknown interval).  The
+ * rate of a sample is attributed to the whole interval since the previous
+ * sample (the classic RRDtool interval model documented in rrdcreate.pod),
+ * and the interval is split at PDP grid boundaries strictly by time.
+ *
+ * The open cell state (known integral and exact unknown duration) lives in
+ * pdp_prep[].scratch; the fractional unknown duration is kept in the spare
+ * PDP_unkn_time slot while PDP_unkn_sec_cnt stays the integer mirror used by
+ * dump/restore/info and older readers.
+ */
+static int advance_pdp_grid(
+    rrd_t *rrd,
+    rrd_file_t *rrd_file,
+    unsigned long rra_begin,
+    double interval,
+    double t_now,
+    rrd_value_t *pdp_new,
+    rrd_value_t *pdp_temp,
+    unsigned long *rra_step_cnt,
+    unsigned long *skip_update,
+    rrd_info_t ** pcdp_summary,
+    int *schedule_smooth,
+    rrd_value_t **seasonal_coef,
+    rrd_value_t **last_seasonal_coef)
+{
+    const unsigned long ds_cnt = rrd->stat_head->ds_cnt;
+    const double S = (double) rrd->stat_head->pdp_step;
+    const double t_prev = t_now - interval;
+    unsigned long d;
+    int rc = -1;
+
+    double    *rate = NULL;       /* constant rate of this interval per DS */
+    int       *known = NULL;      /* interval known for this DS ? */
+    double    *open_acc = NULL;   /* known integral in the open cell */
+    double    *open_unk = NULL;   /* unknown duration in the open cell */
+    int       *have_val = NULL;   /* open PDP_val holds a real number ? */
+    rrd_value_t *mid_vals = NULL;
+
+    rate = (double *) malloc(sizeof(double) * ds_cnt);
+    known = (int *) malloc(sizeof(int) * ds_cnt);
+    open_acc = (double *) malloc(sizeof(double) * ds_cnt);
+    open_unk = (double *) malloc(sizeof(double) * ds_cnt);
+    have_val = (int *) malloc(sizeof(int) * ds_cnt);
+    mid_vals = (rrd_value_t *) malloc(sizeof(rrd_value_t) * ds_cnt);
+    if (rate == NULL || known == NULL || open_acc == NULL ||
+        open_unk == NULL || have_val == NULL || mid_vals == NULL) {
+        rrd_set_error("allocating fractional PDP state");
+        goto out;
+    }
+
+    /* Classify the interval for every DS.  An interval longer than the
+     * heartbeat is entirely unknown per the HEARTBEAT/STEP documentation;
+     * update_pdp_prep() already invalidated counter baselines in that case. */
+    for (d = 0; d < ds_cnt; d++) {
+        if (isnan(pdp_new[d])) {
+            known[d] = 0;
+            rate[d] = DNAN;
+        } else {
+            rate[d] = pdp_new[d] / interval;
+            known[d] = 1;
+            if (interval > (double) rrd->ds_def[d].par[DS_mrhb_cnt].u_cnt) {
+                known[d] = 0;
+                rate[d] = DNAN;
+            }
+        }
+    }
+
+    /* Load the state of the cell that was open at the previous update. */
+    unsigned long K_open = (unsigned long) floor(t_prev / S);
+    for (d = 0; d < ds_cnt; d++) {
+        unival *sc = rrd->pdp_prep[d].scratch;
+        have_val[d] = !isnan(sc[PDP_val].u_val);
+        open_acc[d] = have_val[d] ? sc[PDP_val].u_val : 0.0;
+        if (!isnan(sc[PDP_unkn_time].u_val) && sc[PDP_unkn_time].u_val > 0.0) {
+            open_unk[d] = sc[PDP_unkn_time].u_val;
+        } else {
+            open_unk[d] = (double) sc[PDP_unkn_sec_cnt].u_cnt;
+        }
+    }
+
+    double end_K_open = (double) (K_open + 1UL) * S;
+
+    if (t_now < end_K_open) {
+        /* No grid boundary was crossed: the whole interval stays in K_open,
+         * which remains the open cell.  This is the fractional equivalent of
+         * the old simple_update() path. */
+        for (d = 0; d < ds_cnt; d++) {
+            unival *sc = rrd->pdp_prep[d].scratch;
+            if (known[d]) {
+                open_acc[d] += rate[d] * interval;
+                have_val[d] = 1;
+                sc[PDP_val].u_val = open_acc[d];
+            } else {
+                open_unk[d] += interval;
+            }
+            sc[PDP_unkn_sec_cnt].u_cnt =
+                (unsigned long) floor(open_unk[d]);
+            sc[PDP_unkn_time].u_val = open_unk[d];
+        }
+        rc = 0;
+        goto out;
+    }
+
+    /* K_open is closed by this update.  The current interval contributes the
+     * tail from t_prev to the first boundary (duration tail0) to it; the
+     * rest of the loaded cell state comes from earlier intervals. */
+    double tail0 = end_K_open - t_prev;
+    for (d = 0; d < ds_cnt; d++) {
+        double q = open_acc[d] + (known[d] ? rate[d] * tail0 : 0.0);
+        double u = open_unk[d] + (known[d] ? 0.0 : tail0);
+        pdp_temp[d] = pdp_cell_value(q, u, S);
+    }
+    if (apply_cdef_pdps(rrd, pdp_temp) == -1)
+        goto out;
+    if (emit_closed_pdp(rrd, rrd_file, rra_begin, K_open, pdp_temp,
+                        rra_step_cnt, skip_update, pcdp_summary,
+                        schedule_smooth, seasonal_coef,
+                        last_seasonal_coef) == -1)
+        goto out;
+
+    /* Every cell strictly between K_open and the cell containing t_now is
+     * covered by a full step of this same interval, hence all share one PDP
+     * value per DS (the interval rate, or UNKNOWN). */
+    unsigned long K_now = (unsigned long) floor(t_now / S);
+    unsigned long K_last_closed = K_now - 1UL;
+    unsigned long N_mid = (K_last_closed > K_open)
+        ? (K_last_closed - K_open) : 0;
+    if (N_mid > 0) {
+        unsigned long K_mid_start = K_open + 1UL;
+        for (d = 0; d < ds_cnt; d++)
+            mid_vals[d] = known[d] ? rate[d] : DNAN;
+        if (apply_cdef_pdps(rrd, mid_vals) == -1)
+            goto out;
+        if (emit_homogeneous_run(rrd, rrd_file, rra_begin, K_mid_start,
+                                 N_mid, mid_vals, rra_step_cnt,
+                                 skip_update, pcdp_summary, schedule_smooth,
+                                 seasonal_coef, last_seasonal_coef) == -1)
+            goto out;
+    }
+
+    /* The cell containing t_now becomes the new open cell; only the tail
+     * from its start boundary to t_now belongs to the current interval. */
+    double d1 = t_now - (double) K_now * S;
+    for (d = 0; d < ds_cnt; d++) {
+        unival *sc = rrd->pdp_prep[d].scratch;
+        if (known[d]) {
+            sc[PDP_val].u_val = rate[d] * d1;
+        } else {
+            /* match the historical reset convention: no known carry */
+            sc[PDP_val].u_val = DNAN;
+        }
+        double unk_new = known[d] ? 0.0 : d1;
+        sc[PDP_unkn_sec_cnt].u_cnt = (unsigned long) floor(unk_new);
+        sc[PDP_unkn_time].u_val = unk_new;
+    }
+
+    rc = 0;
+
+  out:
+    free(rate);
+    free(known);
+    free(open_acc);
+    free(open_unk);
+    free(have_val);
+    free(mid_vals);
+    return rc;
+}
+
 
 /*
  * Iterate over all the RRAs for a given DS and:
