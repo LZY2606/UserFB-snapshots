@@ -21,14 +21,22 @@ FingerprintDecompressor::FingerprintDecompressor()
 
 bool FingerprintDecompressor::UnpackBits()
 {
-	int i = 0, last_bit = 0;
-    uint32_t value = 0;
+	int last_bit = 0;
+	uint32_t value = 0;
+	size_t exceptional_index = 0;
+	m_output.clear();
+	m_output.reserve(m_size);
 	for (size_t j = 0; j < m_bits.size(); j++) {
-		const int bit = m_bits[j];
+		int bit = m_bits[j];
+		// A normal value of kMaxNormalValue marks an exceptional distance
+		// whose extra bits follow in m_exceptional_bits; fold it in here
+		// instead of running a separate pass over m_bits.
+		if (bit == kMaxNormalValue) {
+			bit += m_exceptional_bits[exceptional_index++];
+		}
 		if (bit == 0) {
-			m_output[i] = value;
+			m_output.push_back(value);
 			last_bit = 0;
-			i++;
 		} else {
 			last_bit += bit;
 			if (last_bit > 32) {
@@ -105,14 +113,7 @@ bool FingerprintDecompressor::Decompress(const std::string &input)
 		UnpackInt5Array(input.begin() + offset,
 						input.begin() + offset + GetPackedInt5ArraySize(num_exceptional_bits),
 						m_exceptional_bits.begin());
-		for (size_t i = 0, j = 0; i < m_bits.size(); i++) {
-			if (m_bits[i] == kMaxNormalValue) {
-				m_bits[i] += m_exceptional_bits[j++];
-			}
-		}
 	}
-
-	m_output.assign(m_size, -1);
 
 	return UnpackBits();
 }
