@@ -36,6 +36,34 @@ namespace ctranslate2 {
       }
     }
 
+    // Returns true if the indices are the identity permutation, in which case
+    // gathering the state is a no-op.
+    static bool is_identity_permutation(const StorageView& indices) {
+      if (indices.device() != Device::CPU)
+        return false;
+      const auto* data = indices.data<int32_t>();
+      for (dim_t i = 0; i < indices.size(); ++i) {
+        if (data[i] != i)
+          return false;
+      }
+      return true;
+    }
+
+    // Gathers `value` with `indices`. The output is written to a reusable
+    // thread-local buffer and swapped with `value` so that repeated calls
+    // (e.g. at each decoding step) do not allocate a new buffer every time.
+    static void gather_state_value(StorageView& value, const StorageView& indices) {
+      if (value.empty()) {
+        ops::Gather()(value, indices);
+        return;
+      }
+      static thread_local StorageView scratch;
+      if (scratch.dtype() != value.dtype() || scratch.device() != value.device())
+        scratch = StorageView(value.device(), value.dtype());
+      ops::Gather()(value, indices, scratch);
+      std::swap(value, scratch);
+    }
+
     void Decoder::update_state(DecoderState& state,
                                StorageView beam_indices,
                                const dim_t beam_size,
@@ -44,11 +72,14 @@ namespace ctranslate2 {
         split_batch_beam(beam_indices, beam_size);
         ops::Gather()(beam_indices, *alive_batches);
         merge_batch_beam(beam_indices);
+      } else if (is_identity_permutation(beam_indices)) {
+        // The beam order is unchanged: no need to permute the state.
+        return;
       }
 
       for (auto& [name, value] : state) {
         if (replicate_state(name))
-          ops::Gather()(value, beam_indices);
+          gather_state_value(value, beam_indices);
         else if (alive_batches)
           ops::Gather()(value, *alive_batches);
       }

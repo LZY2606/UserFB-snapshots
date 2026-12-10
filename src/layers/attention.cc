@@ -175,6 +175,76 @@ namespace ctranslate2 {
 
     static const ops::Transpose transpose_op({0, 2, 1, 3});
 
+    // Growth block size (in time steps) for the self-attention KV cache.
+    // The cache is allocated with some slack so that decoding steps can append
+    // new keys/values in place instead of reallocating and copying the whole
+    // cache on every step.
+    static constexpr dim_t cache_growth_block = 64;
+
+    static dim_t cache_capacity_for(dim_t length) {
+      return ((length + cache_growth_block - 1) / cache_growth_block) * cache_growth_block;
+    }
+
+    template <Device D, typename T>
+    static void copy_cache_time_steps_impl(StorageView& dst,
+                                           const StorageView& src,
+                                           const dim_t time_dim,
+                                           const dim_t dst_offset,
+                                           const dim_t src_length) {
+      const dim_t step_size = compute_stride(src.shape(), time_dim);
+      const dim_t iter_size = src.size() / (src.dim(time_dim) * step_size);
+      const dim_t copy_size = src_length * step_size;
+      const dim_t src_stride = src.dim(time_dim) * step_size;
+      const dim_t dst_stride = dst.dim(time_dim) * step_size;
+
+      const T* src_data = src.data<T>();
+      T* dst_data = dst.data<T>() + dst_offset * step_size;
+
+      const dim_t grain_size = cpu::get_minimum_batch_copies_per_thread<T>(copy_size);
+      cpu::parallel_for(0, iter_size, grain_size, [&](dim_t begin, dim_t end) {
+        for (dim_t i = begin; i < end; ++i)
+          primitives<D>::copy(src_data + i * src_stride, dst_data + i * dst_stride, copy_size);
+      });
+    }
+
+    // Copies `src_length` time steps from `src` into `dst` at time offset `dst_offset`.
+    // Both tensors have the same shape except possibly along `time_dim`.
+    static void copy_cache_time_steps(StorageView& dst,
+                                      const StorageView& src,
+                                      const dim_t time_dim,
+                                      const dim_t dst_offset,
+                                      const dim_t src_length) {
+      if (src_length == 0)
+        return;
+      DEVICE_AND_TYPE_DISPATCH(src.device(), src.dtype(),
+                               (copy_cache_time_steps_impl<D, T>(dst, src, time_dim,
+                                                                 dst_offset, src_length)));
+    }
+
+    // Appends new keys/values to the cache at time offset `offset` (the number of
+    // valid time steps already stored), growing the cache capacity in blocks so
+    // that steady-state appends are simple strided copies of the new time steps.
+    static void append_to_cache(StorageView& cache,
+                                const StorageView& add,
+                                const dim_t time_dim,
+                                const dim_t offset) {
+      const dim_t add_length = add.dim(time_dim);
+      const dim_t required = offset + add_length;
+
+      if (cache.dim(time_dim) < required) {
+        Shape new_shape = cache.shape();
+        new_shape[time_dim] = cache_capacity_for(required);
+        StorageView grown(new_shape, cache.dtype(), cache.device());
+        // Keep the not-yet-valid region zeroed so that it always contains
+        // finite values, whatever reads the full capacity buffer.
+        grown.zero();
+        copy_cache_time_steps(grown, cache, time_dim, 0, offset);
+        cache = std::move(grown);
+      }
+
+      copy_cache_time_steps(cache, add, time_dim, offset, add_length);
+    }
+
     static inline void save_attention(StorageView& attention, StorageView weights, dim_t beam_size) {
       if (beam_size == 1)
         attention = std::move(weights);
@@ -378,6 +448,51 @@ namespace ctranslate2 {
 
 
 
+    // Dot-product attention over a KV cache stored with spare capacity.
+    //
+    // `keys` and `values` have shape [..., capacity, depth] but only the first
+    // `valid_length` time steps are valid. The batched GEMMs are called with
+    // the cache stride but with dimensions restricted to the valid time steps,
+    // so the result is exactly the same as if the cache had the exact shape
+    // [..., valid_length, depth].
+    static void dot_product_attention_strided_cache(const StorageView& queries,
+                                                    const StorageView& keys,
+                                                    const StorageView& values,
+                                                    const dim_t valid_length,
+                                                    const float queries_scale,
+                                                    StorageView& output) {
+      const dim_t k = queries.dim(-1);
+      const dim_t d = values.dim(-1);
+      const dim_t capacity = keys.dim(-2);
+      const dim_t batch_size = keys.size() / (capacity * k);
+      const dim_t m = queries.size() / (batch_size * k);
+      const dim_t t = valid_length;
+
+      StorageView scores({batch_size * m, t}, queries.dtype(), queries.device());
+
+      primitives<Device::CPU>::gemm_batch_strided(/*trans_a=*/false, /*trans_b=*/true,
+                                                  m, t, k, queries_scale,
+                                                  queries.data<float>(), k, m * k,
+                                                  keys.data<float>(), k, capacity * k,
+                                                  /*beta=*/0.f,
+                                                  scores.data<float>(), t, m * t,
+                                                  batch_size);
+
+      ops::SoftMax()(scores);
+
+      Shape output_shape(queries.shape());
+      output_shape.back() = d;
+      output.resize(std::move(output_shape));
+
+      primitives<Device::CPU>::gemm_batch_strided(/*trans_a=*/false, /*trans_b=*/false,
+                                                  m, d, t, /*alpha=*/1.f,
+                                                  scores.data<float>(), t, m * t,
+                                                  values.data<float>(), d, capacity * d,
+                                                  /*beta=*/0.f,
+                                                  output.data<float>(), d, m * d,
+                                                  batch_size);
+    }
+
     static void replicate_heads(StorageView& x, dim_t repeats) {
       x.expand_dims(2);
       ops::Tile(2, repeats)(x);
@@ -576,6 +691,10 @@ namespace ctranslate2 {
 
       bool prefilling = (_sliding_window > 0 && values_lengths);
 
+      // Valid length of the self-attention cache after the update below, or -1
+      // when the cache is stored compactly (i.e. its time dimension is exact).
+      dim_t cached_self_length = -1;
+
       if (!_self_attention) {
 
         const bool use_interleaved_beam_layout =
@@ -655,20 +774,45 @@ namespace ctranslate2 {
             *cached_keys = std::move(keys_proj);
             *cached_values = std::move(values_proj);
           } else {
-            const ops::Concat concat_op(_cache_time_dim);
-            StorageView& tmp = fused_proj;  // Reuse storage.
-            tmp = std::move(*cached_keys);
-            concat_op({&tmp, &keys_proj}, *cached_keys);
-            tmp = std::move(*cached_values);
-            concat_op({&tmp, &values_proj}, *cached_values);
+            // On CPU, grow the cache capacity in blocks and append the new
+            // keys/values in place. This avoids reallocating and copying the
+            // whole cache on every decoding step. The attention computation
+            // below then only reads the valid time steps of the cache (see
+            // dot_product_attention_strided_cache).
+            // This is only valid for plain incremental decoding: positional
+            // biases and sliding windows are excluded since they require the
+            // exact cache length or modify the cache content.
+            const bool append_in_place = (device == Device::CPU
+                                          && dtype == DataType::FLOAT32
+                                          && _sliding_window == 0
+                                          && !attention
+                                          && !values_lengths
+                                          && !_alibi
+                                          && !_relative_attention_bias
+                                          && !_relative_position_keys
+                                          && !_relative_asymmetric_position_keys
+                                          && !_relative_position_values);
 
-            if (!prefilling && _sliding_window > 0 && cached_keys->shape()[2] > _sliding_window) {
-              // only for generation
-              const ops::Slide slide_op(2, 1, cached_keys->shape()[2] - 1);
-              slide_op(*cached_keys, tmp);
-              *cached_keys = std::move(tmp);
-              slide_op(*cached_values, tmp);
-              *cached_values = std::move(tmp);
+            if (append_in_place) {
+              append_to_cache(*cached_keys, keys_proj, _cache_time_dim, offset);
+              append_to_cache(*cached_values, values_proj, _cache_time_dim, offset);
+              cached_self_length = offset + keys_proj.dim(_cache_time_dim);
+            } else {
+              const ops::Concat concat_op(_cache_time_dim);
+              StorageView& tmp = fused_proj;  // Reuse storage.
+              tmp = std::move(*cached_keys);
+              concat_op({&tmp, &keys_proj}, *cached_keys);
+              tmp = std::move(*cached_values);
+              concat_op({&tmp, &values_proj}, *cached_values);
+
+              if (!prefilling && _sliding_window > 0 && cached_keys->shape()[2] > _sliding_window) {
+                // only for generation
+                const ops::Slide slide_op(2, 1, cached_keys->shape()[2] - 1);
+                slide_op(*cached_keys, tmp);
+                *cached_keys = std::move(tmp);
+                slide_op(*cached_values, tmp);
+                *cached_values = std::move(tmp);
+              }
             }
           }
         }
@@ -680,27 +824,40 @@ namespace ctranslate2 {
       }
 
       StorageView& context = fused_proj;  // Reuse storage.
-      dot_product_attention(queries_proj,
-                            keys_proj,
-                            values_proj,
-                            values_lengths,
-                            _relative_position_keys,
-                            _relative_asymmetric_position_keys,
-                            _relative_position_values,
-                            _relative_attention_bias,
-                            _relative_left_max_position,
-                            _relative_right_max_position,
-                            _maximum_relative_position,
-                            context,
-                            attention,
-                            return_normalized_attention,
-                            _queries_scale,
-                            _is_decoder,
-                            bool(cached_keys),
-                            beam_size,
-                            _alibi,
-                            position_bias,
-                            interleaved_beam_layout);
+      if (cached_self_length >= 0 && cached_keys->dim(_cache_time_dim) > cached_self_length) {
+        // The cache has spare capacity: compute the attention over the valid
+        // time steps only, directly reading the strided cache layout. This
+        // path is only reachable for CPU FLOAT32 plain decoding (see the
+        // append_in_place condition above).
+        dot_product_attention_strided_cache(queries_proj,
+                                            *cached_keys,
+                                            *cached_values,
+                                            cached_self_length,
+                                            _queries_scale,
+                                            context);
+      } else {
+        dot_product_attention(queries_proj,
+                              keys_proj,
+                              values_proj,
+                              values_lengths,
+                              _relative_position_keys,
+                              _relative_asymmetric_position_keys,
+                              _relative_position_values,
+                              _relative_attention_bias,
+                              _relative_left_max_position,
+                              _relative_right_max_position,
+                              _maximum_relative_position,
+                              context,
+                              attention,
+                              return_normalized_attention,
+                              _queries_scale,
+                              _is_decoder,
+                              bool(cached_keys),
+                              beam_size,
+                              _alibi,
+                              position_bias,
+                              interleaved_beam_layout);
+      }
 
       if (prefilling && cached_keys && cached_keys->shape()[2] > _sliding_window) {
         // set only last sliding_window tokens to cached_keys and cached_values after computing attention
