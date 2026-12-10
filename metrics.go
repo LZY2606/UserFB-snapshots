@@ -6,6 +6,7 @@ package metrics
 import (
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	iradix "github.com/hashicorp/go-immutable-radix"
@@ -16,33 +17,87 @@ type Label struct {
 	Value string
 }
 
+// metricCall holds the pooled scratch slices used while building the key and
+// label set for a single metric emission. Reusing them keeps the common
+// labelled hot path allocation-free, and building into private copies means
+// the caller's key and label slices are never modified.
+type metricCall struct {
+	key    []string
+	labels []Label
+}
+
+var callPool = sync.Pool{
+	New: func() any {
+		return &metricCall{
+			key:    make([]string, 0, 8),
+			labels: make([]Label, 0, 8),
+		}
+	},
+}
+
+// prepare builds the effective key and labels for an emission. typePrefix is
+// the metric type prefix applied when EnableTypePrefix is set. hostKeyPrefix
+// reports whether the hostname may be prepended to the key; only gauges do so
+// historically, while counters, samples and timers attach the host as a label
+// instead. The returned metricCall must be passed to finish once the sink has
+// consumed the values.
+func (m *Metrics) prepare(key []string, labels []Label, typePrefix string, hostKeyPrefix bool) (*metricCall, []string, []Label) {
+	c := callPool.Get().(*metricCall)
+	c.key = c.key[:0]
+	c.labels = c.labels[:0]
+
+	// The original implementation prepends hostname, then the type prefix,
+	// then the service name, each at index 0, so the resulting front-to-back
+	// order is service, type, hostname, then the caller's key.
+	if m.ServiceName != "" && !m.EnableServiceLabel {
+		c.key = append(c.key, m.ServiceName)
+	}
+	if m.EnableTypePrefix {
+		c.key = append(c.key, typePrefix)
+	}
+	// Gauges use the hostname as a label when EnableHostnameLabel is set and
+	// only fall back to a key prefix when that label is disabled; mirror that
+	// if/else so the two are never applied together.
+	if hostKeyPrefix && m.HostName != "" && m.EnableHostname && !m.EnableHostnameLabel {
+		c.key = append(c.key, m.HostName)
+	}
+	if len(c.key) > 0 {
+		c.key = append(c.key, key...)
+		key = c.key
+	}
+
+	if m.HostName != "" && m.EnableHostnameLabel {
+		c.labels = append(c.labels, labels...)
+		c.labels = append(c.labels, Label{"host", m.HostName})
+	}
+	if m.ServiceName != "" && m.EnableServiceLabel {
+		if len(c.labels) == 0 {
+			c.labels = append(c.labels, labels...)
+		}
+		c.labels = append(c.labels, Label{"service", m.ServiceName})
+	}
+	if len(c.labels) > 0 {
+		labels = c.labels
+	}
+
+	return c, key, labels
+}
+
+func (m *Metrics) finish(c *metricCall) {
+	callPool.Put(c)
+}
+
 func (m *Metrics) SetGauge(key []string, val float32) {
 	m.SetGaugeWithLabels(key, val, nil)
 }
 
 func (m *Metrics) SetGaugeWithLabels(key []string, val float32, labels []Label) {
-	if m.HostName != "" {
-		if m.EnableHostnameLabel {
-			labels = append(labels, Label{"host", m.HostName})
-		} else if m.EnableHostname {
-			key = insert(0, m.HostName, key)
-		}
-	}
-	if m.EnableTypePrefix {
-		key = insert(0, "gauge", key)
-	}
-	if m.ServiceName != "" {
-		if m.EnableServiceLabel {
-			labels = append(labels, Label{"service", m.ServiceName})
-		} else {
-			key = insert(0, m.ServiceName, key)
-		}
-	}
+	c, key, labels := m.prepare(key, labels, "gauge", true)
 	allowed, labelsFiltered := m.allowMetric(key, labels)
-	if !allowed {
-		return
+	if allowed {
+		m.sink.SetGaugeWithLabels(key, val, labelsFiltered)
 	}
-	m.sink.SetGaugeWithLabels(key, val, labelsFiltered)
+	m.finish(c)
 }
 
 func (m *Metrics) SetPrecisionGauge(key []string, val float64) {
@@ -50,47 +105,38 @@ func (m *Metrics) SetPrecisionGauge(key []string, val float64) {
 }
 
 func (m *Metrics) SetPrecisionGaugeWithLabels(key []string, val float64, labels []Label) {
-	if m.HostName != "" {
-		if m.EnableHostnameLabel {
-			labels = append(labels, Label{"host", m.HostName})
-		} else if m.EnableHostname {
-			key = insert(0, m.HostName, key)
-		}
-	}
-	if m.EnableTypePrefix {
-		key = insert(0, "gauge", key)
-	}
-	if m.ServiceName != "" {
-		if m.EnableServiceLabel {
-			labels = append(labels, Label{"service", m.ServiceName})
-		} else {
-			key = insert(0, m.ServiceName, key)
-		}
-	}
+	c, key, labels := m.prepare(key, labels, "gauge", true)
 	allowed, labelsFiltered := m.allowMetric(key, labels)
-	if !allowed {
-		return
+	if allowed {
+		if sink, ok := m.sink.(PrecisionGaugeMetricSink); ok {
+			sink.SetPrecisionGaugeWithLabels(key, val, labelsFiltered)
+		}
 	}
-	sink, ok := m.sink.(PrecisionGaugeMetricSink)
-	if !ok {
-		// Sink does not implement PrecisionGaugeMetricSink.
-	} else {
-		sink.SetPrecisionGaugeWithLabels(key, val, labelsFiltered)
-	}
+	m.finish(c)
 }
 
 func (m *Metrics) EmitKey(key []string, val float32) {
-	if m.EnableTypePrefix {
-		key = insert(0, "kv", key)
-	}
+	// EmitKey historically applies only the type prefix and service-name
+	// prefix; it never attaches hostname or labels.
+	c := callPool.Get().(*metricCall)
+	c.key = c.key[:0]
+	// Mirrors inserting the "kv" prefix at index 0 first and the service name
+	// at index 0 second: service, "kv", then the caller's key.
 	if m.ServiceName != "" {
-		key = insert(0, m.ServiceName, key)
+		c.key = append(c.key, m.ServiceName)
+	}
+	if m.EnableTypePrefix {
+		c.key = append(c.key, "kv")
+	}
+	if len(c.key) > 0 {
+		c.key = append(c.key, key...)
+		key = c.key
 	}
 	allowed, _ := m.allowMetric(key, nil)
-	if !allowed {
-		return
+	if allowed {
+		m.sink.EmitKey(key, val)
 	}
-	m.sink.EmitKey(key, val)
+	m.finish(c)
 }
 
 func (m *Metrics) IncrCounter(key []string, val float32) {
@@ -98,24 +144,12 @@ func (m *Metrics) IncrCounter(key []string, val float32) {
 }
 
 func (m *Metrics) IncrCounterWithLabels(key []string, val float32, labels []Label) {
-	if m.HostName != "" && m.EnableHostnameLabel {
-		labels = append(labels, Label{"host", m.HostName})
-	}
-	if m.EnableTypePrefix {
-		key = insert(0, "counter", key)
-	}
-	if m.ServiceName != "" {
-		if m.EnableServiceLabel {
-			labels = append(labels, Label{"service", m.ServiceName})
-		} else {
-			key = insert(0, m.ServiceName, key)
-		}
-	}
+	c, key, labels := m.prepare(key, labels, "counter", false)
 	allowed, labelsFiltered := m.allowMetric(key, labels)
-	if !allowed {
-		return
+	if allowed {
+		m.sink.IncrCounterWithLabels(key, val, labelsFiltered)
 	}
-	m.sink.IncrCounterWithLabels(key, val, labelsFiltered)
+	m.finish(c)
 }
 
 func (m *Metrics) AddSample(key []string, val float32) {
@@ -123,24 +157,12 @@ func (m *Metrics) AddSample(key []string, val float32) {
 }
 
 func (m *Metrics) AddSampleWithLabels(key []string, val float32, labels []Label) {
-	if m.HostName != "" && m.EnableHostnameLabel {
-		labels = append(labels, Label{"host", m.HostName})
-	}
-	if m.EnableTypePrefix {
-		key = insert(0, "sample", key)
-	}
-	if m.ServiceName != "" {
-		if m.EnableServiceLabel {
-			labels = append(labels, Label{"service", m.ServiceName})
-		} else {
-			key = insert(0, m.ServiceName, key)
-		}
-	}
+	c, key, labels := m.prepare(key, labels, "sample", false)
 	allowed, labelsFiltered := m.allowMetric(key, labels)
-	if !allowed {
-		return
+	if allowed {
+		m.sink.AddSampleWithLabels(key, val, labelsFiltered)
 	}
-	m.sink.AddSampleWithLabels(key, val, labelsFiltered)
+	m.finish(c)
 }
 
 func (m *Metrics) MeasureSince(key []string, start time.Time) {
@@ -148,27 +170,15 @@ func (m *Metrics) MeasureSince(key []string, start time.Time) {
 }
 
 func (m *Metrics) MeasureSinceWithLabels(key []string, start time.Time, labels []Label) {
-	if m.HostName != "" && m.EnableHostnameLabel {
-		labels = append(labels, Label{"host", m.HostName})
-	}
-	if m.EnableTypePrefix {
-		key = insert(0, "timer", key)
-	}
-	if m.ServiceName != "" {
-		if m.EnableServiceLabel {
-			labels = append(labels, Label{"service", m.ServiceName})
-		} else {
-			key = insert(0, m.ServiceName, key)
-		}
-	}
+	c, key, labels := m.prepare(key, labels, "timer", false)
 	allowed, labelsFiltered := m.allowMetric(key, labels)
-	if !allowed {
-		return
+	if allowed {
+		now := time.Now()
+		elapsed := now.Sub(start)
+		msec := float32(elapsed.Nanoseconds()) / float32(m.TimerGranularity)
+		m.sink.AddSampleWithLabels(key, msec, labelsFiltered)
 	}
-	now := time.Now()
-	elapsed := now.Sub(start)
-	msec := float32(elapsed.Nanoseconds()) / float32(m.TimerGranularity)
-	m.sink.AddSampleWithLabels(key, msec, labelsFiltered)
+	m.finish(c)
 }
 
 // UpdateFilter overwrites the existing filter with the given rules.
@@ -240,7 +250,12 @@ func (m *Metrics) filterLabels(labels []Label) []Label {
 	if labels == nil {
 		return nil
 	}
-	toReturn := []Label{}
+	// Without any label filters the input slice can be passed through
+	// untouched; the sinks never mutate it.
+	if len(m.allowedLabels) == 0 && len(m.blockedLabels) == 0 {
+		return labels
+	}
+	toReturn := make([]Label, 0, len(labels))
 	for _, label := range labels {
 		if m.labelIsAllowed(&label) {
 			toReturn = append(toReturn, label)

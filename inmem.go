@@ -4,17 +4,13 @@
 package metrics
 
 import (
-	"bytes"
 	"fmt"
 	"maps"
 	"math"
 	"net/url"
-	"strings"
 	"sync"
 	"time"
 )
-
-var spaceReplacer = strings.NewReplacer(" ", "_")
 
 // InmemSink provides a MetricSink that does in-memory aggregation
 // without sending metrics over a network. It can be embedded within
@@ -91,16 +87,25 @@ type AggregateSample struct {
 	Min         float64   // Minimum value
 	Max         float64   // Maximum value
 	LastUpdated time.Time `json:"-"` // When value was last updated
+
+	// mean and m2 drive a numerically stable Welford online update so that
+	// Stddev stays accurate when the mean is many orders of magnitude larger
+	// than the spread. They are kept alongside Sum/SumSq, whose accumulation
+	// is unchanged for backwards compatibility.
+	mean float64 `json:"-"`
+	m2   float64 `json:"-"`
 }
 
-// Computes a Stddev of the values
+// Computes a Stddev of the values (sample standard deviation, using the
+// Bessel-corrected n-1 denominator). It is derived from the Welford
+// accumulator, so it matches a recomputation over the original values even
+// when the mean dwarfs the spread, instead of suffering cancellation from
+// subtracting two large sums of squares.
 func (a *AggregateSample) Stddev() float64 {
-	num := (float64(a.Count) * a.SumSq) - (a.Sum * a.Sum)
-	div := float64(a.Count * (a.Count - 1))
-	if div == 0 {
+	if a.Count < 2 {
 		return 0
 	}
-	return math.Sqrt(num / div)
+	return math.Sqrt(a.m2 / float64(a.Count-1))
 }
 
 // Computes a mean of the values
@@ -122,6 +127,10 @@ func (a *AggregateSample) Ingest(v float64, rateDenom float64) {
 	if v > a.Max || a.Count == 1 {
 		a.Max = v
 	}
+	// Welford's online algorithm for mean and squared deviation.
+	delta := v - a.mean
+	a.mean += delta / float64(a.Count)
+	a.m2 += delta * (v - a.mean)
 	a.Rate = float64(a.Sum) / rateDenom
 	a.LastUpdated = time.Now()
 }
@@ -174,12 +183,23 @@ func (i *InmemSink) SetGauge(key []string, val float32) {
 }
 
 func (i *InmemSink) SetGaugeWithLabels(key []string, val float32, labels []Label) {
-	k, name := i.flattenKeyLabels(key, labels)
+	b := i.flattenKeyLabels(key, labels)
 	intv := i.getInterval()
 
 	intv.Lock()
 	defer intv.Unlock()
-	intv.Gauges[k] = GaugeValue{Name: name, Value: val, Labels: labels}
+	defer keyBufPool.Put(b)
+
+	// string(b.key) as a direct map index does not allocate, so updating an
+	// existing gauge is allocation-free.
+	gv, ok := intv.Gauges[string(b.key)]
+	if !ok {
+		k, name := persistKey(b)
+		intv.Gauges[k] = GaugeValue{Name: name, Value: val, Labels: cloneLabels(labels)}
+		return
+	}
+	gv.Value = val
+	intv.Gauges[string(b.key)] = gv
 }
 
 func (i *InmemSink) SetPrecisionGauge(key []string, val float64) {
@@ -187,22 +207,33 @@ func (i *InmemSink) SetPrecisionGauge(key []string, val float64) {
 }
 
 func (i *InmemSink) SetPrecisionGaugeWithLabels(key []string, val float64, labels []Label) {
-	k, name := i.flattenKeyLabels(key, labels)
+	b := i.flattenKeyLabels(key, labels)
 	intv := i.getInterval()
 
 	intv.Lock()
 	defer intv.Unlock()
-	intv.PrecisionGauges[k] = PrecisionGaugeValue{Name: name, Value: val, Labels: labels}
+	defer keyBufPool.Put(b)
+
+	gv, ok := intv.PrecisionGauges[string(b.key)]
+	if !ok {
+		k, name := persistKey(b)
+		intv.PrecisionGauges[k] = PrecisionGaugeValue{Name: name, Value: val, Labels: cloneLabels(labels)}
+		return
+	}
+	gv.Value = val
+	intv.PrecisionGauges[string(b.key)] = gv
 }
 
 func (i *InmemSink) EmitKey(key []string, val float32) {
-	k := i.flattenKey(key)
+	b := i.flattenKey(key)
 	intv := i.getInterval()
 
 	intv.Lock()
 	defer intv.Unlock()
-	vals := intv.Points[k]
-	intv.Points[k] = append(vals, val)
+	defer keyBufPool.Put(b)
+
+	vals := intv.Points[string(b.key)]
+	intv.Points[string(b.key)] = append(vals, val)
 }
 
 func (i *InmemSink) IncrCounter(key []string, val float32) {
@@ -210,18 +241,20 @@ func (i *InmemSink) IncrCounter(key []string, val float32) {
 }
 
 func (i *InmemSink) IncrCounterWithLabels(key []string, val float32, labels []Label) {
-	k, name := i.flattenKeyLabels(key, labels)
+	b := i.flattenKeyLabels(key, labels)
 	intv := i.getInterval()
 
 	intv.Lock()
 	defer intv.Unlock()
+	defer keyBufPool.Put(b)
 
-	agg, ok := intv.Counters[k]
+	agg, ok := intv.Counters[string(b.key)]
 	if !ok {
+		k, name := persistKey(b)
 		agg = SampledValue{
 			Name:            name,
 			AggregateSample: &AggregateSample{},
-			Labels:          labels,
+			Labels:          cloneLabels(labels),
 		}
 		intv.Counters[k] = agg
 	}
@@ -233,18 +266,20 @@ func (i *InmemSink) AddSample(key []string, val float32) {
 }
 
 func (i *InmemSink) AddSampleWithLabels(key []string, val float32, labels []Label) {
-	k, name := i.flattenKeyLabels(key, labels)
+	b := i.flattenKeyLabels(key, labels)
 	intv := i.getInterval()
 
 	intv.Lock()
 	defer intv.Unlock()
+	defer keyBufPool.Put(b)
 
-	agg, ok := intv.Samples[k]
+	agg, ok := intv.Samples[string(b.key)]
 	if !ok {
+		k, name := persistKey(b)
 		agg = SampledValue{
 			Name:            name,
 			AggregateSample: &AggregateSample{},
-			Labels:          labels,
+			Labels:          cloneLabels(labels),
 		}
 		intv.Samples[k] = agg
 	}
@@ -315,27 +350,87 @@ func (i *InmemSink) getInterval() *IntervalMetrics {
 	return current
 }
 
-// Flattens the key for formatting, removes spaces
-func (i *InmemSink) flattenKey(parts []string) string {
-	buf := &bytes.Buffer{}
-
-	joined := strings.Join(parts, ".")
-
-	_, _ = spaceReplacer.WriteString(buf, joined)
-
-	return buf.String()
+// keyBufPool reuses the scratch buffers used while flattening metric keys so
+// that recording a sample does not allocate on the hot path.
+var keyBufPool = sync.Pool{
+	New: func() any { return new(keyBuf) },
 }
 
-// Flattens the key for formatting along with its labels, removes spaces
-func (i *InmemSink) flattenKeyLabels(parts []string, labels []Label) (string, string) {
-	key := i.flattenKey(parts)
-	buf := bytes.NewBufferString(key)
+type keyBuf struct {
+	// key accumulates the flattened, space-stripped metric key.
+	key []byte
+	// name tracks the length of key up to (but not including) any labels, so
+	// the label-free name can be returned without a second allocation.
+	name int
+}
 
-	for _, label := range labels {
-		_, _ = spaceReplacer.WriteString(buf, fmt.Sprintf(";%s=%s", label.Name, label.Value))
+// write appends s with every space replaced by an underscore.
+func (b *keyBuf) write(s string) {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == ' ' {
+			c = '_'
+		}
+		b.key = append(b.key, c)
 	}
+}
 
-	return buf.String(), key
+// flattenKey builds the flattened, space-stripped metric key (without labels)
+// into a pooled scratch buffer. The buffer must be returned to keyBufPool once
+// the caller has finished with it.
+func (i *InmemSink) flattenKey(parts []string) *keyBuf {
+	b := keyBufPool.Get().(*keyBuf)
+	b.key = b.key[:0]
+	for idx, p := range parts {
+		if idx > 0 {
+			b.key = append(b.key, '.')
+		}
+		b.write(p)
+	}
+	b.name = len(b.key)
+	return b
+}
+
+// flattenKeyLabels builds the flattened metric key followed by its
+// ";name=value" labels, with spaces stripped, into a pooled scratch buffer.
+// b.name records where the label-free name ends. The buffer must be returned
+// to keyBufPool once the caller has finished with it.
+func (i *InmemSink) flattenKeyLabels(parts []string, labels []Label) *keyBuf {
+	b := keyBufPool.Get().(*keyBuf)
+	b.key = b.key[:0]
+	for idx, p := range parts {
+		if idx > 0 {
+			b.key = append(b.key, '.')
+		}
+		b.write(p)
+	}
+	b.name = len(b.key)
+	for _, label := range labels {
+		b.key = append(b.key, ';')
+		b.write(label.Name)
+		b.key = append(b.key, '=')
+		b.write(label.Value)
+	}
+	return b
+}
+
+// persistKey materializes owning strings for a metric key that is being stored
+// for the first time. The returned key and name do not reference the pooled
+// scratch buffer.
+func persistKey(b *keyBuf) (key, name string) {
+	return string(b.key), string(b.key[:b.name])
+}
+
+// cloneLabels returns a private copy of labels so later reuse or mutation of
+// the caller's slice cannot change the labels already recorded by the sink.
+// A nil input returns nil, preserving the unlabeled representation.
+func cloneLabels(labels []Label) []Label {
+	if labels == nil {
+		return nil
+	}
+	out := make([]Label, len(labels))
+	copy(out, labels)
+	return out
 }
 
 func (intv *IntervalMetrics) deepCopy() *IntervalMetrics {

@@ -132,11 +132,15 @@ func TestDisplayMetrics(t *testing.T) {
 	result := raw.(MetricsSummary)
 
 	// Ignore the LastUpdated field, we don't export that anyway
-	for i, got := range result.Counters {
-		expected.Counters[i].LastUpdated = got.LastUpdated
+	for i := range result.Counters {
+		expected.Counters[i].LastUpdated = result.Counters[i].LastUpdated
+		// The Welford scratch fields are internal bookkeeping; the asserted
+		// Mean/Stddev values already cover the observable behavior.
+		result.Counters[i].mean, result.Counters[i].m2 = 0, 0
 	}
-	for i, got := range result.Samples {
-		expected.Samples[i].LastUpdated = got.LastUpdated
+	for i := range result.Samples {
+		expected.Samples[i].LastUpdated = result.Samples[i].LastUpdated
+		result.Samples[i].mean, result.Samples[i].m2 = 0, 0
 	}
 
 	if !reflect.DeepEqual(result, expected) {

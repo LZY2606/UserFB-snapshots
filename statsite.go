@@ -5,11 +5,9 @@ package metrics
 
 import (
 	"bufio"
-	"fmt"
 	"log"
 	"net"
 	"net/url"
-	"strings"
 	"time"
 )
 
@@ -91,71 +89,62 @@ func (s *StatsiteSink) Shutdown() {
 }
 
 func (s *StatsiteSink) SetGauge(key []string, val float32) {
-	flatKey := s.flattenKey(key)
-	s.pushMetric(fmt.Sprintf("%s:%f|g\n", flatKey, val))
+	s.pushMetric(buildMetricLine(key, nil, float64(val), "g"))
 }
 
 func (s *StatsiteSink) SetGaugeWithLabels(key []string, val float32, labels []Label) {
-	flatKey := s.flattenKeyLabels(key, labels)
-	s.pushMetric(fmt.Sprintf("%s:%f|g\n", flatKey, val))
+	s.pushMetric(buildMetricLine(key, labels, float64(val), "g"))
 }
 
 func (s *StatsiteSink) SetPrecisionGauge(key []string, val float64) {
-	flatKey := s.flattenKey(key)
-	s.pushMetric(fmt.Sprintf("%s:%f|g\n", flatKey, val))
+	s.pushMetric(buildMetricLine(key, nil, val, "g"))
 }
 
 func (s *StatsiteSink) SetPrecisionGaugeWithLabels(key []string, val float64, labels []Label) {
-	flatKey := s.flattenKeyLabels(key, labels)
-	s.pushMetric(fmt.Sprintf("%s:%f|g\n", flatKey, val))
+	s.pushMetric(buildMetricLine(key, labels, val, "g"))
 }
 
 func (s *StatsiteSink) EmitKey(key []string, val float32) {
-	flatKey := s.flattenKey(key)
-	s.pushMetric(fmt.Sprintf("%s:%f|kv\n", flatKey, val))
+	s.pushMetric(buildMetricLine(key, nil, float64(val), "kv"))
 }
 
 func (s *StatsiteSink) IncrCounter(key []string, val float32) {
-	flatKey := s.flattenKey(key)
-	s.pushMetric(fmt.Sprintf("%s:%f|c\n", flatKey, val))
+	s.pushMetric(buildMetricLine(key, nil, float64(val), "c"))
 }
 
 func (s *StatsiteSink) IncrCounterWithLabels(key []string, val float32, labels []Label) {
-	flatKey := s.flattenKeyLabels(key, labels)
-	s.pushMetric(fmt.Sprintf("%s:%f|c\n", flatKey, val))
+	s.pushMetric(buildMetricLine(key, labels, float64(val), "c"))
 }
 
 func (s *StatsiteSink) AddSample(key []string, val float32) {
-	flatKey := s.flattenKey(key)
-	s.pushMetric(fmt.Sprintf("%s:%f|ms\n", flatKey, val))
+	s.pushMetric(buildMetricLine(key, nil, float64(val), "ms"))
 }
 
 func (s *StatsiteSink) AddSampleWithLabels(key []string, val float32, labels []Label) {
-	flatKey := s.flattenKeyLabels(key, labels)
-	s.pushMetric(fmt.Sprintf("%s:%f|ms\n", flatKey, val))
+	s.pushMetric(buildMetricLine(key, labels, float64(val), "ms"))
 }
 
 // Flattens the key for formatting, removes spaces
 func (s *StatsiteSink) flattenKey(parts []string) string {
-	joined := strings.Join(parts, ".")
-	return strings.Map(func(r rune) rune {
-		switch r {
-		case ':':
-			fallthrough
-		case ' ':
-			return '_'
-		default:
-			return r
-		}
-	}, joined)
+	bp := lineBufPool.Get().(*[]byte)
+	b := (*bp)[:0]
+	b = appendFlatKey(b, parts, nil)
+	out := string(b)
+	*bp = b
+	lineBufPool.Put(bp)
+	return out
 }
 
-// Flattens the key along with labels for formatting, removes spaces
+// Flattens the key along with labels for formatting, removes spaces. The input
+// slices are only read, never modified.
 func (s *StatsiteSink) flattenKeyLabels(parts []string, labels []Label) string {
-	for _, label := range labels {
-		parts = append(parts, label.Value)
-	}
-	return s.flattenKey(parts)
+	bp := lineBufPool.Get().(*[]byte)
+	b := (*bp)[:0]
+	b = appendFlatKey(b, parts, labels)
+	out := string(b)
+	*bp = b
+	lineBufPool.Put(bp)
+	return out
 }
 
 // Does a non-blocking push to the metrics queue
