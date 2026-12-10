@@ -186,9 +186,9 @@ bool ScreamRx::Stream::getStandardizedFeedback(uint32_t time_ntp,
 	int ptr = 8;
 
 
+	uint16_t ix = sn_lo % kRxHistorySize;
 	for (uint16_t k = 0; k < nReportedRtpPackets; k++) {
-		uint16_t sn = sn_lo + k;		
-		uint16_t ix = sn % kRxHistorySize;
+		uint16_t sn = sn_lo + k;
 		uint32_t ato = (time_ntp - rxTimeHist[ix]);
 		ato = ato >> 6; // Q16->Q10
 		if (ato > 8189)
@@ -198,7 +198,7 @@ bool ScreamRx::Stream::getStandardizedFeedback(uint32_t time_ntp,
 			tmp_s = 0x8000 | ((ceBitsHist[ix] & 0x03) << 13) | (ato & 0x01FFF);;
 			if (isOooHist[ix]) {
 				/*
-				* Clear OOO flag if set att decrement number of OOO packets as the 
+				* Clear OOO flag if set att decrement number of OOO packets as the
 				* particular OOO packet is indeed ACKed here
 				*/
 				isOooHist[ix] = false;
@@ -208,9 +208,12 @@ bool ScreamRx::Stream::getStandardizedFeedback(uint32_t time_ntp,
 
 		tmp_s = htons(tmp_s);
 		memcpy(buf + ptr, &tmp_s, 2);
-		size += 2;
 		ptr += 2;
+		ix++;
+		if (ix == kRxHistorySize)
+			ix = 0;
 	}
+	size = ptr;
 	/*
 	* Zero pad with two extra octets if the number of reported packets is odd
 	*/
@@ -364,6 +367,10 @@ ScreamRx::ScreamRx(uint32_t ssrc_, int ackDiff_, int nReportedRtpPackets_) {
 	else
 		ackDiff = std::max(1, nReportedRtpPackets / 2);
 
+	feedbackPending_ = false;
+	flushAckPending_ = (ackDiff == 1);
+	lastStream_ = NULL;
+
 }
 
 ScreamRx::~ScreamRx() {
@@ -374,16 +381,23 @@ ScreamRx::~ScreamRx() {
 	}
 }
 
-bool ScreamRx::checkIfFlushAck() {
-	if (ackDiff == 1)
-		return true;
-	if (!streams.empty()) {
-		for (auto it = streams.begin(); it != streams.end(); ++it) {
-			if ((*it)->checkIfFlushAck(ackDiff))
-				return true;
-		}
+void ScreamRx::updateFeedbackFlags() {
+	/*
+	* Recompute the cached isFeedback() and checkIfFlushAck() results,
+	* called whenever the underlying state changes
+	*/
+	feedbackPending_ = false;
+	flushAckPending_ = (ackDiff == 1);
+	for (auto it = streams.begin(); it != streams.end(); ++it) {
+		if ((*it)->nRtpSinceLastRtcp >= 1)
+			feedbackPending_ = true;
+		if ((*it)->checkIfFlushAck(ackDiff))
+			flushAckPending_ = true;
 	}
-	return false;
+}
+
+bool ScreamRx::checkIfFlushAck() {
+	return flushAckPending_;
 }
 
 
@@ -410,6 +424,15 @@ void ScreamRx::receive(uint32_t time_ntp,
 	bytesReceived += size;
 	if (lastRateComputeT_ntp == 0)
 		lastRateComputeT_ntp = time_ntp;
+	if (lastFeedbackT_ntp == 0) {
+		/*
+		* Initialize the feedback timer with the first observed timestamp.
+		* This makes the feedback scheduling independent of any constant
+		* offset in the receiver clock, an absolute zero reference only
+		* makes sense when the clock happens to start near zero.
+		*/
+		lastFeedbackT_ntp = time_ntp;
+	}
 	if (time_ntp - lastRateComputeT_ntp > 6554) { // 100ms in NTP domain
 		/*
 		* Media rate computation (for all medias) is done at least every 100ms
@@ -423,26 +446,39 @@ void ScreamRx::receive(uint32_t time_ntp,
 		rtcpFbInterval_ntp = uint32_t(65536.0f*kMaxRtcpInterval); // Convert to NTP domain (Q16)
 	}
 
-	if (!streams.empty()) {
-		for (auto it = streams.begin(); it != streams.end(); ++it) {
-			if ((*it)->isMatch(ssrc)) {
-				/*
-				* Packets for this SSRC received earlier
-				* stream is thus already in list
-				*/
-				(*it)->receive(time_ntp, rtpPacket, size, seqNr, ceBits == 0x03, ceBits, isMark, timeStamp);
-				return;
-
+	Stream* stream = lastStream_;
+	if (stream == NULL || !stream->isMatch(ssrc)) {
+		stream = NULL;
+		if (!streams.empty()) {
+			for (auto it = streams.begin(); it != streams.end(); ++it) {
+				if ((*it)->isMatch(ssrc)) {
+					/*
+					* Packets for this SSRC received earlier
+					* stream is thus already in list
+					*/
+					stream = *it;
+					break;
+				}
 			}
 		}
+		if (stream == NULL) {
+			/*
+			* New {SSRC,PT}
+			*/
+			stream = new Stream(ssrc);
+			stream->nReportedRtpPackets = nReportedRtpPackets;
+			streams.push_back(stream);
+		}
+		lastStream_ = stream;
 	}
-	/*
-	* New {SSRC,PT}
-	*/
-	Stream* stream = new Stream(ssrc);
-	stream->nReportedRtpPackets = nReportedRtpPackets;
 	stream->receive(time_ntp, rtpPacket, size, seqNr, ceBits == 0x03, ceBits, isMark, timeStamp);
-	streams.push_back(stream);
+	/*
+	* Reception can only set the cached feedback flags,
+	* never clear them
+	*/
+	feedbackPending_ = true;
+	if (isMark || (uint32_t)(stream->highestSeqNr - stream->highestSeqNrTx) >= (uint32_t)ackDiff)
+		flushAckPending_ = true;
 }
 
 uint32_t ScreamRx::getRtcpFbInterval() {
@@ -450,15 +486,7 @@ uint32_t ScreamRx::getRtcpFbInterval() {
 }
 
 bool ScreamRx::isFeedback(uint32_t time_ntp) {
-	if (!streams.empty()) {
-		for (auto it = streams.begin(); it != streams.end(); ++it) {
-			Stream* stream = (*it);
-			if (stream->nRtpSinceLastRtcp >= 1) {
-				return true;
-			}
-		}
-	}
-	return false;
+	return feedbackPending_;
 }
 
 bool ScreamRx::createStandardizedFeedback(uint32_t time_ntp, bool isMark, unsigned char* buf, int& size) {
@@ -478,6 +506,7 @@ bool ScreamRx::createStandardizedFeedback(uint32_t time_ntp, bool isMark, unsign
 	/*
 	* Generate RTCP feedback size until a safe sizelimit ~kMaxRtcpSize+128 byte is reached
 	*/
+	const int minRtpForFeedback = std::min(kReportedRtpPackets/2, ackDiff);
 	while (size < kMaxRtcpSize) {
 		/*
 		* TODO, we do the above stream fetching over again even though we have the
@@ -488,9 +517,9 @@ bool ScreamRx::createStandardizedFeedback(uint32_t time_ntp, bool isMark, unsign
 		for (auto it = streams.begin(); it != streams.end(); ++it) {
 			uint32_t diffT_ntp = time_ntp - (*it)->lastFeedbackT_ntp;
 			int nRtpSinceLastRtcp = (*it)->nRtpSinceLastRtcp;
-			if ((nRtpSinceLastRtcp >= std::min(kReportedRtpPackets/2, ackDiff) || 
-				(*it)->doFlush || 
-				diffT_ntp > rtcpFbInterval_ntp || 
+			if ((nRtpSinceLastRtcp >= minRtpForFeedback ||
+				(*it)->doFlush ||
+				diffT_ntp > rtcpFbInterval_ntp ||
 				(isMark && nRtpSinceLastRtcp > 0)) &&
 				(*it)->lastFeedbackT_ntp < minT_ntp) {
 				stream = *it;
@@ -528,6 +557,8 @@ bool ScreamRx::createStandardizedFeedback(uint32_t time_ntp, bool isMark, unsign
 	* Update stream RTCP feedback status
 	*/
 	lastFeedbackT_ntp = time_ntp;
+
+	updateFeedbackFlags();
 
 	return true;
 }

@@ -130,7 +130,29 @@ extern "C" {
             Statistics(ScreamTx* parent);
             void getSummary(float time, char s[]);
             void add(uint32_t time_ntp, float rateTx, float rateLost, float rateCe, float rtt, float queueDelay);
-            void addEcn(uint8_t ecn);
+            /*
+            * Update ECN counter statistics, defined inline here as
+            * it is called once for every ACKed packet
+            */
+            void addEcn(uint8_t ecn) {
+                nEcn++;
+                switch (ecn) {
+                case 0x00:
+                    n00++;
+                    break;
+                case 0x02:
+                    n10++;
+                    break;
+                case 0x01:
+                    n01++;
+                    break;
+                case 0x03:
+                    n11++;
+                    break;
+                default:
+                    break;
+                }
+            }
             float getStatisticsItem(StatisticsItem item);
             void printFinalSummary();
         private:
@@ -667,6 +689,10 @@ extern "C" {
 
             Transmitted txPackets[kMaxTxPackets];
             int txPacketsPtr;
+            uint16_t loSeqNrTx;     // Low-water mark for txPackets, all used slots
+            //  hold sequence numbers >= loSeqNrTx (mod 2^16). Used to limit the
+            //  scan range in loss detection
+            int nTxPacketsUsed;     // Number of used slots in txPackets
             bool lossEpoch;
             uint64_t cleared;
 
@@ -738,6 +764,11 @@ extern "C" {
         * Update CWND
         */
         void updateCwnd(uint32_t time_ntp);
+
+        /*
+        * Mark a txPackets slot as unused and advance the low-water mark
+        */
+        void clearTxPacket(Stream* stream, int ix);
 
         /*
         * Detect lost RTP packets
@@ -934,6 +965,9 @@ extern "C" {
         uint32_t reorderTime_ntp;
         float reorderTime;
         float lossRate;
+        float lossRateAlpha;    // Cached calculateLossRate() alpha
+        int lossRateAlphaMss;   //  and the mss/cwnd it was computed for
+        int lossRateAlphaCwnd;
         bool isCongestionDetected;
         bool isEceDetected;
 

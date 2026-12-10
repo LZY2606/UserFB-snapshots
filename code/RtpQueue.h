@@ -62,6 +62,12 @@ public:
 	int sizeOfQueue_;
 	int sizeOfNextRtp_;
 	std::mutex queue_operation_mutex_;
+
+private:
+	/*
+	* pop() with the queue lock already held by the caller
+	*/
+	bool popLocked(void** rtpPacket, int& size, uint32_t& ssrc, unsigned short& seqNr, bool& isMark, uint32_t& timeStamp);
 };
 
 #endif

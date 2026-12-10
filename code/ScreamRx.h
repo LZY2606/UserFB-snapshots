@@ -107,7 +107,6 @@ public:
 	*  not possible
 	*/
 	bool checkIfFlushAck();
-
 	/*
 	* At least one stream has received OOO RTP packets, this necessitates transmission of 
 	*  extra RTCP packets to cover the hole
@@ -175,6 +174,21 @@ public:
 	* Variables for multiple steams handling
 	*/
 	std::list<Stream*> streams;
+
+private:
+	/*
+	* Cached results of isFeedback() and checkIfFlushAck(), recomputed
+	* whenever the underlying state changes. This avoids repeated list
+	* scans when the functions are polled at a high rate.
+	*/
+	bool feedbackPending_;
+	bool flushAckPending_;
+	void updateFeedbackFlags();
+	/*
+	* Last stream that received a packet, avoids a list scan
+	* in the common single stream case
+	*/
+	Stream* lastStream_;
 };
 
 #endif

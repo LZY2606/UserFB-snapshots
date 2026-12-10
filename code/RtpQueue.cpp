@@ -56,6 +56,14 @@ bool RtpQueue::push(void* rtpPacket, int size, uint32_t ssrc, unsigned short seq
 bool RtpQueue::pop(void** rtpPacket, int& size, uint32_t& ssrc, unsigned short& seqNr, bool& isMark, uint32_t& timeStamp)
 {
 	std::unique_lock<std::mutex> lock(queue_operation_mutex_);
+	return popLocked(rtpPacket, size, ssrc, seqNr, isMark, timeStamp);
+}
+
+/*
+* Pop the oldest item, caller must hold queue_operation_mutex_
+*/
+bool RtpQueue::popLocked(void** rtpPacket, int& size, uint32_t& ssrc, unsigned short& seqNr, bool& isMark, uint32_t& timeStamp)
+{
 	if (items[tail]->used == false) {
 		*rtpPacket = NULL;
 		sizeOfNextRtp_ = -1;
@@ -156,9 +164,14 @@ int RtpQueue::clear() {
 	int freed = 0;
 	int size;
 	void* buf;
-	while (sizeOfQueue() > 0) {
+	/*
+	* Hold the lock for the whole operation instead of locking
+	* once per popped packet
+	*/
+	std::unique_lock<std::mutex> lock(queue_operation_mutex_);
+	while (sizeOfQueue_ > 0) {
 		bool isMark;
-		pop(&buf, size, ssrc, seqNr, isMark, timeStamp);
+		popLocked(&buf, size, ssrc, seqNr, isMark, timeStamp);
 		if (buf != NULL) {
 			freed++;
 #ifndef IGNORE_PACKET

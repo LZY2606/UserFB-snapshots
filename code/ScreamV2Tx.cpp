@@ -244,6 +244,9 @@ ScreamV2Tx::ScreamV2Tx(float lossBeta_,
     reorderTime(kReorderTime),
     reorderTime_ntp(uint32_t(kReorderTime* sec2NtpScaleFactor + 0.5f)),
     lossRate(0.0f),
+    lossRateAlpha(0.0f),
+    lossRateAlphaMss(-1),
+    lossRateAlphaCwnd(-1),
     isCongestionDetected(false),
     isEceDetected(false),
 
@@ -413,7 +416,12 @@ void ScreamV2Tx::newMediaFrame(uint32_t time_ntp, uint32_t ssrc, int bytesRtp, b
         */
         int cur_cleared = stream->rtpQueue->clear();
         if (cur_cleared) {
-            std::cerr << logTag << " refresh " << time_ntp / 65536.0f << " RTP queue " << cur_cleared << " packets discarded for SSRC " << ssrc << std::endl;
+            /*
+            * fprintf instead of iostream, std::cerr is unbuffered and
+            * flushes on every << operator, which is surprisingly expensive
+            */
+            fprintf(stderr, "%s refresh %g RTP queue %d packets discarded for SSRC %u\n",
+                logTag, double(time_ntp / 65536.0f), cur_cleared, ssrc);
             stream->cleared += cur_cleared;
         }
     }
@@ -525,6 +533,8 @@ float ScreamV2Tx::isOkToTransmit(uint32_t time_ntp, uint32_t& ssrc) {
         for (int n = 0; n < kMaxTxPackets; n++) {
             stream->txPackets[n].isUsed = false;
         }
+        stream->nTxPacketsUsed = 0;
+        stream->loSeqNrTx = 0;
         bytesInFlight = 0;
         exit = false;
         retVal = 0.0f;
@@ -565,6 +575,15 @@ float ScreamV2Tx::addTransmitted(uint32_t time_ntp,
     txPacket->seqNr = seqNr;
     txPacket->timeStamp = timeStamp;
     txPacket->isMark = isMark;
+    if (!txPacket->isUsed) {
+        /*
+        * Update the low-water mark of used slots, this allows
+        * detectLoss to skip scanning slots that cannot be in use
+        */
+        stream->nTxPacketsUsed++;
+        if (stream->nTxPacketsUsed == 1 || (uint16_t)(seqNr - stream->loSeqNrTx) > 32768)
+            stream->loSeqNrTx = seqNr;
+    }
     txPacket->isUsed = true;
     txPacket->isAcked = false;
     txPacket->isAfterReceivedEdge = false;
@@ -680,7 +699,14 @@ void ScreamV2Tx::incomingStandardizedFeedback(uint32_t time_ntp,
                 return;
             }
         }
-        uint32_t size_before = stream->rtpQueue->sizeOfQueue();
+        uint32_t size_before = 0;
+        if (isUseExtraDetailedLog) {
+            /*
+            * Only used for the extra detailed log, avoid the
+            * virtual call otherwise
+            */
+            size_before = stream->rtpQueue->sizeOfQueue();
+        }
         uint16_t N = end_seq - begin_seq;
         
         if (num_reports > 16384 || ptr > size ||
@@ -692,6 +718,8 @@ void ScreamV2Tx::incomingStandardizedFeedback(uint32_t time_ntp,
         uint16_t first = 0;
         uint16_t last = 0;
         unused = 0;
+        const bool extraLog = isUseExtraDetailedLog;
+        Transmitted* txPackets = stream->txPackets;
         for (int n = 0; n < num_reports; n++) {
             uint16_t sn = begin_seq + n;
             uint16_t tmp_s;
@@ -700,18 +728,34 @@ void ScreamV2Tx::incomingStandardizedFeedback(uint32_t time_ntp,
             ptr += 2;
             bool isRx = ((tmp_s & 0x8000) == 0x8000);
             if (isRx) {
-                if (first == 0) {
-                    first = n;
-                }
-                last = n;
-                nRx++;
                 /*
                 * packet indicated as being received
                 */
-                uint8_t ceBits = (tmp_s & 0x6FFF) >> 13;
-                uint32_t rxTime = (tmp_s & 0x1FFF) << 6; // Q10->Q16
-                rxTime = rts - rxTime;
-                incomingStandardizedFeedback(time_ntp, streamId, rxTime, sn, ceBits, n == N);
+                /*
+                * The feedback reports are cumulative, so most reports refer
+                * to packets that are already ACKed or no longer in the TX
+                * list, in which case markAcked would not do any work. Skip
+                * the per-packet processing for these reports. The last
+                * report is always processed as it triggers the congestion
+                * control update. bytesInFlight does not change between two
+                * processed reports, so the bytes-in-flight book keeping in
+                * the per-packet processing is not needed for skipped reports.
+                */
+                Transmitted* txPacket = &txPackets[sn % kMaxTxPackets];
+                if (extraLog || n == N ||
+                    (txPacket->isUsed && txPacket->seqNr == sn && !txPacket->isAcked)) {
+                    if (extraLog) {
+                        if (first == 0) {
+                            first = n;
+                        }
+                        last = n;
+                        nRx++;
+                    }
+                    uint8_t ceBits = (tmp_s & 0x6FFF) >> 13;
+                    uint32_t rxTime = (tmp_s & 0x1FFF) << 6; // Q10->Q16
+                    rxTime = rts - rxTime;
+                    incomingStandardizedFeedback(time_ntp, streamId, rxTime, sn, ceBits, n == N);
+                }
             }
         }
         if (isUseExtraDetailedLog) {
@@ -896,6 +940,27 @@ bool ScreamV2Tx::markAcked(uint32_t time_ntp,
 
 
 /*
+* Mark a transmitted packet slot as unused and advance the
+* low-water mark of used slots. Advancing is amortized O(1)
+* as the low-water mark only moves forward.
+*/
+void ScreamV2Tx::clearTxPacket(Stream* stream, int ix) {
+    if (!stream->txPackets[ix].isUsed)
+        return;
+    stream->txPackets[ix].isUsed = false;
+    stream->nTxPacketsUsed--;
+    if (stream->txPackets[ix].seqNr == stream->loSeqNrTx) {
+        int guard = 0;
+        while (stream->nTxPacketsUsed > 0 &&
+            !stream->txPackets[stream->loSeqNrTx % kMaxTxPackets].isUsed &&
+            guard < kMaxTxPackets) {
+            stream->loSeqNrTx++;
+            guard++;
+        }
+    }
+}
+
+/*
 * Detect lost RTP packets
 */
 void ScreamV2Tx::detectLoss(uint32_t time_ntp, struct Transmitted* txPackets, uint16_t highestSeqNr, Stream* stream) {
@@ -921,6 +986,51 @@ void ScreamV2Tx::detectLoss(uint32_t time_ntp, struct Transmitted* txPackets, ui
     }
     stream->hiSeqAck = highestSeqNr;
 
+    if (stream->nTxPacketsUsed == 0) {
+        /*
+        * No packets in flight, nothing more to do
+        */
+        return;
+    }
+
+    /*
+    * All used slots hold sequence numbers >= loSeqNrTx (mod 2^16),
+    * so the part of the scan range that falls below the low-water
+    * mark is guaranteed to contain only unused slots and can be
+    * skipped. Exactly the same used slots are visited as with a
+    * full scan, this just saves considerable CPU at low bitrates
+    * where only a few packets are in flight.
+    */
+    uint16_t lo = stream->loSeqNrTx;
+    uint16_t sIx0 = highestSeqNr - (uint16_t)(ix1 - ix0); // seq nr corresponding to ix0
+    uint16_t offL = lo - sIx0;
+    if (offL < 32768) {
+        if (offL <= (uint16_t)(ix1 - ix0)) {
+            /*
+            * Start the second loop at the low-water mark,
+            * the first loop is then guaranteed to cover
+            * only unused slots
+            */
+            ix0 += offL;
+        }
+        else {
+            /*
+            * Low-water mark beyond highestSeqNr, skip both loops
+            */
+            ix0 = ix1 + 1;
+        }
+        ixL0 = ix0;
+    }
+    else {
+        uint16_t offLL = lo - (sIx0 - (uint16_t)diff);
+        if (offLL < (uint16_t)diff) {
+            /*
+            * Start the first loop at the low-water mark
+            */
+            ixL0 += offLL;
+        }
+    }
+
     /*
     * Mark unacked packets outside window as lost forever
     */
@@ -940,11 +1050,11 @@ void ScreamV2Tx::detectLoss(uint32_t time_ntp, struct Transmitted* txPackets, ui
 
                 stream->bytesLost += tmp->size;
                 stream->packetLost++;
-                tmp->isUsed = false;
+                clearTxPacket(stream, n);
                 stream->repairLoss = true;
                 calculateLossRate(true);
             }
-            tmp->isUsed = false;
+            clearTxPacket(stream, n);
         }
     }
 
@@ -980,7 +1090,8 @@ void ScreamV2Tx::detectLoss(uint32_t time_ntp, struct Transmitted* txPackets, ui
             */
             if (seqNrExt <= highestSeqNrExt && tmp->isAfterReceivedEdge == false) {
                 bytesNewlyAcked += tmp->size;
-                bytesNewlyAckedLog += tmp->size;
+                if (fp_log)
+                    bytesNewlyAckedLog += tmp->size;
                 bytesInFlight -= tmp->size;
                 if (bytesInFlight < 0)
                     bytesInFlight = 0;
@@ -993,25 +1104,29 @@ void ScreamV2Tx::detectLoss(uint32_t time_ntp, struct Transmitted* txPackets, ui
             * It is necessary to compensate for that the transmission events jump because of periodic video frames
             * the tsDiffCorrection makes a reference to transmission of earlier frames with same timestamp
             * to determine if a packet is lost.
+            * tsDiffCorrection is only needed for packets that are not ACKed,
+            * so it is computed lazily
             */
-            uint32_t tsDiffCorrection = (uint32_t)(65536.0f * (stream->timeStampAckHigh - tmp->timeStamp) / stream->timeStampClockRate);
-            if (tmp->timeTx_ntp + reorderTime_ntp + tsDiffCorrection < stream->timeTxAck_ntp && !tmp->isAcked) {
-                /*
-                * Packet ACK is delayed more than reorderTime_ntp after an ACK of a higher SN packet,
-                * compensated for timestamp jumps for new frames.
-                * Raise a loss event and remove from TX list
-                */
-                if (time_ntp - lastLossEventT_ntp > sRtt_ntp && lossBeta < 1.0f) {
-                    setLossEvent();
+            if (!tmp->isAcked) {
+                uint32_t tsDiffCorrection = (uint32_t)(65536.0f * (stream->timeStampAckHigh - tmp->timeStamp) / stream->timeStampClockRate);
+                if (tmp->timeTx_ntp + reorderTime_ntp + tsDiffCorrection < stream->timeTxAck_ntp) {
+                    /*
+                    * Packet ACK is delayed more than reorderTime_ntp after an ACK of a higher SN packet,
+                    * compensated for timestamp jumps for new frames.
+                    * Raise a loss event and remove from TX list
+                    */
+                    if (time_ntp - lastLossEventT_ntp > sRtt_ntp && lossBeta < 1.0f) {
+                        setLossEvent();
+                    }
+                    stream->bytesLost += tmp->size;
+                    stream->packetLost++;
+                    clearTxPacket(stream, n);
+                    stream->repairLoss = true;
+                    calculateLossRate(true);
                 }
-                stream->bytesLost += tmp->size;
-                stream->packetLost++;
-                tmp->isUsed = false;
-                stream->repairLoss = true;
-                calculateLossRate(true);
             }
-            else if (tmp->isAcked) {
-                tmp->isUsed = false;
+            else {
+                clearTxPacket(stream, n);
                 calculateLossRate(false);
             }
         }
@@ -2030,7 +2145,17 @@ void ScreamV2Tx::updateCwnd(uint32_t time_ntp) {
 * last estimated OWD (without offset compensation)
 */
 void ScreamV2Tx::estimateOwd(uint32_t time_ntp) {
-    baseOwd = std::min(baseOwd, ackedOwd);
+    /*
+    * Update the base OWD with a wrap-aware comparison. The OWD is
+    * computed from timestamps taken with two different clocks, so it
+    * contains an unknown constant offset that can make the OWD values
+    * straddle the 32bit NTP timestamp wrap-around. A modular (signed
+    * difference) comparison makes the base delay tracking invariant to
+    * any constant clock offset, while it reduces to a plain min() as
+    * long as the OWD values do not straddle the wrap-around point.
+    */
+    if (baseOwd == UINT32_MAX || (int32_t)(ackedOwd - baseOwd) < 0)
+        baseOwd = ackedOwd;
     if (time_ntp - lastBaseOwdAddT_ntp >= kBaseDelayUpdateInterval_ntp) {
         if (enableClockDriftCompensation) {
             /*
@@ -2054,7 +2179,7 @@ void ScreamV2Tx::estimateOwd(uint32_t time_ntp) {
 
             uint32_t bw1 = baseOwd;
             if (k > 0) {
-                if ((bw1 > bw0))
+                if ((int32_t)(bw1 - bw0) > 0)
                     clockDriftCompensationInc = (bw1 - bw0) / (kBaseDelayUpdateInterval_ntp / 65536 * k);
                 else
                     clockDriftCompensationInc = 0;
@@ -2073,8 +2198,15 @@ void ScreamV2Tx::estimateOwd(uint32_t time_ntp) {
         lastBaseOwdAddT_ntp = time_ntp;
         baseOwd = UINT32_MAX;
         baseOwdHistMin = UINT32_MAX;
-        for (int n = 0; n < kBaseOwdHistSize; n++)
-            baseOwdHistMin = std::min(baseOwdHistMin, baseOwdHist[n]);
+        for (int n = 0; n < kBaseOwdHistSize; n++) {
+            /*
+            * Wrap-aware min, skip not yet used history entries
+            */
+            uint32_t tmp = baseOwdHist[n];
+            if (tmp != UINT32_MAX &&
+                (baseOwdHistMin == UINT32_MAX || (int32_t)(tmp - baseOwdHistMin) < 0))
+                baseOwdHistMin = tmp;
+        }
         /*
         * _Very_ long periods of congestion can cause the base delay to increase
         * with the effect that the queue delay is estimated wrong, therefore we seek to
@@ -2090,7 +2222,16 @@ void ScreamV2Tx::estimateOwd(uint32_t time_ntp) {
 * Get the base one way delay
 */
 uint32_t ScreamV2Tx::getBaseOwd() {
-    return  std::min(baseOwd, baseOwdHistMin);
+    /*
+    * Wrap-aware min of the current and the historical base OWD,
+    * see estimateOwd. Reduces to a plain min() as long as the
+    * values do not straddle the 32bit wrap-around point.
+    */
+    if (baseOwdHistMin == UINT32_MAX)
+        return baseOwd;
+    if (baseOwd == UINT32_MAX)
+        return baseOwdHistMin;
+    return ((int32_t)(baseOwd - baseOwdHistMin) < 0) ? baseOwd : baseOwdHistMin;
 }
 
 /*
@@ -2379,7 +2520,16 @@ void ScreamV2Tx::calculateLossRate(bool isLoss) {
     /*
     * lossRate averaging time is set to min(2*RTT, lossRateThreshold/4)
     */
-    float alpha = std::min(kLossRateThreshold / 4.0f, mss / float(cwnd) / 2);
+    if (mss != lossRateAlphaMss || cwnd != lossRateAlphaCwnd) {
+        /*
+        * alpha depends only on mss and cwnd, both constant while
+        * a feedback is processed, so recompute it only when changed
+        */
+        lossRateAlpha = std::min(kLossRateThreshold / 4.0f, mss / float(cwnd) / 2);
+        lossRateAlphaMss = mss;
+        lossRateAlphaCwnd = cwnd;
+    }
+    float alpha = lossRateAlpha;
 
     float tmp = 0.0f;
     if (isLoss) {

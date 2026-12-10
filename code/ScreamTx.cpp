@@ -103,26 +103,6 @@ void ScreamTx::Statistics::add(uint32_t time_ntp, float rateTx, float rateLost, 
 	}
 }
 
-void ScreamTx::Statistics::addEcn(uint8_t ecn) {
-	nEcn++;
-	switch (ecn) {
-	case 0x00:
-		n00++;
-		break;
-	case 0x02:
-		n10++;
-		break;
-	case 0x01:
-		n01++;
-		break;
-	case 0x03:
-		n11++;
-		break;
-	default:
-		break;
-	}
-}
-
 void ScreamTx::Statistics::printFinalSummary() {
 	printf("\n======================== Summary ==========================\n");
 	printf(" Bitrate min/max/avg [kbps]          : %5.0f/%5.0f/%5.0f\n",minRate/1000.0f,maxRate/1000.0f,

@@ -89,6 +89,8 @@ ScreamV2Tx::Stream::Stream(ScreamV2Tx* parent_,
 	for (int n = 0; n < kMaxTxPackets; n++)
 		txPackets[n].isUsed = false;
 	txPacketsPtr = 0;
+	loSeqNrTx = 0;
+	nTxPacketsUsed = 0;
 	lossEpoch = false;
 	frameSize = 0;
 	frameSizeAcc = 0;
@@ -166,6 +168,13 @@ float ScreamV2Tx::Stream::getMaxRate() {
 * Get the stream that matches SSRC
 */
 ScreamV2Tx::Stream* ScreamV2Tx::getStream(uint32_t ssrc, int& streamId) {
+	if (nStreams == 1 && streams[0]->isMatch(ssrc)) {
+		/*
+		* Fast path for the common single stream case
+		*/
+		streamId = 0;
+		return streams[0];
+	}
 	for (int n = 0; n < nStreams; n++) {
 		if (streams[n]->isMatch(ssrc)) {
 			streamId = n;
@@ -278,9 +287,16 @@ void ScreamV2Tx::Stream::updateTargetBitrate(uint32_t time_ntp) {
 		int pak_diff = (seqNrOfLastRtp == -1) ? -1 : ((seqNrOfLastRtp >= hiSeqTx) ? (seqNrOfLastRtp - hiSeqTx) : seqNrOfLastRtp + 0xffff - hiSeqTx);
 
 		int cur_cleared = rtpQueue->clear();
-		std::cerr << parent->logTag << " rtpQueueDelay " << rtpQueueDelay << " too large 1 " << time_ntp / 65536.0f << " RTP queue " << cur_cleared <<
-			" packets discarded for SSRC " << ssrc << " hiSeqTx " << hiSeqTx << " hiSeqAckendl " << hiSeqAck <<
-			" seqNrOfNextRtp " << seqNrOfNextRtp << " seqNrOfLastRtp " << seqNrOfLastRtp << " diff " << pak_diff << std::endl;
+		/*
+		* fprintf instead of iostream, std::cerr is unbuffered and
+		* flushes on every << operator, which is surprisingly expensive
+		*/
+		fprintf(stderr, "%s rtpQueueDelay %g too large 1 %g RTP queue %d"
+			" packets discarded for SSRC %u hiSeqTx %u hiSeqAckendl %u"
+			" seqNrOfNextRtp %d seqNrOfLastRtp %d diff %d\n",
+			parent->logTag, double(rtpQueueDelay), double(time_ntp / 65536.0f), cur_cleared,
+			ssrc, hiSeqTx, hiSeqAck,
+			seqNrOfNextRtp, seqNrOfLastRtp, pak_diff);
 		cleared += cur_cleared;
 		rtpQueueDiscard = true;
 		lossEpoch = true;
