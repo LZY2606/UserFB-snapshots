@@ -529,6 +529,13 @@ type reader struct {
 	// A nil pointer or a stored value of 0 means no limit is enforced,
 	// matching the pre-negotiation and explicitly-unlimited cases.
 	maxFrameSize *atomic.Uint32
+
+	// bodyDestination, when non-nil, is called before a frameBody payload is
+	// read. It returns the slice of exactly size bytes the payload should be
+	// read into directly, letting the channel assemble a message body in its
+	// final contiguous buffer without a per-frame allocation and copy. A nil
+	// result makes the reader allocate a fresh payload buffer.
+	bodyDestination func(channel uint16, size uint32) []byte
 }
 
 type writer struct {
@@ -640,6 +647,11 @@ might see something like this:
 type bodyFrame struct {
 	ChannelId uint16
 	Body      []byte
+
+	// direct is true when Body was read directly into the receiving
+	// Channel's assembly buffer through reader.bodyDestination. The state
+	// machine must adopt it without appending or copying it again.
+	direct bool
 }
 
 func (f *bodyFrame) channel() uint16 { return f.ChannelId }

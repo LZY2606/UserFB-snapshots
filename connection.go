@@ -1059,7 +1059,7 @@ func (c *Connection) dispatchClosed(f frame) {
 // handle on channel 0 (the connection channel).
 func (c *Connection) reader(r io.Reader) {
 	buf := bufio.NewReader(r)
-	frames := &reader{r: buf, maxFrameSize: &c.maxFrameSize}
+	frames := &reader{r: buf, maxFrameSize: &c.maxFrameSize, bodyDestination: c.bodyDestination}
 	conn, haveDeadliner := r.(readDeadliner)
 
 	defer close(c.rpc)
@@ -1082,6 +1082,23 @@ func (c *Connection) reader(r io.Reader) {
 			}
 		}
 	}
+}
+
+// bodyDestination resolves the channel owning a body frame and returns the
+// assembly buffer region its payload should be read into directly. It is
+// called by the frame reader on the connection reader goroutine while reading
+// a frame, before demux; the channel map lookup therefore takes c.m, while
+// the returned channel assembly is only touched by this same goroutine.
+func (c *Connection) bodyDestination(channel uint16, size uint32) []byte {
+	c.m.Lock()
+	ch, ok := c.channels[channel]
+	c.m.Unlock()
+	if !ok {
+		// Unknown channel: let the reader allocate the payload and let
+		// demux route the frame to the closed-channel handler.
+		return nil
+	}
+	return ch.bodyDestination(size)
 }
 
 // Ensures that at least one frame is being sent at the tuned interval with a

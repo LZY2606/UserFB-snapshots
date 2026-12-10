@@ -6,7 +6,6 @@
 package amqp091
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/binary"
 	"errors"
@@ -46,13 +45,6 @@ In realistic implementations where performance is a concern, we would use
 “gathering reads” to avoid doing three separate system calls to read a frame.
 */
 func (r *reader) ReadFrame() (frame frame, err error) {
-	if br, ok := r.r.(*bufio.Reader); ok {
-		var handled bool
-		if frame, handled, err = r.readBuffered(br); handled || err != nil {
-			return
-		}
-	}
-
 	var scratch [7]byte
 
 	if _, err = io.ReadFull(r.r, scratch[:7]); err != nil {
@@ -114,296 +106,6 @@ func (r *reader) ReadFrame() (frame frame, err error) {
 	}
 
 	return
-}
-
-// readBuffered decodes content header, body and heartbeat frames in place when
-// the whole frame is already sitting in the read-ahead buffer, which saves the
-// separate reads and small allocations of the general path. It reports
-// handled=false, without consuming anything, when the frame is not fully
-// buffered yet or is a method frame.
-func (r *reader) readBuffered(br *bufio.Reader) (f frame, handled bool, err error) {
-	if br.Buffered() < frameHeaderSize-1 {
-		return nil, false, nil
-	}
-	hdr, err := br.Peek(frameHeaderSize - 1)
-	if err != nil {
-		return nil, false, nil
-	}
-
-	typ := hdr[0]
-	channel := binary.BigEndian.Uint16(hdr[1:3])
-	size := binary.BigEndian.Uint32(hdr[3:7])
-
-	if typ == frameMethod {
-		return nil, false, nil
-	}
-	if r.maxFrameSize != nil {
-		if max := r.maxFrameSize.Load(); max > 0 && size > (max-frameHeaderSize) {
-			return nil, true, ErrFrameTooLarge
-		}
-	}
-
-	total := int(size) + frameHeaderSize
-	if total < frameHeaderSize || br.Buffered() < total {
-		return nil, false, nil
-	}
-
-	raw, err := br.Peek(total)
-	if err != nil {
-		return nil, false, nil
-	}
-	if raw[total-1] != frameEnd {
-		return nil, true, ErrFrame
-	}
-	payload := raw[frameHeaderSize-1 : total-1]
-
-	switch typ {
-	case frameHeader:
-		if f, err = parseHeaderPayload(channel, payload); err != nil {
-			return nil, true, err
-		}
-	case frameBody:
-		f = &bodyFrame{ChannelId: channel, Body: payload}
-	case frameHeartbeat:
-		if f, err = r.parseHeartbeatFrame(channel, size); err != nil {
-			return nil, true, err
-		}
-	default:
-		return nil, true, ErrFrame
-	}
-
-	if _, err = br.Discard(total); err != nil {
-		return nil, true, err
-	}
-	return f, true, nil
-}
-
-// cursor walks a frame payload that is already in memory.
-type cursor struct {
-	p   []byte
-	err error
-}
-
-func (c *cursor) take(n int) []byte {
-	if c.err != nil {
-		return nil
-	}
-	if n < 0 || n > len(c.p) {
-		c.err = io.ErrUnexpectedEOF
-		c.p = nil
-		return nil
-	}
-	b := c.p[:n:n]
-	c.p = c.p[n:]
-	return b
-}
-
-func (c *cursor) u8() uint8 {
-	if b := c.take(1); b != nil {
-		return b[0]
-	}
-	return 0
-}
-
-func (c *cursor) u16() uint16 {
-	if b := c.take(2); b != nil {
-		return binary.BigEndian.Uint16(b)
-	}
-	return 0
-}
-
-func (c *cursor) u32() uint32 {
-	if b := c.take(4); b != nil {
-		return binary.BigEndian.Uint32(b)
-	}
-	return 0
-}
-
-func (c *cursor) u64() uint64 {
-	if b := c.take(8); b != nil {
-		return binary.BigEndian.Uint64(b)
-	}
-	return 0
-}
-
-func (c *cursor) shortstr() string {
-	return string(c.take(int(c.u8())))
-}
-
-func (c *cursor) longstr() []byte {
-	n := c.u32()
-	if n > (^uint32(0) >> 1) {
-		c.err = ErrSyntax
-		return nil
-	}
-	return c.take(int(n))
-}
-
-func (c *cursor) field(depth int) any {
-	typ := c.u8()
-	if c.err != nil {
-		return nil
-	}
-	switch typ {
-	case 't':
-		return c.u8() != 0
-	case 'B':
-		return c.u8()
-	case 'b':
-		return int8(c.u8())
-	case 's':
-		return int16(c.u16())
-	case 'u':
-		return c.u16()
-	case 'I':
-		return int32(c.u32())
-	case 'i':
-		return c.u32()
-	case 'l':
-		return int64(c.u64())
-	case 'f':
-		return math.Float32frombits(c.u32())
-	case 'd':
-		return math.Float64frombits(c.u64())
-	case 'D':
-		scale := c.u8()
-		return Decimal{Scale: scale, Value: int32(c.u32())}
-	case 'S':
-		return string(c.longstr())
-	case 'T':
-		return time.Unix(int64(c.u64()), 0)
-	case 'x':
-		n := int32(c.u32())
-		if n < 0 {
-			c.err = ErrSyntax
-			return nil
-		}
-		return c.take(int(n))
-	case 'A':
-		return c.array(depth + 1)
-	case 'F':
-		return c.table(depth + 1)
-	case 'V':
-		return nil
-	}
-	c.err = ErrSyntax
-	return nil
-}
-
-func (c *cursor) table(depth int) Table {
-	if depth > maxFieldDepth {
-		c.err = ErrSyntax
-		return nil
-	}
-	nested := cursor{p: c.longstr()}
-	if c.err != nil {
-		return nil
-	}
-	table := make(Table)
-	for len(nested.p) > 0 && nested.err == nil {
-		key := nested.shortstr()
-		value := nested.field(depth)
-		if nested.err != nil {
-			break
-		}
-		if len(table) >= maxContainerElements {
-			nested.err = ErrSyntax
-			break
-		}
-		table[key] = value
-	}
-	if nested.err != nil {
-		c.err = nested.err
-		return nil
-	}
-	return table
-}
-
-func (c *cursor) array(depth int) []any {
-	if depth > maxFieldDepth {
-		c.err = ErrSyntax
-		return nil
-	}
-	nested := cursor{p: c.longstr()}
-	if c.err != nil {
-		return nil
-	}
-	var arr []any
-	for len(nested.p) > 0 && nested.err == nil {
-		v := nested.field(depth)
-		if nested.err != nil {
-			break
-		}
-		if len(arr) >= maxContainerElements {
-			nested.err = ErrSyntax
-			break
-		}
-		arr = append(arr, v)
-	}
-	if nested.err != nil {
-		c.err = nested.err
-		return nil
-	}
-	return arr
-}
-
-func parseHeaderPayload(channel uint16, payload []byte) (frame, error) {
-	c := cursor{p: payload}
-	hf := &headerFrame{ChannelId: channel}
-
-	hf.ClassId = c.u16()
-	hf.weight = c.u16()
-	hf.Size = c.u64()
-	flags := c.u16()
-
-	p := &hf.Properties
-	if hasProperty(flags, flagContentType) {
-		p.ContentType = c.shortstr()
-	}
-	if hasProperty(flags, flagContentEncoding) {
-		p.ContentEncoding = c.shortstr()
-	}
-	if hasProperty(flags, flagHeaders) {
-		p.Headers = c.table(0)
-	}
-	if hasProperty(flags, flagDeliveryMode) {
-		p.DeliveryMode = c.u8()
-	}
-	if hasProperty(flags, flagPriority) {
-		p.Priority = c.u8()
-	}
-	if hasProperty(flags, flagCorrelationId) {
-		p.CorrelationId = c.shortstr()
-	}
-	if hasProperty(flags, flagReplyTo) {
-		p.ReplyTo = c.shortstr()
-	}
-	if hasProperty(flags, flagExpiration) {
-		p.Expiration = c.shortstr()
-	}
-	if hasProperty(flags, flagMessageId) {
-		p.MessageId = c.shortstr()
-	}
-	if hasProperty(flags, flagTimestamp) {
-		p.Timestamp = time.Unix(int64(c.u64()), 0)
-	}
-	if hasProperty(flags, flagType) {
-		p.Type = c.shortstr()
-	}
-	if hasProperty(flags, flagUserId) {
-		p.UserId = c.shortstr()
-	}
-	if hasProperty(flags, flagAppId) {
-		p.AppId = c.shortstr()
-	}
-	if hasProperty(flags, flagReserved1) {
-		p.reserved1 = c.shortstr()
-	}
-
-	if c.err != nil {
-		return nil, c.err
-	}
-	return hf, nil
 }
 
 // readAllocChunk caps how far readBytes allocates ahead of data confirmed
@@ -849,6 +551,24 @@ func (r *reader) parseHeaderFrame(channel uint16, size uint32) (frame frame, err
 func (r *reader) parseBodyFrame(channel uint16, size uint32) (frame frame, err error) {
 	bf := &bodyFrame{
 		ChannelId: channel,
+	}
+
+	// When the channel state machine owns the message body buffer, read the
+	// payload straight into its final contiguous storage. This keeps the body
+	// to a single allocation per message instead of a per-frame buffer plus a
+	// copy and growth chain.
+	if r.bodyDestination != nil {
+		if dst := r.bodyDestination(channel, size); dst != nil {
+			if uint32(len(dst)) != size {
+				return nil, ErrFrame
+			}
+			if _, err = io.ReadFull(r.r, dst); err != nil {
+				return nil, err
+			}
+			bf.Body = dst
+			bf.direct = true
+			return bf, nil
+		}
 	}
 
 	if bf.Body, err = readBytes(r.r, int64(size)); err != nil {

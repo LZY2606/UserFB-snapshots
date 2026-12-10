@@ -120,6 +120,12 @@ type Channel struct {
 	header  *headerFrame
 	body    []byte
 
+	// bodyAssembly is the direct-read destination for the content body
+	// currently being received. When set, the frame reader reads body-frame
+	// payloads straight into its buffer via Channel.bodyDestination instead
+	// of allocating a per-frame body slice that is later copied into body.
+	bodyAssembly *bodyAssembly
+
 	reconnecting sync.Mutex // Mutex for reconnecting channel.
 	lifeCycle    *lifeCycle // The current state of the channel.
 
@@ -633,6 +639,7 @@ func (ch *Channel) recvMethod(f frame) {
 	case *methodFrame:
 		if msg, ok := frame.Method.(messageWithContent); ok {
 			ch.body = make([]byte, 0)
+			ch.bodyAssembly = nil
 			ch.message = msg
 			ch.transition((*Channel).recvHeader)
 			return
@@ -670,6 +677,10 @@ func (ch *Channel) recvHeader(f frame) {
 			ch.transition((*Channel).recvMethod)
 			return
 		}
+		// Allocate the final body buffer according to the declared size,
+		// with the huge-declared-length case bounded by lazy growth. The
+		// frame reader fills it directly.
+		ch.bodyAssembly = newBodyAssembly(frame.Size)
 		ch.transition((*Channel).recvContent)
 
 	case *bodyFrame:
@@ -687,13 +698,30 @@ func (ch *Channel) recvContent(f frame) {
 	switch frame := f.(type) {
 	case *methodFrame:
 		// interrupt content and handle method
+		ch.bodyAssembly = nil
 		ch.recvMethod(f)
 
 	case *headerFrame:
 		// drop and reset
+		ch.bodyAssembly = nil
 		ch.transition((*Channel).recvMethod)
 
 	case *bodyFrame:
+		if frame.direct && ch.bodyAssembly != nil {
+			// The payload was read directly into the assembly buffer by
+			// the frame reader; there is nothing to append or copy.
+			if uint64(ch.bodyAssembly.received()) >= ch.header.Size {
+				body := ch.bodyAssembly.bytes()
+				ch.bodyAssembly = nil
+				ch.message.setContent(ch.header.Properties, body)
+				ch.dispatch(ch.message) // termination state
+				ch.transition((*Channel).recvMethod)
+				return
+			}
+			ch.transition((*Channel).recvContent)
+			return
+		}
+
 		if cap(ch.body) == 0 && uint64(len(frame.Body)) >= ch.header.Size {
 			// The whole content arrived in a single frame: hand the frame's
 			// buffer over as the body instead of copying it again.
@@ -728,6 +756,18 @@ func (ch *Channel) recvContent(f frame) {
 	default:
 		panic("unexpected frame type")
 	}
+}
+
+// bodyDestination returns the assembly-buffer region the frame reader should
+// read the next body-frame payload into directly. It is invoked on the
+// connection reader goroutine, which is also the sole goroutine running the
+// channel frame state machine, so no locking is needed here. A nil result
+// tells the reader to allocate a fresh payload buffer.
+func (ch *Channel) bodyDestination(size uint32) []byte {
+	if ch.bodyAssembly == nil {
+		return nil
+	}
+	return ch.bodyAssembly.next(int(size))
 }
 
 /*
