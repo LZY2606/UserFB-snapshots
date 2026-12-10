@@ -94,6 +94,16 @@ private:
      */
     void discreteCosineTransform (std::vector<T>& inputSignal, const std::size_t numElements);
 
+    /** Calculates the discrete cosine transform (version 2) of an input signal,
+     * performing it in place. The input and accumulation are done in double
+     * precision so that the result does not depend on the magnitude of the
+     * input values (which, for the cepstrum, includes the overall signal gain).
+     *
+     * @param inputSignal a vector containing the input signal
+     * @param numElements the number of elements in the input signal
+     */
+    void discreteCosineTransformHighPrecision (std::vector<double>& inputSignal, const std::size_t numElements);
+
     /** Calculates the triangular filters used in the algorithm. These will be different depending
      * upon the frame size, sampling frequency and number of coefficients and so should be re-calculated
      * should any of those parameters change.
@@ -127,6 +137,11 @@ private:
     /** a vector of vectors to hold the values of the triangular filters */
     std::vector<std::vector<T> > filterBank;
     std::vector<T> dctSignal;
+
+    /** the mel spectrum with full (double) precision, used internally when
+     computing the cepstrum so that its accuracy does not depend on the input
+     gain. The public melSpectrum is a T vector and is left unchanged. */
+    std::vector<double> melSpectrumHighPrecision;
 };
 
 #endif /* defined(__GIST__MFCC__) */

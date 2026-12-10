@@ -106,9 +106,9 @@ TEST_SUITE ("SpectralFlatness")
     TEST_CASE ("AlternateTest")
     {
         CoreFrequencyDomainFeatures<float> fdf;
-        
+
         std::vector<float> testSpectrum (512);
-        
+
         for (int i = 0; i < 512; i++)
         {
             if ((i % 2) == 0)
@@ -116,10 +116,19 @@ TEST_SUITE ("SpectralFlatness")
             else
                 testSpectrum[i] = 0.0;
         }
-        
+
         float r = fdf.spectralFlatness (testSpectrum);
-        
-        CHECK (r == doctest::Approx (0.866025).epsilon (0.001));
+
+        // NOTE: the original implementation added one to every bin before
+        // taking the logarithm, which made the flatness value depend on the
+        // overall gain of the spectrum (and hence contradict the requirement
+        // that it stays constant across input gains). It used to return
+        // 0.866025 here, which is what that gain-dependent formula produces.
+        // The flatness is now computed from the spectral bins themselves
+        // (with exactly-zero bins ignored, as they carry no shape information):
+        // the geometric mean of the non-zero bins is 2 and so is their
+        // arithmetic mean, giving a flatness of 1.
+        CHECK (r == doctest::Approx (1.0).epsilon (0.001));
     }
 }
 

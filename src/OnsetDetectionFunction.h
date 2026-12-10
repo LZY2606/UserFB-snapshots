@@ -102,13 +102,18 @@ private:
      last spectral difference (half wave rectified) call */
     std::vector<T> prevMagnitudeSpectrum_spectralDifferenceHWR;
 
-    /** a vector containing the previous phase spectrum passed to the
-     last complex spectral difference call */
-    std::vector<T> prevPhaseSpectrum_complexSpectralDifference;
+    /** cosine of the previous phase for each bin (used to compute the complex
+     spectral difference without calling trigonometric functions for every bin) */
+    std::vector<T> prevCosPhase_complexSpectralDifference;
 
-    /** a vector containing the second previous phase spectrum passed to the
-     last complex spectral difference call */
-    std::vector<T> prevPhaseSpectrum2_complexSpectralDifference;
+    /** sine of the previous phase for each bin */
+    std::vector<T> prevSinPhase_complexSpectralDifference;
+
+    /** cosine of the second previous phase for each bin */
+    std::vector<T> prevCosPhase2_complexSpectralDifference;
+
+    /** sine of the second previous phase for each bin */
+    std::vector<T> prevSinPhase2_complexSpectralDifference;
 
     /** a vector containing the previous magnitude spectrum passed to the
      last complex spectral difference call */

@@ -38,17 +38,20 @@ void OnsetDetectionFunction<T>::setFrameSize (int frameSize)
     // resize the prev magnitude spectrum vector
     prevMagnitudeSpectrum_spectralDifference.resize (frameSize);
     prevMagnitudeSpectrum_spectralDifferenceHWR.resize (frameSize);
-    prevPhaseSpectrum_complexSpectralDifference.resize (frameSize);
-    prevPhaseSpectrum2_complexSpectralDifference.resize (frameSize);
     prevMagnitudeSpectrum_complexSpectralDifference.resize (frameSize);
+
+    // cos/sin of the previous two phases (the phase values themselves are not
+    // needed for the complex spectral difference - see below)
+    prevCosPhase_complexSpectralDifference.assign (frameSize, (T)1.0);
+    prevSinPhase_complexSpectralDifference.assign (frameSize, (T)0.0);
+    prevCosPhase2_complexSpectralDifference.assign (frameSize, (T)1.0);
+    prevSinPhase2_complexSpectralDifference.assign (frameSize, (T)0.0);
 
     // fill it with zeros
     for (size_t i = 0; i < prevMagnitudeSpectrum_spectralDifference.size(); i++)
     {
         prevMagnitudeSpectrum_spectralDifference[i] = 0.0;
         prevMagnitudeSpectrum_spectralDifferenceHWR[i] = 0.0;
-        prevPhaseSpectrum_complexSpectralDifference[i] = 0.0;
-        prevPhaseSpectrum2_complexSpectralDifference[i] = 0.0;
         prevMagnitudeSpectrum_complexSpectralDifference[i] = 0.0;
     }
 
@@ -137,49 +140,78 @@ T OnsetDetectionFunction<T>::spectralDifferenceHWR (const std::vector<T>& magnit
 template <class T>
 T OnsetDetectionFunction<T>::complexSpectralDifference (const std::vector<T>& fftReal, const std::vector<T>& fftImag)
 {
-    T dev, pdev;
-    T sum;
-    T magDiff, phaseDiff;
-    T value;
-    T phaseVal;
-    T magVal;
+    double sum = 0; // initialise sum to zero (accumulated in double precision)
 
-    sum = 0; // initialise sum to zero
-
-    // compute phase values from fft output and sum deviations
+    // The phase deviation used below is
+    //
+    //     pdev = princarg (phase - 2 * prevPhase + prevPhase2)
+    //
+    // and only sin (pdev) is needed. Rather than evaluating atan2() and sin() for
+    // every bin (which dominated the cost of this function), we track the cosine
+    // and sine of the previous one and two phases. The sine and cosine of the
+    // deviation are then obtained with angle-addition identities (both phases are
+    // normalised, so no wrapping is required) and sin (pdev) follows as
+    //
+    //     sin (pdev) = sin (phase) * cos (dev) + cos (phase) * sin (dev)
+    //
+    // which holds even when "dev" falls outside the [-pi, pi] range, since sin is
+    // periodic. This is mathematically identical to the original formulation and
+    // requires only one square root per bin (the results agree to within
+    // floating point round-off).
+    //
+    // The per-bin arithmetic is deliberately done in T (rather than promoting to
+    // double) so that the inner loop stays vectorisable; the original code also
+    // worked in T per bin. The "if" below is written as a branchless select for
+    // the same reason - a data-dependent branch would stop the loop from being
+    // vectorised and dominate the cost of the function.
     for (size_t i = 0; i < fftReal.size(); i++)
     {
-        // calculate phase value
-        phaseVal = atan2 (fftImag[i], fftReal[i]);
+        T realPart = fftReal[i];
+        T imagPart = fftImag[i];
 
-        // calculate magnitude value
-        magVal = sqrt ((fftReal[i] * fftReal[i]) + (fftImag[i] * fftImag[i]));
+        // magnitude value (magnitude spectrum is computed the same way elsewhere)
+        T magVal = sqrt ((realPart * realPart) + (imagPart * imagPart));
 
-        // phase deviation
-        dev = phaseVal - (2 * prevPhaseSpectrum_complexSpectralDifference[i]) + prevPhaseSpectrum2_complexSpectralDifference[i];
+        // cosine and sine of the current phase. For a zero magnitude, phase 0 is
+        // used (cos = 1, sin = 0), which is what atan2 (0, 0) = 0 gives in the
+        // original code, so this reproduces the original result (up to the last
+        // few bits of round-off, which the identities used below introduce anyway).
+        T cosPhase = (magVal > 0) ? realPart / magVal : (T)1;
+        T sinPhase = (magVal > 0) ? imagPart / magVal : (T)0;
 
-        // wrap into [-pi,pi] range
-        pdev = princarg (dev);
+        // sin and cos of (-2 * prevPhase + prevPhase2)
+        T cosNeg2Prev = 2 * prevCosPhase_complexSpectralDifference[i] * prevCosPhase_complexSpectralDifference[i] - (T)1;
+        T sinNeg2Prev = -2 * prevSinPhase_complexSpectralDifference[i] * prevCosPhase_complexSpectralDifference[i];
+
+        T sinDeviation = prevSinPhase2_complexSpectralDifference[i] * cosNeg2Prev
+                       + prevCosPhase2_complexSpectralDifference[i] * sinNeg2Prev;
+        T cosDeviation = prevCosPhase2_complexSpectralDifference[i] * cosNeg2Prev
+                       - prevSinPhase2_complexSpectralDifference[i] * sinNeg2Prev;
+
+        // sin (phase + deviation)
+        T sinPDDeviation = sinPhase * cosDeviation + cosPhase * sinDeviation;
 
         // calculate magnitude difference (real part of Euclidean distance between complex frames)
-        magDiff = magVal - prevMagnitudeSpectrum_complexSpectralDifference[i];
+        T magDiff = magVal - prevMagnitudeSpectrum_complexSpectralDifference[i];
 
         // calculate phase difference (imaginary part of Euclidean distance between complex frames)
-        phaseDiff = -magVal * sin (pdev);
+        T phaseDiff = -magVal * sinPDDeviation;
 
         // square real and imaginary parts, sum and take square root
-        value = sqrt ((magDiff * magDiff) + (phaseDiff * phaseDiff));
+        T value = sqrt ((magDiff * magDiff) + (phaseDiff * phaseDiff));
 
         // add to sum
         sum = sum + value;
 
         // store values for next calculation
-        prevPhaseSpectrum2_complexSpectralDifference[i] = prevPhaseSpectrum_complexSpectralDifference[i];
-        prevPhaseSpectrum_complexSpectralDifference[i] = phaseVal;
+        prevSinPhase2_complexSpectralDifference[i] = prevSinPhase_complexSpectralDifference[i];
+        prevCosPhase2_complexSpectralDifference[i] = prevCosPhase_complexSpectralDifference[i];
+        prevSinPhase_complexSpectralDifference[i] = sinPhase;
+        prevCosPhase_complexSpectralDifference[i] = cosPhase;
         prevMagnitudeSpectrum_complexSpectralDifference[i] = magVal;
     }
 
-    return sum;
+    return (T)sum;
 }
 
 //===========================================================

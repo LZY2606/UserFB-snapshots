@@ -10,6 +10,7 @@ add_executable (Tests
     Test_CoreFrequencyDomainFeatures.cpp
     Test_CoreTimeDomainFeatures.cpp
     Test_Gist.cpp
+    Test_GainInvariance.cpp
     Test_MFCC.cpp
     Test_OnsetDetectionFunction.cpp
     Test_Pitch.cpp
