@@ -33,12 +33,73 @@ struct b2SensorQueryContext
 // - sensors don't detect shapes on the same body
 
 // Algorithm
-// Query all sensors for overlaps
-// Check against previous overlaps
+// Every sensor overlap is recomputed from a broad-phase query plus an exact distance test.
+// A full pass recomputes every sensor (used on the first step and after a full invalidation).
+// Steady-state steps only recompute sensors that could have changed: a sensor is affected when
+// it is itself a changed shape or when a changed shape currently overlaps it or was listed as an
+// overlap of it. Unaffected sensors keep their previous overlap list untouched, which is already
+// the exact current state.
 
 // Data structures
-// Each sensor has an double buffered array of overlaps
+// Each sensor has a double buffered array of overlaps
 // These overlaps use a shape reference with index and generation
+
+void b2CreateSensorState( b2SensorState* state )
+{
+	state->hostChangedShapes = b2CreateBitSet( 256 );
+	state->workingChangedShapes = b2CreateBitSet( 256 );
+	state->affectedSensors = b2CreateBitSet( 128 );
+	state->forceFullRebuild = true;
+}
+
+void b2DestroySensorState( b2SensorState* state )
+{
+	b2DestroyBitSet( &state->hostChangedShapes );
+	b2DestroyBitSet( &state->workingChangedShapes );
+	b2DestroyBitSet( &state->affectedSensors );
+	memset( state, 0, sizeof( b2SensorState ) );
+}
+
+void b2InvalidateSensorState( b2World* world )
+{
+	b2SensorState* state = &world->sensorState;
+
+	// Force every sensor to be recomputed from scratch on the next pass. Any accumulated change
+	// markers are stale now and get discarded when the pass finishes.
+	state->forceFullRebuild = true;
+	b2SetBitCountAndClear( &state->hostChangedShapes, b2GetIdCapacity( &world->shapeIdPool ) );
+	for ( int i = 0; i < world->workerCount; ++i )
+	{
+		b2SetBitCountAndClear( &world->taskContexts.data[i].sensorChangedShapes,
+							   b2GetIdCapacity( &world->shapeIdPool ) );
+	}
+}
+
+void b2SensorState_MarkShape( b2World* world, int shapeId )
+{
+	// No sensors means no overlap tracking: avoid the bitset write and any growth on busy
+	// sensor-free scenes.
+	if ( world->sensors.count == 0 )
+	{
+		return;
+	}
+
+	B2_ASSERT( 0 <= shapeId );
+	b2SetBitGrow( &world->sensorState.hostChangedShapes, (uint32_t)shapeId );
+}
+
+void b2SensorState_MarkShapeWorker( b2World* world, int workerIndex, int shapeId )
+{
+	if ( world->sensors.count == 0 )
+	{
+		return;
+	}
+
+	B2_ASSERT( 0 <= workerIndex && workerIndex < world->taskContexts.count );
+	B2_ASSERT( 0 <= shapeId );
+	b2BitSet* bitSet = &world->taskContexts.data[workerIndex].sensorChangedShapes;
+	b2SetBitGrow( bitSet, (uint32_t)shapeId );
+}
 
 static bool b2SensorQueryCallback( int proxyId, uint64_t userData, void* context )
 {
@@ -118,72 +179,65 @@ static bool b2SensorQueryCallback( int proxyId, uint64_t userData, void* context
 	return true;
 }
 
-static void b2SensorTask( int startIndex, int endIndex, int threadIndex, void* context )
+// Recompute one sensor's current overlap list from scratch and flag it when the list changed.
+// This is the exact per-sensor work the original full pass performed for every sensor.
+static void b2RecomputeSensor( b2World* world, int sensorIndex, b2SensorTaskContext* taskContext )
 {
-	b2TracyCZoneNC( sensor_task, "Overlap", b2_colorBrown, true );
+	b2Sensor* sensor = b2Array_Get( world->sensors, sensorIndex );
+	b2Shape* sensorShape = b2Array_Get( world->shapes, sensor->shapeId );
 
-	b2World* world = context;
-	b2SensorTaskContext* taskContext = world->sensorTaskContexts.data + threadIndex;
+	// Swap overlap arrays
+	b2Array( b2Visitor ) temp = sensor->overlaps1;
+	sensor->overlaps1 = sensor->overlaps2;
+	sensor->overlaps2 = temp;
+	b2Array_Clear( sensor->overlaps2 );
 
-	B2_ASSERT( startIndex < endIndex );
-
-	b2DynamicTree* trees = world->broadPhase.trees;
-	for ( int sensorIndex = startIndex; sensorIndex < endIndex; ++sensorIndex )
+	// Append sensor hits
+	int hitCount = sensor->hits.count;
+	for ( int i = 0; i < hitCount; ++i )
 	{
-		b2Sensor* sensor = b2Array_Get( world->sensors, sensorIndex );
-		b2Shape* sensorShape = b2Array_Get( world->shapes, sensor->shapeId );
+		b2Array_Push( sensor->overlaps2, sensor->hits.data[i] );
+	}
 
-		// Swap overlap arrays
-		b2Array( b2Visitor ) temp = sensor->overlaps1;
-		sensor->overlaps1 = sensor->overlaps2;
-		sensor->overlaps2 = temp;
-		b2Array_Clear( sensor->overlaps2 );
+	// Clear the hits
+	b2Array_Clear( sensor->hits );
 
-		// Append sensor hits
-		int hitCount = sensor->hits.count;
-		for ( int i = 0; i < hitCount; ++i )
+	b2Body* body = b2Array_Get( world->bodies, sensorShape->bodyId );
+	if ( body->setIndex == b2_disabledSet || sensorShape->enableSensorEvents == false )
+	{
+		if ( sensor->overlaps1.count != 0 )
 		{
-			b2Array_Push( sensor->overlaps2, sensor->hits.data[i] );
+			// This sensor is dropping all overlaps because it has been disabled.
+			b2SetBit( &taskContext->eventBits, sensorIndex );
 		}
+		return;
+	}
 
-		// Clear the hits
-		b2Array_Clear( sensor->hits );
+	b2WorldTransform transform = b2GetBodyTransformQuick( world, body );
 
-		b2Body* body = b2Array_Get( world->bodies, sensorShape->bodyId );
-		if ( body->setIndex == b2_disabledSet || sensorShape->enableSensorEvents == false )
-		{
-			if ( sensor->overlaps1.count != 0 )
-			{
-				// This sensor is dropping all overlaps because it has been disabled.
-				b2SetBit( &taskContext->eventBits, sensorIndex );
-			}
-			continue;
-		}
+	struct b2SensorQueryContext queryContext = {
+		.world = world,
+		.taskContext = taskContext,
+		.sensor = sensor,
+		.sensorShape = sensorShape,
+		.transform = transform,
+	};
 
-		b2WorldTransform transform = b2GetBodyTransformQuick( world, body );
+	B2_ASSERT( sensorShape->sensorIndex == sensorIndex );
+	b2AABB queryBounds = sensorShape->aabb;
 
-		struct b2SensorQueryContext queryContext = {
-			.world = world,
-			.taskContext = taskContext,
-			.sensor = sensor,
-			.sensorShape = sensorShape,
-			.transform = transform,
-		};
+	// Query all trees
+	b2DynamicTree* trees = world->broadPhase.trees;
+	b2DynamicTree_OverlapAABB( trees + 0, queryBounds, sensorShape->filter.maskBits, b2SensorQueryCallback,
+							   &queryContext );
+	b2DynamicTree_OverlapAABB( trees + 1, queryBounds, sensorShape->filter.maskBits, b2SensorQueryCallback,
+							   &queryContext );
+	b2DynamicTree_OverlapAABB( trees + 2, queryBounds, sensorShape->filter.maskBits, b2SensorQueryCallback,
+							   &queryContext );
 
-		B2_ASSERT( sensorShape->sensorIndex == sensorIndex );
-		b2AABB queryBounds = sensorShape->aabb;
-
-		// Query all trees
-		b2DynamicTree_OverlapAABB( trees + 0, queryBounds, sensorShape->filter.maskBits, b2SensorQueryCallback,
-								   &queryContext );
-		b2DynamicTree_OverlapAABB( trees + 1, queryBounds, sensorShape->filter.maskBits, b2SensorQueryCallback,
-								   &queryContext );
-		b2DynamicTree_OverlapAABB( trees + 2, queryBounds, sensorShape->filter.maskBits, b2SensorQueryCallback,
-								   &queryContext );
-
-		// Sort the overlaps to enable finding begin and end events.
-		{
-			b2Visitor* visitors = sensor->overlaps2.data;
+	// Sort the overlaps to enable finding begin and end events.
+	{
+		b2Visitor* visitors = sensor->overlaps2.data;
 #define LESS( i, j ) ( visitors[(int)( i )].shapeId < visitors[(int)( j )].shapeId )
 #define SWAP( i, j )                                                                                                   \
 	do                                                                                                                 \
@@ -194,51 +248,218 @@ static void b2SensorTask( int startIndex, int endIndex, int threadIndex, void* c
 	}                                                                                                                  \
 	while ( 0 )
 
-			QSORT( sensor->overlaps2.count, LESS, SWAP );
+		QSORT( sensor->overlaps2.count, LESS, SWAP );
 
 #undef LESS
 #undef SWAP
-		}
+	}
 
-		// Remove duplicates from overlaps2 (sorted). Duplicates are possible due to the hit events appended earlier.
-		int uniqueCount = 0;
+	// Remove duplicates from overlaps2 (sorted). Duplicates are possible due to the hit events appended earlier.
+	int uniqueCount = 0;
+	int overlapCount = sensor->overlaps2.count;
+	b2Visitor* overlapData = sensor->overlaps2.data;
+	for ( int i = 0; i < overlapCount; ++i )
+	{
+		if ( uniqueCount == 0 || overlapData[i].shapeId != overlapData[uniqueCount - 1].shapeId )
+		{
+			overlapData[uniqueCount] = overlapData[i];
+			uniqueCount += 1;
+		}
+	}
+	sensor->overlaps2.count = uniqueCount;
+
+	int count1 = sensor->overlaps1.count;
+	int count2 = sensor->overlaps2.count;
+	if ( count1 != count2 )
+	{
+		// something changed
+		b2SetBit( &taskContext->eventBits, sensorIndex );
+	}
+	else
+	{
+		for ( int i = 0; i < count1; ++i )
+		{
+			b2Visitor* s1 = sensor->overlaps1.data + i;
+			b2Visitor* s2 = sensor->overlaps2.data + i;
+
+			if ( s1->shapeId != s2->shapeId || s1->generation != s2->generation )
+			{
+				// something changed
+				b2SetBit( &taskContext->eventBits, sensorIndex );
+				break;
+			}
+		}
+	}
+}
+
+// Full pass: recompute every sensor.
+static void b2SensorTask( int startIndex, int endIndex, int threadIndex, void* context )
+{
+	b2TracyCZoneNC( sensor_task, "Overlap", b2_colorBrown, true );
+
+	b2World* world = context;
+	b2SensorTaskContext* taskContext = world->sensorTaskContexts.data + threadIndex;
+
+	B2_ASSERT( startIndex < endIndex );
+
+	for ( int sensorIndex = startIndex; sensorIndex < endIndex; ++sensorIndex )
+	{
+		b2RecomputeSensor( world, sensorIndex, taskContext );
+	}
+
+	b2TracyCZoneEnd( sensor_task );
+}
+
+// Context used while gathering the sensors that a changed shape can affect.
+struct b2SensorMarkContext
+{
+	b2World* world;
+};
+
+// Broad-phase query that flags every sensor overlapping a changed shape's bounds. This catches
+// overlaps that may have begun. The exact overlap decision is left to the sensor recompute, so a
+// conservative mark here only costs an extra recompute, never a wrong event.
+static bool b2SensorMarkCallback( int proxyId, uint64_t userData, void* context )
+{
+	B2_UNUSED( proxyId );
+
+	int shapeId = (int)userData;
+	struct b2SensorMarkContext* markContext = context;
+	b2World* world = markContext->world;
+	b2Shape* shape = b2Array_Get( world->shapes, shapeId );
+
+	if ( shape->sensorIndex != B2_NULL_INDEX )
+	{
+		b2SetBitGrow( &world->sensorState.affectedSensors, (uint32_t)shape->sensorIndex );
+	}
+
+	return true;
+}
+
+// Build the set of sensors whose overlap list can differ this step.
+static void b2GatherAffectedSensors( b2World* world, const b2BitSet* changedShapes )
+{
+	b2SensorState* state = &world->sensorState;
+	b2SetBitCountAndClear( &state->affectedSensors, world->sensors.count );
+
+	struct b2SensorMarkContext markContext = { .world = world };
+	b2DynamicTree* trees = world->broadPhase.trees;
+	const b2Shape* shapes = world->shapes.data;
+	const b2AABB* fatAABBs = world->fatAABBs.data;
+
+	uint32_t blockCount = changedShapes->blockCount;
+	for ( uint32_t k = 0; k < blockCount; ++k )
+	{
+		uint64_t word = changedShapes->bits[k];
+		while ( word != 0 )
+		{
+			uint32_t ctz = b2CTZ64( word );
+			int shapeId = (int)( 64 * k + ctz );
+
+			// The slot may have been freed (and possibly recycled) after it was marked. Only live
+			// shapes own a proxy and current bounds; freed ids are covered by the overlap scan below.
+			if ( shapeId >= world->shapes.count || shapes[shapeId].id != shapeId )
+			{
+				word = word & ( word - 1 );
+				continue;
+			}
+
+			const b2Shape* shape = shapes + shapeId;
+
+			// A changed sensor always recomputes itself.
+			if ( shape->sensorIndex != B2_NULL_INDEX )
+			{
+				b2SetBitGrow( &state->affectedSensors, (uint32_t)shape->sensorIndex );
+			}
+
+			// Sensors currently overlapping the changed shape's broad-phase bounds. Using the fat
+			// AABB and an all-ones mask keeps this conservative.
+			b2AABB bounds = fatAABBs[shapeId];
+			for ( int t = 0; t < b2_bodyTypeCount; ++t )
+			{
+				b2DynamicTree_OverlapAABB( trees + t, bounds, ~(uint64_t)0, b2SensorMarkCallback, &markContext );
+			}
+
+			word = word & ( word - 1 );
+		}
+	}
+
+	// Sensors that currently list a changed shape. This catches overlaps that may have ended,
+	// including teleports where the shape's new bounds no longer reach the sensor.
+	int sensorCount = world->sensors.count;
+	for ( int sensorIndex = 0; sensorIndex < sensorCount; ++sensorIndex )
+	{
+		b2Sensor* sensor = world->sensors.data + sensorIndex;
 		int overlapCount = sensor->overlaps2.count;
-		b2Visitor* overlapData = sensor->overlaps2.data;
+		const b2Visitor* visitors = sensor->overlaps2.data;
 		for ( int i = 0; i < overlapCount; ++i )
 		{
-			if ( uniqueCount == 0 || overlapData[i].shapeId != overlapData[uniqueCount - 1].shapeId )
+			if ( b2GetBit( changedShapes, (uint32_t)visitors[i].shapeId ) )
 			{
-				overlapData[uniqueCount] = overlapData[i];
-				uniqueCount += 1;
+				b2SetBitGrow( &state->affectedSensors, (uint32_t)sensorIndex );
+				break;
 			}
 		}
-		sensor->overlaps2.count = uniqueCount;
+	}
+}
 
-		int count1 = sensor->overlaps1.count;
-		int count2 = sensor->overlaps2.count;
-		if ( count1 != count2 )
-		{
-			// something changed
-			b2SetBit( &taskContext->eventBits, sensorIndex );
-		}
-		else
-		{
-			for ( int i = 0; i < count1; ++i )
-			{
-				b2Visitor* s1 = sensor->overlaps1.data + i;
-				b2Visitor* s2 = sensor->overlaps2.data + i;
+// Incremental pass: recompute only the affected sensors within the assigned range.
+static void b2SensorIncrementalTask( int startIndex, int endIndex, int threadIndex, void* context )
+{
+	b2TracyCZoneNC( sensor_task, "Overlap Incremental", b2_colorBrown, true );
 
-				if ( s1->shapeId != s2->shapeId || s1->generation != s2->generation )
-				{
-					// something changed
-					b2SetBit( &taskContext->eventBits, sensorIndex );
-					break;
-				}
-			}
+	b2World* world = context;
+	b2SensorTaskContext* taskContext = world->sensorTaskContexts.data + threadIndex;
+	const b2BitSet* affected = &world->sensorState.affectedSensors;
+
+	B2_ASSERT( startIndex < endIndex );
+
+	for ( int sensorIndex = startIndex; sensorIndex < endIndex; ++sensorIndex )
+	{
+		if ( b2GetBit( affected, (uint32_t)sensorIndex ) )
+		{
+			b2RecomputeSensor( world, sensorIndex, taskContext );
 		}
 	}
 
 	b2TracyCZoneEnd( sensor_task );
+}
+
+// Union the per-worker changed shape bitsets with the host (between-step) bitset.
+static void b2CollectChangedShapes( b2World* world )
+{
+	b2SensorState* state = &world->sensorState;
+	int shapeCapacity = b2GetIdCapacity( &world->shapeIdPool );
+	uint32_t blockCount = (uint32_t)( ( shapeCapacity + 63 ) / 64 );
+
+	// Grow every change bitset to the full shape id range without clearing existing bits.
+	if ( state->hostChangedShapes.blockCount < blockCount )
+	{
+		b2GrowBitSet( &state->hostChangedShapes, blockCount );
+	}
+	if ( state->workingChangedShapes.blockCount < blockCount )
+	{
+		b2GrowBitSet( &state->workingChangedShapes, blockCount );
+	}
+	for ( int i = 0; i < world->workerCount; ++i )
+	{
+		b2BitSet* workerSet = &world->taskContexts.data[i].sensorChangedShapes;
+		if ( workerSet->blockCount < blockCount )
+		{
+			b2GrowBitSet( workerSet, blockCount );
+		}
+	}
+
+	b2BitSet* working = &state->workingChangedShapes;
+	for ( uint32_t k = 0; k < blockCount; ++k )
+	{
+		uint64_t bits = state->hostChangedShapes.bits[k];
+		for ( int i = 0; i < world->workerCount; ++i )
+		{
+			bits |= world->taskContexts.data[i].sensorChangedShapes.bits[k];
+		}
+		working->bits[k] = bits;
+	}
 }
 
 void b2BeginSensors( b2World* world )
@@ -256,9 +477,34 @@ void b2BeginSensors( b2World* world )
 		b2SetBitCountAndClear( &world->sensorTaskContexts.data[i].eventBits, sensorCount );
 	}
 
-	// Parallel-for sensors overlaps
+	b2SensorState* state = &world->sensorState;
+
+	// A full pass recomputes every sensor once (sensorCount broad-phase queries). The incremental
+	// pass instead pays one broad-phase query per changed shape to find the affected sensors, then
+	// recomputes only those. When changed shapes outnumber the sensors themselves, the gather cannot
+	// possibly save work and just adds queries, so fall back to a full recompute. This keeps busy
+	// scenes with few sensors (e.g. a moving pile beside a handful of trigger zones) at the original
+	// full-pass cost.
+	if ( state->forceFullRebuild )
+	{
+		b2StageParallelFor( world, b2_taskSensors, &b2SensorTask, sensorCount, 16, world );
+		return;
+	}
+
+	b2CollectChangedShapes( world );
+
+	int changedCount = b2CountSetBits( &state->workingChangedShapes );
+	if ( changedCount >= sensorCount )
+	{
+		// Incremental gathering would run at least as many queries as a full pass.
+		b2StageParallelFor( world, b2_taskSensors, &b2SensorTask, sensorCount, 16, world );
+		return;
+	}
+
+	b2GatherAffectedSensors( world, &state->workingChangedShapes );
+
 	int minRange = 16;
-	b2StageParallelFor( world, b2_taskSensors, &b2SensorTask, sensorCount, minRange, world );
+	b2StageParallelFor( world, b2_taskSensors, &b2SensorIncrementalTask, sensorCount, minRange, world );
 }
 
 void b2EndSensors( b2World* world )
@@ -375,6 +621,17 @@ void b2EndSensors( b2World* world )
 			// Clear the smallest set bit
 			word = word & ( word - 1 );
 		}
+	}
+
+	// The changed shape sets have been consumed. Clear them so markers accumulate a fresh set for
+	// the next step. The full-rebuild flag is cleared after the first complete pass.
+	b2SensorState* state = &world->sensorState;
+	state->forceFullRebuild = false;
+	b2SetBitCountAndClear( &state->hostChangedShapes, b2GetIdCapacity( &world->shapeIdPool ) );
+	for ( int i = 0; i < world->workerCount; ++i )
+	{
+		b2SetBitCountAndClear( &world->taskContexts.data[i].sensorChangedShapes,
+							   b2GetIdCapacity( &world->shapeIdPool ) );
 	}
 
 	b2TracyCZoneEnd( sensor_state );

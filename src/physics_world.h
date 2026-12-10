@@ -54,6 +54,10 @@ typedef struct b2TaskContext
 	// Used to put islands to sleep
 	b2BitSet awakeIslandBitSet;
 
+	// Sensor incremental pass: shapes on bodies that moved this step. One bitset per worker so
+	// the finalize tasks can mark shapes without atomics.
+	b2BitSet sensorChangedShapes;
+
 	// Per worker split island candidate
 	float splitSleepTime;
 	int splitIslandId;
@@ -122,6 +126,9 @@ typedef struct b2World
 
 	// This is a dense array of sensor data.
 	b2Array( b2Sensor ) sensors;
+
+	// Incremental sensor overlap change tracking.
+	b2SensorState sensorState;
 
 	// Per thread storage
 	b2Array( b2TaskContext ) taskContexts;

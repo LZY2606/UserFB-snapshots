@@ -440,6 +440,9 @@ static void b2DestroyShapeInternal( b2World* world, b2Shape* shape, b2Body* body
 
 	body->shapeCount -= 1;
 
+	// The proxy is about to leave the broad-phase, so sensors listing this shape must update.
+	b2SensorState_MarkShape( world, shape->id );
+
 	// Remove from broad-phase.
 	b2DestroyShapeProxy( shape, &world->broadPhase );
 
@@ -1205,6 +1208,9 @@ void b2CreateShapeProxy( b2World* world, b2Shape* shape, b2BodyType type,
 		b2BroadPhase_CreateProxy( &world->broadPhase, type, *fatAABB, shape->filter.categoryBits,
 								  shape->id, forcePairCreation );
 	B2_ASSERT( B2_PROXY_TYPE( shape->proxyKey ) < b2_bodyTypeCount );
+
+	// A new or recreated proxy can change every sensor overlap involving this shape.
+	b2SensorState_MarkShape( world, shape->id );
 }
 
 void b2DestroyShapeProxy( b2Shape* shape, b2BroadPhase* bp )
@@ -1514,6 +1520,9 @@ static void b2ResetProxy( b2World* world, b2Shape* shape, bool destroyProxy )
 		b2AABB* fatAABB = world->fatAABBs.data + shapeId;
 		b2UpdateShapeAABBs( shape, fatAABB, transform, proxyType );
 
+		// Filter, geometry, or bounds changed: every sensor overlap involving this shape is stale.
+		b2SensorState_MarkShape( world, shapeId );
+
 		if ( destroyProxy )
 		{
 			b2BroadPhase_DestroyProxy( &world->broadPhase, shape->proxyKey );
@@ -1578,6 +1587,9 @@ void b2Shape_EnableSensorEvents( b2ShapeId shapeId, bool flag )
 
 	b2Shape* shape = b2GetShape( world, shapeId );
 	shape->enableSensorEvents = flag;
+
+	// Toggling sensor events changes this shape's participation in every sensor overlap.
+	b2SensorState_MarkShape( world, shape->id );
 }
 
 bool b2Shape_AreSensorEventsEnabled( b2ShapeId shapeId )

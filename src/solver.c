@@ -763,10 +763,20 @@ static void b2FinalizeBodiesTask( int startIndex, int endIndex, int workerIndex,
 		// Update shapes AABBs
 		b2WorldTransform transform = sim->transform;
 		bool isFast = ( sim->flags & b2_isFast ) != 0;
+		// The incremental sensor pass only exists when the world has sensors. Skip the per-shape
+		// marker writes entirely otherwise so sensor-free busy scenes keep their original cost.
+		bool trackSensors = world->sensors.count > 0;
 		int shapeId = body->headShapeId;
 		while ( shapeId != B2_NULL_INDEX )
 		{
 			b2Shape* shape = b2Array_Get( world->shapes, shapeId );
+
+			// Every shape on an awake body may have moved this step, including motion that stays
+			// inside the current fat AABB. Mark it so the incremental sensor pass rechecks it.
+			if ( trackSensors )
+			{
+				b2SensorState_MarkShapeWorker( world, workerIndex, shapeId );
+			}
 
 			if ( isFast )
 			{

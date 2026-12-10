@@ -123,6 +123,19 @@ struct b2DynamicTree
 	/// refitting. The order can be disrupted by proxy creation.
 	bool dfsOrdered;
 
+	/// Number of leaf insert/remove structural operations since the last full rebuild. A full
+	/// rebuild reclaims free-list holes and rebalances, so this counts drift that an in-place
+	/// refit cannot fix.
+	int structuralChangeCount;
+
+	/// Number of moved-marker notifications since the last rebuild/refit. An upper bound on the
+	/// number of leaves whose bounds changed, used to decide when a full rebuild is worthwhile.
+	int movedMarkCount;
+
+	/// Steps taken since the last full rebuild. Forces periodic rebalancing even when the scene
+	/// only moves proxies without structural changes.
+	int stepsSinceRebuild;
+
 };
 
 B2_FORCE_INLINE bool b2IsLeaf( const b2TreeNode* node )
@@ -189,6 +202,12 @@ void b2DynamicTree_EnlargeProxy( b2DynamicTree* tree, int proxyId, b2AABB aabb )
 
 /// Rebuild the tree while retaining subtrees that haven't changed. Returns the number of boxes sorted.
 int b2DynamicTree_Rebuild( b2DynamicTree* tree, bool fullBuild );
+
+/// Adaptive per-step maintenance. When the tree is ordered and only a small fraction of its
+/// leaves/topology changed, the bounds are refitted in place and the moved flags are cleared,
+/// avoiding the full node-array reorder of b2DynamicTree_Rebuild. Otherwise a full rebuild runs
+/// to rebalance and reclaim free-list holes. Returns true when a full rebuild ran.
+bool b2DynamicTree_RefitOrRebuild( b2DynamicTree* tree, bool fullBuild );
 
 void b2DynamicTree_MarkProxyMovedSerial( b2DynamicTree* tree, int proxyId );
 void b2DynamicTree_MarkProxyMoved( b2DynamicTree* tree, int proxyId, b2AABB aabb );

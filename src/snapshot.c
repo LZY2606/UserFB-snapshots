@@ -978,7 +978,15 @@ bool b2World_RestoreFromSnapshot( b2WorldId worldId, const uint8_t* image, int s
 	// unusable and the caller must destroy it.
 	b2FreeLiveSimElements( world );
 
-	return b2DeserializeIntoShell( r, world );
+	bool ok = b2DeserializeIntoShell( r, world );
+	if ( ok )
+	{
+		// The restored overlap lists are valid, but the change markers tracked shape ids from the
+		// pre-restore world. Rebuild every sensor once to resynchronize the incremental state.
+		b2InvalidateSensorState( world );
+	}
+
+	return ok;
 }
 
 int b2World_GetSnapshot( b2WorldId worldId, uint8_t* image, int capacity )

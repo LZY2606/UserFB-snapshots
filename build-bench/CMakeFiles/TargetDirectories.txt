@@ -1,0 +1,13 @@
+/Users/lzy/pro/UserFB/workspace/C01014/attempts/20261210T163154056448Z/repo/build-bench/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/C01014/attempts/20261210T163154056448Z/repo/build-bench/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/C01014/attempts/20261210T163154056448Z/repo/build-bench/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/C01014/attempts/20261210T163154056448Z/repo/build-bench/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/C01014/attempts/20261210T163154056448Z/repo/build-bench/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/C01014/attempts/20261210T163154056448Z/repo/build-bench/CMakeFiles/install/strip.dir
+/Users/lzy/pro/UserFB/workspace/C01014/attempts/20261210T163154056448Z/repo/build-bench/src/CMakeFiles/box2d.dir
+/Users/lzy/pro/UserFB/workspace/C01014/attempts/20261210T163154056448Z/repo/build-bench/src/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/C01014/attempts/20261210T163154056448Z/repo/build-bench/src/CMakeFiles/rebuild_cache.dir
+/Users/lzy/pro/UserFB/workspace/C01014/attempts/20261210T163154056448Z/repo/build-bench/src/CMakeFiles/list_install_components.dir
+/Users/lzy/pro/UserFB/workspace/C01014/attempts/20261210T163154056448Z/repo/build-bench/src/CMakeFiles/install.dir
+/Users/lzy/pro/UserFB/workspace/C01014/attempts/20261210T163154056448Z/repo/build-bench/src/CMakeFiles/install/local.dir
+/Users/lzy/pro/UserFB/workspace/C01014/attempts/20261210T163154056448Z/repo/build-bench/src/CMakeFiles/install/strip.dir

@@ -116,6 +116,7 @@ static void b2CreateWorkerContexts( b2World* world )
 		world->taskContexts.data[i].jointStateBitSet = b2CreateBitSet( 1024 );
 		world->taskContexts.data[i].enlargedSimBitSet = b2CreateBitSet( 256 );
 		world->taskContexts.data[i].awakeIslandBitSet = b2CreateBitSet( 256 );
+		world->taskContexts.data[i].sensorChangedShapes = b2CreateBitSet( 256 );
 		world->taskContexts.data[i].splitIslandId = B2_NULL_INDEX;
 
 		world->sensorTaskContexts.data[i].eventBits = b2CreateBitSet( 128 );
@@ -133,6 +134,7 @@ static void b2DestroyWorkerContexts( b2World* world )
 		b2DestroyBitSet( &world->taskContexts.data[i].jointStateBitSet );
 		b2DestroyBitSet( &world->taskContexts.data[i].enlargedSimBitSet );
 		b2DestroyBitSet( &world->taskContexts.data[i].awakeIslandBitSet );
+		b2DestroyBitSet( &world->taskContexts.data[i].sensorChangedShapes );
 
 		b2DestroyBitSet( &world->sensorTaskContexts.data[i].eventBits );
 	}
@@ -237,6 +239,7 @@ b2WorldId b2CreateWorld( const b2WorldDef* def )
 	b2Array_CreateN( world->islands, b2MaxInt( 16, def->capacity.dynamicBodyCount ) );
 
 	b2Array_CreateN( world->sensors, 4 );
+	b2CreateSensorState( &world->sensorState );
 
 	b2Array_CreateN( world->bodyMoveEvents, 4 );
 	b2Array_CreateN( world->sensorBeginEvents, 4 );
@@ -397,6 +400,7 @@ void b2DestroyWorld( b2WorldId worldId )
 	}
 
 	b2Array_Destroy( world->sensors );
+	b2DestroySensorState( &world->sensorState );
 
 	b2Array_Destroy( world->bodies );
 	b2Array_Destroy( world->shapes );
@@ -3499,6 +3503,9 @@ void b2World_SetCustomFilterCallback( b2WorldId worldId, b2CustomFilterCallbackF
 
 	world->customFilterFcn = fcn;
 	world->customFilterContext = context;
+
+	// The filter result for unchanged shape pairs can change, so cached overlaps are stale.
+	b2InvalidateSensorState( world );
 }
 
 void b2World_SetPreSolveCallback( b2WorldId worldId, b2PreSolveCallbackFcn* preSolveFcn,

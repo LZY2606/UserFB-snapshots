@@ -1,0 +1,10 @@
+{
+	"InstallScripts" : 
+	[
+		"/Users/lzy/pro/UserFB/workspace/C01014/attempts/20261210T163154056448Z/repo/build-test/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/C01014/attempts/20261210T163154056448Z/repo/build-test/src/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/C01014/attempts/20261210T163154056448Z/repo/build-test/shared/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/C01014/attempts/20261210T163154056448Z/repo/build-test/test/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

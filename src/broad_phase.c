@@ -573,8 +573,11 @@ static void b2UpdateTreesTask( void* context )
 	b2TracyCZoneNC( tree_task, "Rebuild BVH", b2_colorFireBrick, true );
 
 	b2World* world = context;
-	b2DynamicTree_Rebuild( world->broadPhase.trees + b2_dynamicBody, false );
-	b2DynamicTree_Rebuild( world->broadPhase.trees + b2_kinematicBody, false );
+
+	// Adaptive maintenance: refit in place on low-churn steps, full rebuild when the tree has
+	// drifted enough to warrant rebalancing.
+	b2DynamicTree_RefitOrRebuild( world->broadPhase.trees + b2_dynamicBody, false );
+	b2DynamicTree_RefitOrRebuild( world->broadPhase.trees + b2_kinematicBody, false );
 
 	b2TracyCZoneEnd( tree_task );
 }

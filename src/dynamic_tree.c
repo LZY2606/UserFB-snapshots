@@ -508,6 +508,9 @@ static void b2InsertLeaf( b2DynamicTree* tree, b2AABB aabb, int proxyId, bool mo
 		return;
 	}
 
+	// A leaf is being attached below a newly allocated pair, which changes the topology.
+	tree->structuralChangeCount += 1;
+
 	int sibling = b2FindBestSibling( tree, aabb );
 
 	// The sibling's position becomes the new parent. The sibling moves down into a new pair
@@ -558,6 +561,9 @@ static void b2RemoveLeaf( b2DynamicTree* tree, int proxyId )
 		nodes[B2_ROOT_NODE] = b2MakeEmptyNode();
 		return;
 	}
+
+	// Removing a leaf frees a sibling pair and rewires the topology.
+	tree->structuralChangeCount += 1;
 
 	// The sibling takes the parent's position and the pair is freed. This keeps the order,
 	// the sibling only moves down.
@@ -646,6 +652,8 @@ void b2DynamicTree_EnlargeProxy( b2DynamicTree* tree, int proxyId, b2AABB aabb )
 
 	// Caller must ensure this
 	B2_VALIDATE( b2AABB_Contains( node->aabb, aabb ) == false );
+
+	tree->movedMarkCount += 1;
 
 	node->aabb = aabb;
 	node->flagIndex |= B2_MOVED_NODE;
@@ -1896,10 +1904,57 @@ int b2DynamicTree_Rebuild( b2DynamicTree* tree, bool fullBuild )
 	tree->pairFreeList = B2_NULL_INDEX;
 	tree->dfsOrdered = true;
 
+	// A full rebuild absorbs all structural and moved drift.
+	tree->structuralChangeCount = 0;
+	tree->movedMarkCount = 0;
+	tree->stepsSinceRebuild = 0;
+
 	b2DynamicTree_Validate( tree );
 	b2DynamicTree_ValidateNoMoved( tree );
 
 	return leafCount;
+}
+
+// Thresholds for the adaptive maintenance. They deliberately only steer the cost/quality tradeoff
+// for internal tree structure; broad-phase results never depend on that structure.
+#define B2_REBUILD_MOVE_FRACTION 0.10f
+#define B2_REBUILD_STRUCTURAL_FRACTION 0.05f
+// Long-term safety net only: real churn is caught by the move/structural thresholds above. A high
+// limit lets nearly stationary worlds (a handful of movers among tens of thousands of proxies)
+// stay on the cheap in-place path without accumulating measurable tree-quality drift.
+#define B2_REBUILD_MAX_STEPS 512
+
+bool b2DynamicTree_RefitOrRebuild( b2DynamicTree* tree, bool fullBuild )
+{
+	int proxyCount = tree->proxyCount;
+	if ( proxyCount == 0 )
+	{
+		tree->stepsSinceRebuild = 0;
+		return false;
+	}
+
+	tree->stepsSinceRebuild += 1;
+
+	// Full builds are required when explicitly requested, when the node layout has been scrambled
+	// by incremental insertion/removal, or when drift since the last rebuild would degrade query
+	// quality enough that a rebalance pays for itself.
+	bool needsOrdering = fullBuild || tree->dfsOrdered == false;
+	bool tooManyStructural = tree->structuralChangeCount > B2_REBUILD_STRUCTURAL_FRACTION * proxyCount;
+	bool tooManyMoved = tree->movedMarkCount > B2_REBUILD_MOVE_FRACTION * proxyCount;
+	bool overdue = tree->stepsSinceRebuild >= B2_REBUILD_MAX_STEPS;
+
+	if ( needsOrdering || tooManyStructural || tooManyMoved || overdue )
+	{
+		b2DynamicTree_Rebuild( tree, fullBuild );
+		return true;
+	}
+
+	// Low churn: keep the topology. The bounds were already refitted in place by the bullet/finalize
+	// stage after the solver moved the proxies, so the only remaining job is to clear the moved
+	// flags that pair generation and the rebuild rely on. This traverses just the marked subtrees.
+	b2DynamicTree_ClearMoved( tree );
+	tree->movedMarkCount = 0;
+	return false;
 }
 
 // Set the moved flag on the ancestors of the proxy. Serial use case.
@@ -1913,6 +1968,8 @@ void b2DynamicTree_MarkProxyMovedSerial( b2DynamicTree* tree, int proxyId )
 	int index = tree->proxies[proxyId].node;
 	B2_VALIDATE( 0 <= index && index < tree->nodeEnd );
 	B2_VALIDATE( b2IsLeaf( nodes + index ) );
+
+	tree->movedMarkCount += 1;
 
 	while ( index != B2_NULL_INDEX )
 	{
@@ -1939,6 +1996,8 @@ void b2DynamicTree_MarkProxyMoved( b2DynamicTree* tree, int proxyId, b2AABB aabb
 	// This is not raced since it is the leaf.
 	node->aabb = aabb;
 	node->flagIndex |= B2_MOVED_NODE;
+
+	tree->movedMarkCount += 1;
 
 	index = parents[index];
 	while ( index != B2_NULL_INDEX )

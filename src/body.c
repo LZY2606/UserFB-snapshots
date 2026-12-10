@@ -378,6 +378,9 @@ void b2DestroyBody( b2BodyId bodyId )
 			b2DestroySensor( world, shape );
 		}
 
+		// The proxy is about to leave the broad-phase, so sensors listing this shape must update.
+		b2SensorState_MarkShape( world, shape->id );
+
 		b2DestroyShapeProxy( shape, &world->broadPhase );
 
 		// Return shape to free list.
@@ -757,6 +760,13 @@ void b2Body_SetTransform( b2BodyId bodyId, b2Pos position, b2Rot rotation )
 		b2Shape* shape = b2Array_Get( world->shapes, shapeId );
 		b2AABB aabb = b2ComputeFatShapeAABB( shape, transform, speculativeDistance );
 		shape->aabb = aabb;
+
+		// The body moved without waking, so sensor overlaps can change even when the fat AABB
+		// still contains the new bounds. Mark unconditionally while the shape is in the broad-phase.
+		if ( shape->proxyKey != B2_NULL_INDEX )
+		{
+			b2SensorState_MarkShape( world, shapeId );
+		}
 
 		b2AABB* shapeFatAABB = world->fatAABBs.data + shapeId;
 		if ( b2AABB_Contains( *shapeFatAABB, aabb ) == false )
@@ -1811,6 +1821,9 @@ void b2Body_Disable( b2BodyId bodyId )
 	{
 		b2Shape* shape = b2Array_Get( world->shapes, shapeId );
 		shapeId = shape->nextShapeId;
+
+		// Disabling drops the proxy, so every sensor overlap involving these shapes must update.
+		b2SensorState_MarkShape( world, shape->id );
 		b2DestroyShapeProxy( shape, &world->broadPhase );
 	}
 
