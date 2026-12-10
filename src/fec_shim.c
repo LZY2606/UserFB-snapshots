@@ -28,15 +28,24 @@ void *init_rs_char(int symbol_size, int primitive_polynomial,
     shim->msg_length = shim->block_length - number_roots;
     shim->rs = correct_reed_solomon_create(primitive_polynomial,
                                            first_consecutive_root, root_gap, number_roots);
+    if (!shim->rs) {
+        free(shim);
+        return NULL;
+    }
     shim->msg_out = malloc(shim->block_length);
-    shim->erasures = malloc(number_roots);
+    shim->erasures = malloc(number_roots ? number_roots : 1);
 
     return shim;
 }
 
 void free_rs_char(void *rs) {
     reed_solomon_shim *shim = (reed_solomon_shim *)rs;
-    correct_reed_solomon_destroy(shim->rs);
+    if (!shim) {
+        return;
+    }
+    if (shim->rs) {
+        correct_reed_solomon_destroy(shim->rs);
+    }
     free(shim->msg_out);
     free(shim->erasures);
     free(shim);

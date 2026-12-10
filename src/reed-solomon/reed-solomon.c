@@ -11,23 +11,113 @@ static polynomial_t reed_solomon_build_generator(field_t field, unsigned int nro
     return polynomial_create_from_roots(field, nroots, roots);
 }
 
-correct_reed_solomon *correct_reed_solomon_create(field_operation_t primitive_polynomial, field_logarithm_t first_consecutive_root, field_logarithm_t generator_root_gap, size_t num_roots) {
+// Validate that primitive_polynomial is an 8-degree primitive polynomial of
+// GF(2^8): it must have the x^8 term and no higher terms, and the field
+// generator x (the byte 0x02 in the exp table) must have multiplicative order
+// exactly 255. The latter also implies irreducibility.
+static bool reed_solomon_primitive_polynomial_valid(field_operation_t primitive_polynomial) {
+    if (primitive_polynomial < 0x100 || primitive_polynomial > 0x1ff) {
+        return false;
+    }
+
+    field_t field = field_create(primitive_polynomial);
+    bool primitive = (field.exp[255] == 1);
+    if (primitive) {
+        for (unsigned int i = 1; i < 255; i++) {
+            if (field.exp[i] == 1) {
+                // x returned to 1 before its full 255-step cycle
+                primitive = false;
+                break;
+            }
+        }
+    }
+    field_destroy(field);
+    return primitive;
+}
+
+// gcd(gap, 255) must be 1 so that the generator roots stay distinct and the
+// coordinate mapping between wire positions and root powers is invertible.
+static bool reed_solomon_root_gap_valid(unsigned int gap) {
+    if (gap == 0 || gap >= 255) {
+        return false;
+    }
+    unsigned int a = gap;
+    unsigned int b = 255;
+    while (b != 0) {
+        unsigned int r = a % b;
+        a = b;
+        b = r;
+    }
+    return a == 1;
+}
+
+correct_reed_solomon *correct_reed_solomon_create(uint16_t primitive_polynomial,
+                                                  uint8_t first_consecutive_root,
+                                                  uint8_t generator_root_gap,
+                                                  size_t num_roots) {
+    // The code is an 8-bit-symbol Reed-Solomon code with at most 254 parity
+    // roots (a (255, 255-num_roots) code). Zero roots has no meaning and
+    // 255 roots leaves no message symbols; both must be rejected before any
+    // allocation or arithmetic happens.
+    if (num_roots == 0 || num_roots >= 255) {
+        return NULL;
+    }
+    if (!reed_solomon_root_gap_valid(generator_root_gap)) {
+        return NULL;
+    }
+    if (!reed_solomon_primitive_polynomial_valid((field_operation_t)primitive_polynomial)) {
+        return NULL;
+    }
+
     correct_reed_solomon *rs = calloc(1, sizeof(correct_reed_solomon));
-    rs->field = field_create(primitive_polynomial);
+    if (!rs) {
+        return NULL;
+    }
+    rs->field = field_create((field_operation_t)primitive_polynomial);
 
     rs->block_length = 255;
     rs->min_distance = num_roots;
     rs->message_length = rs->block_length - rs->min_distance;
 
-    rs->first_consecutive_root = first_consecutive_root;
-    rs->generator_root_gap = generator_root_gap;
+    rs->first_consecutive_root = (field_logarithm_t)first_consecutive_root;
+    rs->generator_root_gap = (field_logarithm_t)generator_root_gap;
 
     rs->generator_roots = malloc(rs->min_distance * sizeof(field_element_t));
+    rs->mul_table = malloc(256u * 256u * sizeof(field_element_t));
+    if (!rs->generator_roots || !rs->mul_table) {
+        free(rs->generator_roots);
+        free(rs->mul_table);
+        field_destroy(rs->field);
+        free(rs);
+        return NULL;
+    }
 
-    rs->generator = reed_solomon_build_generator(rs->field, rs->min_distance, rs->first_consecutive_root, rs->generator_root_gap, rs->generator, rs->generator_roots);
+    // Build the direct multiplication table used by the decode hot loops.
+    for (unsigned int a = 0; a < 256; a++) {
+        for (unsigned int b = 0; b < 256; b++) {
+            rs->mul_table[a * 256u + b] =
+                field_mul(rs->field, (field_element_t)a, (field_element_t)b);
+        }
+    }
+
+    rs->generator = reed_solomon_build_generator(rs->field, (unsigned int)rs->min_distance,
+                                                 rs->first_consecutive_root,
+                                                 (unsigned int)rs->generator_root_gap,
+                                                 rs->generator, rs->generator_roots);
 
     rs->encoded_polynomial = polynomial_create(rs->block_length - 1);
     rs->encoded_remainder = polynomial_create(rs->block_length - 1);
+    if (!rs->generator.coeff || !rs->encoded_polynomial.coeff ||
+        !rs->encoded_remainder.coeff) {
+        polynomial_destroy(rs->generator);
+        polynomial_destroy(rs->encoded_polynomial);
+        polynomial_destroy(rs->encoded_remainder);
+        free(rs->generator_roots);
+        free(rs->mul_table);
+        field_destroy(rs->field);
+        free(rs);
+        return NULL;
+    }
 
     rs->has_init_decode = false;
 
@@ -35,11 +125,15 @@ correct_reed_solomon *correct_reed_solomon_create(field_operation_t primitive_po
 }
 
 void correct_reed_solomon_destroy(correct_reed_solomon *rs) {
+    if (!rs) {
+        return;
+    }
     field_destroy(rs->field);
     polynomial_destroy(rs->generator);
     free(rs->generator_roots);
     polynomial_destroy(rs->encoded_polynomial);
     polynomial_destroy(rs->encoded_remainder);
+    free(rs->mul_table);
     if (rs->has_init_decode) {
         free(rs->syndromes);
         free(rs->modified_syndromes);
@@ -53,14 +147,6 @@ void correct_reed_solomon_destroy(correct_reed_solomon *rs) {
         polynomial_destroy(rs->last_error_locator);
         polynomial_destroy(rs->error_evaluator);
         polynomial_destroy(rs->error_locator_derivative);
-        for (unsigned int i = 0; i < rs->min_distance; i++) {
-            free(rs->generator_root_exp[i]);
-        }
-        free(rs->generator_root_exp);
-        for (field_operation_t i = 0; i < 256; i++) {
-            free(rs->element_exp[i]);
-        }
-        free(rs->element_exp);
         polynomial_destroy(rs->init_from_roots_scratch[0]);
         polynomial_destroy(rs->init_from_roots_scratch[1]);
     }
@@ -83,9 +169,9 @@ void correct_reed_solomon_debug_print(correct_reed_solomon *rs) {
     printf("\n\n");
 
     printf("generator: ");
-    for (unsigned int i = 0; i < rs->generator.order + 1; i++) {
-        printf("%d*x^%d", rs->generator.coeff[i], i);
-        if (i < rs->generator.order) {
+    for (unsigned int i = rs->generator.order + 1; i > 0; i--) {
+        printf("%d*x^%d", rs->generator.coeff[i - 1], i - 1);
+        if (i > 1) {
             printf(" + ");
         }
     }
@@ -127,7 +213,7 @@ void correct_reed_solomon_debug_print(correct_reed_solomon *rs) {
 
     printf("error locator: ");
     has_printed = false;
-    for (unsigned int i = 0; i < rs->error_locator.order + 1; i++) {
+    for (unsigned int i = 0; i <= rs->error_locator.order; i++) {
         if (!rs->error_locator.coeff[i]) {
             continue;
         }

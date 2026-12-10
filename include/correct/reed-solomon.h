@@ -41,6 +41,11 @@ struct correct_reed_solomon {
 
     field_t field;
 
+    // 256x256 GF(2^8) multiplication table for this field's polynomial,
+    // indexed as mul_table[a * 256 + b]. Built at create time so the hot
+    // decode loops can use a single table lookup instead of log/exp math.
+    field_element_t *mul_table;
+
     polynomial_t generator;
     field_element_t *generator_roots;
     field_logarithm_t **generator_root_exp;
