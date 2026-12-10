@@ -331,6 +331,114 @@ void ggml_vec_dot_mxfp4_q8_0_generic(int n, float * GGML_RESTRICT s, size_t bs, 
     *s = sumf;
 }
 
+// Portable fallback for the batched MXFP4 x Q8_0 dot: identical arithmetic to
+// the single-row kernel, repeated for each activation row.
+void ggml_vec_dot_mxfp4_q8_0_batch8_generic(
+        int n, float * GGML_RESTRICT s, size_t bs,
+        const void * GGML_RESTRICT vx, size_t bx,
+        const void * const * GGML_RESTRICT vy, int nrc) {
+    assert(nrc >= 1 && nrc <= 8);
+    assert(n % QK_MXFP4 == 0);
+    static_assert(QK_MXFP4 == QK8_0, "QK_MXFP4 and QK8_0 must be the same");
+    UNUSED(bx);
+    UNUSED(bs);
+
+    const block_mxfp4 * GGML_RESTRICT x = vx;
+
+    for (int r = 0; r < nrc; ++r) {
+        const block_q8_0 * GGML_RESTRICT y = (const block_q8_0 *) vy[r];
+
+        const int nb = n / QK_MXFP4;
+        float sumf = 0.0f;
+
+        for (int ib = 0; ib < nb; ++ib) {
+            const float d = GGML_CPU_FP16_TO_FP32(y[ib].d)*GGML_E8M0_TO_FP32_HALF(x[ib].e);
+
+            int sumi1 = 0;
+            int sumi2 = 0;
+            for (int j = 0; j < QK_MXFP4/2; ++j) {
+                sumi1 += y[ib].qs[j +          0] * kvalues_mxfp4[x[ib].qs[j] & 0xf];
+                sumi2 += y[ib].qs[j + QK_MXFP4/2] * kvalues_mxfp4[x[ib].qs[j] >>  4];
+            }
+            sumf += d * (sumi1 + sumi2);
+        }
+        s[r] = sumf;
+    }
+}
+
+// Portable dual-weight-row MXFP4 dot: same arithmetic as two single-row dots,
+// reusing nothing beyond the shared activation reference.
+void ggml_vec_dot_mxfp4_q8_0_w2_generic(int n, float * GGML_RESTRICT s,
+                                        const void * GGML_RESTRICT vx0,
+                                        const void * GGML_RESTRICT vx1,
+                                        const void * GGML_RESTRICT vy) {
+    const block_q8_0 * GGML_RESTRICT y = (const block_q8_0 *) vy;
+    const block_mxfp4 * GGML_RESTRICT x0 = (const block_mxfp4 *) vx0;
+    const block_mxfp4 * GGML_RESTRICT x1 = (const block_mxfp4 *) vx1;
+    const int nb = n / QK_MXFP4;
+
+    float sum0 = 0.0f, sum1 = 0.0f;
+    for (int ib = 0; ib < nb; ++ib) {
+        const float yd = GGML_CPU_FP16_TO_FP32(y[ib].d);
+        const block_mxfp4 * xx[2] = { x0, x1 };
+        float * out[2] = { &sum0, &sum1 };
+        for (int w = 0; w < 2; ++w) {
+            int s1 = 0, s2 = 0;
+            for (int j = 0; j < QK_MXFP4/2; ++j) {
+                s1 += y[ib].qs[j]            * kvalues_mxfp4[xx[w][ib].qs[j] & 0xf];
+                s2 += y[ib].qs[j + QK_MXFP4/2] * kvalues_mxfp4[xx[w][ib].qs[j] >> 4];
+            }
+            *out[w] += yd * GGML_E8M0_TO_FP32_HALF(xx[w][ib].e) * (s1 + s2);
+        }
+    }
+    s[0] = sum0;
+    s[1] = sum1;
+}
+
+// Portable four-weight-row MXFP4 dot sharing one activation row.
+void ggml_vec_dot_mxfp4_q8_0_w4_generic(int n, float * GGML_RESTRICT s,
+                                        const void * const * GGML_RESTRICT vx,
+                                        const void * GGML_RESTRICT vy) {
+    const block_q8_0 * GGML_RESTRICT y = (const block_q8_0 *) vy;
+    const int nb = n / QK_MXFP4;
+    float sum[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    for (int w = 0; w < 4; ++w) {
+        const block_mxfp4 * GGML_RESTRICT xx = (const block_mxfp4 *) vx[w];
+        for (int ib = 0; ib < nb; ++ib) {
+            const float yd = GGML_CPU_FP16_TO_FP32(y[ib].d);
+            int s1 = 0, s2 = 0;
+            for (int j = 0; j < QK_MXFP4/2; ++j) {
+                s1 += y[ib].qs[j]            * kvalues_mxfp4[xx[ib].qs[j] & 0xf];
+                s2 += y[ib].qs[j + QK_MXFP4/2] * kvalues_mxfp4[xx[ib].qs[j] >> 4];
+            }
+            sum[w] += yd * GGML_E8M0_TO_FP32_HALF(xx[ib].e) * (s1 + s2);
+        }
+        s[w] = sum[w];
+    }
+}
+
+// Portable eight-weight-row MXFP4 dot sharing one activation row.
+void ggml_vec_dot_mxfp4_q8_0_w8_generic(int n, float * GGML_RESTRICT s,
+                                        const void * const * GGML_RESTRICT vx,
+                                        const void * GGML_RESTRICT vy) {
+    const block_q8_0 * GGML_RESTRICT y = (const block_q8_0 *) vy;
+    const int nb = n / QK_MXFP4;
+    for (int w = 0; w < 8; ++w) {
+        const block_mxfp4 * GGML_RESTRICT xx = (const block_mxfp4 *) vx[w];
+        float sum = 0.0f;
+        for (int ib = 0; ib < nb; ++ib) {
+            const float yd = GGML_CPU_FP16_TO_FP32(y[ib].d);
+            int s1 = 0, s2 = 0;
+            for (int j = 0; j < QK_MXFP4/2; ++j) {
+                s1 += y[ib].qs[j]            * kvalues_mxfp4[xx[ib].qs[j] & 0xf];
+                s2 += y[ib].qs[j + QK_MXFP4/2] * kvalues_mxfp4[xx[ib].qs[j] >> 4];
+            }
+            sum += yd * GGML_E8M0_TO_FP32_HALF(xx[ib].e) * (s1 + s2);
+        }
+        s[w] = sum;
+    }
+}
+
 // NVFP4: super-block of 64 elements = 4 sub-blocks of 16 = 2 q8_0 blocks
 void ggml_vec_dot_nvfp4_q8_0_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
     assert(nrc == 1);

@@ -771,33 +771,64 @@ void ggml_vec_dot_mxfp4_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const vo
 #if defined __ARM_NEON
     const int8x16_t values = vld1q_s8(kvalues_mxfp4);
     const uint8x16_t m4b = vdupq_n_u8(0x0f);
-    uint8x16x2_t q4bits;
-    int8x16x4_t q4b;
-    int8x16x4_t q8b;
-    int32x4_t prod_1;
-    int32x4_t prod_2;
 
-    for (; ib + 1 < nb; ib += 2) {
-        q4bits.val[0] = vld1q_u8(x[ib + 0].qs);
-        q4bits.val[1] = vld1q_u8(x[ib + 1].qs);
-        q8b.val[0]    = vld1q_s8(y[ib + 0].qs);
-        q8b.val[1]    = vld1q_s8(y[ib + 0].qs + 16);
-        q8b.val[2]    = vld1q_s8(y[ib + 1].qs);
-        q8b.val[3]    = vld1q_s8(y[ib + 1].qs + 16);
+    // Four independent vector accumulators (one per block in a 4-block unroll)
+    // keep the per-block FMA chains from serializing; the e8m0 exponent scale
+    // comes from the precomputed table (a single load) instead of the
+    // branch/shift bit-manipulation helper, and the scalar is reduced
+    // horizontally only once at the very end.
+    float32x4_t acc0 = vdupq_n_f32(0.0f);
+    float32x4_t acc1 = vdupq_n_f32(0.0f);
+    float32x4_t acc2 = vdupq_n_f32(0.0f);
+    float32x4_t acc3 = vdupq_n_f32(0.0f);
 
-        q4b.val[0] = ggml_vqtbl1q_s8(values, vandq_u8  (q4bits.val[0], m4b));
-        q4b.val[1] = ggml_vqtbl1q_s8(values, vshrq_n_u8(q4bits.val[0], 4));
-        q4b.val[2] = ggml_vqtbl1q_s8(values, vandq_u8  (q4bits.val[1], m4b));
-        q4b.val[3] = ggml_vqtbl1q_s8(values, vshrq_n_u8(q4bits.val[1], 4));
+    for (; ib + 3 < nb; ib += 4) {
+        int32x4_t p0, p1, p2, p3;
+        {
+            const uint8x16_t q = vld1q_u8(x[ib + 0].qs);
+            const int8x16_t wl = ggml_vqtbl1q_s8(values, vandq_u8(q, m4b));
+            const int8x16_t wh = ggml_vqtbl1q_s8(values, vshrq_n_u8(q, 4));
+            const int8x16_t a0 = vld1q_s8(y[ib + 0].qs);
+            const int8x16_t a1 = vld1q_s8(y[ib + 0].qs + 16);
+            p0 = ggml_vdotq_s32(ggml_vdotq_s32(vdupq_n_s32(0), wl, a0), wh, a1);
+        }
+        {
+            const uint8x16_t q = vld1q_u8(x[ib + 1].qs);
+            const int8x16_t wl = ggml_vqtbl1q_s8(values, vandq_u8(q, m4b));
+            const int8x16_t wh = ggml_vqtbl1q_s8(values, vshrq_n_u8(q, 4));
+            const int8x16_t a0 = vld1q_s8(y[ib + 1].qs);
+            const int8x16_t a1 = vld1q_s8(y[ib + 1].qs + 16);
+            p1 = ggml_vdotq_s32(ggml_vdotq_s32(vdupq_n_s32(0), wl, a0), wh, a1);
+        }
+        {
+            const uint8x16_t q = vld1q_u8(x[ib + 2].qs);
+            const int8x16_t wl = ggml_vqtbl1q_s8(values, vandq_u8(q, m4b));
+            const int8x16_t wh = ggml_vqtbl1q_s8(values, vshrq_n_u8(q, 4));
+            const int8x16_t a0 = vld1q_s8(y[ib + 2].qs);
+            const int8x16_t a1 = vld1q_s8(y[ib + 2].qs + 16);
+            p2 = ggml_vdotq_s32(ggml_vdotq_s32(vdupq_n_s32(0), wl, a0), wh, a1);
+        }
+        {
+            const uint8x16_t q = vld1q_u8(x[ib + 3].qs);
+            const int8x16_t wl = ggml_vqtbl1q_s8(values, vandq_u8(q, m4b));
+            const int8x16_t wh = ggml_vqtbl1q_s8(values, vshrq_n_u8(q, 4));
+            const int8x16_t a0 = vld1q_s8(y[ib + 3].qs);
+            const int8x16_t a1 = vld1q_s8(y[ib + 3].qs + 16);
+            p3 = ggml_vdotq_s32(ggml_vdotq_s32(vdupq_n_s32(0), wl, a0), wh, a1);
+        }
 
-        prod_1 = ggml_vdotq_s32(ggml_vdotq_s32(vdupq_n_s32(0), q4b.val[0], q8b.val[0]), q4b.val[1], q8b.val[1]);
-        prod_2 = ggml_vdotq_s32(ggml_vdotq_s32(vdupq_n_s32(0), q4b.val[2], q8b.val[2]), q4b.val[3], q8b.val[3]);
+        const float sc0 = ggml_table_f32_e8m0_half[x[ib + 0].e] * GGML_CPU_FP16_TO_FP32(y[ib + 0].d);
+        const float sc1 = ggml_table_f32_e8m0_half[x[ib + 1].e] * GGML_CPU_FP16_TO_FP32(y[ib + 1].d);
+        const float sc2 = ggml_table_f32_e8m0_half[x[ib + 2].e] * GGML_CPU_FP16_TO_FP32(y[ib + 2].d);
+        const float sc3 = ggml_table_f32_e8m0_half[x[ib + 3].e] * GGML_CPU_FP16_TO_FP32(y[ib + 3].d);
 
-        sumf +=
-            GGML_E8M0_TO_FP32_HALF(x[ib + 0].e) * GGML_CPU_FP16_TO_FP32(y[ib + 0].d) * vaddvq_s32(prod_1) +
-            GGML_E8M0_TO_FP32_HALF(x[ib + 1].e) * GGML_CPU_FP16_TO_FP32(y[ib + 1].d) * vaddvq_s32(prod_2);
+        acc0 = vmlaq_n_f32(acc0, vcvtq_f32_s32(p0), sc0);
+        acc1 = vmlaq_n_f32(acc1, vcvtq_f32_s32(p1), sc1);
+        acc2 = vmlaq_n_f32(acc2, vcvtq_f32_s32(p2), sc2);
+        acc3 = vmlaq_n_f32(acc3, vcvtq_f32_s32(p3), sc3);
     }
 
+    sumf = vaddvq_f32(vaddq_f32(vaddq_f32(acc0, acc1), vaddq_f32(acc2, acc3)));
 #endif
     for (; ib < nb; ++ib) {
         const float d = GGML_CPU_FP16_TO_FP32(y[ib].d)*GGML_E8M0_TO_FP32_HALF(x[ib].e);
@@ -810,6 +841,280 @@ void ggml_vec_dot_mxfp4_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const vo
         sumf += d * (sumi1 + sumi2);
     }
     *s = sumf;
+}
+
+// One MXFP4 weight row dotted against up to 8 Q8_0 activation rows.
+// The weight block is decoded once and reused across all activation rows, so
+// the per-block table lookups and E8M0 scale conversion are paid only once
+// instead of once per output element.  With a single activation row we defer
+// to the tuned 2-block-unrolled single-row kernel (it is faster on its own);
+// with >= 2 rows partial sums stay in vector accumulators across blocks and
+// are reduced horizontally only at the end.
+void ggml_vec_dot_mxfp4_q8_0_batch8(int n, float * GGML_RESTRICT s, size_t bs,
+                                    const void * GGML_RESTRICT vx, size_t bx,
+                                    const void * const * GGML_RESTRICT vy, int nrc) {
+    assert(nrc >= 1 && nrc <= 8);
+    assert(n % QK_MXFP4 == 0);
+    static_assert(QK_MXFP4 == QK8_0, "QK_MXFP4 and QK8_0 must be the same");
+
+    // single activation row: the tuned single-row kernel is optimal
+    if (nrc == 1) {
+        ggml_vec_dot_mxfp4_q8_0(n, s, bs, vx, bx, vy[0], 0, 1);
+        return;
+    }
+
+    const block_mxfp4 * GGML_RESTRICT x = vx;
+    const int nb = n / QK_MXFP4;
+
+#if defined(__ARM_NEON)
+    UNUSED(bx);
+    UNUSED(bs);
+
+    const int8x16_t  values = vld1q_s8(kvalues_mxfp4);
+    const uint8x16_t m4b    = vdupq_n_u8(0x0f);
+
+    float32x4_t sumf[8];
+    for (int r = 0; r < nrc; ++r) {
+        sumf[r] = vdupq_n_f32(0.0f);
+    }
+
+    int ib = 0;
+    for (; ib + 1 < nb; ib += 2) {
+        const uint8x16_t q0 = vld1q_u8(x[ib + 0].qs);
+        const uint8x16_t q1 = vld1q_u8(x[ib + 1].qs);
+
+        const int8x16_t wl0 = ggml_vqtbl1q_s8(values, vandq_u8  (q0, m4b));
+        const int8x16_t wh0 = ggml_vqtbl1q_s8(values, vshrq_n_u8(q0, 4));
+        const int8x16_t wl1 = ggml_vqtbl1q_s8(values, vandq_u8  (q1, m4b));
+        const int8x16_t wh1 = ggml_vqtbl1q_s8(values, vshrq_n_u8(q1, 4));
+
+        const float we0 = ggml_table_f32_e8m0_half[x[ib + 0].e];
+        const float we1 = ggml_table_f32_e8m0_half[x[ib + 1].e];
+
+        for (int r = 0; r < nrc; ++r) {
+            const block_q8_0 * GGML_RESTRICT y = (const block_q8_0 *) vy[r];
+
+            const int8x16_t a00 = vld1q_s8(y[ib + 0].qs);
+            const int8x16_t a01 = vld1q_s8(y[ib + 0].qs + 16);
+            const int8x16_t a10 = vld1q_s8(y[ib + 1].qs);
+            const int8x16_t a11 = vld1q_s8(y[ib + 1].qs + 16);
+
+            const int32x4_t p0 = ggml_vdotq_s32(ggml_vdotq_s32(vdupq_n_s32(0), wl0, a00), wh0, a01);
+            const int32x4_t p1 = ggml_vdotq_s32(ggml_vdotq_s32(vdupq_n_s32(0), wl1, a10), wh1, a11);
+
+            const float sc0 = we0 * GGML_CPU_FP16_TO_FP32(y[ib + 0].d);
+            const float sc1 = we1 * GGML_CPU_FP16_TO_FP32(y[ib + 1].d);
+
+            sumf[r] = vmlaq_n_f32(sumf[r], vcvtq_f32_s32(p0), sc0);
+            sumf[r] = vmlaq_n_f32(sumf[r], vcvtq_f32_s32(p1), sc1);
+        }
+    }
+
+    for (; ib < nb; ++ib) {
+        const int8x16_t wlo = ggml_vqtbl1q_s8(values, vandq_u8  (vld1q_u8(x[ib].qs), m4b));
+        const int8x16_t whi = ggml_vqtbl1q_s8(values, vshrq_n_u8(vld1q_u8(x[ib].qs), 4));
+        const float we = ggml_table_f32_e8m0_half[x[ib].e];
+
+        for (int r = 0; r < nrc; ++r) {
+            const block_q8_0 * GGML_RESTRICT y = (const block_q8_0 *) vy[r] + ib;
+            const int8x16_t a0 = vld1q_s8(y->qs);
+            const int8x16_t a1 = vld1q_s8(y->qs + 16);
+            int32x4_t dots = vdupq_n_s32(0);
+            dots = ggml_vdotq_s32(dots, wlo, a0);
+            dots = ggml_vdotq_s32(dots, whi, a1);
+            const float scale = we * GGML_CPU_FP16_TO_FP32(y->d);
+            sumf[r] = vmlaq_n_f32(sumf[r], vcvtq_f32_s32(dots), scale);
+        }
+    }
+
+    for (int r = 0; r < nrc; ++r) {
+        s[r] = vaddvq_f32(sumf[r]);
+    }
+#else
+    UNUSED(bx);
+    UNUSED(bs);
+    for (int r = 0; r < nrc; ++r) {
+        const block_q8_0 * GGML_RESTRICT y = (const block_q8_0 *) vy[r];
+        float sumf = 0.0f;
+        for (int i = 0; i < nb; ++i) {
+            const float d = GGML_CPU_FP16_TO_FP32(y[i].d)*GGML_E8M0_TO_FP32_HALF(x[i].e);
+            int sumi1 = 0;
+            int sumi2 = 0;
+            for (int j = 0; j < QK_MXFP4/2; ++j) {
+                sumi1 += y[i].qs[j +          0] * kvalues_mxfp4[x[i].qs[j] & 0xf];
+                sumi2 += y[i].qs[j + QK_MXFP4/2] * kvalues_mxfp4[x[i].qs[j] >>  4];
+            }
+            sumf += d * (sumi1 + sumi2);
+        }
+        s[r] = sumf;
+    }
+#endif
+}
+
+// Two MXFP4 weight rows against one shared Q8_0 activation.  Each block loads
+// the activation bytes and scale once and reuses them for both weights, so the
+// q8 loads/scale conversion are shared.  Two independent accumulators keep the
+// two weight chains from serializing.
+void ggml_vec_dot_mxfp4_q8_0_w2(int n, float * GGML_RESTRICT s,
+                                const void * GGML_RESTRICT vx0,
+                                const void * GGML_RESTRICT vx1,
+                                const void * GGML_RESTRICT vy) {
+    assert(n % QK_MXFP4 == 0);
+    static_assert(QK_MXFP4 == QK8_0, "QK_MXFP4 and QK8_0 must be the same");
+
+    const block_mxfp4 * GGML_RESTRICT x0 = (const block_mxfp4 *) vx0;
+    const block_mxfp4 * GGML_RESTRICT x1 = (const block_mxfp4 *) vx1;
+    const block_q8_0  * GGML_RESTRICT y  = (const block_q8_0  *) vy;
+    const int nb = n / QK_MXFP4;
+
+#if defined(__ARM_NEON)
+    const int8x16_t  values = vld1q_s8(kvalues_mxfp4);
+    const uint8x16_t m4b    = vdupq_n_u8(0x0f);
+    float32x4_t acc0 = vdupq_n_f32(0.0f);
+    float32x4_t acc1 = vdupq_n_f32(0.0f);
+
+    for (int ib = 0; ib < nb; ++ib) {
+        const int8x16_t a0 = vld1q_s8(y[ib].qs);
+        const int8x16_t a1 = vld1q_s8(y[ib].qs + 16);
+        const float yd = GGML_CPU_FP16_TO_FP32(y[ib].d);
+
+        const uint8x16_t q0 = vld1q_u8(x0[ib].qs);
+        const int8x16_t wl0 = ggml_vqtbl1q_s8(values, vandq_u8(q0, m4b));
+        const int8x16_t wh0 = ggml_vqtbl1q_s8(values, vshrq_n_u8(q0, 4));
+        int32x4_t p0 = ggml_vdotq_s32(ggml_vdotq_s32(vdupq_n_s32(0), wl0, a0), wh0, a1);
+        const float sc0 = ggml_table_f32_e8m0_half[x0[ib].e] * yd;
+        acc0 = vmlaq_n_f32(acc0, vcvtq_f32_s32(p0), sc0);
+
+        const uint8x16_t q1 = vld1q_u8(x1[ib].qs);
+        const int8x16_t wl1 = ggml_vqtbl1q_s8(values, vandq_u8(q1, m4b));
+        const int8x16_t wh1 = ggml_vqtbl1q_s8(values, vshrq_n_u8(q1, 4));
+        int32x4_t p1 = ggml_vdotq_s32(ggml_vdotq_s32(vdupq_n_s32(0), wl1, a0), wh1, a1);
+        const float sc1 = ggml_table_f32_e8m0_half[x1[ib].e] * yd;
+        acc1 = vmlaq_n_f32(acc1, vcvtq_f32_s32(p1), sc1);
+    }
+    s[0] = vaddvq_f32(acc0);
+    s[1] = vaddvq_f32(acc1);
+#else
+    float sum0 = 0.0f, sum1 = 0.0f;
+    for (int ib = 0; ib < nb; ++ib) {
+        const float yd = GGML_CPU_FP16_TO_FP32(y[ib].d);
+        const block_mxfp4 * xx[2] = { x0, x1 };
+        float * out[2] = { &sum0, &sum1 };
+        for (int w = 0; w < 2; ++w) {
+            int s1 = 0, s2 = 0;
+            for (int j = 0; j < QK_MXFP4/2; ++j) {
+                s1 += y[ib].qs[j]            * kvalues_mxfp4[xx[w][ib].qs[j] & 0xf];
+                s2 += y[ib].qs[j + QK_MXFP4/2] * kvalues_mxfp4[xx[w][ib].qs[j] >> 4];
+            }
+            *out[w] += yd * GGML_E8M0_TO_FP32_HALF(xx[w][ib].e) * (s1 + s2);
+        }
+    }
+    s[0] = sum0;
+    s[1] = sum1;
+#endif
+}
+
+// Four MXFP4 weight rows against one shared Q8_0 activation.  The activation
+// bytes and scale are loaded once per block and reused for all four weights,
+// so the q8 loads are amortized across four output rows.  Four independent
+// accumulators keep the weight chains from serializing.
+void ggml_vec_dot_mxfp4_q8_0_w4(int n, float * GGML_RESTRICT s,
+                                const void * const * GGML_RESTRICT vx,
+                                const void * GGML_RESTRICT vy) {
+    assert(n % QK_MXFP4 == 0);
+    static_assert(QK_MXFP4 == QK8_0, "QK_MXFP4 and QK8_0 must be the same");
+
+    const block_q8_0 * GGML_RESTRICT y = (const block_q8_0 *) vy;
+    const int nb = n / QK_MXFP4;
+
+#if defined(__ARM_NEON)
+    const int8x16_t  values = vld1q_s8(kvalues_mxfp4);
+    const uint8x16_t m4b    = vdupq_n_u8(0x0f);
+    float32x4_t acc[4];
+    for (int w = 0; w < 4; ++w) acc[w] = vdupq_n_f32(0.0f);
+
+    for (int ib = 0; ib < nb; ++ib) {
+        const int8x16_t a0 = vld1q_s8(y[ib].qs);
+        const int8x16_t a1 = vld1q_s8(y[ib].qs + 16);
+        const float yd = GGML_CPU_FP16_TO_FP32(y[ib].d);
+
+        for (int w = 0; w < 4; ++w) {
+            const block_mxfp4 * GGML_RESTRICT xx = (const block_mxfp4 *) vx[w] + ib;
+            const uint8x16_t q = vld1q_u8(xx->qs);
+            const int8x16_t wl = ggml_vqtbl1q_s8(values, vandq_u8(q, m4b));
+            const int8x16_t wh = ggml_vqtbl1q_s8(values, vshrq_n_u8(q, 4));
+            int32x4_t dots = ggml_vdotq_s32(ggml_vdotq_s32(vdupq_n_s32(0), wl, a0), wh, a1);
+            const float scale = ggml_table_f32_e8m0_half[xx->e] * yd;
+            acc[w] = vmlaq_n_f32(acc[w], vcvtq_f32_s32(dots), scale);
+        }
+    }
+    for (int w = 0; w < 4; ++w) s[w] = vaddvq_f32(acc[w]);
+#else
+    float sum[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    for (int w = 0; w < 4; ++w) {
+        const block_mxfp4 * GGML_RESTRICT xx = (const block_mxfp4 *) vx[w];
+        for (int ib = 0; ib < nb; ++ib) {
+            const float yd = GGML_CPU_FP16_TO_FP32(y[ib].d);
+            int s1 = 0, s2 = 0;
+            for (int j = 0; j < QK_MXFP4/2; ++j) {
+                s1 += y[ib].qs[j]            * kvalues_mxfp4[xx[ib].qs[j] & 0xf];
+                s2 += y[ib].qs[j + QK_MXFP4/2] * kvalues_mxfp4[xx[ib].qs[j] >> 4];
+            }
+            sum[w] += yd * GGML_E8M0_TO_FP32_HALF(xx[ib].e) * (s1 + s2);
+        }
+        s[w] = sum[w];
+    }
+#endif
+}
+
+// Eight MXFP4 weight rows against one shared Q8_0 activation.
+void ggml_vec_dot_mxfp4_q8_0_w8(int n, float * GGML_RESTRICT s,
+                                const void * const * GGML_RESTRICT vx,
+                                const void * GGML_RESTRICT vy) {
+    assert(n % QK_MXFP4 == 0);
+    static_assert(QK_MXFP4 == QK8_0, "QK_MXFP4 and QK8_0 must be the same");
+
+    const block_q8_0 * GGML_RESTRICT y = (const block_q8_0 *) vy;
+    const int nb = n / QK_MXFP4;
+
+#if defined(__ARM_NEON)
+    const int8x16_t  values = vld1q_s8(kvalues_mxfp4);
+    const uint8x16_t m4b    = vdupq_n_u8(0x0f);
+    float32x4_t acc[8];
+    for (int w = 0; w < 8; ++w) acc[w] = vdupq_n_f32(0.0f);
+
+    for (int ib = 0; ib < nb; ++ib) {
+        const int8x16_t a0 = vld1q_s8(y[ib].qs);
+        const int8x16_t a1 = vld1q_s8(y[ib].qs + 16);
+        const float yd = GGML_CPU_FP16_TO_FP32(y[ib].d);
+
+        for (int w = 0; w < 8; ++w) {
+            const block_mxfp4 * GGML_RESTRICT xx = (const block_mxfp4 *) vx[w] + ib;
+            const uint8x16_t q = vld1q_u8(xx->qs);
+            const int8x16_t wl = ggml_vqtbl1q_s8(values, vandq_u8(q, m4b));
+            const int8x16_t wh = ggml_vqtbl1q_s8(values, vshrq_n_u8(q, 4));
+            int32x4_t dots = ggml_vdotq_s32(ggml_vdotq_s32(vdupq_n_s32(0), wl, a0), wh, a1);
+            const float scale = ggml_table_f32_e8m0_half[xx->e] * yd;
+            acc[w] = vmlaq_n_f32(acc[w], vcvtq_f32_s32(dots), scale);
+        }
+    }
+    for (int w = 0; w < 8; ++w) s[w] = vaddvq_f32(acc[w]);
+#else
+    for (int w = 0; w < 8; ++w) {
+        const block_mxfp4 * GGML_RESTRICT xx = (const block_mxfp4 *) vx[w];
+        float sum = 0.0f;
+        for (int ib = 0; ib < nb; ++ib) {
+            const float yd = GGML_CPU_FP16_TO_FP32(y[ib].d);
+            int s1 = 0, s2 = 0;
+            for (int j = 0; j < QK_MXFP4/2; ++j) {
+                s1 += y[ib].qs[j]            * kvalues_mxfp4[xx[ib].qs[j] & 0xf];
+                s2 += y[ib].qs[j + QK_MXFP4/2] * kvalues_mxfp4[xx[ib].qs[j] >> 4];
+            }
+            sum += yd * GGML_E8M0_TO_FP32_HALF(xx[ib].e) * (s1 + s2);
+        }
+        s[w] = sum;
+    }
+#endif
 }
 
 void ggml_vec_dot_nvfp4_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {

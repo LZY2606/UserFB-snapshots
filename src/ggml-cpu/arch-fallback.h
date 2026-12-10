@@ -373,3 +373,13 @@
 #define ggml_gemm_q8_0_4x4_q8_0_generic ggml_gemm_q8_0_4x4_q8_0
 #define ggml_gemm_q8_0_4x8_q8_0_generic ggml_gemm_q8_0_4x8_q8_0
 #endif
+
+// Batched MXFP4 dot has a native ARM implementation in arch/arm/quants.c.
+// On every other architecture, map the portable version (defined in quants.c)
+// onto the public symbol name.
+#if !defined(__aarch64__) && !defined(__arm__) && !defined(_M_ARM) && !defined(_M_ARM64) && !defined(_M_ARM64EC)
+#define ggml_vec_dot_mxfp4_q8_0_batch8_generic ggml_vec_dot_mxfp4_q8_0_batch8
+#define ggml_vec_dot_mxfp4_q8_0_w2_generic    ggml_vec_dot_mxfp4_q8_0_w2
+#define ggml_vec_dot_mxfp4_q8_0_w4_generic    ggml_vec_dot_mxfp4_q8_0_w4
+#define ggml_vec_dot_mxfp4_q8_0_w8_generic    ggml_vec_dot_mxfp4_q8_0_w8
+#endif

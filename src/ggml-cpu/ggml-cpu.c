@@ -1193,6 +1193,134 @@ static inline void ggml_deinterleave_f32(
 
 // ggml_compute_forward_mul_mat
 
+// MXFP4 specialized chunk: each weight row is decoded once and dotted against
+// up to 8 src1 (Q8_0) rows at a time via ggml_vec_dot_mxfp4_q8_0_batch8, so
+// the MXFP4 nibble/e8m0 decode cost is shared instead of being repaid for
+// every output element.  Each (weight, activation) pair runs the same block
+// arithmetic as the per-row vec_dot kernel, only its accumulation order differs
+// (vector lanes reduced once at the end), so results stay within tolerance.
+static void ggml_compute_forward_mul_mat_mxfp4_one_chunk(
+    const struct ggml_compute_params * params,
+    struct ggml_tensor * dst,
+    const int64_t ir0_start,
+    const int64_t ir0_end,
+    const int64_t ir1_start,
+    const int64_t ir1_end) {
+
+    const struct ggml_tensor * src0 = dst->src[0];
+    const struct ggml_tensor * src1 = dst->src[1];
+
+    GGML_TENSOR_BINARY_OP_LOCALS
+
+    GGML_ASSERT(src0->type == GGML_TYPE_MXFP4);
+
+    const bool src1_cont = ggml_is_contiguous(src1);
+    const enum ggml_type vec_dot_type = GGML_TYPE_Q8_0;
+
+    const int64_t r2 = ne12 / ne02;
+    const int64_t r3 = ne13 / ne03;
+
+    if (ir0_start >= ir0_end || ir1_start >= ir1_end) {
+        return;
+    }
+
+    const void * wdata = (src1->type == vec_dot_type) ? src1->data : params->wdata;
+    const size_t row_size = ggml_row_size(vec_dot_type, ne10);
+
+    const int64_t blck = 16;
+
+    // Fast path for a single src1 row: call the tuned single-row kernel
+    // directly (the batched path only pays off once rows can share a decode).
+    if (ir1_end - ir1_start == 1) {
+        const int64_t ir1 = ir1_start;
+        const int64_t i13 = (ir1 / (ne12 * ne1));
+        const int64_t i12 = (ir1 - i13 * ne12 * ne1) / ne1;
+        const int64_t i11 = (ir1 - i13 * ne12 * ne1 - i12 * ne1);
+        const int64_t i03 = i13 / r3;
+        const int64_t i02 = i12 / r2;
+
+        const char * src1_col = (const char *) wdata +
+            (src1_cont || src1->type != vec_dot_type
+                ? (i11 + i12 * ne11 + i13 * ne12 * ne11) * row_size
+                : (i11 * nb11 + i12 * nb12 + i13 * nb13));
+        float * dst_col = (float *) ((char *) dst->data + (i11 * nb1 + i12 * nb2 + i13 * nb3));
+        const char * src0_row = (const char *) src0->data + (i02 * nb02 + i03 * nb03);
+
+        float tmp[16];
+        for (int64_t iir0 = ir0_start; iir0 < ir0_end; iir0 += blck) {
+            const int64_t r0_end = MIN(iir0 + blck, ir0_end);
+            for (int64_t ir0 = iir0; ir0 < r0_end; ++ir0) {
+                ggml_vec_dot_mxfp4_q8_0(ne00, &tmp[ir0 - iir0], 0, src0_row + ir0 * nb01, 0, src1_col, 0, 1);
+            }
+            memcpy(dst_col + iir0, tmp, (r0_end - iir0) * sizeof(float));
+        }
+        return;
+    }
+
+    for (int64_t iir1 = ir1_start; iir1 < ir1_end; iir1 += blck) {
+        const int64_t r1_end = MIN(iir1 + blck, ir1_end);
+
+        for (int64_t iir0 = ir0_start; iir0 < ir0_end; iir0 += blck) {
+            const int64_t r0_end = MIN(iir0 + blck, ir0_end);
+
+            for (int64_t g = iir1; g < r1_end; g += 8) {
+                const int nrc = (int) MIN(8, r1_end - g);
+
+                const void * q8_rows[8];
+                float *      dst_rows[8];
+                const char * w_rows[8];
+
+                for (int t = 0; t < nrc; ++t) {
+                    const int64_t ir1 = g + t;
+
+                    const int64_t i13 = (ir1 / (ne12 * ne1));
+                    const int64_t i12 = (ir1 - i13 * ne12 * ne1) / ne1;
+                    const int64_t i11 = (ir1 - i13 * ne12 * ne1 - i12 * ne1);
+
+                    const int64_t i03 = i13 / r3;
+                    const int64_t i02 = i12 / r2;
+
+                    const char * src1_col = (const char *) wdata +
+                        (src1_cont || src1->type != vec_dot_type
+                            ? (i11 + i12 * ne11 + i13 * ne12 * ne11) * row_size
+                            : (i11 * nb11 + i12 * nb12 + i13 * nb13));
+
+                    q8_rows[t] = src1_col;
+                    dst_rows[t] = (float *) ((char *) dst->data + (i11 * nb1 + i12 * nb2 + i13 * nb3));
+                    w_rows[t]   = (const char *) src0->data + (i02 * nb02 + i03 * nb03);
+                }
+
+                // split into maximal runs sharing one weight plane so each run
+                // decodes its weight rows once; each run still uses the batched
+                // vector-accumulator kernel (even a run of length 1)
+                for (int t0 = 0; t0 < nrc; ) {
+                    int t1 = t0 + 1;
+                    while (t1 < nrc && w_rows[t1] == w_rows[t0]) {
+                        ++t1;
+                    }
+                    const int run = t1 - t0;
+                    const void * run_q8[8];
+                    float *      run_dst[8];
+                    for (int t = 0; t < run; ++t) {
+                        run_q8[t]  = q8_rows[t0 + t];
+                        run_dst[t] = dst_rows[t0 + t];
+                    }
+
+                    float tmp[8];
+                    for (int64_t ir0 = iir0; ir0 < r0_end; ++ir0) {
+                        ggml_vec_dot_mxfp4_q8_0_batch8(
+                            ne00, tmp, 0, w_rows[t0] + ir0 * nb01, 0, run_q8, run);
+                        for (int t = 0; t < run; ++t) {
+                            run_dst[t][ir0] = tmp[t];
+                        }
+                    }
+                    t0 = t1;
+                }
+            }
+        }
+    }
+}
+
 static void ggml_compute_forward_mul_mat_one_chunk(
     const struct ggml_compute_params * params,
     struct ggml_tensor * dst,
@@ -1288,8 +1416,7 @@ static void ggml_compute_forward_mul_mat_one_chunk(
 }
 
 // converts n BF16 values (whole blocks of vec_dot_type) to vec_dot_type: widened directly to F32, otherwise via F32 in chunks
-static void ggml_cpu_bf16_to_vec_dot_type(const ggml_bf16_t * x, void * y, int64_t n, enum ggml_type vec_dot_type) {
-    if (vec_dot_type == GGML_TYPE_F32) {
+static void ggml_cpu_bf16_to_vec_dot_type(const ggml_bf16_t * x, void * y, int64_t n, enum ggml_type vec_dot_type) {    if (vec_dot_type == GGML_TYPE_F32) {
         ggml_cpu_bf16_to_fp32(x, (float *) y, n);
         return;
     }
@@ -1551,7 +1678,14 @@ UseGgmlGemm2:;
         if ((nr0 % 2 != 0) || (ne11 % 2 != 0) || ((ir0_end - ir0_start) % 2 != 0) || ((ir1_end - ir1_start) % 2 != 0)) {
             num_rows_per_vec_dot = 1;
         }
-        ggml_compute_forward_mul_mat_one_chunk(params, dst, src0->type, num_rows_per_vec_dot, ir0_start, ir0_end, ir1_start, ir1_end);
+
+        if (src0->type == GGML_TYPE_MXFP4 && !params->use_ref) {
+            // MXFP4: decode each weight row once and dot against up to 8 src1 rows
+            ggml_compute_forward_mul_mat_mxfp4_one_chunk(
+                params, dst, ir0_start, ir0_end, ir1_start, ir1_end);
+        } else {
+            ggml_compute_forward_mul_mat_one_chunk(params, dst, src0->type, num_rows_per_vec_dot, ir0_start, ir0_end, ir1_start, ir1_end);
+        }
 
         if (nth >= nchunk0 * nchunk1) {
             break;
@@ -1630,6 +1764,138 @@ static void ggml_compute_forward_mul_mat_id_one_chunk(
                 }
 
                 memcpy(&dst_col[iir0], tmp, (MIN(iir0 + blck_0, ir0_end) - iir0)*sizeof(float));
+            }
+        }
+    }
+}
+
+// MXFP4 specialized MUL_MAT_ID chunk for one expert (cur_a).  Every row routed
+// to this expert shares the same weight plane src0_cur.  With several routed
+// rows each weight row is decoded once and dotted against up to 8 routed
+// activation (Q8_0) rows via the batched kernel; with a single routed row the
+// weight rows are instead grouped to share that activation's q8 bytes via the
+// w2/w4/w8 kernels.  Indexing and the -1 handling match the generic path; this
+// function only ever sees rows whose expert is cur_a (slots are filtered while
+// building matrix_rows), so no -1 ids reach here.
+static void ggml_compute_forward_mul_mat_id_mxfp4_one_chunk(
+    struct ggml_tensor * dst,
+    const struct ggml_tensor * src0,
+    const struct ggml_tensor * src1,
+    const struct ggml_tensor * ids,
+    const int64_t cur_a,
+    const int64_t ir0_start,
+    const int64_t ir0_end,
+    const int64_t ir1_start,
+    const int64_t ir1_end,
+    const char * src0_cur,
+    const struct mmid_row_mapping * matrix_rows,
+    const size_t row_size,
+    const bool src1_cont,
+    const void * wdata) {
+
+    GGML_TENSOR_BINARY_OP_LOCALS
+
+    GGML_ASSERT(src0->type == GGML_TYPE_MXFP4);
+    const enum ggml_type vec_dot_type = GGML_TYPE_Q8_0;
+    UNUSED(src0);
+    UNUSED(ids);
+
+    const int64_t blck_1 = 16;
+
+    // Fast path: this expert received a single routed row in this chunk.
+    // Use the tuned single-row kernel directly to avoid batched-path overhead.
+    if (ir1_end - ir1_start == 1) {
+        struct mmid_row_mapping row_mapping = MMID_MATRIX_ROW(cur_a, ir1_start);
+        const int id = row_mapping.i1;
+        const int64_t i11 = id % ne11;
+        const int64_t i12 = row_mapping.i2;
+        const int64_t i1  = id;
+        const int64_t i2  = i12;
+
+        const char * src1_col = (const char *) wdata +
+            (src1_cont || src1->type != vec_dot_type
+            ? (i11      + i12*ne11)*row_size
+            : (i11*nb11 + i12*nb12));
+        float * dst_col = (float *) ((char *) dst->data + (i1*nb1 + i2*nb2));
+
+        // Group consecutive output (weight) rows so the single activation's
+        // q8 bytes are shared across many weight rows: 8 via w8, then a 4-row
+        // tail via w4, a 2-row tail via w2, and an odd final row single-row.
+        int64_t ir0 = ir0_start;
+        for (; ir0 + 7 < ir0_end; ir0 += 8) {
+            const void * wptr[8];
+            for (int t = 0; t < 8; ++t) wptr[t] = src0_cur + (ir0 + t) * nb01;
+            float eight[8];
+            ggml_vec_dot_mxfp4_q8_0_w8(ne00, eight, wptr, src1_col);
+            for (int t = 0; t < 8; ++t) dst_col[ir0 + t] = eight[t];
+        }
+        if (ir0 + 3 < ir0_end) {
+            const void * wptr[4] = {
+                src0_cur + ir0 * nb01,
+                src0_cur + (ir0 + 1) * nb01,
+                src0_cur + (ir0 + 2) * nb01,
+                src0_cur + (ir0 + 3) * nb01,
+            };
+            float four[4];
+            ggml_vec_dot_mxfp4_q8_0_w4(ne00, four, wptr, src1_col);
+            for (int t = 0; t < 4; ++t) dst_col[ir0 + t] = four[t];
+            ir0 += 4;
+        }
+        if (ir0 + 1 < ir0_end) {
+            float pair[2];
+            ggml_vec_dot_mxfp4_q8_0_w2(ne00, pair,
+                src0_cur + ir0 * nb01,
+                src0_cur + (ir0 + 1) * nb01,
+                src1_col);
+            dst_col[ir0]     = pair[0];
+            dst_col[ir0 + 1] = pair[1];
+            ir0 += 2;
+        }
+        if (ir0 < ir0_end) {
+            float out;
+            ggml_vec_dot_mxfp4_q8_0(ne00, &out, 0, src0_cur + ir0*nb01, 0, src1_col, 0, 1);
+            dst_col[ir0] = out;
+        }
+        return;
+    }
+
+    for (int64_t iir1 = ir1_start; iir1 < ir1_end; iir1 += blck_1) {
+        const int64_t r1_end = MIN(iir1 + blck_1, ir1_end);
+
+        for (int64_t g = iir1; g < r1_end; g += 8) {
+            const int nrc = (int) MIN(8, r1_end - g);
+
+            const void * q8_rows[8];
+            float *      dst_cols[8];
+
+            for (int t = 0; t < nrc; ++t) {
+                struct mmid_row_mapping row_mapping = MMID_MATRIX_ROW(cur_a, g + t);
+                const int id = row_mapping.i1; // selected expert slot
+
+                const int64_t i11 = id % ne11;
+                const int64_t i12 = row_mapping.i2; // row index in src1
+
+                const int64_t i1 = id;  // selected expert slot
+                const int64_t i2 = i12; // row
+
+                const char * src1_col = (const char *) wdata +
+                    (src1_cont || src1->type != vec_dot_type
+                    ? (i11      + i12*ne11)*row_size
+                    : (i11*nb11 + i12*nb12));
+
+                q8_rows[t] = src1_col;
+                dst_cols[t] = (float *) ((char *) dst->data + (i1*nb1 + i2*nb2));
+            }
+
+            // all rows belong to expert cur_a, hence to the same weight plane;
+            // decode each expert weight row once, dot against all nrc routed rows
+            float tmp[8];
+            for (int64_t ir0 = ir0_start; ir0 < ir0_end; ++ir0) {
+                ggml_vec_dot_mxfp4_q8_0_batch8(
+                    ne00, tmp, 0, src0_cur + ir0*nb01, 0, q8_rows, nrc);
+                for (int t = 0; t < nrc; ++t) {
+                    dst_cols[t][ir0] = tmp[t];
+                }
             }
         }
     }
@@ -1871,11 +2137,20 @@ static void ggml_compute_forward_mul_mat_id(
             const int64_t ir1_start = dr1 * ith1;
             const int64_t ir1_end = MIN(ir1_start + dr1, nr1);
 
-            ggml_compute_forward_mul_mat_id_one_chunk(
-                dst, src0, src1, ids, cur_a,
-                ir0_start, ir0_end, ir1_start, ir1_end,
-                src0_cur, matrix_rows, row_size, src1_cont, wdata
-            );
+            if (type == GGML_TYPE_MXFP4 && !params->use_ref) {
+                // MXFP4: decode each expert weight row once, dot against up to 4 routed rows
+                ggml_compute_forward_mul_mat_id_mxfp4_one_chunk(
+                    dst, src0, src1, ids, cur_a,
+                    ir0_start, ir0_end, ir1_start, ir1_end,
+                    src0_cur, matrix_rows, row_size, src1_cont, wdata
+                );
+            } else {
+                ggml_compute_forward_mul_mat_id_one_chunk(
+                    dst, src0, src1, ids, cur_a,
+                    ir0_start, ir0_end, ir1_start, ir1_end,
+                    src0_cur, matrix_rows, row_size, src1_cont, wdata
+                );
+            }
 
             if (nth >= nchunk0 * nchunk1) {
                 break;
