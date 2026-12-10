@@ -31,6 +31,7 @@
 #include "h3Assert.h"
 #include "iterators.h"
 #include "mathExtensions.h"
+#include "polyfillfast.h"
 #include "vertex.h"
 
 // TODO: https://github.com/uber/h3/issues/984
@@ -553,8 +554,13 @@ H3Error H3_EXPORT(cellToCenterChild)(H3Index h, int childRes, H3Index *child) {
  * contiguous regions exist in the set at all and no compression possible)
  * @return an error code on bad input data
  */
-H3Error H3_EXPORT(compactCells)(const H3Index *h3Set, H3Index *compactedSet,
-                                const int64_t numHexes) {
+/**
+ * Legacy hash-based compaction, retained as the reference implementation and
+ * fallback. See compactCells for the public contract.
+ */
+static H3Error compactCellsLegacy(const H3Index *h3Set,
+                                  H3Index *compactedSet,
+                                  const int64_t numHexes) {
     if (numHexes == 0) {
         return E_SUCCESS;
     }
@@ -760,6 +766,26 @@ H3Error H3_EXPORT(compactCells)(const H3Index *h3Set, H3Index *compactedSet,
     H3_MEMORY(free)(remainingHexes);
     H3_MEMORY(free)(hashSetArray);
     return E_SUCCESS;
+}
+
+/**
+ * compactCells takes a set of hexagons all at the same resolution and
+ * compresses them by pruning full child branches to the parent level. This is
+ * also done for all parents recursively to get the minimum number of hex
+ * addresses that perfectly cover the defined space.
+ *
+ * The fast path produces the identical output and error codes as the legacy
+ * hash-based implementation.
+ */
+H3Error H3_EXPORT(compactCells)(const H3Index *h3Set, H3Index *compactedSet,
+                                const int64_t numHexes) {
+    H3Error fastErr = _compactCellsFast(h3Set, compactedSet, numHexes);
+    if (fastErr != E_MEMORY_ALLOC) {
+        return fastErr;
+    }
+    // Retry with the reference implementation, which reports the same
+    // allocation error if memory is genuinely exhausted.
+    return compactCellsLegacy(h3Set, compactedSet, numHexes);
 }
 
 /**

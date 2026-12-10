@@ -38,6 +38,7 @@
 #include "linkedGeo.h"
 #include "mathExtensions.h"
 #include "polygon.h"
+#include "polyfillfast.h"
 
 /*
  * Return codes from gridDiskUnsafe and related functions.
@@ -1001,8 +1002,13 @@ H3Error _getEdgeHexagons(const GeoLoop *geoloop, int64_t numHexagons, int res,
  * @param res The Hexagon resolution (0-15)
  * @param out The slab of zeroed memory to write to. Assumed to be big enough.
  */
-H3Error H3_EXPORT(polygonToCells)(const GeoPolygon *geoPolygon, int res,
-                                  uint32_t flags, H3Index *out) {
+/**
+ * Legacy trace-based polygonToCells implementation. Retained as the fallback
+ * for cases the accelerated path does not handle (non-center containment
+ * modes) and for any internal failure in the accelerated path.
+ */
+static H3Error polygonToCellsLegacy(const GeoPolygon *geoPolygon, int res,
+                                    uint32_t flags, H3Index *out) {
     H3Error flagErr = validatePolygonFlags(flags);
     if (flagErr) {
         return flagErr;
@@ -1172,6 +1178,26 @@ H3Error H3_EXPORT(polygonToCells)(const GeoPolygon *geoPolygon, int res,
     H3_MEMORY(free)(search);
     H3_MEMORY(free)(found);
     return E_SUCCESS;
+}
+
+/**
+ * polygonToCells takes a given GeoJSON-like data structure and preallocated,
+ * zeroed memory, and fills it with the hexagons that are contained by
+ * the GeoJSON-like data structure.
+ *
+ * The fast path produces the identical cell set as the legacy trace-based
+ * algorithm and falls back to it if acceleration is unavailable or an
+ * internal error occurs.
+ */
+H3Error H3_EXPORT(polygonToCells)(const GeoPolygon *geoPolygon, int res,
+                                  uint32_t flags, H3Index *out) {
+    if (flags == CONTAINMENT_CENTER) {
+        H3Error fastErr = _polygonToCellsFast(geoPolygon, res, flags, out);
+        if (fastErr != E_FAILED) {
+            return fastErr;
+        }
+    }
+    return polygonToCellsLegacy(geoPolygon, res, flags, out);
 }
 
 /**
