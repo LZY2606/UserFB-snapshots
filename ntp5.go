@@ -70,9 +70,17 @@ const (
 	// The currently supported draft version.
 	draftID = "draft-ietf-ntp-ntpv5-09"
 
-	// Maximum assumed frequency error for devices measuring delay corrections
-	// (100ppm)
-	maxFrequencyError = 1e-4
+	// correctionBodyLen is the length of the Correction extension body:
+	// two 64-bit directional corrections, two 16-bit path IDs, and two
+	// reserved 16-bit words.
+	correctionBodyLen = 24
+
+	// eraWrapMaxDelta bounds the raw Q32.32 interval across an NTP era
+	// rollover when deciding whether an inverted receive/transmit timestamp
+	// pair represents an era boundary crossing rather than a genuine
+	// backward clock step. A server's receive-to-transmit interval is far
+	// smaller than this (one second in raw fixed-point units).
+	eraWrapMaxDelta = uint64(1) << 32
 )
 
 // timeShortV5 is a 32-bit fixed-point (Q4.28) representation of the number
@@ -107,27 +115,36 @@ func toTimeShortV5(d time.Duration) timeShortV5 {
 	return timeShortV5((sec << 28) | frac)
 }
 
-// timeCorrectionV5 is a 64-bit fixed-point (Q48.16) representation of the
-// number of seconds elapsed with 15.3us precision.
+// correctionFracBits is the number of fractional bits in a correction
+// extension field. Transparent clocks encode their accumulated queueing
+// delay using the IEEE 1588 correctionField representation: a signed
+// 64-bit fixed-point value expressed in nanoseconds with 16 fractional
+// bits (a delay of d nanoseconds is encoded as int64(d) << 16).
+const correctionFracBits = 16
+
+// timeCorrectionV5 is a 64-bit signed fixed-point correction value as
+// accumulated by transparent clocks along the request/response path.
 type timeCorrectionV5 uint64
 
-// Duration converts a timeCorrectionV5 value to a Duration value.
+// Duration converts a timeCorrectionV5 value to a Duration by interpreting
+// it as a signed Q48.16 fixed-point number in nanoseconds.
 func (t timeCorrectionV5) Duration() time.Duration {
-	// Handle the "unrepresentable" value by returning a sentinel value.
-	if t == math.MaxUint64 {
-		return DelayUnrepresentable
-	}
+	return time.Duration(int64(t) >> correctionFracBits)
+}
 
-	// Handle negative values.
-	if t&(1<<63) != 0 {
-		return -timeCorrectionV5(^t + 1).Duration()
+// decodeCorrection decodes a single 64-bit correction extension word. The
+// returned duration is the accumulated delay in nanoseconds. The second
+// return value is true when the word marks a correction that is outside the
+// representable range; in that case the duration is set to the
+// DelayUnrepresentable sentinel.
+func decodeCorrection(word uint64) (time.Duration, bool) {
+	// The field's maximum positive value is the conventional overflow
+	// marker for the signed fixed-point format. The all-ones word is
+	// accepted as the legacy unrepresentable sentinel as well.
+	if word == math.MaxInt64 || word == math.MaxUint64 {
+		return DelayUnrepresentable, true
 	}
-
-	t0 := uint64(t>>16) * nanoPerSec
-	f1 := uint64(t&mask16) * nanoPerSec
-	t1 := f1 >> 16
-	t1 += uint64((f1&mask16)+half16) >> 16 // round half up
-	return time.Duration(t0 + t1)
+	return timeCorrectionV5(word).Duration(), false
 }
 
 // messageV5 is an internal representation of an NTPv5 message.
@@ -257,9 +274,13 @@ func queryV5(conn conn, opt *QueryOptions) (*Response, error) {
 		return nil, ErrServerResponseMismatch
 	}
 
-	// Convert timestamps to times.
-	serverRecvTime := timestamp(m.ReceiveTime).Time(m.Era)
-	serverXmitTime := timestamp(m.TransmitTime).Time(m.Era)
+	// Convert timestamps to times, resolving an NTP era rollover that may
+	// occur between the server's receive and transmit timestamps.
+	serverRecvTime, serverXmitTime, err := resolveV5Timestamps(
+		m.ReceiveTime, m.TransmitTime, m.Era)
+	if err != nil {
+		return nil, err
+	}
 
 	// Timestamp aliases for readability.
 	t1 := clientXmitTime
@@ -329,7 +350,10 @@ func queryV5(conn conn, opt *QueryOptions) (*Response, error) {
 			}
 
 		case extRefIDResp:
-			r.ReferenceIDFilterValues = body
+			// Copy the filter bytes so the returned Response owns its data
+			// and is unaffected by reuse of the receive buffer on later
+			// queries.
+			r.ReferenceIDFilterValues = append([]byte(nil), body...)
 
 		case extServerInfo:
 			bits := binary.BigEndian.Uint16(body[0:2])
@@ -343,20 +367,39 @@ func queryV5(conn conn, opt *QueryOptions) (*Response, error) {
 			if !opt.RequestCorrection {
 				return nil, ErrUnexpectedCorrectionField
 			}
-			if len(body) != 24 {
+			if len(body) != correctionBodyLen {
 				return nil, ErrInvalidExtensionField
 			}
-			r.Correction.OriginDelay = timeCorrectionV5(binary.BigEndian.Uint64(body[0:8])).Duration()
 			r.Correction.OriginPathID = binary.BigEndian.Uint16(body[8:10])
-			r.Correction.ReturnDelay = timeCorrectionV5(binary.BigEndian.Uint64(body[12:20])).Duration()
 			r.Correction.ReturnPathID = binary.BigEndian.Uint16(body[20:22])
-			c0 := r.Correction.OriginDelay
-			c1 := r.Correction.ReturnDelay
-			if c0 >= 0 && c1 >= 0 {
-				rtt := r.RTT - time.Duration(float64(c0+c1)*(1.0-maxFrequencyError))
-				if rtt >= 0 {
-					r.RTT = rtt
-					r.ClockOffset += (c1 - c0) / 2
+
+			originDelay, originUnrepresentable :=
+				decodeCorrection(binary.BigEndian.Uint64(body[0:8]))
+			returnDelay, returnUnrepresentable :=
+				decodeCorrection(binary.BigEndian.Uint64(body[12:20]))
+			r.Correction.OriginDelay = originDelay
+			r.Correction.ReturnDelay = returnDelay
+
+			// Apply the directional corrections only when both are valid
+			// (non-negative and not marked unrepresentable). Otherwise the
+			// four-timestamp estimates already stored in r are returned
+			// unchanged.
+			if !originUnrepresentable && !returnUnrepresentable &&
+				originDelay >= 0 && returnDelay >= 0 {
+				// The four-timestamp offset assumes symmetric path delays.
+				// Subtract the asymmetry introduced by the two directions'
+				// accumulated switch queueing corrections:
+				//
+				//	offset_corrected = offset + (ReturnDelay-OriginDelay)/2
+				r.ClockOffset += (returnDelay - originDelay) / 2
+
+				// Remove the corrected queueing delays from the measured RTT.
+				// Never report an RTT larger than the uncorrected value and
+				// never below zero.
+				if correctedRTT := r.RTT - originDelay - returnDelay; correctedRTT > 0 {
+					r.RTT = correctedRTT
+				} else {
+					r.RTT = 0
 				}
 			}
 
@@ -424,26 +467,14 @@ func buildV5Request(opt *QueryOptions, clientCookie uint64) (*bytes.Buffer, erro
 		m.Flags |= flagInterleaved
 	}
 
-	// Write the message to a buffer.
-	buf := new(bytes.Buffer)
-	binary.Write(buf, binary.BigEndian, m.LiVnMode)
-	binary.Write(buf, binary.BigEndian, m.Stratum)
-	binary.Write(buf, binary.BigEndian, m.Poll)
-	binary.Write(buf, binary.BigEndian, m.Precision)
-	binary.Write(buf, binary.BigEndian, m.RootDelay)
-	binary.Write(buf, binary.BigEndian, m.RootDisp)
-	binary.Write(buf, binary.BigEndian, m.Timescale)
-	binary.Write(buf, binary.BigEndian, m.Era)
-	binary.Write(buf, binary.BigEndian, m.Flags)
-	binary.Write(buf, binary.BigEndian, m.ServerCookie)
-	binary.Write(buf, binary.BigEndian, m.ClientCookie)
-	binary.Write(buf, binary.BigEndian, m.ReceiveTime)
-	binary.Write(buf, binary.BigEndian, m.TransmitTime)
-
-	// The draft identification extension field will be removed once NTPv5 is
-	// finalized.
-	writeExtDraftID(buf)
-
+	// Size the buffer for all package-generated extension fields so the
+	// hot query path avoids repeated buffer growth and its allocations.
+	capacity := msgSize + extDraftIDLen
+	if opt.RequestCorrection {
+		// The correction extension is appended after the request buffer is
+		// returned (and after the transmit timestamp is written).
+		capacity += extCorrectionLen
+	}
 	if opt.RequestReferenceID.ChunkSize > 0 {
 		request := opt.RequestReferenceID
 		if request.ChunkOffset+request.ChunkSize > 512 ||
@@ -451,6 +482,51 @@ func buildV5Request(opt *QueryOptions, clientCookie uint64) (*bytes.Buffer, erro
 			request.ChunkSize%4 != 0 {
 			return nil, ErrInvalidReferenceRequest
 		}
+		capacity += int(request.ChunkSize) + 4
+	}
+	if opt.RequestSupportedVersions {
+		capacity += extServerInfoLen
+	}
+	if opt.RequestReferenceTime {
+		capacity += extRefTimestampLen
+	}
+	if opt.RequestMonotonic {
+		capacity += extMonotonicLen
+	}
+	if opt.AdditionalTimescales != nil {
+		visited := make(map[Timescale]bool)
+		visited[opt.Timescale] = true
+		for _, ts := range opt.AdditionalTimescales {
+			if !visited[ts] {
+				visited[ts] = true
+				capacity += extSecondaryLen
+			}
+		}
+	}
+
+	// Write the 48-byte message header directly into a pre-sized buffer.
+	buf := bytes.NewBuffer(make([]byte, 0, capacity))
+	var hdr [msgSize]byte
+	hdr[0] = m.LiVnMode
+	hdr[1] = m.Stratum
+	hdr[2] = byte(m.Poll)
+	hdr[3] = byte(m.Precision)
+	binary.BigEndian.PutUint32(hdr[4:8], uint32(m.RootDelay))
+	binary.BigEndian.PutUint32(hdr[8:12], uint32(m.RootDisp))
+	hdr[12] = m.Timescale
+	hdr[13] = m.Era
+	binary.BigEndian.PutUint16(hdr[14:16], m.Flags)
+	binary.BigEndian.PutUint64(hdr[16:24], m.ServerCookie)
+	binary.BigEndian.PutUint64(hdr[24:32], m.ClientCookie)
+	binary.BigEndian.PutUint64(hdr[32:40], uint64(m.ReceiveTime))
+	binary.BigEndian.PutUint64(hdr[40:48], uint64(m.TransmitTime))
+	buf.Write(hdr[:])
+
+	// The draft identification extension field will be removed once NTPv5 is
+	// finalized.
+	writeExtDraftID(buf)
+
+	if opt.RequestReferenceID.ChunkSize > 0 {
 		writeExtRefIDRequest(buf, opt.RequestReferenceID)
 	}
 
@@ -488,28 +564,60 @@ func buildV5Request(opt *QueryOptions, clientCookie uint64) (*bytes.Buffer, erro
 	return buf, nil
 }
 
+// resolveV5Timestamps converts a response's receive and transmit timestamps
+// to absolute times using the era reported in the message header.
+//
+// An exchange may straddle an NTP era boundary: the server may receive the
+// request just before the era rolls over (a large timestamp in the declared
+// era) and transmit the response just after it (a small timestamp in the
+// next era). In that case the raw transmit word is numerically smaller than
+// the receive word even though the server clock moved forward. The wrap is
+// recognized from the small modulo-2^64 forward interval across the
+// boundary. An inversion that is not explained by an era rollover indicates a
+// genuine backward step of the server clock and returns
+// ErrServerTickedBackwards.
+func resolveV5Timestamps(recv, xmit timestamp, era uint8) (time.Time, time.Time, error) {
+	recvTime := recv.Time(era)
+	xmitTime := xmit.Time(era)
+	if !xmitTime.Before(recvTime) {
+		return recvTime, xmitTime, nil
+	}
+
+	// The raw fixed-point counter ran backwards within the declared era.
+	// Compute the forward interval if the 64-bit counter wrapped at an era
+	// boundary.
+	wrapDelta := uint64(0) - uint64(recv) + uint64(xmit)
+	if wrapDelta < eraWrapMaxDelta {
+		xmitWrapped := xmit.Time(era + 1)
+		if xmitWrapped.After(recvTime) {
+			return recvTime, xmitWrapped, nil
+		}
+	}
+
+	return recvTime, xmitTime, ErrServerTickedBackwards
+}
+
 // parseV5Response parses the NTPv5 response message from a buffer.
 func parseV5Response(data []byte) (*messageV5, error) {
 	if len(data) < msgSize {
 		return nil, ErrInvalidTime
 	}
 
-	m := &messageV5{}
-	r := bytes.NewReader(data)
-
-	binary.Read(r, binary.BigEndian, &m.LiVnMode)
-	binary.Read(r, binary.BigEndian, &m.Stratum)
-	binary.Read(r, binary.BigEndian, &m.Poll)
-	binary.Read(r, binary.BigEndian, &m.Precision)
-	binary.Read(r, binary.BigEndian, &m.RootDelay)
-	binary.Read(r, binary.BigEndian, &m.RootDisp)
-	binary.Read(r, binary.BigEndian, &m.Timescale)
-	binary.Read(r, binary.BigEndian, &m.Era)
-	binary.Read(r, binary.BigEndian, &m.Flags)
-	binary.Read(r, binary.BigEndian, &m.ServerCookie)
-	binary.Read(r, binary.BigEndian, &m.ClientCookie)
-	binary.Read(r, binary.BigEndian, &m.ReceiveTime)
-	binary.Read(r, binary.BigEndian, &m.TransmitTime)
+	m := &messageV5{
+		LiVnMode:     data[0],
+		Stratum:      data[1],
+		Poll:         int8(data[2]),
+		Precision:    int8(data[3]),
+		RootDelay:    timeShortV5(binary.BigEndian.Uint32(data[4:8])),
+		RootDisp:     timeShortV5(binary.BigEndian.Uint32(data[8:12])),
+		Timescale:    data[12],
+		Era:          data[13],
+		Flags:        binary.BigEndian.Uint16(data[14:16]),
+		ServerCookie: binary.BigEndian.Uint64(data[16:24]),
+		ClientCookie: binary.BigEndian.Uint64(data[24:32]),
+		ReceiveTime:  timestamp(binary.BigEndian.Uint64(data[32:40])),
+		TransmitTime: timestamp(binary.BigEndian.Uint64(data[40:48])),
+	}
 
 	// Check for invalid fields in the response message.
 	if m.getMode() != responseMode {
@@ -518,67 +626,110 @@ func parseV5Response(data []byte) (*messageV5, error) {
 	if m.TransmitTime == timestamp(0) {
 		return nil, ErrInvalidTransmitTime
 	}
-	if m.ReceiveTime > m.TransmitTime {
-		return nil, ErrServerTickedBackwards
-	}
 	if m.getVersion() != 5 {
 		return nil, ErrInvalidProtocolVersion
 	}
 
+	// A backward ordering of the two server timestamps is evaluated by
+	// resolveV5Timestamps so that an era-boundary rollover is not mistaken
+	// for a backward clock tick.
+
 	return m, nil
 }
 
+// Wire sizes of the package-generated extension fields (including the
+// 4-byte type/length header and any 4-byte padding).
+const (
+	extDraftIDLen      = 28 // 4 header + 23 draft ID + 1 padding
+	extServerInfoLen   = 8
+	extRefTimestampLen = 12
+	extMonotonicLen    = 16
+	extSecondaryLen    = 16
+	extCorrectionLen   = 28
+)
+
+// maxReferenceIDChunk is the largest allowed reference ID filter chunk.
+const maxReferenceIDChunk = 512
+
 func writeExtDraftID(buf *bytes.Buffer) {
-	binary.Write(buf, binary.BigEndian, extDraftID)
-	binary.Write(buf, binary.BigEndian, uint16(4+len(draftID)))
-	buf.Write([]byte(draftID))
+	var hdr [4]byte
+	binary.BigEndian.PutUint16(hdr[0:2], uint16(extDraftID))
+	binary.BigEndian.PutUint16(hdr[2:4], uint16(4+len(draftID)))
+	buf.Write(hdr[:])
+	buf.WriteString(draftID)
 	buf.Write(pad(len(draftID)))
 }
 
+// zeroBytes provides a reusable zero-filled backing array for extension
+// bodies that consist of reserved zero octets.
+var zeroBytes [maxReferenceIDChunk]byte
+
 func writeExtRefIDRequest(buf *bytes.Buffer, req ReferenceIDRequest) {
-	binary.Write(buf, binary.BigEndian, extRefIDReq)
-	binary.Write(buf, binary.BigEndian, req.ChunkSize+4)
-	binary.Write(buf, binary.BigEndian, req.ChunkOffset)
-	buf.Write(make([]byte, req.ChunkSize-2))
+	var hdr [4]byte
+	binary.BigEndian.PutUint16(hdr[0:2], uint16(extRefIDReq))
+	binary.BigEndian.PutUint16(hdr[2:4], req.ChunkSize+4)
+	buf.Write(hdr[:])
+
+	var offset [2]byte
+	binary.BigEndian.PutUint16(offset[:], req.ChunkOffset)
+	buf.Write(offset[:])
+
+	// The request body is the chunk offset followed by ChunkSize-2 zero
+	// octets (the filter chunk payload is supplied by the server).
+	buf.Write(zeroBytes[:req.ChunkSize-2])
 }
 
 func writeExtServerInfo(buf *bytes.Buffer) {
-	binary.Write(buf, binary.BigEndian, extServerInfo)
-	binary.Write(buf, binary.BigEndian, uint16(8))
-	binary.Write(buf, binary.BigEndian, uint32(0))
+	var ext [extServerInfoLen]byte
+	binary.BigEndian.PutUint16(ext[0:2], uint16(extServerInfo))
+	binary.BigEndian.PutUint16(ext[2:4], uint16(extServerInfoLen))
+	// ext[4:8] is the zeroed supported-versions bitmask.
+	buf.Write(ext[:])
 }
 
 func writeExtMAC(buf *bytes.Buffer, keyID uint32, mac []byte) {
-	binary.Write(buf, binary.BigEndian, extMAC)
-	binary.Write(buf, binary.BigEndian, uint16(8+len(mac)))
-	binary.Write(buf, binary.BigEndian, keyID)
+	var hdr [4]byte
+	binary.BigEndian.PutUint16(hdr[0:2], uint16(extMAC))
+	binary.BigEndian.PutUint16(hdr[2:4], uint16(8+len(mac)))
+	buf.Write(hdr[:])
+
+	var key [4]byte
+	binary.BigEndian.PutUint32(key[:], keyID)
+	buf.Write(key[:])
 	buf.Write(mac)
 }
 
 func writeExtCorrection(buf *bytes.Buffer) {
-	binary.Write(buf, binary.BigEndian, extCorrection)
-	binary.Write(buf, binary.BigEndian, uint16(28))
-	buf.Write(make([]byte, 24))
+	var ext [extCorrectionLen]byte
+	binary.BigEndian.PutUint16(ext[0:2], uint16(extCorrection))
+	binary.BigEndian.PutUint16(ext[2:4], uint16(extCorrectionLen))
+	// The 24-byte correction body is zero in the request.
+	buf.Write(ext[:])
 }
 
 func writeRefTimestamp(buf *bytes.Buffer) {
-	binary.Write(buf, binary.BigEndian, extRefTimestamp)
-	binary.Write(buf, binary.BigEndian, uint16(12))
-	binary.Write(buf, binary.BigEndian, uint64(0))
+	var ext [extRefTimestampLen]byte
+	binary.BigEndian.PutUint16(ext[0:2], uint16(extRefTimestamp))
+	binary.BigEndian.PutUint16(ext[2:4], uint16(extRefTimestampLen))
+	// ext[4:12] is the zeroed reference timestamp.
+	buf.Write(ext[:])
 }
 
 func writeExtMonotonicTimestamp(buf *bytes.Buffer) {
-	binary.Write(buf, binary.BigEndian, extMonotonicTimestamp)
-	binary.Write(buf, binary.BigEndian, uint16(16))
-	binary.Write(buf, binary.BigEndian, uint32(0))
-	binary.Write(buf, binary.BigEndian, uint64(0))
+	var ext [extMonotonicLen]byte
+	binary.BigEndian.PutUint16(ext[0:2], uint16(extMonotonicTimestamp))
+	binary.BigEndian.PutUint16(ext[2:4], uint16(extMonotonicLen))
+	// ext[4:8] epoch ID and ext[8:16] timestamp are zero in the request.
+	buf.Write(ext[:])
 }
 
 func writeExtSecondaryTimestamp(buf *bytes.Buffer, timescale Timescale) {
-	binary.Write(buf, binary.BigEndian, extSecondaryTimestamp)
-	binary.Write(buf, binary.BigEndian, uint16(16))
-	binary.Write(buf, binary.BigEndian, uint8(timescale))
-	buf.Write(make([]byte, 11))
+	var ext [extSecondaryLen]byte
+	binary.BigEndian.PutUint16(ext[0:2], uint16(extSecondaryTimestamp))
+	binary.BigEndian.PutUint16(ext[2:4], uint16(extSecondaryLen))
+	ext[4] = uint8(timescale)
+	// ext[5:16] are reserved zero octets.
+	buf.Write(ext[:])
 }
 
 var padBytes = make([]byte, 4)

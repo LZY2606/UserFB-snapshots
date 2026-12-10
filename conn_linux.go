@@ -52,7 +52,7 @@ func newConn(base net.Conn, opt *QueryOptions, useKernelTime bool) (conn, error)
 	conn := &connLinux{
 		base:          base,
 		udpConn:       udpConn,
-		msgBuf:        make([]byte, msgBufSize),
+		msgBuf:        getRecvBuf(),
 		oobBuf:        make([]byte, oobBufSize),
 		getSystemTime: opt.GetSystemTime,
 	}
@@ -60,6 +60,7 @@ func newConn(base net.Conn, opt *QueryOptions, useKernelTime bool) (conn, error)
 }
 
 func (c *connLinux) Close() error {
+	putRecvBuf(c.msgBuf)
 	return c.base.Close()
 }
 

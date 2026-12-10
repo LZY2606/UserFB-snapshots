@@ -6,6 +6,7 @@ package ntp
 
 import (
 	"net"
+	"sync"
 	"time"
 
 	"golang.org/x/net/ipv4"
@@ -15,6 +16,29 @@ const (
 	msgBufSize = 8192
 	oobBufSize = 128
 )
+
+// recvBufPool reuses large receive buffers across queries. A buffer checked
+// out from the pool is returned to it when the connection closes, which
+// happens after QueryWithOptions has finished building the Response. Any
+// response data retained by a Response (for example the reference ID filter
+// bytes) is copied before the buffer is released.
+var recvBufPool = sync.Pool{
+	New: func() any {
+		return make([]byte, msgBufSize)
+	},
+}
+
+// getRecvBuf returns a receive buffer from the pool.
+func getRecvBuf() []byte {
+	return recvBufPool.Get().([]byte)
+}
+
+// putRecvBuf returns a receive buffer to the pool.
+func putRecvBuf(b []byte) {
+	if cap(b) >= msgBufSize {
+		recvBufPool.Put(b)
+	}
+}
 
 // conn is a wrapper for an underlying net.Conn type. It provides
 // platform-specific support for reading kernel timestamps when available.
@@ -61,13 +85,14 @@ func newConnFallback(base net.Conn, opt *QueryOptions) (conn, error) {
 
 	conn := &connFallback{
 		base:          base,
-		msgBuf:        make([]byte, msgBufSize),
+		msgBuf:        getRecvBuf(),
 		getSystemTime: opt.GetSystemTime,
 	}
 	return conn, nil
 }
 
 func (c *connFallback) Close() error {
+	putRecvBuf(c.msgBuf)
 	return c.base.Close()
 }
 
