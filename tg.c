@@ -688,6 +688,7 @@ struct tg_poly {
     struct tg_ring *exterior;
     int nholes;
     struct tg_ring **holes;
+    struct poly_hole_ix *holeix; // bounding-rectangle index over the holes
 };
 
 struct multi {
@@ -1172,21 +1173,18 @@ bool tg_point_intersects_poly(struct tg_point point,
     return tg_poly_intersects_point(poly, point);
 }
 
+// Implemented alongside the polygon hole spatial index.
+static bool poly_hole_point_on_boundary(const struct tg_poly *poly,
+    struct tg_point point);
+
 bool tg_point_touches_poly(struct tg_point point, const struct tg_poly *poly) {
     // Return true if the point touches the boundary of the exterior ring or
-    // the boundary of the interior holes. 
+    // the boundary of one of the interior holes.
     const struct tg_ring *ring = tg_poly_exterior(poly);
     if (tg_line_covers_point((struct tg_line*)ring, point)) {
         return true;
     }
-    int nholes = tg_poly_num_holes(poly);
-    for (int i = 0; i < nholes; i++) {
-        const struct tg_ring *ring = tg_poly_hole_at(poly, i);
-        if (tg_line_covers_point((struct tg_line*)ring, point)) {
-           return true;
-        }
-    }
-    return false;
+    return poly_hole_point_on_boundary(poly, point);
 }
 
 ////////////////////
@@ -3810,6 +3808,371 @@ struct tg_rect tg_line_index_level_rect(const struct tg_line *line,
 // poly
 ////////////////////
 
+// Hole spatial index.
+//
+// A polygon with many holes stores its holes in input order, which is
+// unrelated to their locations. Without a secondary structure every point or
+// window lookup has to test every hole. This flat bounding-rectangle index
+// orders the holes by the Hilbert value of their centers (same technique as
+// the multi-geometry index) and groups the rectangles into contiguous
+// buckets, mirroring the natural ring index layout. Lookups only descend into
+// buckets whose rectangles overlap the query, turning the per-lookup cost
+// from O(nholes) into O(log nholes).
+//
+// All filtering is conservative and delegates to the original per-ring
+// predicates, so the results are identical to scanning every hole in order.
+
+#define POLY_HOLE_IX_SPREAD 16
+// 16^8 already exceeds the range of an int hole count, so branch depth can
+// never grow past eight levels.
+#define POLY_HOLE_IX_MAX_LEVELS 8
+
+struct poly_hole_ix {
+    int nholes;    // number of indexed holes
+    int nbuckets;  // number of leaf buckets
+    int nlevels;   // number of branch levels above the leaf buckets
+    int level_n[POLY_HOLE_IX_MAX_LEVELS]; // node count per branch depth
+    int level_off[POLY_HOLE_IX_MAX_LEVELS]; // offset in branch[] per depth
+    int *order;              // hole indexes in spatial order
+    struct tg_rect *leaf;    // nbuckets leaf bucket rectangles
+    struct tg_rect *branch;  // upper level rectangles, root level first
+    size_t memsz;            // total size of this allocation
+};
+
+struct hole_hildex {
+    uint32_t hilbert;
+    int index;
+};
+
+static int hole_hilsort(const void *a, const void *b) {
+    const struct hole_hildex *ha = a;
+    const struct hole_hildex *hb = b;
+    if (ha->hilbert < hb->hilbert) return -1;
+    if (ha->hilbert > hb->hilbert) return 1;
+    // Keep the ordering deterministic for holes sharing a Hilbert value.
+    return ha->index < hb->index ? -1 : ha->index > hb->index ? 1 : 0;
+}
+
+// Calculates the size and internal layout of a hole index without
+// allocating it.
+static size_t poly_hole_ix_calc_size(int nholes, int *nbuckets_out,
+    int *nlevels_out, size_t *off_order_out, size_t *off_leaf_out,
+    size_t *off_branch_out)
+{
+    int nbuckets = (nholes + POLY_HOLE_IX_SPREAD - 1) / POLY_HOLE_IX_SPREAD;
+    int nlevels = 0;
+    for (int n = nbuckets; n > 1; ) {
+        n = (n + POLY_HOLE_IX_SPREAD - 1) / POLY_HOLE_IX_SPREAD;
+        nlevels++;
+    }
+    int nbranch = 0;
+    {
+        int n = nbuckets;
+        while (n > 1) {
+            n = (n + POLY_HOLE_IX_SPREAD - 1) / POLY_HOLE_IX_SPREAD;
+            nbranch += n;
+        }
+    }
+    size_t size = sizeof(struct poly_hole_ix);
+    size_t off_order = aligned_size(size);
+    size_t off_leaf = aligned_size(off_order +
+        (size_t)nholes*sizeof(int));
+    size_t off_branch = aligned_size(off_leaf +
+        (size_t)nbuckets*sizeof(struct tg_rect));
+    size_t total = aligned_size(off_branch +
+        (size_t)nbranch*sizeof(struct tg_rect));
+    *nbuckets_out = nbuckets;
+    *nlevels_out = nlevels;
+    if (off_order_out) *off_order_out = off_order;
+    if (off_leaf_out) *off_leaf_out = off_leaf;
+    if (off_branch_out) *off_branch_out = off_branch;
+    return total;
+}
+
+// The polygon's own footprint, excluding the hole index. This is exactly the
+// value tg_poly_memsize() returns for an equivalent index-free polygon.
+static size_t poly_base_memsize(const struct tg_poly *poly) {
+    size_t size = sizeof(struct tg_poly) +
+        (size_t)poly->nholes*sizeof(struct tg_ring*);
+    if (poly->exterior) {
+        size += tg_ring_memsize(poly->exterior);
+    }
+    for (int i = 0; i < poly->nholes; i++) {
+        size += tg_ring_memsize(poly->holes[i]);
+    }
+    return size;
+}
+
+// Builds the hole index for a polygon whose holes have already been cloned.
+// Returns NULL on allocation failure, when there is nothing to index, or
+// when keeping within the resident-memory budget is not possible; callers
+// treat NULL as "scan every hole".
+static struct poly_hole_ix *poly_hole_ix_new(const struct tg_poly *poly) {
+    int nholes = poly->nholes;
+    // Match the ring index minimum so small polygons keep their original
+    // memory layout exactly.
+    if (nholes < 32) {
+        return NULL;
+    }
+    int nbuckets, nlevels;
+    size_t off_order, off_leaf, off_branch;
+    size_t total = poly_hole_ix_calc_size(nholes, &nbuckets, &nlevels,
+        &off_order, &off_leaf, &off_branch);
+    // Stay within the six-percent resident-memory budget even for polygons
+    // whose rings are unusually small; skip the index rather than exceed it.
+    size_t base = poly_base_memsize(poly);
+    if (total*100 > 6*base) {
+        return NULL;
+    }
+    struct poly_hole_ix *hix = tg_malloc(total);
+    if (!hix) {
+        return NULL;
+    }
+    memset(hix, 0, total);
+    hix->nholes = nholes;
+    hix->nbuckets = nbuckets;
+    hix->nlevels = nlevels;
+    hix->memsz = total;
+    hix->order = (void*)((char*)hix + off_order);
+    hix->leaf = (void*)((char*)hix + off_leaf);
+    hix->branch = (void*)((char*)hix + off_branch);
+
+    // Order the holes spatially using the Hilbert value of their centers.
+    struct hole_hildex *hildexes =
+        tg_malloc((size_t)nholes*sizeof(struct hole_hildex));
+    if (!hildexes) {
+        tg_free(hix);
+        return NULL;
+    }
+    const struct tg_rect ext = poly->exterior->rect;
+    bool spatial = ext.max.x > ext.min.x && ext.max.y > ext.min.y;
+    for (int i = 0; i < nholes; i++) {
+        hildexes[i].index = i;
+        if (spatial) {
+            struct tg_point center = tg_rect_center(poly->holes[i]->rect);
+            hildexes[i].hilbert = tg_point_hilbert(center, ext);
+        } else {
+            hildexes[i].hilbert = 0;
+        }
+    }
+    qsort(hildexes, nholes, sizeof(struct hole_hildex), hole_hilsort);
+    for (int i = 0; i < nholes; i++) {
+        hix->order[i] = hildexes[i].index;
+    }
+    tg_free(hildexes);
+
+    // Inflate the leaf bucket rectangles.
+    for (int b = 0; b < nbuckets; b++) {
+        int s = b * POLY_HOLE_IX_SPREAD;
+        int e = s + POLY_HOLE_IX_SPREAD;
+        if (e > nholes) e = nholes;
+        struct tg_rect r = poly->holes[hix->order[s]]->rect;
+        for (int k = s + 1; k < e; k++) {
+            rect_inflate(&r, &poly->holes[hix->order[k]]->rect);
+        }
+        hix->leaf[b] = r;
+    }
+
+    // Compute the branch node count per depth, with depth zero being the
+    // root. The deepest branch depth aggregates the leaf buckets.
+    for (int d = nlevels - 1; d >= 0; d--) {
+        int children = d == nlevels - 1 ? nbuckets : hix->level_n[d+1];
+        hix->level_n[d] =
+            (children + POLY_HOLE_IX_SPREAD - 1) / POLY_HOLE_IX_SPREAD;
+    }
+    // The branch levels are stored root first so a node's children always
+    // start at index*POLY_HOLE_IX_SPREAD in the next depth's array.
+    int off = 0;
+    for (int d = 0; d < nlevels; d++) {
+        hix->level_off[d] = off;
+        off += hix->level_n[d];
+    }
+    // Inflate bottom up: the deepest branch level covers the leaf buckets,
+    // and each shallower level covers the level below it.
+    for (int d = nlevels - 1; d >= 0; d--) {
+        int child_count = d == nlevels - 1 ? nbuckets : hix->level_n[d+1];
+        const struct tg_rect *child_rects = d == nlevels - 1 ?
+            hix->leaf : hix->branch + hix->level_off[d+1];
+        struct tg_rect *dst = hix->branch + hix->level_off[d];
+        int parent_count = hix->level_n[d];
+        for (int p = 0; p < parent_count; p++) {
+            int s = p * POLY_HOLE_IX_SPREAD;
+            int e = s + POLY_HOLE_IX_SPREAD;
+            if (e > child_count) e = child_count;
+            struct tg_rect r = child_rects[s];
+            for (int k = s + 1; k < e; k++) {
+                r = tg_rect_expand(r, child_rects[k]);
+            }
+            dst[p] = r;
+        }
+    }
+    return hix;
+}
+
+static void poly_hole_ix_free(struct poly_hole_ix *hix) {
+    if (hix) {
+        tg_free(hix);
+    }
+}
+
+// Returns true if the bounding rectangle contains the point.
+static bool hole_rect_covers_point(const struct tg_rect *r,
+    struct tg_point p)
+{
+    return !(p.x < r->min.x || p.x > r->max.x ||
+             p.y < r->min.y || p.y > r->max.y);
+}
+
+// Returns true if the two rectangles share any point.
+static bool hole_rect_intersects_rect(const struct tg_rect *a,
+    const struct tg_rect *b)
+{
+    return !(b->min.x > a->max.x || b->max.x < a->min.x ||
+             b->min.y > a->max.y || b->max.y < a->min.y);
+}
+
+// Returns true if rectangle a fully contains rectangle b.
+static bool hole_rect_covers_rect(const struct tg_rect *a,
+    const struct tg_rect *b)
+{
+    return !(b->min.x < a->min.x || b->max.x > a->max.x ||
+             b->min.y < a->min.y || b->max.y > a->max.y);
+}
+
+// A depth can queue at most POLY_HOLE_IX_SPREAD sibling frames.
+#define POLY_HOLE_IX_STACK_SIZE \
+    (POLY_HOLE_IX_MAX_LEVELS*POLY_HOLE_IX_SPREAD + POLY_HOLE_IX_SPREAD)
+
+// Visits every hole whose bounding rectangle may contain the point, calling
+// iter(hole_index, udata) until it returns false. The bucket rectangles are
+// only conservative bounds, so the callback re-tests each hole's own
+// rectangle before running the exact ring predicate.
+static void poly_hole_ix_point(const struct poly_hole_ix *hix,
+    struct tg_point point,
+    bool (*iter)(int holeidx, void *udata), void *udata)
+{
+    // DFS stack of (depth, first node index within that depth's array).
+    int stack_depth[POLY_HOLE_IX_STACK_SIZE];
+    int stack_start[POLY_HOLE_IX_STACK_SIZE];
+    int stack_count[POLY_HOLE_IX_STACK_SIZE];
+    int sp = 0;
+    stack_depth[sp] = 0;
+    stack_start[sp] = 0;
+    stack_count[sp] = hix->nlevels ? hix->level_n[0] : hix->nbuckets;
+    sp++;
+    while (sp > 0) {
+        sp--;
+        int depth = stack_depth[sp];
+        int start = stack_start[sp];
+        int count = stack_count[sp];
+        bool leaf = depth == hix->nlevels;
+        const struct tg_rect *nodes = leaf ? hix->leaf :
+            hix->branch + hix->level_off[depth];
+        for (int i = 0; i < count; i++) {
+            int node = start + i;
+            if (!hole_rect_covers_point(&nodes[node], point)) {
+                continue;
+            }
+            if (leaf) {
+                int s = node * POLY_HOLE_IX_SPREAD;
+                int e = s + POLY_HOLE_IX_SPREAD;
+                if (e > hix->nholes) e = hix->nholes;
+                for (int k = s; k < e; k++) {
+                    if (!iter(hix->order[k], udata)) {
+                        return;
+                    }
+                }
+            } else {
+                int child_start = node * POLY_HOLE_IX_SPREAD;
+                int child_count = POLY_HOLE_IX_SPREAD;
+                int child_total = depth + 1 == hix->nlevels ?
+                    hix->nbuckets : hix->level_n[depth+1];
+                if (child_start + child_count > child_total) {
+                    child_count = child_total - child_start;
+                }
+                stack_depth[sp] = depth + 1;
+                stack_start[sp] = child_start;
+                stack_count[sp] = child_count;
+                sp++;
+            }
+        }
+    }
+}
+
+// Visits every hole whose bounding rectangle intersects the query rectangle,
+// or, when covers is true, whose node rectangle may fully contain the query
+// rectangle. The callback re-tests the selected holes with exact predicates.
+static void poly_hole_ix_rect_query(const struct poly_hole_ix *hix,
+    const struct tg_rect *rect, bool covers,
+    bool (*iter)(int holeidx, void *udata), void *udata)
+{
+    int stack_depth[POLY_HOLE_IX_STACK_SIZE];
+    int stack_start[POLY_HOLE_IX_STACK_SIZE];
+    int stack_count[POLY_HOLE_IX_STACK_SIZE];
+    int sp = 0;
+    stack_depth[sp] = 0;
+    stack_start[sp] = 0;
+    stack_count[sp] = hix->nlevels ? hix->level_n[0] : hix->nbuckets;
+    sp++;
+    while (sp > 0) {
+        sp--;
+        int depth = stack_depth[sp];
+        int start = stack_start[sp];
+        int count = stack_count[sp];
+        bool leaf = depth == hix->nlevels;
+        const struct tg_rect *nodes = leaf ? hix->leaf :
+            hix->branch + hix->level_off[depth];
+        for (int i = 0; i < count; i++) {
+            int node = start + i;
+            bool pass = covers ?
+                hole_rect_covers_rect(&nodes[node], rect) :
+                hole_rect_intersects_rect(&nodes[node], rect);
+            if (!pass) {
+                continue;
+            }
+            if (leaf) {
+                int s = node * POLY_HOLE_IX_SPREAD;
+                int e = s + POLY_HOLE_IX_SPREAD;
+                if (e > hix->nholes) e = hix->nholes;
+                for (int k = s; k < e; k++) {
+                    if (!iter(hix->order[k], udata)) {
+                        return;
+                    }
+                }
+            } else {
+                int child_start = node * POLY_HOLE_IX_SPREAD;
+                int child_count = POLY_HOLE_IX_SPREAD;
+                int child_total = depth + 1 == hix->nlevels ?
+                    hix->nbuckets : hix->level_n[depth+1];
+                if (child_start + child_count > child_total) {
+                    child_count = child_total - child_start;
+                }
+                stack_depth[sp] = depth + 1;
+                stack_start[sp] = child_start;
+                stack_count[sp] = child_count;
+                sp++;
+            }
+        }
+    }
+}
+
+// Visits every hole whose bounding rectangle intersects the query rectangle.
+static void poly_hole_ix_rect(const struct poly_hole_ix *hix,
+    const struct tg_rect *rect,
+    bool (*iter)(int holeidx, void *udata), void *udata)
+{
+    poly_hole_ix_rect_query(hix, rect, false, iter, udata);
+}
+
+// Visits every hole whose bounding rectangle may fully contain the query
+// rectangle.
+static void poly_hole_ix_covers_rect(const struct poly_hole_ix *hix,
+    const struct tg_rect *rect,
+    bool (*iter)(int holeidx, void *udata), void *udata)
+{
+    poly_hole_ix_rect_query(hix, rect, true, iter, udata);
+}
+
 /// Creates a polygon.
 /// @param exterior Exterior ring
 /// @param holes Array of interior rings that are holes
@@ -3819,7 +4182,7 @@ struct tg_rect tg_line_index_level_rect(const struct tg_line *line,
 /// @return NULL if exterior or any holes are NULL
 /// @note A tg_poly can be safely upcasted to a tg_geom. `(struct tg_geom*)poly`
 /// @see PolyFuncs
-struct tg_poly *tg_poly_new(const struct tg_ring *exterior, 
+struct tg_poly *tg_poly_new(const struct tg_ring *exterior,
     const struct tg_ring *const holes[], int nholes) 
 {
     if (!exterior) {
@@ -3850,6 +4213,9 @@ struct tg_poly *tg_poly_new(const struct tg_ring *exterior,
         for (int i = 0; i < poly->nholes; i++) {
             poly->holes[i] = tg_ring_clone(holes[i]);
         }
+        // Build the hole bounding-rectangle index. Failure leaves the
+        // polygon valid; lookups fall back to scanning every hole.
+        poly->holeix = poly_hole_ix_new(poly);
     }
     return poly;
 fail:
@@ -3867,6 +4233,7 @@ void tg_poly_free(struct tg_poly *poly) {
         return;
     }
     if (poly->head.noheap || !rc_release(&poly->head.rc)) return;
+    if (poly->holeix) poly_hole_ix_free(poly->holeix);
     if (poly->exterior) tg_ring_free(poly->exterior);
     if (poly->holes) {
         for (int i = 0; i < poly->nholes; i++) {
@@ -3949,12 +4316,80 @@ struct tg_rect tg_poly_rect(const struct tg_poly *poly) {
     return tg_ring_rect(tg_poly_exterior(poly));
 }
 
-static bool poly_contains_point(const struct tg_poly *poly, 
+struct poly_hole_point_ctx {
+    const struct tg_poly *poly;
+    struct tg_point point;
+    bool allow_on_edge;
+    bool covered;
+};
+
+struct poly_hole_boundary_ctx {
+    const struct tg_poly *poly;
+    struct tg_point point;
+    bool on_boundary;
+};
+
+static bool poly_hole_boundary_iter(int holeidx, void *udata) {
+    struct poly_hole_boundary_ctx *ctx = udata;
+    const struct tg_ring *hole = ctx->poly->holes[holeidx];
+    if (!hole_rect_covers_point(&hole->rect, ctx->point)) {
+        return true;
+    }
+    if (tg_line_covers_point((struct tg_line*)hole, ctx->point)) {
+        ctx->on_boundary = true;
+        return false;
+    }
+    return true;
+}
+
+// Returns true when the point lies on any hole boundary.
+static bool poly_hole_point_on_boundary(const struct tg_poly *poly,
+    struct tg_point point)
+{
+    if (!poly || poly->head.base != BASE_POLY || poly->nholes == 0) {
+        return false;
+    }
+    struct poly_hole_boundary_ctx ctx = {
+        .poly = poly,
+        .point = point,
+        .on_boundary = false,
+    };
+    if (poly->holeix) {
+        poly_hole_ix_point(poly->holeix, point,
+            poly_hole_boundary_iter, &ctx);
+    } else {
+        for (int i = 0; i < poly->nholes; i++) {
+            if (!poly_hole_boundary_iter(i, &ctx)) {
+                break;
+            }
+        }
+    }
+    return ctx.on_boundary;
+}
+
+static bool poly_hole_point_iter(int holeidx, void *udata) {
+    struct poly_hole_point_ctx *ctx = udata;
+    const struct tg_ring *hole = ctx->poly->holes[holeidx];
+    // The index only filters on bounding rectangles, so recheck the hole's
+    // own rectangle before running the exact ring predicate.
+    if (!hole_rect_covers_point(&hole->rect, ctx->point)) {
+        return true;
+    }
+    if (tg_ring_contains_point(hole, ctx->point,
+        !ctx->allow_on_edge).hit)
+    {
+        ctx->covered = false;
+        return false;
+    }
+    return true;
+}
+
+static bool poly_contains_point(const struct tg_poly *poly,
     struct tg_point point, bool allow_on_edge)
 {
     if (poly && poly->head.base == BASE_RING) {
         // downcast fast path
-        return tg_ring_contains_point((struct tg_ring*)poly, point, 
+        return tg_ring_contains_point((struct tg_ring*)poly, point,
             allow_on_edge).hit;
     }
     // standard path
@@ -3964,14 +4399,25 @@ static bool poly_contains_point(const struct tg_poly *poly,
     if (!tg_ring_contains_point(poly->exterior, point, allow_on_edge).hit) {
         return false;
     }
-    bool covers = true;
-    for (int i = 0; i < poly->nholes; i++) {
-        if (tg_ring_contains_point(poly->holes[i], point, !allow_on_edge).hit) {
-            covers = false;
-            break;
+    if (poly->nholes == 0) {
+        return true;
+    }
+    struct poly_hole_point_ctx ctx = {
+        .poly = poly,
+        .point = point,
+        .allow_on_edge = allow_on_edge,
+        .covered = true,
+    };
+    if (poly->holeix) {
+        poly_hole_ix_point(poly->holeix, point, poly_hole_point_iter, &ctx);
+    } else {
+        for (int i = 0; i < poly->nholes; i++) {
+            if (!poly_hole_point_iter(i, &ctx)) {
+                break;
+            }
         }
     }
-    return covers;
+    return ctx.covered;
 }
 
 /// Tests whether a polygon fully contains a point.
@@ -4020,6 +4466,85 @@ bool tg_poly_intersects_rect(const struct tg_poly *poly, struct tg_rect rect) {
     return tg_poly_intersects_poly(poly, (struct tg_poly*)other);
 }
 
+// Adapters so every hole/line test shares a single three-argument signature.
+static bool hole_line_intersects_strict(const struct tg_ring *ring,
+    const struct tg_line *line, bool allow_on_edge)
+{
+    return tg_ring_intersects_line(ring, line, allow_on_edge);
+}
+
+static bool hole_line_contains_loose(const struct tg_ring *ring,
+    const struct tg_line *line, bool allow_on_edge)
+{
+    return tg_ring_contains_line(ring, line, allow_on_edge, false);
+}
+
+// tg_poly_contains_line rejects a line when it crosses a hole interior or
+// lies entirely on a hole boundary.
+static bool hole_line_contains_rejects(const struct tg_ring *ring,
+    const struct tg_line *line, bool allow_on_edge)
+{
+    (void)allow_on_edge;
+    return tg_ring_intersects_line(ring, line, false) ||
+           tg_ring_contains_line(ring, line, true, false);
+}
+
+struct poly_hole_line_ctx {
+    const struct tg_poly *poly;
+    const struct tg_line *line;
+    struct tg_rect line_rect;
+    bool (*pred)(const struct tg_ring *ring, const struct tg_line *line,
+        bool allow_on_edge);
+    bool allow_on_edge;
+    bool hit;
+};
+
+static bool poly_hole_line_iter(int holeidx, void *udata) {
+    struct poly_hole_line_ctx *ctx = udata;
+    const struct tg_ring *hole = ctx->poly->holes[holeidx];
+    if (!hole_rect_intersects_rect(&hole->rect, &ctx->line_rect)) {
+        return true;
+    }
+    if (ctx->pred(hole, ctx->line, ctx->allow_on_edge)) {
+        ctx->hit = true;
+        return false;
+    }
+    return true;
+}
+
+// Returns true when any hole satisfies the predicate against the line.
+static bool poly_any_hole_line(const struct tg_poly *poly,
+    const struct tg_line *line,
+    bool (*pred)(const struct tg_ring *ring, const struct tg_line *line,
+        bool allow_on_edge),
+    bool allow_on_edge)
+{
+    // A ring-upcasted polygon has no hole array; its tg_poly fields alias
+    // tg_ring memory, so the base type must be checked first.
+    if (poly->head.base != BASE_POLY || poly->nholes == 0) {
+        return false;
+    }
+    struct poly_hole_line_ctx ctx = {
+        .poly = poly,
+        .line = line,
+        .line_rect = tg_line_rect(line),
+        .pred = pred,
+        .allow_on_edge = allow_on_edge,
+        .hit = false,
+    };
+    if (poly->holeix) {
+        poly_hole_ix_rect(poly->holeix, &ctx.line_rect,
+            poly_hole_line_iter, &ctx);
+    } else {
+        for (int i = 0; i < poly->nholes; i++) {
+            if (!poly_hole_line_iter(i, &ctx)) {
+                break;
+            }
+        }
+    }
+    return ctx.hit;
+}
+
 /// Tests whether a polygon covers (fully contains) a line.
 /// @see PolyFuncs
 bool tg_poly_covers_line(const struct tg_poly *a, const struct tg_line *b) {
@@ -4029,13 +4554,7 @@ bool tg_poly_covers_line(const struct tg_poly *a, const struct tg_line *b) {
     if (!tg_ring_contains_line(tg_poly_exterior(a), b, true, false)) {
         return false;
     }
-    int nholes = tg_poly_num_holes(a);
-    for (int i = 0; i < nholes; i++) {
-        if (tg_ring_intersects_line(tg_poly_hole_at(a, i), b, false)) {
-            return false;
-        }
-    }
-    return true;
+    return !poly_any_hole_line(a, b, hole_line_intersects_strict, false);
 }
 
 bool tg_poly_contains_line(const struct tg_poly *a, const struct tg_line *b) {
@@ -4045,18 +4564,7 @@ bool tg_poly_contains_line(const struct tg_poly *a, const struct tg_line *b) {
     if (!tg_ring_contains_line(tg_poly_exterior(a), b, false, true)) {
         return false;
     }
-    int nholes = tg_poly_num_holes(a);
-    for (int i = 0; i < nholes; i++) {
-        const struct tg_ring *hole = tg_poly_hole_at(a, i);
-        // A line wholly on a hole boundary is covered, but has no interior
-        // inside the polygon and therefore is not contained.
-        if (tg_ring_intersects_line(hole, b, false) ||
-            tg_ring_contains_line(hole, b, true, false))
-        {
-            return false;
-        }
-    }
-    return true;
+    return !poly_any_hole_line(a, b, hole_line_contains_rejects, false);
 }
 
 /// Tests whether a polygon intersects a line.
@@ -4075,10 +4583,44 @@ bool tg_poly_intersects_line(const struct tg_poly *poly,
     if (!tg_ring_intersects_line(poly->exterior, line, true)) {
         return false;
     }
-    for (int i = 0; i < poly->nholes; i++) {
-        if (tg_ring_contains_line(poly->holes[i], line, false, false)) {
-            return false;
+    return !poly_any_hole_line(poly, line, hole_line_contains_loose, false);
+}
+
+struct covers_hole_ctx {
+    const struct tg_poly *a;
+    const struct tg_ring *b_exterior;
+    struct tg_ring **b_holes;
+    int b_nholes;
+    bool blocked;
+};
+
+static bool covers_hole_iter(int holeidx, void *udata) {
+    struct covers_hole_ctx *ctx = udata;
+    const struct tg_ring *hole = ctx->a->holes[holeidx];
+    if (!hole_rect_intersects_rect(&hole->rect, &ctx->b_exterior->rect)) {
+        return true;
+    }
+    if (!tg_ring_intersects_ring(hole, ctx->b_exterior, false) &&
+        !tg_ring_contains_ring(hole, ctx->b_exterior, true))
+    {
+        return true;
+    }
+    // The other exterior enters this hole, unless one of the other
+    // polygon's holes in turn contains the hole.
+    bool rescued = false;
+    for (int j = 0; j < ctx->b_nholes; j++) {
+        const struct tg_ring *b_hole = ctx->b_holes[j];
+        if (!hole_rect_covers_rect(&b_hole->rect, &hole->rect)) {
+            continue;
         }
+        if (tg_ring_contains_ring(b_hole, hole, true)) {
+            rescued = true;
+            break;
+        }
+    }
+    if (!rescued) {
+        ctx->blocked = true;
+        return false;
     }
     return true;
 }
@@ -4086,7 +4628,7 @@ bool tg_poly_intersects_line(const struct tg_poly *poly,
 /// Tests whether a polygon fully contains another polygon.
 /// @see PolyFuncs
 bool tg_poly_covers_poly(const struct tg_poly *a, const struct tg_poly *b) {
-    if (a && a->head.base == BASE_RING && 
+    if (a && a->head.base == BASE_RING &&
         b && b->head.base == BASE_RING)
     {
         // downcast fast path
@@ -4100,56 +4642,98 @@ bool tg_poly_covers_poly(const struct tg_poly *a, const struct tg_poly *b) {
 
     const struct tg_ring *a_exterior = tg_poly_exterior(a);
     const struct tg_ring *b_exterior = tg_poly_exterior(b);
-    int a_nholes = tg_poly_num_holes(a);
     int b_nholes = tg_poly_num_holes(b);
-    struct tg_ring **a_holes = NULL;
-    if (a->head.base == BASE_POLY) {
-        a_holes = a->holes;
-    }
     struct tg_ring **b_holes = NULL;
     if (b->head.base == BASE_POLY) {
         b_holes = b->holes;
     }
-    
+
     // 1) other exterior must be fully contained inside of the poly exterior.
     if (!tg_ring_contains_ring(a_exterior, b_exterior, true)) {
         return false;
     }
+    if (a->head.base != BASE_POLY || a->nholes == 0) {
+        return true;
+    }
     // 2) The other exterior cannot enter a hole or lie entirely on its
     // boundary. The latter does not count as an interior ring intersection.
-    bool covers = true;
-    for (int i = 0; i < a_nholes; i++) {
-        if (tg_ring_intersects_ring(a_holes[i], b_exterior, false) ||
-            tg_ring_contains_ring(a_holes[i], b_exterior, true))
-        {
-            covers = false;
-            // 3) unless the poly hole is contain inside of a other hole
-            for (int j = 0; j < b_nholes; j++) {
-                if (tg_ring_contains_ring(b_holes[j], a_holes[i], 
-                    true))
-                {
-                    covers = true;
-                    break;
-                }
-            }
-            if (!covers) {
+    struct covers_hole_ctx ctx = {
+        .a = a,
+        .b_exterior = b_exterior,
+        .b_holes = b_holes,
+        .b_nholes = b_nholes,
+        .blocked = false,
+    };
+    if (a->holeix) {
+        poly_hole_ix_rect(a->holeix, &b_exterior->rect,
+            covers_hole_iter, &ctx);
+    } else {
+        for (int i = 0; i < a->nholes; i++) {
+            if (!covers_hole_iter(i, &ctx)) {
                 break;
             }
         }
     }
-    return covers;
+    return !ctx.blocked;
 }
 
 bool tg_poly_contains_poly(const struct tg_poly *a, const struct tg_poly *b) {
     return tg_poly_covers_poly(a, b);
 }
 
+struct hole_contains_ring_ctx {
+    const struct tg_poly *poly;
+    const struct tg_ring *exterior;
+    bool contained;
+};
+
+static bool hole_contains_ring_iter(int holeidx, void *udata) {
+    struct hole_contains_ring_ctx *ctx = udata;
+    const struct tg_ring *hole = ctx->poly->holes[holeidx];
+    // tg_ring_contains_ring rejects any pair whose outer rectangle does not
+    // cover the inner rectangle, so this pre-check cannot change the result.
+    if (!hole_rect_covers_rect(&hole->rect, &ctx->exterior->rect)) {
+        return true;
+    }
+    if (tg_ring_contains_ring(hole, ctx->exterior, false)) {
+        ctx->contained = true;
+        return false;
+    }
+    return true;
+}
+
+// Returns true when one of the polygon's holes fully contains the exterior
+// ring (boundary contact does not count).
+static bool poly_hole_contains_ring(const struct tg_poly *poly,
+    const struct tg_ring *exterior)
+{
+    if (poly->head.base != BASE_POLY || poly->nholes == 0) {
+        return false;
+    }
+    struct hole_contains_ring_ctx ctx = {
+        .poly = poly,
+        .exterior = exterior,
+        .contained = false,
+    };
+    if (poly->holeix) {
+        poly_hole_ix_covers_rect(poly->holeix, &exterior->rect,
+            hole_contains_ring_iter, &ctx);
+    } else {
+        for (int i = 0; i < poly->nholes; i++) {
+            if (!hole_contains_ring_iter(i, &ctx)) {
+                break;
+            }
+        }
+    }
+    return ctx.contained;
+}
+
 /// Tests whether a polygon intesects a polygon.
 /// @see PolyFuncs
-bool tg_poly_intersects_poly(const struct tg_poly *poly, 
+bool tg_poly_intersects_poly(const struct tg_poly *poly,
     const struct tg_poly *other)
 {
-    if (poly && poly->head.base == BASE_RING && 
+    if (poly && poly->head.base == BASE_RING &&
         other && other->head.base == BASE_RING)
     {
         // downcast fast path
@@ -4161,25 +4745,15 @@ bool tg_poly_intersects_poly(const struct tg_poly *poly,
 
     const struct tg_ring *poly_exterior = tg_poly_exterior(poly);
     const struct tg_ring *other_exterior = tg_poly_exterior(other);
-    int poly_nholes = tg_poly_num_holes(poly);
-    int other_nholes = tg_poly_num_holes(other);
-    struct tg_ring **poly_holes = NULL;
-    if (poly->head.base == BASE_POLY) poly_holes = poly->holes;
-    struct tg_ring **other_holes = NULL;
-    if (other->head.base == BASE_POLY) other_holes = other->holes;
 
     if (!tg_ring_intersects_ring(other_exterior, poly_exterior, true)) {
         return false;
     }
-    for (int i = 0; i < poly_nholes; i++) {
-        if (tg_ring_contains_ring(poly_holes[i], other_exterior, false)) {
-            return false;
-        }
+    if (poly_hole_contains_ring(poly, other_exterior)) {
+        return false;
     }
-    for (int i = 0; i < other_nholes; i++) {
-        if (tg_ring_contains_ring(other_holes[i], poly_exterior, false)) {
-            return false;
-        }
+    if (poly_hole_contains_ring(other, poly_exterior)) {
+        return false;
     }
     return true;
 }
@@ -4204,18 +4778,56 @@ static bool ring_line_boundary_intersects(const struct tg_ring *ring,
     return intersects;
 }
 
+struct poly_touch_line_ctx {
+    const struct tg_poly *poly;
+    const struct tg_line *line;
+    struct tg_rect line_rect;
+    int best_idx; // lowest input index of a hole containing the line
+};
+
+static bool poly_touch_line_iter(int holeidx, void *udata) {
+    struct poly_touch_line_ctx *ctx = udata;
+    if (holeidx >= ctx->best_idx) {
+        return true;
+    }
+    const struct tg_ring *hole = ctx->poly->holes[holeidx];
+    if (!hole_rect_intersects_rect(&hole->rect, &ctx->line_rect)) {
+        return true;
+    }
+    if (tg_ring_contains_line(hole, ctx->line, true, false)) {
+        // Remember the first containing hole in input order; the original
+        // scan stops at this hole and tests the boundary against it only.
+        ctx->best_idx = holeidx;
+    }
+    return true;
+}
+
 bool tg_poly_touches_line(const struct tg_poly *a, const struct tg_line *b) {
     if (!tg_rect_intersects_rect(tg_poly_rect(a), tg_line_rect(b))) {
         return false;
     }
 
     // Check if the line is inside any of the polygon holes
-    int nholes = tg_poly_num_holes(a);
-    for (int i = 0; i < nholes; i++) {
-        const struct tg_ring *hole = tg_poly_hole_at(a, i);
-        if (tg_ring_contains_line(hole, b, true, false)) {
-            // Yes, now check if the line touches the hole boundary.
-            return ring_line_boundary_intersects(hole, b);
+    struct poly_touch_line_ctx ctx = {
+        .poly = a,
+        .line = b,
+        .line_rect = tg_line_rect(b),
+        .best_idx = tg_poly_num_holes(a),
+    };
+    if (a && a->head.base == BASE_POLY && a->nholes > 0) {
+        if (a->holeix) {
+            poly_hole_ix_rect(a->holeix, &ctx.line_rect,
+                poly_touch_line_iter, &ctx);
+        } else {
+            for (int i = 0; i < a->nholes; i++) {
+                poly_touch_line_iter(i, &ctx);
+            }
+        }
+        if (ctx.best_idx < a->nholes) {
+            // The line is inside this hole; check whether it touches the
+            // hole boundary.
+            return ring_line_boundary_intersects(
+                a->holes[ctx.best_idx], b);
         }
     }
 
@@ -4235,35 +4847,73 @@ bool tg_poly_touches_line(const struct tg_poly *a, const struct tg_line *b) {
     return true;
 }
 
+struct poly_touch_poly_ctx {
+    const struct tg_poly *poly;
+    const struct tg_ring *ring;
+    int best_idx; // lowest input index of a hole containing the ring
+    bool result;
+};
+
+static bool poly_touch_poly_iter(int holeidx, void *udata) {
+    struct poly_touch_poly_ctx *ctx = udata;
+    if (holeidx >= ctx->best_idx) {
+        return true;
+    }
+    const struct tg_ring *hole = ctx->poly->holes[holeidx];
+    if (!hole_rect_covers_rect(&hole->rect, &ctx->ring->rect)) {
+        return true;
+    }
+    if (!tg_ring_contains_ring(hole, ctx->ring, true)) {
+        return true;
+    }
+    // The ring is fully inside this hole. The input-order scan would stop at
+    // the first such hole, so only keep the lowest input index seen.
+    bool touches = false;
+    int npoints = tg_ring_num_points(ctx->ring);
+    for (int j = 0; j < npoints; j++) {
+        struct tg_point point = tg_ring_point_at(ctx->ring, j);
+        if (tg_line_covers_point((struct tg_line*)hole, point)) {
+            touches = true;
+            break;
+        }
+    }
+    ctx->best_idx = holeidx;
+    ctx->result = touches;
+    return true;
+}
+
 bool tg_poly_touches_poly(const struct tg_poly *a, const struct tg_poly *b) {
     if (!tg_rect_intersects_rect(tg_poly_rect(a), tg_poly_rect(b))) {
         return false;
-    }
-    
+    }    
     const struct tg_ring *aext = tg_poly_exterior(a);
     const struct tg_ring *bext = tg_poly_exterior(b);
 
     // Check if one polygon is fully inside a hole of the other and touching
     // the hole boundary.
     for (int ii = 0; ii < 2; ii++) {
-        const struct tg_poly *poly = ii == 0 ? a : b; 
-        const struct tg_ring *ring = ii == 0 ? bext : aext; 
-        int nholes = tg_poly_num_holes(poly);
-        for (int i = 0; i < nholes; i++) {
-            const struct tg_ring *hole = tg_poly_hole_at(poly, i);
-            if (tg_ring_contains_ring(hole, ring, true)) {
-                // Yes, now check if any exterior points are on the other 
-                // hole boundary.
-                int npoints = tg_ring_num_points(ring);
-                for (int j = 0; j < npoints; j++) {
-                    struct tg_point point = tg_ring_point_at(ring, j);
-                    if (tg_line_covers_point((struct tg_line*)hole, point)) {
-                        // Touching
-                        return true;
-                    }
+        const struct tg_poly *poly = ii == 0 ? a : b;
+        const struct tg_ring *ring = ii == 0 ? bext : aext;
+        struct poly_touch_poly_ctx tctx = {
+            .poly = poly,
+            .ring = ring,
+            .best_idx = tg_poly_num_holes(poly),
+            .result = false,
+        };
+        if (poly && poly->head.base == BASE_POLY && poly->nholes > 0) {
+            if (poly->holeix) {
+                poly_hole_ix_covers_rect(poly->holeix, &ring->rect,
+                    poly_touch_poly_iter, &tctx);
+            } else {
+                for (int i = 0; i < poly->nholes; i++) {
+                    poly_touch_poly_iter(i, &tctx);
                 }
-                // Not touching and full enclosed in a hole.
-                return false;
+            }
+            if (tctx.best_idx < poly->nholes) {
+                // First containing hole decides, exactly like the original
+                // input-order scan: touching boundary -> true, otherwise the
+                // ring is fully enclosed by the hole.
+                return tctx.result;
             }
         }
     }
@@ -4355,6 +5005,9 @@ size_t tg_poly_memsize(const struct tg_poly *poly) {
     size += poly->nholes*sizeof(struct tg_ring*);
     for (int i = 0; i < poly->nholes; i++) {
         size += tg_ring_memsize(poly->holes[i]);
+    }
+    if (poly->holeix) {
+        size += poly->holeix->memsz;
     }
     return size;
 }
@@ -15721,6 +16374,9 @@ struct tg_poly *tg_poly_copy(const struct tg_poly *poly) {
                 goto fail;
             }
         }
+        // Rebuild the hole index against the copied rings. Failure leaves
+        // the copy valid; lookups fall back to scanning every hole.
+        poly2->holeix = poly_hole_ix_new(poly2);
     }
     return poly2;
 fail:
