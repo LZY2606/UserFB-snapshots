@@ -5830,6 +5830,297 @@ assemble_bem3d_ACA_rkmatrix(pccluster rc, uint rname, pccluster cc,
   del_amatrix(G);
 }
 
+/* ------------------------------------------------------------
+ Robust partial ACA
+ * ------------------------------------------------------------ */
+
+/* A pivot is treated as degenerate once it drops below this fraction of the
+ * largest pivot encountered during the same run. On a well-behaved block the
+ * pivots decay smoothly, while the coplanar/parallel-face blocks occurring in
+ * cuboid geometries contain structural (near-exact) zeros that make the plain
+ * cross-product stopping estimate terminate far too early. */
+#define PACA_PIVOT_GUARD 1.0e-12
+
+/* Number of independently checked rows and columns after a run. */
+#define PACA_NPROBE 4
+
+/* A verified block whose residual exceeds this multiple of the requested
+ * accuracy is considered unreliable and is re-assembled. */
+#define PACA_REPAIR_MULT 1.5
+
+/* Maximum number of residual-guided restarts before falling back to full ACA. */
+#define PACA_MAX_RESTART 2
+
+/* One partial-ACA run with a selectable starting local row. Reproduces the
+ * index and submatrix semantics of decomp_partialaca_rkmatrix, including the
+ * final reversal of the pivot permutations and the conjugation of B.
+ * Returns the produced rank. *degenerate is set if a pivot collapses, and
+ * *maxrowscale returns the largest sampled residual-row 2-norm used as a
+ * block-level scale for the independent residual check. */
+static uint
+assemble_bem3d_paca_run(matrixentry_t entry, void *data, const uint *ridx,
+			const uint rows, const uint *cidx, const uint cols,
+			const real accur, const uint start, pamatrix A,
+			pamatrix B, bool * degenerate, real *maxrowscale)
+{
+  amatrix   A_k, B_k;
+  uint     *rperm, *cperm, *rpiv, *cpiv;
+  uint      i, j, mu, k, i_k, j_k;
+  real      error, error2, starterror, M, maxpiv;
+  field     Aij;
+  pfield    aa, bb;
+
+  resizecopy_amatrix(A, rows, 0);
+  resizecopy_amatrix(B, cols, 0);
+
+  rperm = allocmem(rows * sizeof(uint));
+  cperm = allocmem(cols * sizeof(uint));
+  rpiv = allocmem(rows * sizeof(uint));
+  cpiv = allocmem(cols * sizeof(uint));
+
+  for (i = 0; i < rows; ++i)
+    rpiv[i] = ridx[i];
+  for (j = 0; j < cols; ++j)
+    cpiv[j] = cidx[j];
+
+  k = 0;
+  error = 1.0;
+  starterror = 1.0;
+  maxpiv = 0.0;
+  *degenerate = false;
+  *maxrowscale = 0.0;
+
+  while (error > accur && k < rows && k < cols) {
+    resizecopy_amatrix(A, rows, k + 1);
+    resizecopy_amatrix(B, cols, k + 1);
+    aa = A->a;
+    bb = B->a;
+
+    (void) init_sub_amatrix(&A_k, A, rows - k, k, 1, k);
+    (void) init_sub_amatrix(&B_k, B, cols - k, k, 1, k);
+
+    if (k > 0) {
+      M = ABSSQR(aa[k + (k - 1) * rows]);
+      i_k = k;
+      for (i = k + 1; i < rows; ++i) {
+	if (ABSSQR(aa[i + (k - 1) * rows]) > M) {
+	  M = ABSSQR(aa[i + (k - 1) * rows]);
+	  i_k = i;
+	}
+      }
+    }
+    else
+      i_k = start;
+
+    /* Get next column for B. */
+    entry(rpiv + i_k, cpiv + k, data, true, &B_k);
+    conjugate_amatrix(&B_k);
+
+    /* Subtract current rank-k-approximation. */
+    for (j = 0; j < k; ++j)
+      bb[j + k * cols] = 0.0;
+    for (mu = 0; mu < k; ++mu) {
+      Aij = aa[i_k + mu * rows];
+      for (j = k; j < cols; ++j)
+	bb[j + k * cols] = bb[j + k * cols] - bb[j + mu * cols] * Aij;
+    }
+
+    /* Track the largest sampled residual-row scale for verification. */
+    M = 0.0;
+    for (j = k; j < cols; ++j)
+      M += ABSSQR(bb[j + k * cols]);
+    if (M > *maxrowscale)
+      *maxrowscale = M;
+
+    /* Compute next j_k. */
+    M = ABSSQR(bb[k + k * cols]);
+    j_k = k;
+    for (j = k + 1; j < cols; ++j) {
+      if (ABSSQR(bb[j + k * cols]) > M) {
+	M = ABSSQR(bb[j + k * cols]);
+	j_k = j;
+      }
+    }
+
+    /* Get next column for A. */
+    entry(rpiv + k, cpiv + j_k, data, false, &A_k);
+
+    /* Subtract current rank-k-approximation. */
+    for (i = 0; i < k; ++i)
+      aa[i + k * rows] = 0.0;
+    for (mu = 0; mu < k; ++mu) {
+      Aij = bb[j_k + mu * cols];
+      for (i = k; i < rows; ++i)
+	aa[i + k * rows] = aa[i + k * rows] - aa[i + mu * rows] * Aij;
+    }
+
+    Aij = bb[j_k + k * cols];
+    if (ABS(Aij) > maxpiv)
+      maxpiv = ABS(Aij);
+    if (!(Aij == Aij) ||
+	(maxpiv > 0.0 && ABS(Aij) < PACA_PIVOT_GUARD * maxpiv)) {
+      *degenerate = true;
+      uninit_amatrix(&A_k);
+      uninit_amatrix(&B_k);
+      *maxrowscale = REAL_SQRT(*maxrowscale);
+      freemem(rperm);
+      freemem(cperm);
+      freemem(rpiv);
+      freemem(cpiv);
+      return k;
+    }
+    Aij = 1.0 / Aij;
+    for (i = 0; i < rows; ++i)
+      aa[i + k * rows] = aa[i + k * rows] * Aij;
+
+    /* Update permutations. */
+    i = rpiv[k];
+    rpiv[k] = rpiv[i_k];
+    rpiv[i_k] = i;
+    rperm[k] = i_k;
+
+    j = cpiv[k];
+    cpiv[k] = cpiv[j_k];
+    cpiv[j_k] = j;
+    cperm[k] = j_k;
+
+    k++;
+
+    /* Apply permutation to current approximation. */
+    for (i = 0; i < k; ++i) {
+      Aij = aa[i_k + i * rows];
+      aa[i_k + i * rows] = aa[k - 1 + i * rows];
+      aa[k - 1 + i * rows] = Aij;
+    }
+    for (j = 0; j < k; ++j) {
+      Aij = bb[j_k + j * cols];
+      bb[j_k + j * cols] = bb[k - 1 + j * cols];
+      bb[k - 1 + j * cols] = Aij;
+    }
+
+    if (k == 1) {
+      starterror = 0.0;
+      for (i = k - 1; i < rows; ++i)
+	starterror += ABSSQR(aa[i]);
+      error = 0.0;
+      for (j = k - 1; j < cols; ++j)
+	error += ABSSQR(bb[j]);
+      starterror = REAL_RSQRT(starterror * error);
+    }
+
+    error = 0.0;
+    for (i = k - 1; i < rows; ++i)
+      error += ABSSQR(aa[i + (k - 1) * rows]);
+    error2 = 0.0;
+    for (j = k - 1; j < cols; ++j)
+      error2 += ABSSQR(bb[j + (k - 1) * cols]);
+    error = REAL_SQRT(error * error2) * starterror;
+
+    uninit_amatrix(&A_k);
+    uninit_amatrix(&B_k);
+  }
+
+  /* Reverse pivot permutations to restore the original ordering. */
+  aa = A->a;
+  bb = B->a;
+  for (i = k; i-- > 0;) {
+    for (j = 0; j < k; ++j) {
+      Aij = aa[i + j * rows];
+      aa[i + j * rows] = aa[rperm[i] + j * rows];
+      aa[rperm[i] + j * rows] = Aij;
+
+      Aij = bb[i + j * cols];
+      bb[i + j * cols] = bb[cperm[i] + j * cols];
+      bb[cperm[i] + j * cols] = Aij;
+    }
+  }
+  conjugate_amatrix(B);
+
+  *maxrowscale = REAL_SQRT(*maxrowscale);
+
+  freemem(rperm);
+  freemem(cperm);
+  freemem(rpiv);
+  freemem(cpiv);
+
+  return k;
+}
+
+/* Independent residual check on a few evenly spaced rows and columns. All
+ * residuals are normalized by one block scale, i.e. the largest true line
+ * (row or column) 2-norm seen among the probes. The returned local row and
+ * column indices achieving the worst residual guide a possible restart. */
+static real
+assemble_bem3d_paca_verify(matrixentry_t entry, void *data,
+				   const uint *ridx, const uint rows,
+				   const uint *cidx, const uint cols,
+				   pcamatrix A, pcamatrix B, const uint k,
+				   real scale, uint *worst_row,
+				   uint *worst_col)
+{
+  pamatrix  line;
+  uint      q, ncheck, lr, lc;
+  real      worst, res2, norm2;
+  field     s;
+
+  worst = 0.0;
+  *worst_row = rows / 2;
+  *worst_col = cols / 2;
+
+  /* Row probes. */
+  ncheck = UINT_MIN(rows, PACA_NPROBE);
+  line = new_amatrix(cols, 1);
+  for (q = 0; q < ncheck; ++q) {
+    lr = (q * rows) / ncheck;
+    entry((uint *) (ridx + lr), cidx, data, true, line);
+    conjugate_amatrix(line);
+
+    res2 = 0.0;
+    norm2 = 0.0;
+    for (uint j = 0; j < cols; ++j) {
+      s = line->a[j];
+      norm2 += ABSSQR(s);
+      for (uint mu = 0; mu < k; ++mu)
+	s -= A->a[lr + mu * rows] * B->a[j + mu * cols];
+      res2 += ABSSQR(s);
+    }
+    if (REAL_SQRT(norm2) > scale)
+      scale = REAL_SQRT(norm2);
+    if (scale > 0.0 && REAL_SQRT(res2) / scale > worst) {
+      worst = REAL_SQRT(res2) / scale;
+      *worst_row = lr;
+    }
+  }
+  del_amatrix(line);
+
+  /* Column probes. */
+  ncheck = UINT_MIN(cols, PACA_NPROBE);
+  line = new_amatrix(rows, 1);
+  for (q = 0; q < ncheck; ++q) {
+    lc = (q * cols) / ncheck;
+    entry(ridx, (uint *) (cidx + lc), data, false, line);
+
+    res2 = 0.0;
+    norm2 = 0.0;
+    for (uint i = 0; i < rows; ++i) {
+      s = line->a[i];
+      norm2 += ABSSQR(s);
+      for (uint mu = 0; mu < k; ++mu)
+	s -= A->a[i + mu * rows] * B->a[lc + mu * cols];
+      res2 += ABSSQR(s);
+    }
+    if (REAL_SQRT(norm2) > scale)
+      scale = REAL_SQRT(norm2);
+    if (scale > 0.0 && REAL_SQRT(res2) / scale > worst) {
+      worst = REAL_SQRT(res2) / scale;
+      *worst_col = lc;
+    }
+  }
+  del_amatrix(line);
+
+  return worst;
+}
+
 static void
 assemble_bem3d_PACA_rkmatrix(pccluster rc, uint rname, pccluster cc,
 			     uint cname, pcbem3d bem, prkmatrix R)
@@ -5841,12 +6132,69 @@ assemble_bem3d_PACA_rkmatrix(pccluster rc, uint rname, pccluster cc,
   const uint *cidx = cc->idx;
   const uint rows = rc->size;
   const uint cols = cc->size;
+  const real repair = PACA_REPAIR_MULT * accur;
+
+  pamatrix  A, B, G;
+  prkmatrix Rf;
+  bool      degenerate;
+  real      scale, worst;
+  uint      k, attempt, worst_row, worst_col;
 
   (void) rname;
   (void) cname;
 
-  decomp_partialaca_rkmatrix(entry, (void *) bem, ridx, rows, cidx, cols,
-			     accur, NULL, NULL, R);
+  A = new_amatrix(rows, 0);
+  B = new_amatrix(cols, 0);
+
+  k = assemble_bem3d_paca_run(entry, (void *) bem, ridx, rows, cidx, cols,
+			      accur, rows / 2, A, B, &degenerate, &scale);
+
+  worst = assemble_bem3d_paca_verify(entry, (void *) bem, ridx, rows, cidx,
+				     cols, A, B, k, scale, &worst_row,
+				     &worst_col);
+
+  attempt = 0;
+  while (!degenerate && worst > repair && attempt < PACA_MAX_RESTART) {
+    /* Restart from the row exhibiting the largest verified residual. */
+    k = assemble_bem3d_paca_run(entry, (void *) bem, ridx, rows, cidx, cols,
+				accur, worst_row, A, B, &degenerate, &scale);
+    if (degenerate)
+      break;
+    worst = assemble_bem3d_paca_verify(entry, (void *) bem, ridx, rows, cidx,
+				       cols, A, B, k, scale, &worst_row,
+				       &worst_col);
+    attempt++;
+  }
+
+  if (degenerate || worst > repair) {
+    /* The partial pivoting heuristic cannot be trusted on this block.
+     * Assemble it densely and use full pivoting ACA instead. */
+    G = new_amatrix(rows, cols);
+    entry(ridx, cidx, (void *) bem, false, G);
+    Rf = new_rkmatrix(rows, cols, 0);
+    decomp_fullaca_rkmatrix(G, accur, NULL, NULL, Rf);
+
+    resize_rkmatrix(R, rows, cols, Rf->k);
+    copy_amatrix(false, &Rf->A, &R->A);
+    copy_amatrix(false, &Rf->B, &R->B);
+    R->k = Rf->k;
+
+    del_rkmatrix(Rf);
+    del_amatrix(G);
+  }
+  else {
+    resize_rkmatrix(R, rows, cols, k);
+    copy_amatrix(false, A, &R->A);
+    copy_amatrix(false, B, &R->B);
+    R->k = k;
+  }
+
+  /* Spectral truncation keeps the storage requirement below the plain
+   * partial-ACA level without changing the approximation accuracy. */
+  trunc_rkmatrix(NULL, accur, R);
+
+  del_amatrix(A);
+  del_amatrix(B);
 }
 
 static void
