@@ -21,6 +21,7 @@
 #include <time.h>
 
 #include "h3api.h"
+#include "coverage_fast.h"
 
 #define DEG2RAD (M_PI / 180.0)
 
@@ -183,15 +184,13 @@ int main(int argc, char **argv) {
         }
         H3Index *buf = calloc(sz, sizeof(H3Index));
         double t0 = cpu_now();
-        e = polygonToCells(p, res, 0, buf);
+        int64_t n = 0;
+        e = coveragePolygonToCells(p, res, 0, sz, buf, &n);
         double t1 = cpu_now();
         if (e) {
             fprintf(stderr, "%s: polygonToCells error %d\n", regions[r].name, e);
             return 1;
         }
-        int64_t n = 0;
-        for (int64_t i = 0; i < sz; i++)
-            if (buf[i]) buf[n++] = buf[i];
         qsort(buf, n, sizeof(H3Index), cmp_h3);
 
         int64_t stored = 0, pages = 0;
@@ -199,15 +198,12 @@ int main(int argc, char **argv) {
         double t2 = cpu_now();
         for (int64_t off = 0; off < n; off += page) {
             int64_t m = n - off < page ? n - off : page;
-            memset(packed, 0, m * sizeof(H3Index));
-            e = compactCells(buf + off, packed, m);
+            int64_t k = 0;
+            e = coverageCompactPage(buf + off, m, packed, &k);
             if (e) {
                 fprintf(stderr, "%s: compactCells error %d\n", regions[r].name, e);
                 return 1;
             }
-            int64_t k = 0;
-            for (int64_t i = 0; i < m; i++)
-                if (packed[i]) packed[k++] = packed[i];
             qsort(packed, k, sizeof(H3Index), cmp_h3);
             for (int64_t i = 0; i < k; i++) {
                 checksum ^= packed[i];
