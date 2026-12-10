@@ -1,0 +1,20 @@
+goos: linux
+goarch: amd64
+pkg: example.com/ledger/store
+cpu: Intel(R) Xeon(R) CPU @ 2.20GHz
+BenchmarkDecodeRecords-8	20000	50256 ns/op	1984 B/op	41 allocs/op
+BenchmarkDecodeRecords-8	20000	51093 ns/op	1984 B/op	41 allocs/op
+BenchmarkDecodeRecords-8	21000	50596 ns/op	1984 B/op	41 allocs/op
+BenchmarkDecodeRecords-8	20000	50553 ns/op	2032 B/op	42 allocs/op
+BenchmarkDecodeRecords-8	20000	51961 ns/op	1984 B/op	41 allocs/op
+BenchmarkDecodeRecords-8	20000	50025 ns/op	2032 B/op	42 allocs/op
+BenchmarkEncodeIndex-8	19800	8774 ns/op	1984 B/op	41 allocs/op
+BenchmarkEncodeIndex-8	20000	8736 ns/op	1984 B/op	41 allocs/op
+BenchmarkEncodeIndex-8	20000	8825 ns/op	1936 B/op	40 allocs/op
+BenchmarkEncodeIndex-8	21000	8937 ns/op	1936 B/op	40 allocs/op
+BenchmarkEncodeIndex-8	21000	8704 ns/op	1936 B/op	40 allocs/op
+BenchmarkMergeSegments-8	21000	130179 ns/op	2080 B/op	43 allocs/op
+BenchmarkMergeSegments-8	20000	133536 ns/op	2080 B/op	43 allocs/op
+BenchmarkMergeSegments-8	19800	128617 ns/op	2032 B/op	42 allocs/op
+BenchmarkMergeSegments-8	20000	128352 ns/op	2080 B/op	43 allocs/op
+BenchmarkMergeSegments-8	21000	131223 ns/op	2032 B/op	42 allocs/op

@@ -1,0 +1,29 @@
+goos: linux
+goarch: amd64
+pkg: example.com/ledger/store
+cpu: Intel(R) Xeon(R) CPU @ 2.20GHz
+BenchmarkDecodeRecords-8	19800	51054 ns/op	1936 B/op	40 allocs/op
+BenchmarkDecodeRecords-8	21000	52296 ns/op	1984 B/op	41 allocs/op
+BenchmarkDecodeRecords-8	19800	51052 ns/op	1984 B/op	41 allocs/op
+BenchmarkDecodeRecords-8	19800	50247 ns/op	1984 B/op	41 allocs/op
+BenchmarkDecodeRecords-8	19800	51126 ns/op	1984 B/op	41 allocs/op
+BenchmarkDecodeRecords-8	20000	52100 ns/op	1936 B/op	40 allocs/op
+BenchmarkDecodeRecords-8	20000	51036 ns/op	1936 B/op	40 allocs/op
+BenchmarkDecodeRecords-8	19800	49943 ns/op	1984 B/op	41 allocs/op
+BenchmarkDecodeRecords-8	19800	51613 ns/op	1936 B/op	40 allocs/op
+BenchmarkEncodeIndex-8	21000	9055 ns/op	1984 B/op	41 allocs/op
+BenchmarkEncodeIndex-8	19800	8881 ns/op	1936 B/op	40 allocs/op
+BenchmarkEncodeIndex-8	19800	8879 ns/op	1936 B/op	40 allocs/op
+BenchmarkEncodeIndex-8	19800	8544 ns/op	1936 B/op	40 allocs/op
+BenchmarkEncodeIndex-8	20000	8569 ns/op	1936 B/op	40 allocs/op
+BenchmarkEncodeIndex-8	20000	8636 ns/op	1984 B/op	41 allocs/op
+BenchmarkMergeSegments-8	21000	132789 ns/op	2080 B/op	43 allocs/op
+BenchmarkMergeSegments-8	19800	130624 ns/op	2032 B/op	42 allocs/op
+BenchmarkMergeSegments-8	19800	134712 ns/op	1936 B/op	40 allocs/op
+BenchmarkMergeSegments-8	21000	129890 ns/op	2032 B/op	42 allocs/op
+BenchmarkMergeSegments-8	19800	131998 ns/op	1936 B/op	40 allocs/op
+BenchmarkMergeSegments-8	19800	128713 ns/op	2080 B/op	43 allocs/op
+BenchmarkMergeSegments-8	19800	130243 ns/op	1936 B/op	40 allocs/op
+BenchmarkMergeSegments-8	20000	135926 ns/op	1936 B/op	40 allocs/op
+BenchmarkMergeSegments-8	21000	133646 ns/op	2032 B/op	42 allocs/op
+BenchmarkMergeSegments-8	19800	134043 ns/op	1984 B/op	41 allocs/op
