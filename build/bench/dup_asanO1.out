@@ -1,0 +1,50 @@
+=================================================================
+==22017==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x62f00000c4c0 at pc 0x0001006f40b8 bp 0x00016f7a9db0 sp 0x00016f7a9da8
+WRITE of size 8 at 0x62f00000c4c0 thread T0
+    #0 0x0001006f40b4 in unsafe_yyjson_set_tag yyjson.h:5287
+    #1 0x0001006f40b4 in unsafe_yyjson_set_sint yyjson.h:5317
+    #2 0x0001006f40b4 in yyjson_mut_obj_add_int yyjson.h:7515
+    #3 0x0001006f40b4 in main dup_repro.c:23
+    #4 0x000198410d78 in start+0x19f8 (dyld:arm64e+0x31d78)
+
+0x62f00000c4c0 is located 8 bytes after 49336-byte region [0x62f000000400,0x62f00000c4b8)
+allocated by thread T0 here:
+    #0 0x000100e8d274 in malloc+0x78 (libclang_rt.asan_osx_dynamic.dylib:arm64e+0x41274)
+    #1 0x000100656374 in yyjson_mut_doc_new yyjson.c:2774
+    #2 0x0001006f319c in main dup_repro.c:8
+    #3 0x000198410d78 in start+0x19f8 (dyld:arm64e+0x31d78)
+
+SUMMARY: AddressSanitizer: heap-buffer-overflow yyjson.h:5287 in unsafe_yyjson_set_tag
+Shadow bytes around the buggy address:
+  0x62f00000c200: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x62f00000c280: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x62f00000c300: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x62f00000c380: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x62f00000c400: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+=>0x62f00000c480: 00 00 00 00 00 00 00 fa[fa]fa fa fa fa fa fa fa
+  0x62f00000c500: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x62f00000c580: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x62f00000c600: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x62f00000c680: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x62f00000c700: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+Shadow byte legend (one shadow byte represents 8 application bytes):
+  Addressable:           00
+  Partially addressable: 01 02 03 04 05 06 07 
+  Heap left redzone:       fa
+  Freed heap region:       fd
+  Stack left redzone:      f1
+  Stack mid redzone:       f2
+  Stack right redzone:     f3
+  Stack after return:      f5
+  Stack use after scope:   f8
+  Global redzone:          f9
+  Global init order:       f6
+  Poisoned by user:        f7
+  Container overflow:      fc
+  Array cookie:            ac
+  Intra object redzone:    bb
+  ASan internal:           fe
+  Left alloca redzone:     ca
+  Right alloca redzone:    cb
+==22017==ABORTING
+prior array imut size=1024

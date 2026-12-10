@@ -1,0 +1,183 @@
+Start testing: Dec 10 10:35 JST
+----------------------------------------------------------
+8/12 Testing: test_json_val
+8/12 Test: test_json_val
+Command: "/Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test/test_json_val"
+Directory: /Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test
+"test_json_val" start time: Dec 10 10:35 JST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.19 sec
+----------------------------------------------------------
+Test Passed.
+"test_json_val" end time: Dec 10 10:35 JST
+"test_json_val" time elapsed: 00:00:00
+----------------------------------------------------------
+
+2/12 Testing: test_err_code
+2/12 Test: test_err_code
+Command: "/Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test/test_err_code"
+Directory: /Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test
+"test_err_code" start time: Dec 10 10:35 JST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.21 sec
+----------------------------------------------------------
+Test Passed.
+"test_err_code" end time: Dec 10 10:35 JST
+"test_err_code" time elapsed: 00:00:00
+----------------------------------------------------------
+
+5/12 Testing: test_json_patch
+5/12 Test: test_json_patch
+Command: "/Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test/test_json_patch"
+Directory: /Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test
+"test_json_patch" start time: Dec 10 10:35 JST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.18 sec
+----------------------------------------------------------
+Test Passed.
+"test_json_patch" end time: Dec 10 10:35 JST
+"test_json_patch" time elapsed: 00:00:00
+----------------------------------------------------------
+
+3/12 Testing: test_json_merge_patch
+3/12 Test: test_json_merge_patch
+Command: "/Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test/test_json_merge_patch"
+Directory: /Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test
+"test_json_merge_patch" start time: Dec 10 10:35 JST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.18 sec
+----------------------------------------------------------
+Test Passed.
+"test_json_merge_patch" end time: Dec 10 10:35 JST
+"test_json_merge_patch" time elapsed: 00:00:00
+----------------------------------------------------------
+
+12/12 Testing: test_string
+12/12 Test: test_string
+Command: "/Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test/test_string"
+Directory: /Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test
+"test_string" start time: Dec 10 10:35 JST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.52 sec
+----------------------------------------------------------
+Test Passed.
+"test_string" end time: Dec 10 10:35 JST
+"test_string" time elapsed: 00:00:00
+----------------------------------------------------------
+
+1/12 Testing: test_allocator
+1/12 Test: test_allocator
+Command: "/Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test/test_allocator"
+Directory: /Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test
+"test_allocator" start time: Dec 10 10:35 JST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.52 sec
+----------------------------------------------------------
+Test Passed.
+"test_allocator" end time: Dec 10 10:35 JST
+"test_allocator" time elapsed: 00:00:00
+----------------------------------------------------------
+
+11/12 Testing: test_roundtrip
+11/12 Test: test_roundtrip
+Command: "/Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test/test_roundtrip"
+Directory: /Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test
+"test_roundtrip" start time: Dec 10 10:35 JST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.53 sec
+----------------------------------------------------------
+Test Passed.
+"test_roundtrip" end time: Dec 10 10:35 JST
+"test_roundtrip" time elapsed: 00:00:00
+----------------------------------------------------------
+
+4/12 Testing: test_json_mut_val
+4/12 Test: test_json_mut_val
+Command: "/Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test/test_json_mut_val"
+Directory: /Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test
+"test_json_mut_val" start time: Dec 10 10:35 JST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.19 sec
+----------------------------------------------------------
+Test Passed.
+"test_json_mut_val" end time: Dec 10 10:35 JST
+"test_json_mut_val" time elapsed: 00:00:00
+----------------------------------------------------------
+
+6/12 Testing: test_json_pointer
+6/12 Test: test_json_pointer
+Command: "/Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test/test_json_pointer"
+Directory: /Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test
+"test_json_pointer" start time: Dec 10 10:35 JST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.21 sec
+----------------------------------------------------------
+Test Passed.
+"test_json_pointer" end time: Dec 10 10:35 JST
+"test_json_pointer" time elapsed: 00:00:00
+----------------------------------------------------------
+
+7/12 Testing: test_json_reader
+7/12 Test: test_json_reader
+Command: "/Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test/test_json_reader"
+Directory: /Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test
+"test_json_reader" start time: Dec 10 10:35 JST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   1.57 sec
+----------------------------------------------------------
+Test Passed.
+"test_json_reader" end time: Dec 10 10:35 JST
+"test_json_reader" time elapsed: 00:00:01
+----------------------------------------------------------
+
+10/12 Testing: test_number
+10/12 Test: test_number
+Command: "/Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test/test_number"
+Directory: /Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test
+"test_number" start time: Dec 10 10:35 JST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   2.12 sec
+----------------------------------------------------------
+Test Passed.
+"test_number" end time: Dec 10 10:35 JST
+"test_number" time elapsed: 00:00:02
+----------------------------------------------------------
+
+9/12 Testing: test_json_writer
+9/12 Test: test_json_writer
+Command: "/Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test/test_json_writer"
+Directory: /Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test
+"test_json_writer" start time: Dec 10 10:35 JST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   2.87 sec
+----------------------------------------------------------
+Test Passed.
+"test_json_writer" end time: Dec 10 10:35 JST
+"test_json_writer" time elapsed: 00:00:02
+----------------------------------------------------------
+
+End testing: Dec 10 10:35 JST

@@ -1,0 +1,2 @@
+/usr/bin/ar qc libyyjson_test_utils.a CMakeFiles/yyjson_test_utils.dir/test/util/yy_test_utils.c.o CMakeFiles/yyjson_test_utils.dir/test/util/goo_double_conv.c.o
+/usr/bin/ranlib libyyjson_test_utils.a

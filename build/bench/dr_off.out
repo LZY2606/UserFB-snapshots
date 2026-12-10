@@ -1,0 +1,6 @@
+prior array imut size=1024
+expect_len=6145 est_num=3075
+opts: out=0x7a5340c020 len=6145 code=0 match=1
+buf loop done succ=17
+imut loop done
+OK

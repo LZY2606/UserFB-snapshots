@@ -1,0 +1,1 @@
+/usr/bin/c++ -O3 -DNDEBUG -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/test_compile_ansi_cxx.dir/test/compile_ansi.cpp.o -o test_compile_ansi_cxx

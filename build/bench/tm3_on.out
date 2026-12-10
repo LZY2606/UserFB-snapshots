@@ -1,0 +1,14 @@
+=== CRASH signal 11 si_addr=0xf90007e09100440d, 13 frames ===
+0   tw_mixed3                           0x00000001004574bc crash_handler + 40
+1   libsystem_platform.dylib            0x000000019d4ae144 _sigtramp + 56
+2   tw_mixed3                           0x000000010045a588 yyjson_imut_copy + 300
+3   tw_mixed3                           0x000000010045a588 yyjson_imut_copy + 300
+4   tw_mixed3                           0x000000010045a15c yyjson_mut_val_imut_copy + 560
+5   tw_mixed3                           0x0000000100459f14 yyjson_mut_doc_imut_copy + 56
+6   tw_mixed3                           0x0000000100454bc4 validate_json_write_with_flag + 480
+7   tw_mixed3                           0x0000000100455608 validate_json_write_ex + 208
+8   tw_mixed3                           0x00000001005145b4 test_json_write.cold.35 + 5580
+9   tw_mixed3                           0x000000010045494c test_json_write + 844
+10  tw_mixed3                           0x0000000100510e0c test_json_writer + 104
+11  tw_mixed3                           0x00000001004545f4 main + 12
+12  dyld                                0x0000000198410d7c start + 6652

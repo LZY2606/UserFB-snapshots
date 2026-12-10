@@ -1,0 +1,13 @@
+test_allocator 4 0.446609
+test_err_code 4 0.41186
+test_json_merge_patch 4 0.224163
+test_json_mut_val 4 0.203417
+test_json_patch 4 0.235753
+test_json_pointer 4 0.209599
+test_json_reader 4 2.20777
+test_json_val 4 0.280093
+test_json_writer 2 2.77803
+test_number 4 2.21658
+test_roundtrip 4 0.388637
+test_string 4 0.380481
+---

@@ -1,0 +1,22 @@
+AddressSanitizer:DEADLYSIGNAL
+=================================================================
+==99576==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000000 (pc 0x000103332b3c bp 0x00016d734430 sp 0x00016d733bb0 T0)
+==99576==The signal is caused by a READ memory access.
+==99576==Hint: address points to the zero page.
+    #0 0x000103332b3c in strcmp+0x40 (libclang_rt.asan_osx_dynamic.dylib:arm64e+0x16b3c)
+    #1 0x0001026cf8a4 in test_json_writer test_json_writer.c:1406
+    #2 0x0001026c48c8 in main test_json_writer.c:840
+    #3 0x000198410d78 in start+0x19f8 (dyld:arm64e+0x31d78)
+
+==99576==Register values:
+ x[0] = 0x0000000000000001   x[1] = 0x00000001029346e0   x[2] = 0xffffffffffffffd8   x[3] = 0x000000802db05a58  
+ x[4] = 0x000000802db05a80   x[5] = 0x0000000000000000   x[6] = 0x000000016d735d90   x[7] = 0x0000000000000001  
+ x[8] = 0x0000000000000000   x[9] = 0x7c60ac38f56b0001  x[10] = 0x000000016d72d0a0  x[11] = 0x000000802db05a76  
+x[12] = 0x000000802db05a7a  x[13] = 0x000000016d72ce30  x[14] = 0x000000016d72ce28  x[15] = 0x000000016d72ce20  
+x[16] = 0x0000000103332afc  x[17] = 0x00000001033cd008  x[18] = 0x0000000000000000  x[19] = 0x00000001029346e0  
+x[20] = 0x0000000000000000  x[21] = 0x00000001026cf8a8  x[22] = 0x000000016d73a030  x[23] = 0xffffffffffffffff  
+x[24] = 0x0000000000000001  x[25] = 0x0000000fffffc10c  x[26] = 0x000000016d73a0e8  x[27] = 0x000000020578ebe0  
+x[28] = 0x0000000102cec000     fp = 0x000000016d734430     lr = 0x0000000103332b30     sp = 0x000000016d733bb0  
+AddressSanitizer can not provide additional info.
+SUMMARY: AddressSanitizer: SEGV test_json_writer.c:1406 in test_json_writer
+==99576==ABORTING

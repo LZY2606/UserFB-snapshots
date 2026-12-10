@@ -1,0 +1,6 @@
+=== CRASH signal 11 si_addr=0x100000, 5 frames ===
+0   dup_dbg                             0x0000000102e848f4 crash_handler + 40
+1   libsystem_platform.dylib            0x000000019d4ae144 _sigtramp + 56
+2   dup_dbg                             0x0000000102e8c4e0 enc_table_cpy + 0
+3   dup_dbg                             0x0000000102e8830c main + 1056
+4   dyld                                0x0000000198410d7c start + 6652

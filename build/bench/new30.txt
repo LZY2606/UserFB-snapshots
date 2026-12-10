@@ -1,0 +1,9 @@
+records            600000
+output_bytes       2170924108
+output_hash        0a019dbc63022c48
+write_errors       5347
+alloc_calls        2044344  (malloc 1803180, realloc 241164, free 1803180)
+alloc_calls/record 3.407
+write_req_bytes    3496668848  (1.611 per output byte, 1200000 write calls)
+max_live_bytes     1411941
+instructions       57790118434

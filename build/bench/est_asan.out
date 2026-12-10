@@ -1,0 +1,5 @@
+embed_val=0x62f000000490 embed_str=0x62f000004490 val_chunks=0x62f000000490 str_chunks=0x62f000004490
+val cur=0x62f000001150 end=0x62f000004490 chunk_size=384
+estimated_val_num = 12297829382473034545 (0xaaaaaaaaaaaaab31)
+after [1]: est = 12297829382473034547 (0xaaaaaaaaaaaaab33)
+pool write: out=0x0 len=0 code=2 msg=failed to allocate memory

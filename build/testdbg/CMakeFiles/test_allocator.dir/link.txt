@@ -1,0 +1,1 @@
+/usr/bin/cc -g -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/test_allocator.dir/test/test_allocator.c.o -o test_allocator  libyyjson.a libyyjson_test_utils.a

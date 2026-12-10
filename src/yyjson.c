@@ -22,6 +22,14 @@
 
 #include "yyjson.h"
 
+/* Optional NEON acceleration for the writer's string-size probe. The probe
+   only counts byte categories, so aarch64 NEON lets it scan 16 bytes per
+   iteration; the scalar fallback stays correct on every other platform. */
+#if defined(__ARM_NEON) && (defined(__aarch64__) || defined(_M_ARM64))
+#include <arm_neon.h>
+#define YYJSON_HAVE_NEON 1
+#endif
+
 
 
 /*==============================================================================
@@ -341,6 +349,35 @@ uint32_t yyjson_version(void) {
 #define YYJSON_MUT_DOC_STR_POOL_MAX_SIZE    0x10000000
 #define YYJSON_MUT_DOC_VAL_POOL_INIT_SIZE   (0x10 * sizeof(yyjson_mut_val))
 #define YYJSON_MUT_DOC_VAL_POOL_MAX_SIZE    (0x1000000 * sizeof(yyjson_mut_val))
+
+/*
+ * Bootstrap bump regions embedded in the single allocation of a new mutable
+ * document. They hold the value array and copied strings of a typical event
+ * (a few hundred values and a few KiB of string data) without any extra
+ * allocator calls; larger documents overflow into ordinary pool chunks.
+ * The combined allocation is tried first and falls back to the historical
+ * doc-only allocation when the allocator cannot satisfy it (e.g. a small
+ * fixed-buffer allocator).
+ */
+#ifndef YYJSON_MUT_DOC_BOOT_VAL_COUNT
+#define YYJSON_MUT_DOC_BOOT_VAL_COUNT        700   /* value slots, incl. header slot */
+#endif
+#define YYJSON_MUT_DOC_BOOT_VAL_SIZE         (YYJSON_MUT_DOC_BOOT_VAL_COUNT * sizeof(yyjson_mut_val))
+#ifndef YYJSON_MUT_DOC_BOOT_STR_SIZE
+#define YYJSON_MUT_DOC_BOOT_STR_SIZE        0x8000  /* 32 KiB */
+#endif
+
+/*
+ * Minimum initial capacity of an allocated writer buffer. The upstream
+ * estimate starts at 64 bytes; the enrichment workload writes many small
+ * sub-objects (the side-index write starts with the zero-valued estimate),
+ * so a slightly larger first buffer avoids a chain of tiny growth
+ * reallocations. 128 bytes still fits the smallest fixed-buffer allocator
+ * used by the test suite (a 256-byte pool with its chunk header).
+ */
+#ifndef YYJSON_WRITER_INIT_MIN_SIZE
+#define YYJSON_WRITER_INIT_MIN_SIZE         0x80   /* 128 bytes */
+#endif
 
 /* The minimum size of the dynamic allocator's chunk. */
 #define YYJSON_ALC_DYN_MIN_SIZE             0x1000
@@ -2607,22 +2644,26 @@ void yyjson_alc_dyn_free(yyjson_alc *alc) {
  * JSON documents and values. They are widely used throughout this library.
  *============================================================================*/
 
+/* Release all pool chunks except a possible bootstrap chunk embedded in the
+   doc allocation (which is freed together with the doc itself). */
 static_inline void unsafe_yyjson_str_pool_release(yyjson_str_pool *pool,
-                                                  yyjson_alc *alc) {
+                                                  yyjson_alc *alc,
+                                                  yyjson_str_chunk *embed) {
     yyjson_str_chunk *chunk = pool->chunks, *next;
     while (chunk) {
         next = chunk->next;
-        alc->free(alc->ctx, chunk);
+        if (chunk != embed) alc->free(alc->ctx, chunk);
         chunk = next;
     }
 }
 
 static_inline void unsafe_yyjson_val_pool_release(yyjson_val_pool *pool,
-                                                  yyjson_alc *alc) {
+                                                 yyjson_alc *alc,
+                                                 yyjson_val_chunk *embed) {
     yyjson_val_chunk *chunk = pool->chunks, *next;
     while (chunk) {
         next = chunk->next;
-        alc->free(alc->ctx, chunk);
+        if (chunk != embed) alc->free(alc->ctx, chunk);
         chunk = next;
     }
 }
@@ -2698,16 +2739,81 @@ bool yyjson_mut_doc_set_val_pool_size(yyjson_mut_doc *doc, size_t count) {
 void yyjson_mut_doc_free(yyjson_mut_doc *doc) {
     if (doc) {
         yyjson_alc alc = doc->alc;
+        yyjson_str_chunk *embed_str = doc->embed_str;
+        yyjson_val_chunk *embed_val = doc->embed_val;
         memset(&doc->alc, 0, sizeof(alc));
-        unsafe_yyjson_str_pool_release(&doc->str_pool, &alc);
-        unsafe_yyjson_val_pool_release(&doc->val_pool, &alc);
+        unsafe_yyjson_str_pool_release(&doc->str_pool, &alc, embed_str);
+        unsafe_yyjson_val_pool_release(&doc->val_pool, &alc, embed_val);
+        /* In the merged fast path `doc` is the whole bootstrap block that
+           contains the embedded chunks; in the fallback path it is the
+           standalone doc allocation. Either way this is the single pointer
+           returned by yyjson_mut_doc_new(). */
         alc.free(alc.ctx, doc);
     }
 }
 
 yyjson_mut_doc *yyjson_mut_doc_new(const yyjson_alc *alc) {
     yyjson_mut_doc *doc;
+    usize block_size;
+    u8 *p;
+
     if (!alc) alc = &YYJSON_DEFAULT_ALC;
+
+    /*
+     * Fast path: one allocation holds the doc struct plus two bootstrap
+     * bump regions that serve as the first chunks of the value and string
+     * pools. This turns the common per-document pool setup (doc + value
+     * chunk + string chunk) into a single allocator call, and the regions
+     * are large enough for a typical event, so enrichment usually reuses
+     * them as well.
+     */
+    block_size = sizeof(yyjson_mut_doc)
+               + YYJSON_MUT_DOC_BOOT_VAL_SIZE
+               + YYJSON_MUT_DOC_BOOT_STR_SIZE
+               + sizeof(yyjson_mut_val) * 2; /* alignment slack */
+    doc = (yyjson_mut_doc *)alc->malloc(alc->ctx, block_size);
+    if (doc) {
+        yyjson_val_chunk *vc;
+        yyjson_str_chunk *sc;
+
+        memset(doc, 0, sizeof(yyjson_mut_doc));
+        doc->alc = *alc;
+        doc->str_pool.chunk_size = YYJSON_MUT_DOC_STR_POOL_INIT_SIZE;
+        doc->str_pool.chunk_size_max = YYJSON_MUT_DOC_STR_POOL_MAX_SIZE;
+        doc->val_pool.chunk_size = YYJSON_MUT_DOC_VAL_POOL_INIT_SIZE;
+        doc->val_pool.chunk_size_max = YYJSON_MUT_DOC_VAL_POOL_MAX_SIZE;
+
+        /* embedded value chunk (same layout as unsafe_yyjson_val_pool_grow) */
+        p = (u8 *)mem_align_up((u8 *)doc + sizeof(yyjson_mut_doc),
+                               sizeof(yyjson_mut_val));
+        vc = (yyjson_val_chunk *)(void *)p;
+        vc->next = NULL;
+        vc->chunk_size = YYJSON_MUT_DOC_BOOT_VAL_SIZE;
+        doc->val_pool.chunks = vc;
+        doc->val_pool.cur = (yyjson_mut_val *)(void *)((u8 *)vc +
+                                                       sizeof(yyjson_mut_val));
+        doc->val_pool.end = (yyjson_mut_val *)(void *)((u8 *)vc +
+                                                       YYJSON_MUT_DOC_BOOT_VAL_SIZE);
+        doc->embed_val = vc;
+
+        /* embedded string chunk (same layout as unsafe_yyjson_str_pool_grow) */
+        p = (u8 *)mem_align_up((u8 *)vc + YYJSON_MUT_DOC_BOOT_VAL_SIZE,
+                               sizeof(void *));
+        sc = (yyjson_str_chunk *)(void *)p;
+        sc->next = NULL;
+        sc->chunk_size = YYJSON_MUT_DOC_BOOT_STR_SIZE;
+        doc->str_pool.chunks = sc;
+        doc->str_pool.cur = (char *)sc + sizeof(yyjson_str_chunk);
+        doc->str_pool.end = (char *)sc + YYJSON_MUT_DOC_BOOT_STR_SIZE;
+        doc->embed_str = sc;
+        return doc;
+    }
+
+    /*
+     * Fallback for allocators that refuse the large bootstrap block (e.g.
+     * the fixed-buffer pool allocator in tests): allocate just the doc and
+     * let both pools grow lazily exactly as before.
+     */
     doc = (yyjson_mut_doc *)alc->malloc(alc->ctx, sizeof(yyjson_mut_doc));
     if (!doc) return NULL;
     memset(doc, 0, sizeof(yyjson_mut_doc));
@@ -9207,11 +9313,106 @@ err_esc:
     goto copy_utf8;
 }
 
+/**
+ * Cheap upper bound on the bytes write_str() emits for a string, including
+ * the two surrounding quotes, used to reserve a tight writer buffer instead
+ * of the worst-case `str_len * 6` bound.
+ *
+ * The base charge is one byte per input byte plus two quotes. Escape
+ * expansion only affects a small set of byte categories, which are counted
+ * in a single linear scan (NEON-accelerated on aarch64):
+ *   - C0 controls (< 0x20): the encoder emits 2 bytes for the five named
+ *     escapes and 6 bytes (\u00XX) for the rest; charging the worst case
+ *     (5 extra bytes each) is safe and only slightly loose for named ones.
+ *   - '"' and '\\' always expand to 2 bytes (+1 each); '/' does so only
+ *     with YYJSON_WRITE_ESCAPE_SLASHES.
+ *   - bytes >= 0x80 are UTF-8 sequence bytes. Without ESCAPE_UNICODE valid
+ *     sequences are copied 1:1; with ESCAPE_UNICODE they expand (at most
+ *     ~2 extra bytes per high byte for valid sequences, up to 6 per byte
+ *     for malformed input under ALLOW_INVALID_UNICODE), so a conservative
+ *     per-high-byte surcharge covers every encoder path.
+ * The bound is therefore never smaller than the writer output for any input
+ * and flag combination; for the ASCII-heavy log/stack/base64 payloads of the
+ * enrichment workload it is essentially exact.
+ */
+static_inline usize measure_write_str_len(bool esc, bool inv,
+                                          const u8 *str, usize str_len,
+                                          const char_enc_type *enc_table) {
+    const bool slash = (enc_table[0x2F] == CHAR_ENC_ESC_A);
+    usize n_ctrl = 0, n_special = 0, n_slash = 0, n_high = 0;
+    usize out;
+    const u8 *p = str;
+    const u8 *end = str + str_len;
+
+#if YYJSON_HAVE_NEON
+    while ((usize)(end - p) >= 16) {
+        uint8x16_t v = vld1q_u8(p);
+        uint8x16_t m_ctrl = vcltq_u8(v, vdupq_n_u8(0x20));
+        uint8x16_t m_high = vcgeq_u8(v, vdupq_n_u8(0x80));
+        uint8x16_t m_quote = vceqq_u8(v, vdupq_n_u8(0x22));
+        uint8x16_t m_back = vceqq_u8(v, vdupq_n_u8(0x5C));
+        uint8x16_t m_special = vorrq_u8(m_quote, m_back);
+        uint8x16_t m_slash = slash ? vceqq_u8(v, vdupq_n_u8(0x2F))
+                                   : vdupq_n_u8(0);
+        n_ctrl += (usize)vaddvq_u8(vshrq_n_u8(m_ctrl, 7));
+        n_high += (usize)vaddvq_u8(vshrq_n_u8(m_high, 7));
+        n_special += (usize)vaddvq_u8(vshrq_n_u8(m_special, 7));
+        n_slash += (usize)vaddvq_u8(vshrq_n_u8(m_slash, 7));
+        p += 16;
+    }
+#endif
+
+    while (p < end) {
+        u8 b = *p++;
+        n_ctrl += (b < 0x20);
+        n_high += (b >= 0x80);
+        n_special += (b == 0x22 || b == 0x5C);
+        n_slash += (slash && b == 0x2F);
+    }
+
+    out = 2 + str_len
+        + (usize)(5 * n_ctrl)
+        + n_special
+        + n_slash;
+    if (esc) out += (inv ? 6 : 5) * n_high;
+    return out;
+}
+
+/**
+ * Reserve size for a string token. The NOESC fast path (verbatim copy with
+ * only the two quotes added) needs no byte scan; every other string is sized
+ * by measure_write_str_len(). `indent` is the maximum pretty-printer indent
+ * bytes written before the string (0 for minified/scalar writers).
+ */
+static_inline usize yyjson_string_reserve(bool cpy, usize subtype,
+                                         bool esc, bool inv,
+                                         const u8 *str, usize str_len,
+                                         const char_enc_type *enc_table,
+                                         usize indent) {
+    if (likely(cpy && subtype)) return str_len + 16 + indent;
+    return measure_write_str_len(esc, inv, str, str_len, enc_table) + 8 + indent;
+}
+
+/**
+ * New buffer capacity for a writer growth step. The target must cover the
+ * output prefix already written (`cur_pos`), the pending token reserve
+ * (`ext_len`) and the downward-growing context stack (`ctx_len`). On top of
+ * that, double the current capacity so a stream of small tokens does not
+ * trigger one realloc per token; the exact need dominates for large tokens
+ * (e.g. a single large string), keeping big-event buffers tight.
+ */
+static_inline usize yyjson_writer_grow_capacity(usize alc_len, usize cur_pos,
+                                               usize ext_len, usize ctx_len,
+                                               usize align) {
+    usize need = cur_pos + ext_len + ctx_len + align;
+    usize target = size_align_up(need, align);
+    usize doubled = (sizeof(usize) < 8 && alc_len > (USIZE_MAX >> 1))
+                    ? USIZE_MAX : alc_len * 2;
+    usize floor_cap = size_align_up(doubled, align);
+    return yyjson_max(target, floor_cap);
+}
 
 
-/*==============================================================================
- * MARK: - JSON Writer Utilities (Private)
- *============================================================================*/
 
 /** Write null (requires 8 bytes buffer). */
 static_inline u8 *write_null(u8 *cur) {
@@ -9365,7 +9566,9 @@ static_inline u8 *write_root_single(yyjson_val *val,
             str_len = unsafe_yyjson_get_len(val);
             str_ptr = (const u8 *)unsafe_yyjson_get_str(val);
             check_str_len(str_len);
-            incr_len(str_len * 6 + 2 + end_len);
+            incr_len(yyjson_string_reserve(cpy, unsafe_yyjson_get_subtype(val),
+                                           esc, inv, str_ptr, str_len,
+                                           enc_table, 0));
             if (likely(cpy) && unsafe_yyjson_get_subtype(val)) {
                 cur = write_str_noesc(cur, str_ptr, str_len);
             } else {
@@ -9445,12 +9648,13 @@ static_inline u8 *write_root_minify(const yyjson_val *root,
         usize cur_pos = (usize)(cur - hdr); \
         yyjson_assume((u8 *)ctx <= (u8 *)end); \
         ctx_len = (usize)((u8 *)end - (u8 *)ctx); \
-        alc_inc = yyjson_max(alc_len / 2, ext_len); \
-        alc_inc = size_align_up(alc_inc, sizeof(yyjson_write_ctx)); \
+        new_len = yyjson_writer_grow_capacity(alc_len, cur_pos, ext_len, \
+                                              ctx_len, sizeof(yyjson_write_ctx)); \
+        alc_inc = new_len - alc_len; \
         if ((sizeof(usize) < 8) && (alc_inc < ext_len || \
             size_add_is_overflow(alc_len, alc_inc))) \
             goto fail_alloc; \
-        alc_len += alc_inc; \
+        alc_len = new_len; \
         tmp = (u8 *)alc.realloc(alc.ctx, hdr, alc_len - alc_inc, alc_len); \
         if (unlikely(!tmp)) goto fail_alloc; \
         ctx_tmp = (yyjson_write_ctx *)(void *)(tmp + (alc_len - ctx_len)); \
@@ -9473,7 +9677,7 @@ static_inline u8 *write_root_minify(const yyjson_val *root,
     bool ctn_obj, ctn_obj_tmp, is_key;
     u8 *hdr, *cur, *end, *tmp;
     yyjson_write_ctx *ctx, *ctx_tmp;
-    usize alc_len, alc_inc, ctx_len, ext_len, str_len;
+    usize alc_len, alc_inc, ctx_len, ext_len, str_len, new_len;
 #if YYJSON_WRITER_DEPTH_LIMIT
     usize ctn_depth = 0;
 #endif
@@ -9496,6 +9700,7 @@ static_inline u8 *write_root_minify(const yyjson_val *root,
     } else {
         alc_len = root->uni.ofs / sizeof(yyjson_val);
         alc_len = alc_len * YYJSON_WRITER_ESTIMATED_MINIFY_RATIO + 64;
+        alc_len = yyjson_max(alc_len, YYJSON_WRITER_INIT_MIN_SIZE);
         alc_len = size_align_up(alc_len, sizeof(yyjson_write_ctx));
         hdr = (u8 *)alc.malloc(alc.ctx, alc_len);
         if (!hdr) goto fail_alloc;
@@ -9519,7 +9724,9 @@ val_begin:
         str_len = unsafe_yyjson_get_len(val);
         str_ptr = (const u8 *)unsafe_yyjson_get_str(val);
         check_str_len(str_len);
-        incr_len(str_len * 6 + 16);
+        incr_len(yyjson_string_reserve(cpy, unsafe_yyjson_get_subtype(val),
+                                       esc, inv, str_ptr, str_len,
+                                       enc_table, 0));
         if (likely(cpy) && unsafe_yyjson_get_subtype(val)) {
             cur = write_str_noesc(cur, str_ptr, str_len);
         } else {
@@ -9658,12 +9865,13 @@ static_inline u8 *write_root_pretty(const yyjson_val *root,
         usize cur_pos = (usize)(cur - hdr); \
         yyjson_assume((u8 *)ctx <= (u8 *)end); \
         ctx_len = (usize)((u8 *)end - (u8 *)ctx); \
-        alc_inc = yyjson_max(alc_len / 2, ext_len); \
-        alc_inc = size_align_up(alc_inc, sizeof(yyjson_write_ctx)); \
+        new_len = yyjson_writer_grow_capacity(alc_len, cur_pos, ext_len, \
+                                              ctx_len, sizeof(yyjson_write_ctx)); \
+        alc_inc = new_len - alc_len; \
         if ((sizeof(usize) < 8) && (alc_inc < ext_len || \
             size_add_is_overflow(alc_len, alc_inc))) \
             goto fail_alloc; \
-        alc_len += alc_inc; \
+        alc_len = new_len; \
         tmp = (u8 *)alc.realloc(alc.ctx, hdr, alc_len - alc_inc, alc_len); \
         if (unlikely(!tmp)) goto fail_alloc; \
         ctx_tmp = (yyjson_write_ctx *)(void *)(tmp + (alc_len - ctx_len)); \
@@ -9686,7 +9894,7 @@ static_inline u8 *write_root_pretty(const yyjson_val *root,
     bool ctn_obj, ctn_obj_tmp, is_key, no_indent;
     u8 *hdr, *cur, *end, *tmp;
     yyjson_write_ctx *ctx, *ctx_tmp;
-    usize alc_len, alc_inc, ctx_len, ext_len, str_len, level;
+    usize alc_len, alc_inc, ctx_len, ext_len, str_len, level, new_len;
 #if YYJSON_WRITER_DEPTH_LIMIT
     usize ctn_depth = 0;
 #endif
@@ -9711,6 +9919,7 @@ static_inline u8 *write_root_pretty(const yyjson_val *root,
     } else {
         alc_len = root->uni.ofs / sizeof(yyjson_val);
         alc_len = alc_len * YYJSON_WRITER_ESTIMATED_PRETTY_RATIO + 64;
+        alc_len = yyjson_max(alc_len, YYJSON_WRITER_INIT_MIN_SIZE);
         alc_len = size_align_up(alc_len, sizeof(yyjson_write_ctx));
         hdr = (u8 *)alc.malloc(alc.ctx, alc_len);
         if (!hdr) goto fail_alloc;
@@ -9739,7 +9948,9 @@ val_begin:
         check_str_len(str_len);
         if ((sizeof(usize) < 8) && !no_indent &&
             level > (USIZE_MAX - 16 - str_len * 6) / 4) goto fail_alloc;
-        incr_len(str_len * 6 + 16 + (no_indent ? 0 : level * 4));
+        incr_len(yyjson_string_reserve(cpy, unsafe_yyjson_get_subtype(val),
+                                       esc, inv, str_ptr, str_len, enc_table,
+                                       no_indent ? 0 : level * 4));
         cur = write_indent(cur, no_indent ? 0 : level, spaces, tabs);
         if (likely(cpy) && unsafe_yyjson_get_subtype(val)) {
             cur = write_str_noesc(cur, str_ptr, str_len);
@@ -10102,12 +10313,13 @@ static_inline u8 *mut_write_root_minify(const yyjson_mut_val *root,
         usize cur_pos = (usize)(cur - hdr); \
         yyjson_assume((u8 *)ctx <= (u8 *)end); \
         ctx_len = (usize)((u8 *)end - (u8 *)ctx); \
-        alc_inc = yyjson_max(alc_len / 2, ext_len); \
-        alc_inc = size_align_up(alc_inc, sizeof(yyjson_mut_write_ctx)); \
+        new_len = yyjson_writer_grow_capacity(alc_len, cur_pos, ext_len, \
+                                              ctx_len, sizeof(yyjson_mut_write_ctx)); \
+        alc_inc = new_len - alc_len; \
         if ((sizeof(usize) < 8) && (alc_inc < ext_len || \
             size_add_is_overflow(alc_len, alc_inc))) \
             goto fail_alloc; \
-        alc_len += alc_inc; \
+        alc_len = new_len; \
         tmp = (u8 *)alc.realloc(alc.ctx, hdr, alc_len - alc_inc, alc_len); \
         if (unlikely(!tmp)) goto fail_alloc; \
         ctx_tmp = (yyjson_mut_write_ctx *)(void *)(tmp + (alc_len - ctx_len)); \
@@ -10130,7 +10342,7 @@ static_inline u8 *mut_write_root_minify(const yyjson_mut_val *root,
     bool ctn_obj, ctn_obj_tmp, is_key;
     u8 *hdr, *cur, *end, *tmp;
     yyjson_mut_write_ctx *ctx, *ctx_tmp;
-    usize alc_len, alc_inc, ctx_len, ext_len, str_len;
+    usize alc_len, alc_inc, ctx_len, ext_len, str_len, new_len;
 #if YYJSON_WRITER_DEPTH_LIMIT
     usize ctn_depth = 0;
 #endif
@@ -10152,6 +10364,7 @@ static_inline u8 *mut_write_root_minify(const yyjson_mut_val *root,
         if (alc_len <= sizeof(yyjson_mut_write_ctx)) goto fail_alloc;
     } else {
         alc_len = estimated_val_num * YYJSON_WRITER_ESTIMATED_MINIFY_RATIO + 64;
+        alc_len = yyjson_max(alc_len, YYJSON_WRITER_INIT_MIN_SIZE);
         alc_len = size_align_up(alc_len, sizeof(yyjson_mut_write_ctx));
         hdr = (u8 *)alc.malloc(alc.ctx, alc_len);
         if (!hdr) goto fail_alloc;
@@ -10177,7 +10390,9 @@ val_begin:
         str_len = unsafe_yyjson_get_len(val);
         str_ptr = (const u8 *)unsafe_yyjson_get_str(val);
         check_str_len(str_len);
-        incr_len(str_len * 6 + 16);
+        incr_len(yyjson_string_reserve(cpy, unsafe_yyjson_get_subtype(val),
+                                       esc, inv, str_ptr, str_len,
+                                       enc_table, 0));
         if (likely(cpy) && unsafe_yyjson_get_subtype(val)) {
             cur = write_str_noesc(cur, str_ptr, str_len);
         } else {
@@ -10321,12 +10536,13 @@ static_inline u8 *mut_write_root_pretty(const yyjson_mut_val *root,
         usize cur_pos = (usize)(cur - hdr); \
         yyjson_assume((u8 *)ctx <= (u8 *)end); \
         ctx_len = (usize)((u8 *)end - (u8 *)ctx); \
-        alc_inc = yyjson_max(alc_len / 2, ext_len); \
-        alc_inc = size_align_up(alc_inc, sizeof(yyjson_mut_write_ctx)); \
+        new_len = yyjson_writer_grow_capacity(alc_len, cur_pos, ext_len, \
+                                              ctx_len, sizeof(yyjson_mut_write_ctx)); \
+        alc_inc = new_len - alc_len; \
         if ((sizeof(usize) < 8) && (alc_inc < ext_len || \
             size_add_is_overflow(alc_len, alc_inc))) \
             goto fail_alloc; \
-        alc_len += alc_inc; \
+        alc_len = new_len; \
         tmp = (u8 *)alc.realloc(alc.ctx, hdr, alc_len - alc_inc, alc_len); \
         if (unlikely(!tmp)) goto fail_alloc; \
         ctx_tmp = (yyjson_mut_write_ctx *)(void *)(tmp + (alc_len - ctx_len)); \
@@ -10349,7 +10565,7 @@ static_inline u8 *mut_write_root_pretty(const yyjson_mut_val *root,
     bool ctn_obj, ctn_obj_tmp, is_key, no_indent;
     u8 *hdr, *cur, *end, *tmp;
     yyjson_mut_write_ctx *ctx, *ctx_tmp;
-    usize alc_len, alc_inc, ctx_len, ext_len, str_len, level;
+    usize alc_len, alc_inc, ctx_len, ext_len, str_len, level, new_len;
 #if YYJSON_WRITER_DEPTH_LIMIT
     usize ctn_depth = 0;
 #endif
@@ -10373,6 +10589,7 @@ static_inline u8 *mut_write_root_pretty(const yyjson_mut_val *root,
         if (alc_len <= sizeof(yyjson_mut_write_ctx)) goto fail_alloc;
     } else {
         alc_len = estimated_val_num * YYJSON_WRITER_ESTIMATED_PRETTY_RATIO + 64;
+        alc_len = yyjson_max(alc_len, YYJSON_WRITER_INIT_MIN_SIZE);
         alc_len = size_align_up(alc_len, sizeof(yyjson_mut_write_ctx));
         hdr = (u8 *)alc.malloc(alc.ctx, alc_len);
         if (!hdr) goto fail_alloc;
@@ -10403,7 +10620,9 @@ val_begin:
         check_str_len(str_len);
         if ((sizeof(usize) < 8) && !no_indent &&
             level > (USIZE_MAX - 16 - str_len * 6) / 4) goto fail_alloc;
-        incr_len(str_len * 6 + 16 + (no_indent ? 0 : level * 4));
+        incr_len(yyjson_string_reserve(cpy, unsafe_yyjson_get_subtype(val),
+                                       esc, inv, str_ptr, str_len, enc_table,
+                                       no_indent ? 0 : level * 4));
         cur = write_indent(cur, no_indent ? 0 : level, spaces, tabs);
         if (likely(cpy) && unsafe_yyjson_get_subtype(val)) {
             cur = write_str_noesc(cur, str_ptr, str_len);

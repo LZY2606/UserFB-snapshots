@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 4.3.3)
+set(CMAKE_MODULE_PATH "/Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/cmake")
+set(_CMAKE_CHECK_ENABLED_LANGUAGES "C")
+set(CMAKE_C_COMPILER "/usr/bin/cc")
+set(CMAKE_C_COMPILER_ID "AppleClang")
+set(CMAKE_C_COMPILER_LOADED 1)
+set(CMAKE_C_COMPILER_VERSION "21.0.0.21000401")
+
+project(CheckCXX LANGUAGES CXX)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/result.cmake" "set(CMAKE_CXX_COMPILER \"${CMAKE_CXX_COMPILER}\")
+")

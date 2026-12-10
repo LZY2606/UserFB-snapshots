@@ -1,0 +1,78 @@
+VALALLOC doc=0x62f000000400 val=0x62f00000bf98 count=2 newcur=0x62f00000bfc8 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000bfc8 count=2 newcur=0x62f00000bff8 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000bff8 count=2 newcur=0x62f00000c028 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c028 count=2 newcur=0x62f00000c058 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c058 count=2 newcur=0x62f00000c088 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c088 count=2 newcur=0x62f00000c0b8 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c0b8 count=2 newcur=0x62f00000c0e8 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c0e8 count=2 newcur=0x62f00000c118 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c118 count=2 newcur=0x62f00000c148 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c148 count=2 newcur=0x62f00000c178 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c178 count=2 newcur=0x62f00000c1a8 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c1a8 count=2 newcur=0x62f00000c1d8 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c1d8 count=2 newcur=0x62f00000c208 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c208 count=2 newcur=0x62f00000c238 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c238 count=2 newcur=0x62f00000c268 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c268 count=2 newcur=0x62f00000c298 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c298 count=2 newcur=0x62f00000c2c8 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c2c8 count=2 newcur=0x62f00000c2f8 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c2f8 count=2 newcur=0x62f00000c328 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c328 count=2 newcur=0x62f00000c358 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c358 count=2 newcur=0x62f00000c388 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c388 count=2 newcur=0x62f00000c3b8 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c3b8 count=2 newcur=0x62f00000c3e8 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c3e8 count=2 newcur=0x62f00000c418 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c418 count=2 newcur=0x62f00000c448 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c448 count=2 newcur=0x62f00000c478 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c478 count=2 newcur=0x62f00000c4a8 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+VALALLOC doc=0x62f000000400 val=0x62f00000c4a8 count=2 newcur=0x62f00000c4d8 end=0x62f000004490 chunks=0x62f000000490 chunk_size=384
+=================================================================
+==26642==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x62f00000c4c0 at pc 0x000102264d64 bp 0x00016dc39d90 sp 0x00016dc39d88
+WRITE of size 8 at 0x62f00000c4c0 thread T0
+    #0 0x000102264d60 in unsafe_yyjson_set_tag yyjson.h:5287
+    #1 0x000102264d60 in unsafe_yyjson_set_sint yyjson.h:5317
+    #2 0x000102264d60 in yyjson_mut_obj_add_int yyjson.h:7519
+    #3 0x000102264d60 in main dup_repro.c:23
+    #4 0x000198410d78 in start+0x19f8 (dyld:arm64e+0x31d78)
+
+0x62f00000c4c0 is located 8 bytes after 49336-byte region [0x62f000000400,0x62f00000c4b8)
+allocated by thread T0 here:
+    #0 0x000102d3d274 in malloc+0x78 (libclang_rt.asan_osx_dynamic.dylib:arm64e+0x41274)
+    #1 0x0001021c6374 in yyjson_mut_doc_new yyjson.c:2774
+    #2 0x000102263b64 in main dup_repro.c:8
+    #3 0x000198410d78 in start+0x19f8 (dyld:arm64e+0x31d78)
+
+SUMMARY: AddressSanitizer: heap-buffer-overflow yyjson.h:5287 in unsafe_yyjson_set_tag
+Shadow bytes around the buggy address:
+  0x62f00000c200: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x62f00000c280: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x62f00000c300: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x62f00000c380: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  0x62f00000c400: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+=>0x62f00000c480: 00 00 00 00 00 00 00 fa[fa]fa fa fa fa fa fa fa
+  0x62f00000c500: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x62f00000c580: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x62f00000c600: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x62f00000c680: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+  0x62f00000c700: fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa fa
+Shadow byte legend (one shadow byte represents 8 application bytes):
+  Addressable:           00
+  Partially addressable: 01 02 03 04 05 06 07 
+  Heap left redzone:       fa
+  Freed heap region:       fd
+  Stack left redzone:      f1
+  Stack mid redzone:       f2
+  Stack right redzone:     f3
+  Stack after return:      f5
+  Stack use after scope:   f8
+  Global redzone:          f9
+  Global init order:       f6
+  Poisoned by user:        f7
+  Container overflow:      fc
+  Array cookie:            ac
+  Intra object redzone:    bb
+  ASan internal:           fe
+  Left alloca redzone:     ca
+  Right alloca redzone:    cb
+==26642==ABORTING
+prior array imut size=1024

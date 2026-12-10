@@ -1,0 +1,10 @@
+MARK start
+MARK prior-array-done
+MARK key-object-built
+expect_len=6145 est_num=3073
+=== CRASH signal 11 si_addr=0x100000, 5 frames ===
+0   dup_markh                           0x0000000102eac8f8 crash_handler + 40
+1   libsystem_platform.dylib            0x000000019d4ae144 _sigtramp + 56
+2   dup_markh                           0x0000000102eb45c0 enc_table_cpy + 0
+3   dup_markh                           0x0000000102eb0370 main + 1152
+4   dyld                                0x0000000198410d7c start + 6652

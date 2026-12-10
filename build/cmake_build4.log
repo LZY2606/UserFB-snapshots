@@ -1,0 +1,88 @@
+make: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-3v7LhQhe' (errno=Operation not permitted)
+make: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-1infDkoU' (errno=Operation not permitted)
+[  8%] Built target yyjson_test_utils
+[ 13%] Building C object CMakeFiles/test_compile_c11.dir/test/compile_ansi.c.o
+[ 13%] Building C object CMakeFiles/yyjson.dir/src/yyjson.c.o
+[ 16%] Building C object CMakeFiles/test_compile_ansi_c.dir/test/compile_ansi.c.o
+[ 18%] Building CXX object CMakeFiles/test_compile_cxx17.dir/test/compile_ansi.cpp.o
+[ 21%] Building CXX object CMakeFiles/test_compile_ansi_cxx.dir/test/compile_ansi.cpp.o
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-4Tyb4tev' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-oLplD1AH' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-0LWTMaD2' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-A87tPsD1' (errno=Operation not permitted)
+c++: error: cc: error: c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-CCVpJs5Q'couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-9a9mlXpk' (errno=Operation not permitted)
+ (errno=Operation not permitted)
+couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-luMisdGV' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-t0fouQOv' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-9ChErqhj' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-1NdI2ZbH' (errno=Operation not permitted)
+[ 24%] Linking C executable test_compile_ansi_c
+[ 27%] Linking CXX executable test_compile_cxx17
+[ 29%] Linking C static library libyyjson.a
+[ 32%] Linking CXX executable test_compile_ansi_cxx
+[ 35%] Linking C executable test_compile_c11
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-8gQ8pNVT' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-1iGW35s5' (errno=Operation not permitted)
+[ 35%] Built target test_compile_ansi_c
+ar: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-m7zfyLd8' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Gil4g6BO' (errno=Operation not permitted)
+cc: error: ar: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-eBenGzZF' (errno=Operation not permitted)
+couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-L42HdFhL'c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-K83x3wX7' (errno=Operation not permitted)
+ (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-62vsyhCI' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-O3693OV3' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-gD21mzlZ' (errno=Operation not permitted)
+[ 35%] Built target test_compile_c11
+[ 35%] Built target test_compile_ansi_cxx
+[ 35%] Built target test_compile_cxx17
+ranlib: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-XQCfkVGK' (errno=Operation not permitted)
+ranlib: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-XfWWww8d' (errno=Operation not permitted)
+[ 35%] Built target yyjson
+[ 45%] Linking C executable test_json_val
+[ 45%] Linking C executable test_json_reader
+[ 45%] Linking C executable test_json_merge_patch
+[ 45%] Linking C executable test_allocator
+[ 48%] Linking C executable test_err_code
+[ 51%] Linking C executable test_json_mut_val
+[ 56%] Linking C executable test_json_pointer
+[ 56%] Linking C executable test_json_patch
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-9YCk0r9p' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-wDbavCDA' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-WJqnpjJ8' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-OFyIO17O' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ttpQDKaD' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-y6Isindo' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-xHYw1rQo' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Gt8rsGTT' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-NMdza12S' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-3VPNYXWk' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-E1AlSQrQ' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-94LOBan3' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-uwb1tQtK' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-FUCzloFK' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-G8EhDLbo' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-VHG9nDhf' (errno=Operation not permitted)
+[ 72%] Built target test_json_pointer
+[ 72%] Built target test_json_merge_patch
+[ 75%] Built target test_json_patch
+[ 75%] Built target test_err_code
+[ 78%] Built target test_json_reader
+[ 78%] Built target test_json_val
+[ 78%] Built target test_json_mut_val
+[ 78%] Built target test_allocator
+[ 83%] Linking C executable test_roundtrip
+[ 83%] Linking C executable test_number
+[ 86%] Linking C executable test_json_writer
+[ 89%] Linking C executable test_string
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-YAsQBuy6' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-vN9U24Xk' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-trHpWSCw' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-QDmNOgBp' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-12okMukX' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-pO2yvO4u' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-jYwqUWQe' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-2rA2U3dv' (errno=Operation not permitted)
+[ 94%] Built target test_number
+[ 94%] Built target test_string
+[100%] Built target test_json_writer
+[100%] Built target test_roundtrip

@@ -1,0 +1,5 @@
+---
+triple:          'arm64-apple-darwin'
+binary-path:     'build/bench/dup_dbg2'
+relocations:     []
+...

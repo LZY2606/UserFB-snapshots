@@ -1,0 +1,26 @@
+UndefinedBehaviorSanitizer:DEADLYSIGNAL
+==81599==ERROR: UndefinedBehaviorSanitizer: SEGV on unknown address 0x0000000ffff0 (pc 0x000100adc400 bp 0x00016f3d5d60 sp 0x00016f3d5d10 T2728452)
+==81599==The signal is caused by a READ memory access.
+    #0 0x000100adc400 in unsafe_yyjson_get_type yyjson.h:5116
+    #1 0x000100adc400 in yyjson_mut_stat yyjson.c:2995
+    #2 0x000100a2ab20 in yyjson_mut_val_imut_copy yyjson.c:3074
+    #3 0x000100aecaf4 in yyjson_mut_doc_imut_copy yyjson.c:3058
+    #4 0x000100aecaf4 in main dup_repro.c:67
+    #5 0x000198410d78 in start+0x19f8 (dyld:arm64e+0x31d78)
+
+==81599==Register values:
+ x[0] = 0x00000074954060b8   x[1] = 0x000000016f3d5d98   x[2] = 0x000000016f3d5d90   x[3] = 0x00000001026ed980  
+ x[4] = 0x0000000000000000   x[5] = 0x000000016f3d5df0   x[6] = 0x000000000000000a   x[7] = 0x0000000000000001  
+ x[8] = 0x0000000000000000   x[9] = 0x0000000000000000  x[10] = 0x0000000000000002  x[11] = 0x00000000fffffffd  
+x[12] = 0x0000000000000000  x[13] = 0x0000000000000000  x[14] = 0x0000000000000000  x[15] = 0x0000000000000000  
+x[16] = 0x00000001984a0604  x[17] = 0x00000001fa05f250  x[18] = 0x0000000000000000  x[19] = 0x000000016f3d5d90  
+x[20] = 0x000000016f3d5d98  x[21] = 0x0000000100b23ce0  x[22] = 0x00000000000ffff0  x[23] = 0x0000000000000000  
+x[24] = 0x0000000000000000  x[25] = 0x000000000000015b  x[26] = 0x0000000000000006  x[27] = 0x0000000000000000  
+x[28] = 0x0000000000000001     fp = 0x000000016f3d5d60     lr = 0x0000000100a2ab24     sp = 0x000000016f3d5d10  
+UndefinedBehaviorSanitizer can not provide additional info.
+SUMMARY: UndefinedBehaviorSanitizer: SEGV yyjson.h:5116 in unsafe_yyjson_get_type
+==81599==ABORTING
+prior array imut size=1024
+expect_len=6145 est_num=3073
+opts: out=0x0 len=0 code=3 match=0
+buf loop done succ=0

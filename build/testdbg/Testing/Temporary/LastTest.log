@@ -1,0 +1,18 @@
+Start testing: Dec 10 10:18 JST
+----------------------------------------------------------
+9/12 Testing: test_json_writer
+9/12 Test: test_json_writer
+Command: "/Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/testdbg/test_json_writer"
+Directory: /Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/testdbg
+"test_json_writer" start time: Dec 10 10:18 JST
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   3.54 sec
+----------------------------------------------------------
+Test Passed.
+"test_json_writer" end time: Dec 10 10:18 JST
+"test_json_writer" time elapsed: 00:00:03
+----------------------------------------------------------
+
+End testing: Dec 10 10:18 JST

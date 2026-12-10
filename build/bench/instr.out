@@ -1,0 +1,77 @@
+BIGFULL idx=418 len=579643 calls=3 req=3478848 ratio=6.00 seq: M832 R1616 R3476400
+BIGFULL idx=791 len=600284 calls=3 req=3604528 ratio=6.00 seq: M1104 R3248 R3600176
+BIGFULL idx=813 len=494514 calls=2 req=2867056 ratio=5.80 seq: M1536 R2865520
+BIGSIDE idx=813 len=493914 calls=4 req=2865152 ratio=5.80 seq: M64 R176 R464 R2864448
+BIGFULL idx=873 len=251036 calls=2 req=1505248 ratio=6.00 seq: M864 R1504384
+BIGFULL idx=1964 len=384168 calls=2 req=2304192 ratio=6.00 seq: M1504 R2302688
+BIGFULL idx=1986 len=379376 calls=2 req=2198992 ratio=5.80 seq: M864 R2198128
+BIGSIDE idx=1986 len=378982 calls=4 req=2198576 ratio=5.80 seq: M64 R192 R528 R2197792
+BIGFULL idx=2566 len=580487 calls=2 req=3483312 ratio=6.00 seq: M1824 R3481488
+BIGFULL idx=3885 len=548336 calls=2 req=3288656 ratio=6.00 seq: M880 R3287776
+BIGFULL idx=4129 len=307711 calls=2 req=1754368 ratio=5.70 seq: M1536 R1752832
+BIGSIDE idx=4129 len=307048 calls=4 req=1752656 ratio=5.71 seq: M64 R208 R544 R1751840
+BIGFULL idx=4328 len=314279 calls=2 req=1855728 ratio=5.90 seq: M880 R1854848
+BIGFULL idx=5292 len=596693 calls=2 req=3460480 ratio=5.80 seq: M1120 R3459360
+BIGSIDE idx=5292 len=596298 calls=4 req=3459536 ratio=5.80 seq: M64 R176 R528 R3458768
+BIGFULL idx=5435 len=507949 calls=2 req=3047728 ratio=6.00 seq: M1760 R3045968
+BIGFULL idx=5717 len=601986 calls=2 req=3486800 ratio=5.79 seq: M4288 R3482512
+BIGFULL idx=6350 len=585022 calls=2 req=3393920 ratio=5.80 seq: M2016 R3391904
+BIGSIDE idx=6350 len=584353 calls=4 req=3391104 ratio=5.80 seq: M64 R192 R480 R3390368
+BIGFULL idx=7141 len=487332 calls=2 req=2820112 ratio=5.79 seq: M7168 R2812944
+BIGFULL idx=7400 len=524382 calls=2 req=3040080 ratio=5.80 seq: M1536 R3038544
+BIGSIDE idx=7400 len=523734 calls=4 req=3038288 ratio=5.80 seq: M64 R192 R512 R3037520
+BIGFULL idx=7516 len=229254 calls=2 req=1374176 ratio=5.99 seq: M896 R1373280
+BIGFULL idx=7609 len=594251 calls=3 req=3567680 ratio=6.00 seq: M1120 R2528 R3564032
+BIGFULL idx=7734 len=542984 calls=2 req=3097024 ratio=5.70 seq: M1888 R3095136
+BIGSIDE idx=7734 len=542398 calls=4 req=3094448 ratio=5.71 seq: M64 R176 R480 R3093728
+BIGFULL idx=8109 len=376545 calls=2 req=2258352 ratio=6.00 seq: M1344 R2257008
+BIGFULL idx=8776 len=569098 calls=2 req=3413568 ratio=6.00 seq: M1008 R3412560
+BIGFULL idx=9243 len=547794 calls=3 req=3287776 ratio=6.00 seq: M1536 R3024 R3283216
+BIGFULL idx=9256 len=259231 calls=2 req=1461088 ratio=5.64 seq: M880 R1460208
+BIGSIDE idx=9256 len=258877 calls=4 req=1460688 ratio=5.64 seq: M64 R208 R544 R1459872
+BIGFULL idx=9791 len=460770 calls=2 req=2763536 ratio=6.00 seq: M784 R2762752
+BIGFULL idx=10567 len=417250 calls=2 req=2502960 ratio=6.00 seq: M1504 R2501456
+BIGFULL idx=11827 len=354944 calls=2 req=2057552 ratio=5.80 seq: M5344 R2052208
+BIGFULL idx=12382 len=325929 calls=2 req=1924864 ratio=5.91 seq: M1728 R1923136
+BIGFULL idx=12511 len=213753 calls=2 req=1198704 ratio=5.61 seq: M5360 R1193344
+BIGFULL idx=12669 len=604777 calls=3 req=3578032 ratio=5.92 seq: M1792 R3792 R3572448
+BIGFULL idx=13486 len=201329 calls=2 req=1166816 ratio=5.80 seq: M1536 R1165280
+BIGSIDE idx=13486 len=200826 calls=4 req=1165136 ratio=5.80 seq: M64 R208 R560 R1164304
+BIGFULL idx=14002 len=297587 calls=2 req=1674576 ratio=5.63 seq: M960 R1673616
+BIGSIDE idx=14002 len=297106 calls=4 req=1673856 ratio=5.63 seq: M64 R176 R480 R1673136
+BIGFULL idx=14634 len=288865 calls=2 req=1673248 ratio=5.79 seq: M8064 R1665184
+BIGFULL idx=15948 len=530939 calls=3 req=3135216 ratio=5.91 seq: M896 R2448 R3131872
+BIGFULL idx=16530 len=404790 calls=2 req=2428208 ratio=6.00 seq: M1376 R2426832
+BIGFULL idx=16925 len=578420 calls=2 req=3415040 ratio=5.90 seq: M1472 R3413568
+BIGFULL idx=17027 len=458973 calls=2 req=2753072 ratio=6.00 seq: M1504 R2751568
+BIGFULL idx=17260 len=521497 calls=2 req=3127776 ratio=6.00 seq: M1008 R3126768
+BIGFULL idx=17905 len=276115 calls=2 req=1630080 ratio=5.90 seq: M1344 R1628736
+BIGFULL idx=18668 len=257897 calls=2 req=1463920 ratio=5.68 seq: M7040 R1456880
+BIGFULL idx=19194 len=467001 calls=2 req=2801232 ratio=6.00 seq: M976 R2800256
+hash b324984d1de97393 out_bytes 72381732 errors 177 records 20000
+TOTAL calls 200180 (M 147785 R 52395) req 465230496 peak 4204605 live_end 0
+PHASE doc_new    calls    20000 ( 1.000/rec) req      2400000 (120.00/rec)
+PHASE copy       calls    63743 ( 3.187/rec) req     79622448 (3981.12/rec)
+PHASE enrich     calls    24042 ( 1.202/rec) req     22997504 (1149.88/rec)
+PHASE write_full calls    25940 ( 1.297/rec) req    241011360 (12050.57/rec)
+PHASE write_side calls    66455 ( 3.323/rec) req    119199184 (5959.96/rec)
+PHASE free_doc   calls        0 ( 0.000/rec) req            0 (  0.00/rec)
+PHASE other      calls        0 ( 0.000/rec) req            0 (  0.00/rec)
+PHASE read       calls        0 ( 0.000/rec) req            0 (  0.00/rec)
+WRITES n=40000 out=72381732 req=360210544 ratio=4.977 calls=92395 seqcalls=92395 avgcalls/write=2.310
+BUCKET ratio <1       n=     177 out=           0
+BUCKET ratio [1,1.5)  n=       0 out=           0
+BUCKET ratio [1.5,2)  n=     232 out=      126721
+BUCKET ratio [2,2.5)  n=    5182 out=     7502132
+BUCKET ratio [2.5,3)  n=    6444 out=     4731461
+BUCKET ratio [3,3.5)  n=    5374 out=     2482741
+BUCKET ratio [3.5,4)  n=    3410 out=     1025796
+BUCKET ratio [4,4.5)  n=    1144 out=      362203
+BUCKET ratio [4.5,5)  n=     847 out=      304176
+BUCKET ratio [5,5.5)  n=    2742 out=      933498
+BUCKET ratio [5.5,6)  n=    4537 out=     5024314
+BUCKET ratio [6,6.5)  n=    7429 out=    43172865
+BUCKET ratio [6.5,7)  n=    2110 out=     6440827
+BUCKET ratio [7,7.5)  n=     313 out=      241277
+BUCKET ratio [7.5,8)  n=      57 out=       32867
+BUCKET ratio >=8      n=       2 out=         854

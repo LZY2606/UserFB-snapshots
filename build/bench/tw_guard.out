@@ -1,0 +1,13 @@
+Sysctl (debug.toggle_address_reuse) error: Operation not permitted
+GuardMalloc[tw_crash-42019]: Allocations will be placed on 16 byte boundaries.
+GuardMalloc[tw_crash-42019]:  - Some buffer overruns may not be noticed.
+GuardMalloc[tw_crash-42019]:  - Applications using vector instructions (e.g., SSE) should work.
+GuardMalloc[tw_crash-42019]: version 064578.81.1
+=== CRASH signal 10 si_addr=0x109c98018, 7 frames ===
+0   tw_crash                            0x000000010497f50c crash_handler + 40
+1   libsystem_platform.dylib            0x000000019d4ae144 _sigtramp + 56
+2   tw_crash                            0x00000001049b2eec test_json_write.cold.35 + 5348
+3   tw_crash                            0x000000010497c99c test_json_write + 844
+4   tw_crash                            0x00000001049af82c test_json_writer + 104
+5   tw_crash                            0x000000010497c644 main + 12
+6   dyld                                0x0000000198410d7c start + 6652

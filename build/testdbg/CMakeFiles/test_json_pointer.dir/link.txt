@@ -1,0 +1,1 @@
+/usr/bin/cc -g -Wl,-search_paths_first -Wl,-headerpad_max_install_names CMakeFiles/test_json_pointer.dir/test/test_json_pointer.c.o -o test_json_pointer  libyyjson.a libyyjson_test_utils.a

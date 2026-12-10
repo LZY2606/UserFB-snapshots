@@ -1,0 +1,97 @@
+-- The C compiler identification is AppleClang 21.0.0.21000401
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /usr/bin/cc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Looking for a CXX compiler
+-- Looking for a CXX compiler - /usr/bin/c++
+-- The CXX compiler identification is AppleClang 21.0.0.21000401
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /usr/bin/c++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Looking for stdint.h
+-- Looking for stdint.h - found
+-- Looking for stdbool.h
+-- Looking for stdbool.h - found
+-- Add test: test_allocator
+-- Add test: test_err_code
+-- Add test: test_json_merge_patch
+-- Add test: test_json_mut_val
+-- Add test: test_json_patch
+-- Add test: test_json_pointer
+-- Add test: test_json_reader
+-- Add test: test_json_val
+-- Add test: test_json_writer
+-- Add test: test_number
+-- Add test: test_roundtrip
+-- Add test: test_string
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wmissing_prototypes
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wmissing_prototypes - Success
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wmissing_prototypes
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wmissing_prototypes - Success
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wstrict_prototypes
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wstrict_prototypes - Success
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wstrict_prototypes
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wstrict_prototypes - Success
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wdouble_promotion
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wdouble_promotion - Success
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wdouble_promotion
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wdouble_promotion - Success
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wcast_align
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wcast_align - Success
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wcast_align
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wcast_align - Success
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wcast_qual
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wcast_qual - Success
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wcast_qual
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wcast_qual - Success
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wcomma
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wcomma - Success
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wcomma
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wcomma - Success
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wdeprecated
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wdeprecated - Success
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wdeprecated
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wdeprecated - Success
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wdocumentation
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wdocumentation - Success
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wdocumentation
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wdocumentation - Success
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wnewline_eof
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wnewline_eof - Success
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wnewline_eof
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wnewline_eof - Success
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wshadow_all
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wshadow_all - Success
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wshadow_all
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wshadow_all - Success
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wunaligned_access
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wunaligned_access - Success
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wunaligned_access
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wunaligned_access - Success
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wunreachable_code
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wunreachable_code - Success
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wunreachable_code
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wunreachable_code - Success
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wextra_semi
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wextra_semi - Success
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wextra_semi
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wextra_semi - Success
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wextra_semi_stmt
+-- Performing Test COMPILER_SUPPORT_C_FLAG_Wextra_semi_stmt - Success
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wextra_semi_stmt
+-- Performing Test COMPILER_SUPPORT_CXX_FLAG_Wextra_semi_stmt - Success
+-- Performing Test COMPILER_SUPPORTS_ANSI_C
+-- Performing Test COMPILER_SUPPORTS_ANSI_C - Success
+-- Performing Test COMPILER_SUPPORTS_C11
+-- Performing Test COMPILER_SUPPORTS_C11 - Success
+-- Performing Test COMPILER_SUPPORTS_ANSI_CXX
+-- Performing Test COMPILER_SUPPORTS_ANSI_CXX - Success
+-- Performing Test COMPILER_SUPPORTS_CXX17
+-- Performing Test COMPILER_SUPPORTS_CXX17 - Success
+-- Configuring done (51.6s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/build/test

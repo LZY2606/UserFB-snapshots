@@ -1,0 +1,14 @@
+MARK start
+MARK prior-array-done
+MARK key-object-built
+expect_len=6145 est_num=3073
+MARK opts-done
+buf loop done succ=0
+MARK buf-done
+=== CRASH signal 11 si_addr=0x222c313a2261227b, 6 frames ===
+0   dup_markh                           0x0000000102f748f8 crash_handler + 40
+1   libsystem_platform.dylib            0x000000019d4ae144 _sigtramp + 56
+2   dup_markh                           0x0000000102f752c0 yyjson_mut_stat + 132
+3   dup_markh                           0x0000000102f44b4c yyjson_mut_val_imut_copy + 88
+4   dup_markh                           0x0000000102f78500 main + 1552
+5   dyld                                0x0000000198410d7c start + 6652

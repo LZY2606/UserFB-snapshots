@@ -1,0 +1,65 @@
+make: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-X1KeNv6j' (errno=Operation not permitted)
+make: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-j9UXLxTW' (errno=Operation not permitted)
+[  2%] Building C object CMakeFiles/test_compile_ansi_c.dir/test/compile_ansi.c.o
+[  5%] Building C object CMakeFiles/test_compile_c11.dir/test/compile_ansi.c.o
+[  8%] Building C object CMakeFiles/yyjson.dir/src/yyjson.c.o
+[ 16%] Built target yyjson_test_utils
+[ 21%] Building CXX object CMakeFiles/test_compile_cxx17.dir/test/compile_ansi.cpp.o
+[ 21%] Building CXX object CMakeFiles/test_compile_ansi_cxx.dir/test/compile_ansi.cpp.o
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-oRed9aJU' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-LYiHqtZN' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-426voOnh' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-rpWKRp1k' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-1RxpsF3y' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-cmmiVe0J' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-MnN0L9eF' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-93rrOJog' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-eJZjRaHP' (errno=Operation not permitted)
+c++: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-SHo6G6LI' (errno=Operation not permitted)
+In file included from /Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/test/compile_ansi.c:6:
+/Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/src/yyjson.c:9381:11: error: mixing declarations and code is a C99 extension [-Werror,-Wdeclaration-after-statement]
+ 9381 |     usize out = 2 + str_len
+      |           ^
+1 error generated.
+In file included from /Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/test/compile_ansi.cpp:6:
+/Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/src/yyjson.c:make[2]: *** [CMakeFiles/test_compile_ansi_c.dir/test/compile_ansi.c.o] Error 1
+2780:13: error: assigning to 'u8 *' (aka 'unsigned char *') from incompatible type 'void *'
+make[1]: *** [CMakeFiles/test_compile_ansi_c.dir/all] Error 2
+make[1]: *** Waiting for unfinished jobs....
+ 2780 |         p = mem_align_up((u8 *)doc + sizeof(yyjson_mut_doc),
+      |             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ 2781 |                          sizeof(yyjson_mut_val));
+      |                          ~~~~~~~~~~~~~~~~~~~~~~~
+/Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/src/yyjson.c:2793:13: error: assigning to 'u8 *' (aka 'unsigned char *') from incompatible type 'void *'
+ 2793 |         p = mem_align_up((u8 *)vc + YYJSON_MUT_DOC_BOOT_VAL_SIZE,
+      |             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ 2794 |                          sizeof(void *));
+      |                          ~~~~~~~~~~~~~~~
+2 errors generated.
+make[2]: *** [CMakeFiles/test_compile_ansi_cxx.dir/test/compile_ansi.cpp.o] Error 1
+make[1]: *** [CMakeFiles/test_compile_ansi_cxx.dir/all] Error 2
+In file included from /Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/test/compile_ansi.cpp:6:
+/Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/src/yyjson.c:2780:13: error: assigning to 'u8 *' (aka 'unsigned char *') from incompatible type 'void *'
+ 2780 |         p = mem_align_up((u8 *)doc + sizeof(yyjson_mut_doc),
+      |             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ 2781 |                          sizeof(yyjson_mut_val));
+      |                          ~~~~~~~~~~~~~~~~~~~~~~~
+/Users/lzy/pro/UserFB/workspace/C01286/attempts/20261209T233004014036Z/repo/src/yyjson.c:2793:13: error: assigning to 'u8 *' (aka 'unsigned char *') from incompatible type 'void *'
+ 2793 |         p = mem_align_up((u8 *)vc + YYJSON_MUT_DOC_BOOT_VAL_SIZE,
+      |             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ 2794 |                          sizeof(void *));
+      |                          ~~~~~~~~~~~~~~~
+2 errors generated.
+make[2]: *** [CMakeFiles/test_compile_cxx17.dir/test/compile_ansi.cpp.o] Error 1
+make[1]: *** [CMakeFiles/test_compile_cxx17.dir/all] Error 2
+[ 24%] Linking C static library libyyjson.a
+[ 27%] Linking C executable test_compile_c11
+ar: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ZTnu9VLo' (errno=Operation not permitted)
+ar: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-FSNYqNCz' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-kHTGjXHA' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-RNaMEkzA' (errno=Operation not permitted)
+[ 27%] Built target test_compile_c11
+ranlib: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-tysKddod' (errno=Operation not permitted)
+ranlib: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-GUra9ClS' (errno=Operation not permitted)
+[ 27%] Built target yyjson
+make: *** [all] Error 2

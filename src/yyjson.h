@@ -5908,6 +5908,12 @@ struct yyjson_mut_doc {
     yyjson_alc alc; /**< a valid allocator, nonnull */
     yyjson_str_pool str_pool; /**< string memory pool */
     yyjson_val_pool val_pool; /**< value memory pool */
+    /* Bootstrap pool chunks embedded in the single allocation returned by
+       yyjson_mut_doc_new(); they are released together with the doc and are
+       never passed to the allocator's free() individually. NULL when the
+       doc was allocated standalone and the pools grow lazily. */
+    yyjson_str_chunk *embed_str;
+    yyjson_val_chunk *embed_val;
 };
 
 /* Ensures the capacity to at least equal to the specified byte length. */

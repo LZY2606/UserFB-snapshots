@@ -1,0 +1,11 @@
+=== CRASH signal 11 si_addr=0xaaaaaaaaaaaaaaba, 10 frames ===
+0   tw_crash                            0x0000000102c4b50c crash_handler + 40
+1   libsystem_platform.dylib            0x000000019d4ae144 _sigtramp + 56
+2   tw_crash                            0x0000000102c87fc0 enc_table_cpy + 0
+3   tw_crash                            0x0000000102c49368 validate_json_write_with_flag + 2356
+4   tw_crash                            0x0000000102c49658 validate_json_write_ex + 208
+5   tw_crash                            0x0000000102c7efd4 test_json_write.cold.35 + 5580
+6   tw_crash                            0x0000000102c4899c test_json_write + 844
+7   tw_crash                            0x0000000102c7b82c test_json_writer + 104
+8   tw_crash                            0x0000000102c48644 main + 12
+9   dyld                                0x0000000198410d7c start + 6652

@@ -1,0 +1,9 @@
+Assertion failed: ret && len > 0 (test/test_json_writer.c: 147)
+write with flag 0x1
+expect:
+[
+    1
+]
+output:
+(null)
+
