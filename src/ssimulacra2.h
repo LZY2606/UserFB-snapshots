@@ -29,4 +29,13 @@ Msssim ComputeSSIMULACRA2(const jxl::ImageBundle &orig,
 Msssim ComputeSSIMULACRA2(const jxl::ImageBundle &orig,
                           const jxl::ImageBundle &distorted);
 
+// Same as above, but takes ownership of the bundles (e.g. via
+// std::move(io.Main())) and mutates them in place for the color transform
+// and multi-scale pyramid. This avoids copying the full-resolution images
+// and is the preferred entry point for a single scoring pass on large RGB
+// images. The two const-reference overloads remain non-mutating and copy
+// internally.
+Msssim ComputeSSIMULACRA2Owned(jxl::ImageBundle orig,
+                              jxl::ImageBundle distorted, float bg);
+
 #endif  // TOOLS_SSIMULACRA2_H_

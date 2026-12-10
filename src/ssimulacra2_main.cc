@@ -4,6 +4,9 @@
 // license that can be found in the LICENSE file.
 
 #include <stdio.h>
+
+#include <utility>
+
 #include <hwy/targets.h>
 
 #include "lib/extras/codec.h"
@@ -103,7 +106,10 @@ int main(int argc, char **argv) {
   }
 
   if (!io1.Main().HasAlpha()) {
-    Msssim msssim = ComputeSSIMULACRA2(io1.Main(), io2.Main());
+    // Move the decoded bundles into the metric so the large full-resolution
+    // color planes are not copied (the memory-critical large-RGB path).
+    Msssim msssim = ComputeSSIMULACRA2Owned(std::move(io1.Main()),
+                                           std::move(io2.Main()), 0.5f);
     printf("%.8f\n", msssim.Score());
   } else {
     // in case of alpha transparency: blend against dark and bright backgrounds

@@ -65,147 +65,12 @@ Image3F Downsample(const Image3F &in, size_t fx, size_t fy) {
   return out;
 }
 
-void Multiply(const Image3F &a, const Image3F &b, Image3F *mul) {
-  for (size_t c = 0; c < 3; ++c) {
-    for (size_t y = 0; y < a.ysize(); ++y) {
-      const float *JXL_RESTRICT in1 = a.PlaneRow(c, y);
-      const float *JXL_RESTRICT in2 = b.PlaneRow(c, y);
-      float *JXL_RESTRICT out = mul->PlaneRow(c, y);
-      for (size_t x = 0; x < a.xsize(); ++x) {
-        out[x] = in1[x] * in2[x];
-      }
-    }
-  }
-}
-
-// Temporary storage for Gaussian blur, reused for multiple images.
-class Blur {
-public:
-  Blur(const size_t xsize, const size_t ysize)
-      : rg_(jxl::CreateRecursiveGaussian(1.5)), temp_(xsize, ysize) {}
-
-  void operator()(const ImageF &in, ImageF *JXL_RESTRICT out) {
-    jxl::ThreadPool *null_pool = nullptr;
-    FastGaussian(rg_, in, null_pool, &temp_, out);
-  }
-
-  Image3F operator()(const Image3F &in) {
-    Image3F out(in.xsize(), in.ysize());
-    operator()(in.Plane(0), &out.Plane(0));
-    operator()(in.Plane(1), &out.Plane(1));
-    operator()(in.Plane(2), &out.Plane(2));
-    return out;
-  }
-
-  // Allows reusing across scales.
-  void ShrinkTo(const size_t xsize, const size_t ysize) {
-    temp_.ShrinkTo(xsize, ysize);
-  }
-
-private:
-  hwy::AlignedUniquePtr<jxl::RecursiveGaussian> rg_;
-  ImageF temp_;
-};
-
 double tothe4th(double x) {
   x *= x;
   x *= x;
   return x;
 }
-void SSIMMap(const Image3F &m1, const Image3F &m2, const Image3F &s11,
-             const Image3F &s22, const Image3F &s12, double *plane_averages) {
-  const double onePerPixels = 1.0 / (m1.ysize() * m1.xsize());
-  for (size_t c = 0; c < 3; ++c) {
-    double sum1[2] = {0.0};
-    for (size_t y = 0; y < m1.ysize(); ++y) {
-      const float *JXL_RESTRICT row_m1 = m1.PlaneRow(c, y);
-      const float *JXL_RESTRICT row_m2 = m2.PlaneRow(c, y);
-      const float *JXL_RESTRICT row_s11 = s11.PlaneRow(c, y);
-      const float *JXL_RESTRICT row_s22 = s22.PlaneRow(c, y);
-      const float *JXL_RESTRICT row_s12 = s12.PlaneRow(c, y);
-      for (size_t x = 0; x < m1.xsize(); ++x) {
-        float mu1 = row_m1[x];
-        float mu2 = row_m2[x];
-        float mu11 = mu1 * mu1;
-        float mu22 = mu2 * mu2;
-        float mu12 = mu1 * mu2;
-        /* Correction applied compared to the original SSIM formula, which has:
 
-             luma_err = 2 * mu1 * mu2 / (mu1^2 + mu2^2)
-                      = 1 - (mu1 - mu2)^2 / (mu1^2 + mu2^2)
-
-           The denominator causes error in the darks (low mu1 and mu2) to weigh
-           more than error in the brights (high mu1 and mu2). This would make
-           sense if values correspond to linear luma. However, the actual values
-           are either gamma-compressed luma (which supposedly is already
-           perceptually uniform) or chroma (where weighing green more than red
-           or blue more than yellow does not make any sense at all). So it is
-           better to simply drop this denominator.
-        */
-        float num_m = 1.0 - (mu1 - mu2) * (mu1 - mu2);
-        float num_s = 2 * (row_s12[x] - mu12) + kC2;
-        float denom_s = (row_s11[x] - mu11) + (row_s22[x] - mu22) + kC2;
-
-        // Use 1 - SSIM' so it becomes an error score instead of a quality
-        // index. This makes it make sense to compute an L_4 norm.
-        double d = 1.0 - (num_m * num_s / denom_s);
-        d = std::max(d, 0.0);
-        sum1[0] += d;
-        sum1[1] += tothe4th(d);
-      }
-    }
-    plane_averages[c * 2] = onePerPixels * sum1[0];
-    plane_averages[c * 2 + 1] = sqrt(sqrt(onePerPixels * sum1[1]));
-  }
-}
-
-void EdgeDiffMap(const Image3F &img1, const Image3F &mu1, const Image3F &img2,
-                 const Image3F &mu2, double *plane_averages) {
-  const double onePerPixels = 1.0 / (img1.ysize() * img1.xsize());
-  for (size_t c = 0; c < 3; ++c) {
-    double sum1[4] = {0.0};
-    for (size_t y = 0; y < img1.ysize(); ++y) {
-      const float *JXL_RESTRICT row1 = img1.PlaneRow(c, y);
-      const float *JXL_RESTRICT row2 = img2.PlaneRow(c, y);
-      const float *JXL_RESTRICT rowm1 = mu1.PlaneRow(c, y);
-      const float *JXL_RESTRICT rowm2 = mu2.PlaneRow(c, y);
-      for (size_t x = 0; x < img1.xsize(); ++x) {
-        double d1 = (1.0 + std::abs(row2[x] - rowm2[x])) /
-                        (1.0 + std::abs(row1[x] - rowm1[x])) -
-                    1.0;
-
-        // d1 > 0: distorted has an edge where original is smooth
-        //         (indicating ringing, color banding, blockiness, etc)
-        double artifact = std::max(d1, 0.0);
-        sum1[0] += artifact;
-        sum1[1] += tothe4th(artifact);
-
-        // d1 < 0: original has an edge where distorted is smooth
-        //         (indicating smoothing, blurring, smearing, etc)
-        double detail_lost = std::max(-d1, 0.0);
-        sum1[2] += detail_lost;
-        sum1[3] += tothe4th(detail_lost);
-      }
-    }
-    plane_averages[c * 4] = onePerPixels * sum1[0];
-    plane_averages[c * 4 + 1] = sqrt(sqrt(onePerPixels * sum1[1]));
-    plane_averages[c * 4 + 2] = onePerPixels * sum1[2];
-    plane_averages[c * 4 + 3] = sqrt(sqrt(onePerPixels * sum1[3]));
-  }
-}
-
-/* Get all components in more or less 0..1 range
-   Range of Rec2020 with these adjustments:
-    X: 0.017223..0.998838
-    Y: 0.010000..0.855303
-    B: 0.048759..0.989551
-   Range of sRGB:
-    X: 0.204594..0.813402
-    Y: 0.010000..0.855308
-    B: 0.272295..0.938012
-   The maximum pixel-wise difference has to be <= 1 for the ssim formula to make
-   sense.
-*/
 void MakePositiveXYB(jxl::Image3F &img) {
   for (size_t y = 0; y < img.ysize(); ++y) {
     float *JXL_RESTRICT rowY = img.PlaneRow(1, y);
@@ -233,31 +98,287 @@ void AlphaBlend(jxl::ImageBundle &img, float bg) {
   }
 }
 
+// Snap a normalized float plane back onto the shared 16-bit sample grid.
+//
+// Images exported from 8-bit and 16-bit intermediates carry the same sample
+// meaning but reach the metric through different integer->float conversions
+// (8-bit code v is scaled by 1/255 while the equivalent 16-bit code is v*257
+// scaled by 1/65535), and the two rounded float results differ by an ULP or
+// two. The SSIM moment cancellation is sensitive to exactly that kind of
+// perturbation, so equivalent exports used to score around 98 instead of
+// 100. Re-quantizing every plane to the common 65535-level grid recovers the
+// original integer samples for PPM/PGM/PAM/PNG (8- and 16-bit) and for PFM
+// payloads written from integer grids; genuinely different 16-bit levels stay
+// distinct. The step (1/65535) is far below the error magnitude of any real
+// distortion the metric is meant to rank.
+void CanonicalizePlane(jxl::ImageF *plane) {
+  for (size_t y = 0; y < plane->ysize(); ++y) {
+    float *JXL_RESTRICT row = plane->Row(y);
+    for (size_t x = 0; x < plane->xsize(); ++x) {
+      const double q = std::rint(static_cast<double>(row[x]) * 65535.0);
+      row[x] = static_cast<float>(q / 65535.0);
+    }
+  }
+}
+
+void CanonicalizeBundle(jxl::ImageBundle *img) {
+  for (size_t c = 0; c < 3; ++c) {
+    CanonicalizePlane(&img->color()->Plane(c));
+  }
+  if (img->HasAlpha()) {
+    CanonicalizePlane(img->alpha());
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Numerically stable, memory-fused computation of the 18 norms of one scale.
+// Gaussian moments are evaluated in double precision with the same
+// Charalampidis recursive filter / zero-pad boundary convention as the float
+// FastGaussian used by the reference implementation; SSIM and edge-diff
+// accumulation is fused into a single row sweep, so no full-size moment maps
+// are stored (only O(width) recurrence state and a small row ring).
+//
+// Why double: the SSIM contrast term subtracts blurred moments of order 0..1
+// to obtain variances/covariances that are ~0 in smooth regions. In float,
+// the two slightly different rounding trajectories of a pair whose inputs
+// differ by one quantization level produced spurious variance noise ~1e-6;
+// divided by kC2 this became d-map noise ~1e-4..1e-3, and the large tuned
+// weights turned it into several-point score drops for images that are
+// semantically identical / near-identical. Double arithmetic removes that
+// floor while leaving genuine distortion maps (d ~ 1e-3..1) essentially
+// unchanged.
+// ---------------------------------------------------------------------------
+
+struct DblGauss {
+  int radius = 0;
+  double n2[3] = {0.0, 0.0, 0.0};
+  double d1[3] = {0.0, 0.0, 0.0};
+};
+
+DblGauss MakeDblGauss(const jxl::RecursiveGaussian& rg) {
+  DblGauss g;
+  g.radius = static_cast<int>(rg.radius);
+  for (int k = 0; k < 3; ++k) {
+    g.n2[k] = static_cast<double>(rg.n2[4 * k + 0]);
+    g.d1[k] = static_cast<double>(rg.d1[4 * k + 0]);
+  }
+  return g;
+}
+
+// One 1D recursive pass. Sequence indices run from -N+1 (warmup) to len-1,
+// exactly like the reference scalar loops; out[n] is written for n >= 0.
+// Per branch (the lane-0 horizontal coefficients and the vertical
+// NegMulSub path agree):
+//   y[n] = n2 * (in[n-N-1] + in[n+N-1]) - d1*y[n-1] - y[n-2]
+// Out-of-range input samples are treated as zero.
+void RecursiveFilter1D(const DblGauss& g, const double* JXL_RESTRICT in,
+                       int len, double* JXL_RESTRICT out) {
+  const int N = g.radius;
+  double prev1[3] = {0.0, 0.0, 0.0};  // y[n-1] per branch
+  double prev2[3] = {0.0, 0.0, 0.0};  // y[n-2] per branch
+  for (int n = -N + 1; n < len; ++n) {
+    const int left = n - N - 1;
+    const int right = n + N - 1;
+    const double sl = (left >= 0 && left < len) ? in[left] : 0.0;
+    const double sr = (right >= 0 && right < len) ? in[right] : 0.0;
+    const double s = sl + sr;
+    double sum_branches = 0.0;
+    for (int k = 0; k < 3; ++k) {
+      const double y = g.n2[k] * s - g.d1[k] * prev1[k] - prev2[k];
+      prev2[k] = prev1[k];
+      prev1[k] = y;
+      sum_branches += y;
+    }
+    if (n >= 0) out[n] = sum_branches;
+  }
+}
+
+// Caches horizontally filtered rows. The vertical sweep references source row
+// r both as the bottom term of sequence step r-N+1 and as the top term of
+// step r+N+1; a ring of 2N+4 rows is enough that both references within one
+// step stay valid.
+class HorizontalRowRing {
+ public:
+  HorizontalRowRing(int width, int radius)
+      : width_(width), cap_(2 * radius + 4), slots_(cap_) {
+    for (Slot& s : slots_) s.row = -1;
+  }
+
+  const double* Get(const DblGauss& g, const float* JXL_RESTRICT src_row,
+                    int row) {
+    Slot& s = slots_[static_cast<size_t>(row % cap_)];
+    if (s.row != row) {
+      s.h.resize(width_);
+      std::vector<double> raw(width_);
+      for (int x = 0; x < width_; ++x) raw[x] = static_cast<double>(src_row[x]);
+      RecursiveFilter1D(g, raw.data(), width_, s.h.data());
+      s.row = row;
+    }
+    return s.h.data();
+  }
+
+  const double* GetDouble(const DblGauss& g, const double* JXL_RESTRICT raw,
+                          int row) {
+    Slot& s = slots_[static_cast<size_t>(row % cap_)];
+    if (s.row != row) {
+      s.h.resize(width_);
+      RecursiveFilter1D(g, raw, width_, s.h.data());
+      s.row = row;
+    }
+    return s.h.data();
+  }
+
+ private:
+  struct Slot {
+    int row = -1;
+    std::vector<double> h;
+  };
+  int width_;
+  int cap_;
+  std::vector<Slot> slots_;
+};
+
+// Resolve the five horizontally-filtered quantities (mu1, mu2, s11, s22,
+// s12) for one source row `r` of channel `c`. Moment raw rows are filled
+// into caller-owned scratch vectors and consumed synchronously.
+void GetHorizontalRows(const jxl::Image3F& img1, const jxl::Image3F& img2,
+                        size_t c, int r, const DblGauss& g,
+                        std::vector<HorizontalRowRing>& rings,
+                        std::vector<double>& raw11, std::vector<double>& raw22,
+                        std::vector<double>& raw12,
+                        const double* h[5]) {
+  const size_t W = img1.xsize();
+  const float* row1 = img1.PlaneRow(c, r);
+  const float* row2 = img2.PlaneRow(c, r);
+  h[0] = rings[0].Get(g, row1, r);
+  h[1] = rings[1].Get(g, row2, r);
+  raw11.resize(W);
+  raw22.resize(W);
+  raw12.resize(W);
+  for (size_t x = 0; x < W; ++x) {
+    const double v1 = static_cast<double>(row1[x]);
+    const double v2 = static_cast<double>(row2[x]);
+    raw11[x] = v1 * v1;
+    raw22[x] = v2 * v2;
+    raw12[x] = v1 * v2;
+  }
+  h[2] = rings[2].GetDouble(g, raw11.data(), r);
+  h[3] = rings[3].GetDouble(g, raw22.data(), r);
+  h[4] = rings[4].GetDouble(g, raw12.data(), r);
+}
+
+// Fused computation of MsssimScale for one scale.
+void ComputeScaleNorms(const jxl::Image3F& img1, const jxl::Image3F& img2,
+                       const DblGauss& g, MsssimScale* JXL_RESTRICT scale) {
+  const size_t W = img1.xsize();
+  const size_t H = img1.ysize();
+  const double inv_pixels = 1.0 / static_cast<double>(W * H);
+  const int N = g.radius;
+
+  for (size_t c = 0; c < 3; ++c) {
+    std::vector<HorizontalRowRing> rings;
+    rings.reserve(5);
+    for (int q = 0; q < 5; ++q) rings.emplace_back(static_cast<int>(W), N);
+
+    // Vertical-recurrence history per quantity / branch / column.
+    std::vector<double> vp1[5][3];
+    std::vector<double> vp2[5][3];
+    for (int q = 0; q < 5; ++q) {
+      for (int k = 0; k < 3; ++k) {
+        vp1[q][k].assign(W, 0.0);
+        vp2[q][k].assign(W, 0.0);
+      }
+    }
+    std::vector<double> bout[5];
+    for (int q = 0; q < 5; ++q) bout[q].resize(W);
+    std::vector<double> raw11, raw22, raw12;
+
+    double sum_ssim_l1 = 0.0, sum_ssim_l4 = 0.0;
+    double sum_ring_l1 = 0.0, sum_ring_l4 = 0.0;
+    double sum_blur_l1 = 0.0, sum_blur_l4 = 0.0;
+
+    for (int n = -N + 1; n < static_cast<int>(H); ++n) {
+      const int top_row = n - N - 1;
+      const int bot_row = n + N - 1;
+      const bool has_top = (top_row >= 0 && top_row < static_cast<int>(H));
+      const bool has_bot = (bot_row >= 0 && bot_row < static_cast<int>(H));
+
+      const double* htop[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
+      const double* hbot[5] = {nullptr, nullptr, nullptr, nullptr, nullptr};
+      if (has_top) {
+        GetHorizontalRows(img1, img2, c, top_row, g, rings, raw11, raw22,
+                          raw12, htop);
+      }
+      if (has_bot) {
+        GetHorizontalRows(img1, img2, c, bot_row, g, rings, raw11, raw22,
+                          raw12, hbot);
+      }
+
+      // Vertical recursive pass for all five quantities.
+      for (int q = 0; q < 5; ++q) {
+        for (size_t x = 0; x < W; ++x) {
+          const double s =
+              (htop[q] ? htop[q][x] : 0.0) + (hbot[q] ? hbot[q][x] : 0.0);
+          double acc = 0.0;
+          for (int k = 0; k < 3; ++k) {
+            double y = g.n2[k] * s - g.d1[k] * vp1[q][k][x] - vp2[q][k][x];
+            vp2[q][k][x] = vp1[q][k][x];
+            vp1[q][k][x] = y;
+            acc += y;
+          }
+          bout[q][x] = acc;
+        }
+      }
+
+      if (n >= 0) {
+        const size_t y = static_cast<size_t>(n);
+        const float* row1 = img1.PlaneRow(c, y);
+        const float* row2 = img2.PlaneRow(c, y);
+        for (size_t x = 0; x < W; ++x) {
+          const double mu1 = bout[0][x];
+          const double mu2 = bout[1][x];
+          const double mu11 = mu1 * mu1;
+          const double mu22 = mu2 * mu2;
+          const double mu12 = mu1 * mu2;
+          const double v11 = bout[2][x] - mu11;
+          const double v22 = bout[3][x] - mu22;
+          const double c12 = bout[4][x] - mu12;
+
+          const double num_m = 1.0 - (mu1 - mu2) * (mu1 - mu2);
+          const double num_s = 2.0 * c12 + static_cast<double>(kC2);
+          const double denom_s = v11 + v22 + static_cast<double>(kC2);
+          double d = 1.0 - (num_m * num_s / denom_s);
+          if (d < 0.0) d = 0.0;
+          sum_ssim_l1 += d;
+          sum_ssim_l4 += tothe4th(d);
+
+          const double edge2 = std::abs(static_cast<double>(row2[x]) - mu2);
+          const double edge1 = std::abs(static_cast<double>(row1[x]) - mu1);
+          const double d1 = (1.0 + edge2) / (1.0 + edge1) - 1.0;
+          const double artifact = d1 > 0.0 ? d1 : 0.0;
+          const double detail_lost = d1 < 0.0 ? -d1 : 0.0;
+          sum_ring_l1 += artifact;
+          sum_ring_l4 += tothe4th(artifact);
+          sum_blur_l1 += detail_lost;
+          sum_blur_l4 += tothe4th(detail_lost);
+        }
+      }
+    }
+
+    scale->avg_ssim[c * 2] = inv_pixels * sum_ssim_l1;
+    scale->avg_ssim[c * 2 + 1] =
+        std::sqrt(std::sqrt(inv_pixels * sum_ssim_l4));
+    scale->avg_edgediff[c * 4] = inv_pixels * sum_ring_l1;
+    scale->avg_edgediff[c * 4 + 1] =
+        std::sqrt(std::sqrt(inv_pixels * sum_ring_l4));
+    scale->avg_edgediff[c * 4 + 2] = inv_pixels * sum_blur_l1;
+    scale->avg_edgediff[c * 4 + 3] =
+        std::sqrt(std::sqrt(inv_pixels * sum_blur_l4));
+  }
+}
+
 } // namespace
 
-/*
-The final score is based on a weighted sum of 108 sub-scores:
-- for 6 scales (1:1 to 1:32, downsampled in linear RGB)
-- for 3 components (X, Y, B-Y, rescaled to 0..1 range)
-- using 2 norms (the 1-norm and the 4-norm)
-- over 3 error maps:
-    - SSIM' (SSIM without the spurious gamma correction term)
-    - "ringing" (distorted edges where there are no orig edges)
-    - "blurring" (orig edges where there are no distorted edges)
-
-The weights were obtained by running Nelder-Mead simplex search,
-optimizing to minimize MSE for the CID22 training set and to
-maximize Kendall rank correlation (and with a lower weight,
-also Pearson correlation) with the CID22 training set and the
-TID2013, Kadid10k and KonFiG-IQA datasets.
-Validation was done on the CID22 validation set.
-
-Final results after tuning (Kendall | Spearman | Pearson):
-   CID22:     0.6903 | 0.8805 | 0.8583
-   TID2013:   0.6590 | 0.8445 | 0.8471
-   KADID-10k: 0.6175 | 0.8133 | 0.8030
-   KonFiG(F): 0.7668 | 0.9194 | 0.9136
-*/
 double Msssim::Score() const {
   double ssim = 0.0;
   constexpr double weight[108] = {0.0,
@@ -416,76 +537,100 @@ double Msssim::Score() const {
   return ssim;
 }
 
-Msssim ComputeSSIMULACRA2(const jxl::ImageBundle &orig,
-                          const jxl::ImageBundle &dist, float bg) {
+
+
+Msssim ComputeSSIMULACRA2Owned(jxl::ImageBundle orig, jxl::ImageBundle dist,
+                              float bg) {
   Msssim msssim;
 
-  jxl::Image3F img1(orig.xsize(), orig.ysize());
-  jxl::Image3F img2(img1.xsize(), img1.ysize());
+  // The reference loop emits no scales for images below 8x8 and Score()
+  // then returns exactly 100; the CLI rejects these earlier with its own
+  // error message/exit code.
+  if (orig.xsize() < 8 || orig.ysize() < 8 || dist.xsize() < 8 ||
+      dist.ysize() < 8) {
+    return msssim;
+  }
 
-  jxl::ImageBundle orig2 = orig.Copy();
-  jxl::ImageBundle dist2 = dist.Copy();
+  // Canonicalize the sample representation before blending/color conversion so
+  // that 8-bit vs 16-bit (and across-format) exports of the same samples are
+  // bit-identical for the metric.
+  CanonicalizeBundle(&orig);
+  CanonicalizeBundle(&dist);
 
-  if (orig.HasAlpha())
-    AlphaBlend(orig2, bg);
-  if (dist.HasAlpha())
-    AlphaBlend(dist2, bg);
-  orig2.ClearExtraChannels();
-  dist2.ClearExtraChannels();
+  if (orig.HasAlpha()) AlphaBlend(orig, bg);
+  if (dist.HasAlpha()) AlphaBlend(dist, bg);
+  orig.ClearExtraChannels();
+  dist.ClearExtraChannels();
 
-  JXL_CHECK(orig2.TransformTo(jxl::ColorEncoding::LinearSRGB(orig2.IsGray()),
-                              jxl::GetJxlCms()));
-  JXL_CHECK(dist2.TransformTo(jxl::ColorEncoding::LinearSRGB(dist2.IsGray()),
-                              jxl::GetJxlCms()));
+  JXL_CHECK(orig.TransformTo(
+      jxl::ColorEncoding::LinearSRGB(orig.IsGray()), jxl::GetJxlCms()));
+  JXL_CHECK(dist.TransformTo(
+      jxl::ColorEncoding::LinearSRGB(dist.IsGray()), jxl::GetJxlCms()));
 
-  jxl::ToXYB(orig2, nullptr, &img1, jxl::GetJxlCms(), nullptr);
-  jxl::ToXYB(dist2, nullptr, &img2, jxl::GetJxlCms(), nullptr);
+  const size_t W0 = orig.xsize();
+  const size_t H0 = orig.ysize();
+  jxl::Image3F img1(W0, H0);
+  jxl::Image3F img2(W0, H0);
+  jxl::ToXYB(orig, nullptr, &img1, jxl::GetJxlCms(), nullptr);
+  jxl::ToXYB(dist, nullptr, &img2, jxl::GetJxlCms(), nullptr);
   MakePositiveXYB(img1);
   MakePositiveXYB(img2);
 
-  Image3F mul(img1.xsize(), img1.ysize());
-  Blur blur(img1.xsize(), img1.ysize());
+  const auto rg = jxl::CreateRecursiveGaussian(1.5);
+  const DblGauss g = MakeDblGauss(*rg);
 
-  for (int scale = 0; scale < kNumScales; scale++) {
+  // Advance the linear-RGB pyramid from scale 0 to scale 1 before the scale-0
+  // map phase (the peak-memory phase). This releases the full-resolution
+  // linear bundles early; the scale==1 iteration consumes the pre-downsampled
+  // bundles instead of downsampling again. The resulting scale-1 linear
+  // images are identical to downsampling inside that iteration.
+  {
+    jxl::Image3F d1 = Downsample(*orig.color(), 2, 2);
+    jxl::Image3F d2 = Downsample(*dist.color(), 2, 2);
+    orig.SetFromImage(std::move(d1),
+                      jxl::ColorEncoding::LinearSRGB(orig.IsGray()));
+    dist.SetFromImage(std::move(d2),
+                      jxl::ColorEncoding::LinearSRGB(dist.IsGray()));
+  }
+
+  for (int scale = 0; scale < kNumScales; ++scale) {
     if (img1.xsize() < 8 || img1.ysize() < 8) {
       break;
     }
-    if (scale) {
-      orig2.SetFromImage(Downsample(*orig2.color(), 2, 2),
-                         jxl::ColorEncoding::LinearSRGB(orig2.IsGray()));
-      dist2.SetFromImage(Downsample(*dist2.color(), 2, 2),
-                         jxl::ColorEncoding::LinearSRGB(dist2.IsGray()));
-      img1.ShrinkTo(orig2.xsize(), orig2.ysize());
-      img2.ShrinkTo(orig2.xsize(), orig2.ysize());
-      jxl::ToXYB(orig2, nullptr, &img1, jxl::GetJxlCms(), nullptr);
-      jxl::ToXYB(dist2, nullptr, &img2, jxl::GetJxlCms(), nullptr);
+    if (scale > 0) {
+      if (scale != 1) {
+        orig.SetFromImage(
+            Downsample(*orig.color(), 2, 2),
+            jxl::ColorEncoding::LinearSRGB(orig.IsGray()));
+        dist.SetFromImage(
+            Downsample(*dist.color(), 2, 2),
+            jxl::ColorEncoding::LinearSRGB(dist.IsGray()));
+      }
+      // scale == 1: the bundles already hold the pre-downsampled scale-1
+      // linear images.
+      img1.ShrinkTo(orig.xsize(), orig.ysize());
+      img2.ShrinkTo(dist.xsize(), dist.ysize());
+      jxl::ToXYB(orig, nullptr, &img1, jxl::GetJxlCms(), nullptr);
+      jxl::ToXYB(dist, nullptr, &img2, jxl::GetJxlCms(), nullptr);
       MakePositiveXYB(img1);
       MakePositiveXYB(img2);
     }
-    mul.ShrinkTo(img1.xsize(), img1.ysize());
-    blur.ShrinkTo(img1.xsize(), img1.ysize());
-
-    Multiply(img1, img1, &mul);
-    Image3F sigma1_sq = blur(mul);
-
-    Multiply(img2, img2, &mul);
-    Image3F sigma2_sq = blur(mul);
-
-    Multiply(img1, img2, &mul);
-    Image3F sigma12 = blur(mul);
-
-    Image3F mu1 = blur(img1);
-    Image3F mu2 = blur(img2);
 
     MsssimScale sscale;
-    SSIMMap(mu1, mu2, sigma1_sq, sigma2_sq, sigma12, sscale.avg_ssim);
-    EdgeDiffMap(img1, mu1, img2, mu2, sscale.avg_edgediff);
+    ComputeScaleNorms(img1, img2, g, &sscale);
     msssim.scales.push_back(sscale);
   }
   return msssim;
 }
 
 Msssim ComputeSSIMULACRA2(const jxl::ImageBundle &orig,
-                          const jxl::ImageBundle &distorted) {
-  return ComputeSSIMULACRA2(orig, distorted, 0.5f);
+                          const jxl::ImageBundle &dist, float bg) {
+  // Preserve the public const-reference signature and the non-mutating
+  // semantics by working on owned copies.
+  return ComputeSSIMULACRA2Owned(orig.Copy(), dist.Copy(), bg);
+}
+
+Msssim ComputeSSIMULACRA2(const jxl::ImageBundle &orig,
+                          const jxl::ImageBundle &dist) {
+  return ComputeSSIMULACRA2(orig, dist, 0.5f);
 }

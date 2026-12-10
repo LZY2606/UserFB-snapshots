@@ -1,0 +1,43 @@
+file(REMOVE_RECURSE
+  "CMakeFiles/jxl_dec-obj.dir/jxl/alpha.cc.o"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/alpha.cc.o.d"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/aux_out.cc.o"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/aux_out.cc.o.d"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/base/cache_aligned.cc.o"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/base/cache_aligned.cc.o.d"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/base/data_parallel.cc.o"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/base/data_parallel.cc.o.d"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/base/padded_bytes.cc.o"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/base/padded_bytes.cc.o.d"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/color_encoding_internal.cc.o"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/color_encoding_internal.cc.o.d"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/color_management.cc.o"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/color_management.cc.o.d"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/dec_external_image.cc.o"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/dec_external_image.cc.o.d"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/enc_bit_writer.cc.o"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/enc_bit_writer.cc.o.d"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/fields.cc.o"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/fields.cc.o.d"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/gauss_blur.cc.o"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/gauss_blur.cc.o.d"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/headers.cc.o"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/headers.cc.o.d"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/image.cc.o"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/image.cc.o.d"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/image_bundle.cc.o"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/image_bundle.cc.o.d"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/image_metadata.cc.o"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/image_metadata.cc.o.d"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/luminance.cc.o"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/luminance.cc.o.d"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/memory_manager_internal.cc.o"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/memory_manager_internal.cc.o.d"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/opsin_params.cc.o"
+  "CMakeFiles/jxl_dec-obj.dir/jxl/opsin_params.cc.o.d"
+)
+
+# Per-language clean rules from dependency scanning.
+foreach(lang CXX)
+  include(CMakeFiles/jxl_dec-obj.dir/cmake_clean_${lang}.cmake OPTIONAL)
+endforeach()

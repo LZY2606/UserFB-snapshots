@@ -1,0 +1,2 @@
+/usr/bin/ar qc libjxl_threads.a "CMakeFiles/jxl_threads-static.dir/threads/resizable_parallel_runner.cc.o" "CMakeFiles/jxl_threads-static.dir/threads/thread_parallel_runner.cc.o" "CMakeFiles/jxl_threads-static.dir/threads/thread_parallel_runner_internal.cc.o"
+/usr/bin/ranlib libjxl_threads.a
