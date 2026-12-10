@@ -5,6 +5,7 @@
 #include "decimal_to_binary.h"
 #include "digit_comparison.h"
 #include "float_common.h"
+#include "long_path.h"
 
 #include <cmath>
 #include <cstring>
@@ -535,6 +536,17 @@ template <typename T, typename UC>
 FASTFLOAT_CONSTEXPR20 from_chars_result_t<UC>
 parse_number_slow_path(UC const *first, UC const *last, T &value,
                        parse_options_t<UC> options, bool bjf) noexcept {
+  // Runtime cold fast extraction: one SWAR scan rebuilds the long pns
+  // (truncated prefix + spans) for the measured shapes, avoiding the second
+  // full tokenization. The standard pns resolution (Eisel filter + exact
+  // digit comparison) follows. Constant evaluation and unsupported shapes
+  // use the fully general reparse below.
+  if (!cpp20_and_in_constexpr()) {
+    parsed_number_string_t<UC> fast_pns;
+    if (fast_long_extract<UC>(first, last, options, fast_pns)) {
+      return from_chars_advanced(fast_pns, value);
+    }
+  }
   parsed_number_string_t<UC> pns =
       bjf ? parse_number_string_impl<true, false, UC>(first, last, options,
                                                       true)

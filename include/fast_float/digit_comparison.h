@@ -424,6 +424,14 @@ inline FASTFLOAT_CONSTEXPR20 adjusted_mantissa negative_digit_comp(
 // `b` as a big-integer type, scaled to the same binary exponent as
 // the actual digits. we then compare the big integer representations
 // of both, and use that to direct rounding.
+// Compact fixed-limb exact comparison for the negative-exponent case;
+// defined below after the LeanBig engine. Runtime-only (the constexpr path
+// uses the generic negative_digit_comp below).
+template <typename T>
+fastfloat_never_inline bool
+fast_negative_digit_comp(bigint &bigmant, adjusted_mantissa am,
+                        int32_t exponent, adjusted_mantissa &answer) noexcept;
+
 template <typename T, typename UC>
 inline FASTFLOAT_CONSTEXPR20 adjusted_mantissa
 digit_comp(parsed_number_string_t<UC> &num, adjusted_mantissa am) noexcept {
@@ -440,9 +448,203 @@ digit_comp(parsed_number_string_t<UC> &num, adjusted_mantissa am) noexcept {
   int32_t exponent = sci_exp + 1 - int32_t(digits);
   if (exponent >= 0) {
     return positive_digit_comp<T>(bigmant, exponent);
-  } else {
-    return negative_digit_comp<T>(bigmant, am, exponent);
   }
+  // The compact limb engine is runtime-only; constant evaluation keeps the
+  // proven constexpr generic path.
+  if (!cpp20_and_in_constexpr()) {
+    adjusted_mantissa fast_am;
+    if (fast_negative_digit_comp<T>(bigmant, am, exponent, fast_am)) {
+      return fast_am;
+    }
+  }
+  return negative_digit_comp<T>(bigmant, am, exponent);
+}
+
+// Compact fixed-limb integer for the negative-exponent comparison. Only the
+// exact-length prefix of each buffer is processed; operations report capacity
+// exhaustion so the caller falls back to the generic bigint path.
+namespace fast_compare_detail {
+struct LeanBig {
+  static constexpr unsigned CAP = 128;
+  uint64_t limb[CAP];
+  unsigned len = 0;
+
+  LeanBig() noexcept {}
+
+  void set_u64(uint64_t x) noexcept {
+    limb[0] = x;
+    len = (x != 0) ? 1u : 0u;
+  }
+
+  void normalize() noexcept {
+    while (len > 0 && limb[len - 1] == 0) {
+      --len;
+    }
+  }
+
+  template <typename Limb>
+  bool copy_limbs(Limb const *p, unsigned count) noexcept {
+    if (count > CAP) {
+      return false;
+    }
+    for (unsigned i = 0; i < count; ++i) {
+      limb[i] = static_cast<uint64_t>(p[i]);
+    }
+    len = count;
+    normalize();
+    return true;
+  }
+
+  // In-place multiply by a single 64-bit scalar with carry propagation.
+  bool mul_scalar(uint64_t y) noexcept {
+    uint64_t carry = 0;
+    for (unsigned i = 0; i < len; ++i) {
+      __uint128_t const z =
+          static_cast<__uint128_t>(limb[i]) * y + carry;
+      limb[i] = static_cast<uint64_t>(z);
+      carry = static_cast<uint64_t>(z >> 64);
+    }
+    if (carry != 0) {
+      if (len >= CAP) {
+        return false;
+      }
+      limb[len++] = carry;
+    }
+    return true;
+  }
+
+  bool shl_bits(uint32_t n) noexcept {
+    uint32_t const rem = n % 64u;
+    uint32_t const div = n / 64u;
+    if (div != 0) {
+      if (len + div + (rem != 0 ? 1u : 0u) > CAP) {
+        return false;
+      }
+      for (unsigned i = len; i > 0; --i) {
+        limb[i + div - 1u] = limb[i - 1u];
+      }
+      for (uint32_t i = 0; i < div; ++i) {
+        limb[i] = 0;
+      }
+      len += static_cast<unsigned>(div);
+    }
+    if (rem != 0) {
+      uint64_t prev = 0;
+      for (unsigned i = 0; i < len; ++i) {
+        uint64_t const x = limb[i];
+        limb[i] = (x << rem) | (prev >> (64 - rem));
+        prev = x;
+      }
+      uint64_t const carry = prev >> (64 - rem);
+      if (carry != 0) {
+        if (len >= CAP) {
+          return false;
+        }
+        limb[len++] = carry;
+      }
+    }
+    return true;
+  }
+
+  int compare(LeanBig const &o) const noexcept {
+    if (len != o.len) {
+      return len < o.len ? -1 : 1;
+    }
+    for (unsigned i = len; i > 0; --i) {
+      if (limb[i - 1] != o.limb[i - 1]) {
+        return limb[i - 1] < o.limb[i - 1] ? -1 : 1;
+      }
+    }
+    return 0;
+  }
+
+  // Multiply by 5^k. The largest power of five fitting a single u64 limb is
+  // 5^27; repeated tight in-place scalar multiplications avoid the multi-limb
+  // schoolbook's stack buffer and inner-loop overhead for the sizes here.
+  bool mul_pow5(uint32_t k) noexcept {
+    while (k >= 27u) {
+      if (!mul_scalar(7450580596923828125ULL)) { // 5^27
+        return false;
+      }
+      k -= 27u;
+    }
+    if (k != 0 && !mul_scalar(static_cast<uint64_t>(
+                      pow5_tables<>::small_power_of_5[k]))) {
+      return false;
+    }
+    return true;
+  }
+};
+} // namespace fast_compare_detail
+
+// Tight equivalent of negative_digit_comp: same boundary derivation and
+// scaling, compact limb arithmetic, result built from B's IEEE bit pattern.
+// Runtime-only (see the constexpr gate in digit_comp).
+template <typename T>
+fastfloat_never_inline bool
+fast_negative_digit_comp(bigint &bigmant, adjusted_mantissa am,
+                          int32_t exponent, adjusted_mantissa &answer) noexcept {
+#if defined(FASTFLOAT_64BIT_LIMB)
+  adjusted_mantissa am_b = am;
+  round<T>(am_b, [](adjusted_mantissa &a, int32_t shift) {
+    round_down(a, shift);
+  });
+  T b;
+  to_float(false, am_b, b);
+  adjusted_mantissa const halfway = to_extended_halfway(b);
+  uint64_t const n_boundary = halfway.mantissa;
+  int32_t const fb = halfway.power2;
+
+  namespace fc = fast_compare_detail;
+  fc::LeanBig real_digits;
+  if (!real_digits.copy_limbs(bigmant.vec.data,
+                              static_cast<unsigned>(bigmant.vec.len()))) {
+    return false;
+  }
+  fc::LeanBig theor_digits;
+  theor_digits.set_u64(n_boundary);
+
+  int32_t const pow2_exp = fb - exponent;
+  uint32_t const pow5_exp = static_cast<uint32_t>(-exponent);
+  if (exponent < 0 && !theor_digits.mul_pow5(pow5_exp)) {
+    return false;
+  }
+  bool ok = true;
+  if (pow2_exp > 0) {
+    ok = theor_digits.shl_bits(static_cast<uint32_t>(pow2_exp));
+  } else if (pow2_exp < 0) {
+    ok = real_digits.shl_bits(static_cast<uint32_t>(-pow2_exp));
+  }
+  if (!ok) {
+    return false;
+  }
+  int const ord = real_digits.compare(theor_digits);
+
+  constexpr int mbits = binary_format<T>::mantissa_explicit_bits();
+  using equiv_uint = equiv_uint_t<T>;
+  equiv_uint bits_b;
+#if FASTFLOAT_HAS_BIT_CAST
+  bits_b = std::bit_cast<equiv_uint>(b);
+#else
+  std::memcpy(&bits_b, &b, sizeof(T));
+#endif
+  uint64_t bits_result = static_cast<uint64_t>(bits_b);
+  if (ord > 0) {
+    bits_result += 1;
+  } else if (ord == 0 && (bits_result & 1ULL) != 0) {
+    bits_result += 1;
+  }
+  answer.mantissa =
+      bits_result & static_cast<uint64_t>(binary_format<T>::mantissa_mask());
+  answer.power2 = static_cast<int32_t>(bits_result >> mbits);
+  return true;
+#else
+  static_cast<void>(bigmant);
+  static_cast<void>(am);
+  static_cast<void>(exponent);
+  static_cast<void>(answer);
+  return false;
+#endif
 }
 
 } // namespace fast_float
