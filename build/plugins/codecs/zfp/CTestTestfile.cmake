@@ -1,0 +1,24 @@
+# CMake generated Testfile for 
+# Source directory: /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/plugins/codecs/zfp
+# Build directory: /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/plugins/codecs/zfp
+# 
+# This file includes the relevant testing commands required for 
+# testing this directory and lists subdirectories to be tested as well.
+add_test(test_plugin_test_zfp_acc_float "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/plugins/codecs/zfp/test_zfp_acc_float")
+set_tests_properties(test_plugin_test_zfp_acc_float PROPERTIES  _BACKTRACE_TRIPLES "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/plugins/codecs/zfp/CMakeLists.txt;59;add_test;/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/plugins/codecs/zfp/CMakeLists.txt;0;")
+add_test(test_plugin_test_zfp_prec_float "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/plugins/codecs/zfp/test_zfp_prec_float")
+set_tests_properties(test_plugin_test_zfp_prec_float PROPERTIES  _BACKTRACE_TRIPLES "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/plugins/codecs/zfp/CMakeLists.txt;61;add_test;/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/plugins/codecs/zfp/CMakeLists.txt;0;")
+add_test(test_plugin_test_zfp_rate_float "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/plugins/codecs/zfp/test_zfp_rate_float")
+set_tests_properties(test_plugin_test_zfp_rate_float PROPERTIES  _BACKTRACE_TRIPLES "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/plugins/codecs/zfp/CMakeLists.txt;63;add_test;/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/plugins/codecs/zfp/CMakeLists.txt;0;")
+add_test(test_plugin_test_zfp_rate_getitem "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/plugins/codecs/zfp/test_zfp_rate_getitem")
+set_tests_properties(test_plugin_test_zfp_rate_getitem PROPERTIES  _BACKTRACE_TRIPLES "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/plugins/codecs/zfp/CMakeLists.txt;65;add_test;/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/plugins/codecs/zfp/CMakeLists.txt;0;")
+add_test(test_plugin_test_zfp_rate_getitem_cells "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/plugins/codecs/zfp/test_zfp_rate_getitem_cells")
+set_tests_properties(test_plugin_test_zfp_rate_getitem_cells PROPERTIES  _BACKTRACE_TRIPLES "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/plugins/codecs/zfp/CMakeLists.txt;67;add_test;/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/plugins/codecs/zfp/CMakeLists.txt;0;")
+add_test(test_plugin_test_zfp_oversized_blockshape "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/plugins/codecs/zfp/test_zfp_oversized_blockshape")
+set_tests_properties(test_plugin_test_zfp_oversized_blockshape PROPERTIES  _BACKTRACE_TRIPLES "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/plugins/codecs/zfp/CMakeLists.txt;69;add_test;/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/plugins/codecs/zfp/CMakeLists.txt;0;")
+add_test(test_plugin_test_zfp_getcell_oversized_ndim "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/plugins/codecs/zfp/test_zfp_getcell_oversized_ndim")
+set_tests_properties(test_plugin_test_zfp_getcell_oversized_ndim PROPERTIES  _BACKTRACE_TRIPLES "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/plugins/codecs/zfp/CMakeLists.txt;71;add_test;/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/plugins/codecs/zfp/CMakeLists.txt;0;")
+add_test(test_plugin_test_zfp_word_alignment "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/plugins/codecs/zfp/test_zfp_word_alignment")
+set_tests_properties(test_plugin_test_zfp_word_alignment PROPERTIES  _BACKTRACE_TRIPLES "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/plugins/codecs/zfp/CMakeLists.txt;73;add_test;/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/plugins/codecs/zfp/CMakeLists.txt;0;")
+add_test(test_plugin_test_zfp_compress_output_len "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/plugins/codecs/zfp/test_zfp_compress_output_len")
+set_tests_properties(test_plugin_test_zfp_compress_output_len PROPERTIES  _BACKTRACE_TRIPLES "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/plugins/codecs/zfp/CMakeLists.txt;75;add_test;/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/plugins/codecs/zfp/CMakeLists.txt;0;")

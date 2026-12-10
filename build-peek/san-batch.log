@@ -1,0 +1,26 @@
+SAN-PASS test_frame_malformed_offsets
+SAN-PASS test_frame_lazychunk_io
+SAN-PASS test_frame_malformed_trailer_len
+SAN-PASS test_frame_trailer_neg_nvlmeta
+SAN-PASS test_frame_cbytes_overflow
+SAN-PASS test_frame_metalayer_overflow
+SAN-PASS test_frame_lazychunk_malformed_cbytes
+SAN-PASS test_frame_chunk_header
+SAN-PASS test_frame_close_error
+SAN-PASS test_failed_read_mask
+SAN-PASS test_deferred_updates
+SAN-PASS test_growth_swmr
+SAN-PASS test_chunk_ownership
+SAN-PASS test_tmp_cache
+SAN-PASS test_vlmeta_prepostfilter
+SAN-PASS test_checked_arith
+SAN-PASS test_frame_get_offsets
+SAN-PASS test_frame_offset
+SAN-PASS test_frame_self_chunk
+SAN-PASS test_stale_sframe
+SAN-PASS writer-cached
+SAN-PASS writer-nocache
+SAN-PASS writer-budget1
+===================
+SAN BATCH PASS=23 FAIL=0 BUILDFAIL=0
+FAILED:

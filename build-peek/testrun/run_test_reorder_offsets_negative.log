@@ -1,0 +1,3 @@
+nchunks: 2
+Calling blosc2_schunk_reorder_offsets with negative index...
+Return code: -3

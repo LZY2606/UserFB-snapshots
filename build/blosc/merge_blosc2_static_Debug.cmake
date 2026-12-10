@@ -1,0 +1,7 @@
+set(OUTPUT [=[/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/blosc/libblosc2.a]=])
+set(INPUTS [=[/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/blosc/libblosc2.a|/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/_deps/lz4-build/liblz4.a|/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/_deps/zlib_ng-build/libz-ng.a|/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/_deps/zstd-build/lib/libzstd.a|/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/_deps/zfp-build/lib/libzfp.a]=])
+set(AR [=[/usr/bin/ar]=])
+set(RANLIB [=[/usr/bin/ranlib]=])
+set(SYSTEM_NAME [=[Darwin]=])
+set(MSVC [=[0]=])
+include([=[/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/cmake/merge_static_libs.cmake]=])

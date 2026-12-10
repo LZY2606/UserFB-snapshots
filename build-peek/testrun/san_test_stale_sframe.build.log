@@ -1,0 +1,2 @@
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-9p2ot0OX' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-hY1rZvaU' (errno=Operation not permitted)

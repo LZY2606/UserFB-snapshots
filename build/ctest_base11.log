@@ -1,0 +1,27 @@
+Test project /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build
+      Start   24: test_b2nd_get_slice_lock
+ 1/11 Test   #24: test_b2nd_get_slice_lock .........   Passed    0.44 sec
+      Start   25: test_b2nd_multiwriter_lock
+ 2/11 Test   #25: test_b2nd_multiwriter_lock .......   Passed    0.43 sec
+      Start   26: test_b2nd_set_slice_lock
+ 3/11 Test   #26: test_b2nd_set_slice_lock .........   Passed    0.35 sec
+      Start  170: test_chunk_ownership
+ 4/11 Test  #170: test_chunk_ownership .............   Passed    0.23 sec
+      Start  443: test_deferred_updates
+ 5/11 Test  #443: test_deferred_updates ............   Passed    4.52 sec
+      Start  451: test_failed_read_mask
+ 6/11 Test  #451: test_failed_read_mask ............   Passed    0.24 sec
+      Start  452: test_fill_special
+ 7/11 Test  #452: test_fill_special ................   Passed   13.24 sec
+      Start  458: test_frame_close_error
+ 8/11 Test  #458: test_frame_close_error ...........   Passed    0.44 sec
+      Start  883: test_growth_swmr
+ 9/11 Test  #883: test_growth_swmr .................   Passed    0.77 sec
+      Start 1599: test_tmp_cache
+10/11 Test #1599: test_tmp_cache ...................   Passed    0.62 sec
+      Start 1608: test_vlmeta_prepostfilter
+11/11 Test #1608: test_vlmeta_prepostfilter ........   Passed    0.64 sec
+
+100% tests passed, 0 tests failed out of 11
+
+Total Test time (real) =  22.03 sec

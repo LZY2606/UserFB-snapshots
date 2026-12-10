@@ -314,6 +314,52 @@ static blosc2_frame_s* frame_alloc(void) {
 }
 
 
+/* Release the paged offset-index cache (see the oidx_* fields in frame.h). */
+static void frame_oidx_reset(blosc2_frame_s *frame) {
+  if (frame == NULL) {
+    return;
+  }
+  free(frame->oidx_buf);
+  frame->oidx_buf = NULL;
+  free(frame->oidx_csize);
+  frame->oidx_csize = NULL;
+  free(frame->oidx_block_ready);
+  frame->oidx_block_ready = NULL;
+  frame->oidx_pos = 0;
+  frame->oidx_cbytes = 0;
+  frame->oidx_nbytes = 0;
+  frame->oidx_blocksize = 0;
+  frame->oidx_nblocks = 0;
+  frame->oidx_memcpyed = false;
+  frame->oidx_can_page = false;
+  frame->oidx_raw_ready = false;
+  frame->oidx_meta_ready = false;
+  frame->oidx_header_len = 0;
+  frame->oidx_data_cbytes = 0;
+  frame->oidx_nchunks = 0;
+}
+
+
+/* Drop the cached whole compressed offset index and the paged index cache.
+   Every path that rewrites the offset index (append/insert/update/delete/
+   reorder/compact, or a refresh after another handle mutated the frame) calls
+   this instead of touching frame->coffsets directly, so no stale index view
+   survives an index replacement. */
+static void frame_index_caches_reset(blosc2_frame_s *frame) {
+  if (frame == NULL) {
+    return;
+  }
+  if (frame->coffsets != NULL) {
+    if (frame->coffsets_needs_free) {
+      free(frame->coffsets);
+    }
+    frame->coffsets = NULL;
+    frame->coffsets_needs_free = false;
+  }
+  frame_oidx_reset(frame);
+}
+
+
 /* See frame.h */
 void* frame_reader_acquire(blosc2_frame_s* frame, const blosc2_io* io) {
   blosc2_io_cb *io_cb = blosc2_get_io_cb(io->id);
@@ -1035,9 +1081,7 @@ int frame_free(blosc2_frame_s* frame) {
     free(frame->cframe);
   }
 
-  if (frame->coffsets != NULL && frame->coffsets_needs_free) {
-    free(frame->coffsets);
-  }
+  frame_index_caches_reset(frame);
 
   if (frame->urlpath != NULL) {
     free(frame->urlpath);
@@ -1734,13 +1778,9 @@ static int frame_refresh_if_stale(blosc2_frame_s *frame, int64_t frame_len_on_di
   frame->schunk->change_tick++;
 
   // Cached offsets index invalidated only now, after a fully successful
-  // refresh: recomputed lazily from the fresh trailer on demand.
-  if (frame->coffsets != NULL) {
-    if (frame->coffsets_needs_free) {
-      free(frame->coffsets);
-    }
-    frame->coffsets = NULL;
-  }
+  // refresh: recomputed lazily from the fresh trailer on demand.  The paged
+  // index cache goes with it.
+  frame_index_caches_reset(frame);
 
   return 1;
 }
@@ -3474,8 +3514,508 @@ blosc2_storage* get_new_storage(const blosc2_storage* storage,
 }
 
 
+/* ============================================================================
+ * Paged access to the frame offset index
+ *
+ * The offset index is a regular Blosc2 chunk holding nchunks int64 offsets
+ * (one per data chunk).  The historical open path read its *whole* compressed
+ * bytes through the registered I/O callbacks -- for a 200k-chunk frame that is
+ * ~170 KB and grows linearly with the chunk count, even though peeking at the
+ * first/last/middle values needs a handful of entries.
+ *
+ * The reader below loads the index chunk header and its block-start table once,
+ * then fetches only the compressed index blocks that contain the requested
+ * entries.  For a compressed index the fetched blocks are assembled back into
+ * a byte-faithful copy of the index chunk at their original offsets and the
+ * entries are extracted with the same blosc2_getitem() path as before, so
+ * codec/filter handling and value semantics are unchanged.  All bytes are read
+ * through the frame's registered I/O callbacks.  Every length/offset is
+ * checked with overflow-safe arithmetic; a malformed index yields a negative
+ * error instead of an out-of-bounds access or a sanitizer report.
+ * ==========================================================================*/
+
+struct oidx_bstart_idx {
+  int32_t val;
+  int32_t idx;
+};
+
+static int oidx_bstart_cmp(const void *a, const void *b) {
+  const struct oidx_bstart_idx *x = (const struct oidx_bstart_idx *) a;
+  const struct oidx_bstart_idx *y = (const struct oidx_bstart_idx *) b;
+  int64_t d = (int64_t) x->val - (int64_t) y->val;
+  return (d > 0) - (d < 0);
+}
+
+/* The paged reader serves disk-backed contiguous frames only.  In-memory
+ * cframes are a pointer away (no callback traffic) and sparse (directory)
+ * frames have their own index file layout; both keep the full-index path. */
+static bool frame_oidx_applies(const blosc2_frame_s *frame) {
+  return frame != NULL && frame->cframe == NULL && !frame->sframe &&
+         frame->urlpath != NULL && frame->schunk != NULL &&
+         frame->schunk->storage != NULL && frame->schunk->storage->io != NULL;
+}
+
+/* Internal return of frame_oidx_read_span(): the index chunk uses a layout the
+ * paged block reader does not serve (a special-value or VL-block index chunk);
+ * the caller must retry with the legacy whole-index path.  Non-negative. */
+#define FRAME_OIDX_FALLBACK 1
+
+
+/* Read @p nbytes from the frame at absolute position @p pos into @p dst,
+ * honouring backends that hand out their own (possibly mmap'ed) memory instead
+ * of filling the caller's buffer.  Returns BLOSC2_ERROR_SUCCESS on a complete
+ * read, or a negative error code.  Every read goes through the I/O callback. */
+static int frame_oidx_read_bytes(const blosc2_io *io, void *fp,
+                                 int64_t pos, int32_t nbytes, uint8_t *dst) {
+  if (nbytes <= 0 || dst == NULL || pos < 0) {
+    return BLOSC2_ERROR_INVALID_PARAM;
+  }
+  blosc2_io_cb *io_cb = blosc2_get_io_cb(io->id);
+  if (io_cb == NULL) {
+    return BLOSC2_ERROR_PLUGIN_IO;
+  }
+  int64_t r;
+  if (io_cb->is_allocation_necessary) {
+    uint8_t *bp = dst;
+    r = io_cb->read((void **) &bp, 1, (int64_t) nbytes, pos, fp);
+    /* The allocation-necessary contract has the callback fill the caller's
+       buffer; only the byte count is authoritative here. */
+    if (r == nbytes) {
+      return BLOSC2_ERROR_SUCCESS;
+    }
+    return BLOSC2_ERROR_FILE_READ;
+  }
+  uint8_t *mapped = NULL;
+  r = io_cb->read((void **) &mapped, 1, (int64_t) nbytes, pos, fp);
+  if (r == nbytes && mapped != NULL) {
+    memcpy(dst, mapped, (size_t) nbytes);
+    return BLOSC2_ERROR_SUCCESS;
+  }
+  return BLOSC2_ERROR_FILE_READ;
+}
+
+
+/* Load and validate the index chunk header and block-start table, caching the
+ * reconstructed chunk buffer and per-block sizes in @p frame.  Safe to call
+ * repeatedly: the cached meta is reused while the frame header parameters it
+ * was derived from are unchanged.  A mismatch (the index was rewritten) drops
+ * the old cache and reloads. */
+static int frame_oidx_ensure_meta(blosc2_frame_s *frame, int32_t header_len,
+                                  int64_t cbytes, int64_t nchunks) {
+  if (frame->oidx_meta_ready &&
+      frame->oidx_header_len == header_len &&
+      frame->oidx_data_cbytes == cbytes &&
+      frame->oidx_nchunks == nchunks) {
+    return BLOSC2_ERROR_SUCCESS;
+  }
+  frame_oidx_reset(frame);
+
+  const blosc2_io *io = frame->schunk->storage->io;
+  blosc2_io_cb *io_cb = blosc2_get_io_cb(io->id);
+  if (io_cb == NULL) {
+    return BLOSC2_ERROR_PLUGIN_IO;
+  }
+
+  int64_t idx_rel;
+  if (!blosc2_checked_add_i64_nonneg((int64_t) header_len, cbytes, &idx_rel)) {
+    BLOSC_TRACE_ERROR("Offset index position overflows the frame.");
+    return BLOSC2_ERROR_INVALID_HEADER;
+  }
+  int64_t idx_pos;
+  if (!blosc2_checked_add_i64_nonneg(frame->file_offset, idx_rel, &idx_pos)) {
+    BLOSC_TRACE_ERROR("Offset index file position overflows.");
+    return BLOSC2_ERROR_INVALID_HEADER;
+  }
+  int64_t frame_end;
+  if (!blosc2_checked_add_i64_nonneg(frame->file_offset, frame->len, &frame_end) ||
+      idx_pos < frame->file_offset || idx_pos > frame_end) {
+    BLOSC_TRACE_ERROR("Offset index is outside of the frame.");
+    return BLOSC2_ERROR_INVALID_HEADER;
+  }
+  /* At least the index chunk header must fit between the index start and the
+     end of the frame (the trailer follows the index in a valid frame). */
+  if (idx_rel > frame->len || frame->len - idx_rel < BLOSC_EXTENDED_HEADER_LENGTH) {
+    BLOSC_TRACE_ERROR("Offset index has no room for its header.");
+    return BLOSC2_ERROR_INVALID_HEADER;
+  }
+
+  void *fp = frame_reader_acquire(frame, io);
+  if (fp == NULL) {
+    BLOSC_TRACE_ERROR("Error opening file in: %s", frame->urlpath);
+    return BLOSC2_ERROR_FILE_OPEN;
+  }
+
+  uint8_t hdr[BLOSC_EXTENDED_HEADER_LENGTH];
+  uint8_t *hp = hdr;
+  int64_t r = io_cb->read((void **) &hp, 1, BLOSC_EXTENDED_HEADER_LENGTH, idx_pos, fp);
+  if (r != BLOSC_EXTENDED_HEADER_LENGTH || hp == NULL) {
+    frame_reader_release(frame, io_cb, fp);
+    BLOSC_TRACE_ERROR("Cannot read the offset index header.");
+    return BLOSC2_ERROR_FILE_READ;
+  }
+  /* Copy before releasing the handle: a non-allocating backend (mmap) hands
+     out a pointer into its mapping, which close/release may unmap. */
+  uint8_t hcopy[BLOSC_EXTENDED_HEADER_LENGTH];
+  memcpy(hcopy, hp, sizeof(hcopy));
+  frame_reader_release(frame, io_cb, fp);
+
+  int32_t idx_nbytes = 0;
+  int32_t idx_cbytes = 0;
+  int32_t idx_blocksize = 0;
+  int rc = blosc2_cbuffer_sizes(hcopy, &idx_nbytes, &idx_cbytes, &idx_blocksize);
+  if (rc < 0) {
+    BLOSC_TRACE_ERROR("Cannot parse the offset index header.");
+    return rc;
+  }
+  int32_t expected_nbytes;
+  if (idx_nbytes < 0 || idx_cbytes < BLOSC_EXTENDED_HEADER_LENGTH ||
+      idx_blocksize <= 0 ||
+      !blosc2_nchunks_to_offsets_nbytes(nchunks, &expected_nbytes) ||
+      idx_nbytes != expected_nbytes) {
+    BLOSC_TRACE_ERROR("Offset index size does not match the frame chunk count.");
+    return BLOSC2_ERROR_INVALID_HEADER;
+  }
+  /* The whole index chunk must lie inside the frame (the trailer is after it). */
+  if ((int64_t) idx_cbytes > frame->len - idx_rel ||
+      !blosc2_checked_add_i64_nonneg(idx_pos, idx_cbytes, &frame_end) ||
+      frame_end > frame->file_offset + frame->len) {
+    BLOSC_TRACE_ERROR("Offset index chunk exceeds the frame boundary.");
+    return BLOSC2_ERROR_INVALID_HEADER;
+  }
+
+  int64_t nblocks64 = ((int64_t) idx_nbytes + (int64_t) idx_blocksize - 1) /
+                      (int64_t) idx_blocksize;
+  if (nblocks64 < 1 || nblocks64 > INT32_MAX) {
+    BLOSC_TRACE_ERROR("Offset index has an invalid block count.");
+    return BLOSC2_ERROR_INVALID_HEADER;
+  }
+  int32_t nblocks = (int32_t) nblocks64;
+  bool memcpyed = (hcopy[BLOSC2_CHUNK_FLAGS] & (uint8_t) BLOSC_MEMCPYED) != 0;
+  /* An offset index can itself be stored as a Blosc special-value chunk (when
+     every offset codes the same special run, e.g. a frame of all-zero chunks)
+     or as a VL-block chunk.  Those have no regular block-start table the
+     pager walks; the legacy whole-index + blosc2_getitem path handles them,
+     and such indexes are tiny.  Mark the meta loaded but non-pageable. */
+  int index_special = (hcopy[BLOSC2_CHUNK_BLOSC2_FLAGS] >> 4) & BLOSC2_SPECIAL_MASK;
+  bool index_vl = (hcopy[BLOSC2_CHUNK_BLOSC2_FLAGS2] & BLOSC2_VL_BLOCKS) != 0;
+
+  frame->oidx_pos = idx_pos;
+  frame->oidx_cbytes = idx_cbytes;
+  frame->oidx_nbytes = idx_nbytes;
+  frame->oidx_blocksize = idx_blocksize;
+  frame->oidx_nblocks = nblocks;
+  frame->oidx_memcpyed = memcpyed;
+  frame->oidx_can_page = (index_special == 0 && !index_vl);
+  frame->oidx_header_len = header_len;
+  frame->oidx_data_cbytes = cbytes;
+  frame->oidx_nchunks = nchunks;
+
+  if (!frame->oidx_can_page) {
+    frame->oidx_meta_ready = true;
+    return BLOSC2_ERROR_SUCCESS;
+  }
+
+  if (memcpyed) {
+    /* No block-start table: the offset array is stored verbatim right after
+       the header.  Cache the whole raw index payload (the legacy path read it
+       all as well) so repeated lookups stay in memory even if the file is
+       truncated or the index region is later replaced before a refresh. */
+    int64_t payload_end;
+    if (!blosc2_checked_add_i64(BLOSC_EXTENDED_HEADER_LENGTH, (int64_t) idx_nbytes,
+                               &payload_end) || payload_end > idx_cbytes) {
+      BLOSC_TRACE_ERROR("Memcpyed offset index payload exceeds its chunk.");
+      frame_oidx_reset(frame);
+      return BLOSC2_ERROR_INVALID_HEADER;
+    }
+    uint8_t *rawbuf = calloc(1, (size_t) idx_cbytes);
+    if (rawbuf == NULL) {
+      BLOSC_TRACE_ERROR("Cannot allocate the paged offset index cache.");
+      frame_oidx_reset(frame);
+      return BLOSC2_ERROR_MEMORY_ALLOC;
+    }
+    frame->oidx_buf = rawbuf;
+    memcpy(rawbuf, hcopy, BLOSC_EXTENDED_HEADER_LENGTH);
+    int64_t payload_pos;
+    if (!blosc2_checked_add_i64_nonneg(idx_pos, BLOSC_EXTENDED_HEADER_LENGTH, &payload_pos)) {
+      frame_oidx_reset(frame);
+      return BLOSC2_ERROR_INVALID_HEADER;
+    }
+    void *fp = frame_reader_acquire(frame, io);
+    if (fp == NULL) {
+      BLOSC_TRACE_ERROR("Error opening file in: %s", frame->urlpath);
+      frame_oidx_reset(frame);
+      return BLOSC2_ERROR_FILE_OPEN;
+    }
+    rc = frame_oidx_read_bytes(io, fp, payload_pos, idx_nbytes,
+                              rawbuf + BLOSC_EXTENDED_HEADER_LENGTH);
+    frame_reader_release(frame, io_cb, fp);
+    if (rc < 0) {
+      BLOSC_TRACE_ERROR("Cannot read the memcpyed offset index payload.");
+      frame_oidx_reset(frame);
+      return rc;
+    }
+    frame->oidx_raw_ready = true;
+    frame->oidx_meta_ready = true;
+    return BLOSC2_ERROR_SUCCESS;
+  }
+
+  int64_t bstarts_nbytes64;
+  if (!blosc2_checked_mul_i64_nonneg((int64_t) nblocks, (int64_t) sizeof(int32_t),
+                                     &bstarts_nbytes64) ||
+      bstarts_nbytes64 > INT32_MAX) {
+    BLOSC_TRACE_ERROR("Offset index block table is too large.");
+    frame_oidx_reset(frame);
+    return BLOSC2_ERROR_INVALID_HEADER;
+  }
+  int32_t bstarts_nbytes = (int32_t) bstarts_nbytes64;
+  int64_t prefix_len64;
+  if (!blosc2_checked_add_i64(BLOSC_EXTENDED_HEADER_LENGTH, bstarts_nbytes64, &prefix_len64) ||
+      prefix_len64 > idx_cbytes) {
+    BLOSC_TRACE_ERROR("Offset index block table exceeds the index chunk.");
+    frame_oidx_reset(frame);
+    return BLOSC2_ERROR_INVALID_HEADER;
+  }
+  int32_t prefix_len = (int32_t) prefix_len64;
+
+  uint8_t *buf = calloc(1, (size_t) idx_cbytes);
+  int32_t *csizes = malloc((size_t) nblocks * sizeof(int32_t));
+  bool *ready = calloc((size_t) nblocks, sizeof(bool));
+  struct oidx_bstart_idx *entries = malloc((size_t) nblocks * sizeof(*entries));
+  if (buf == NULL || csizes == NULL || ready == NULL || entries == NULL) {
+    free(buf);
+    free(csizes);
+    free(ready);
+    free(entries);
+    BLOSC_TRACE_ERROR("Cannot allocate the paged offset index cache.");
+    frame_oidx_reset(frame);
+    return BLOSC2_ERROR_MEMORY_ALLOC;
+  }
+  frame->oidx_buf = buf;
+  frame->oidx_csize = csizes;
+  frame->oidx_block_ready = ready;
+  memcpy(buf, hcopy, BLOSC_EXTENDED_HEADER_LENGTH);
+
+  /* Read the block-start table into the reconstructed chunk. */
+  int64_t btable_pos;
+  if (!blosc2_checked_add_i64_nonneg(idx_pos, BLOSC_EXTENDED_HEADER_LENGTH, &btable_pos)) {
+    frame_oidx_reset(frame);
+    return BLOSC2_ERROR_INVALID_HEADER;
+  }
+  fp = frame_reader_acquire(frame, io);
+  if (fp == NULL) {
+    BLOSC_TRACE_ERROR("Error opening file in: %s", frame->urlpath);
+    frame_oidx_reset(frame);
+    return BLOSC2_ERROR_FILE_OPEN;
+  }
+  rc = frame_oidx_read_bytes(io, fp, btable_pos, bstarts_nbytes,
+                             buf + BLOSC_EXTENDED_HEADER_LENGTH);
+  frame_reader_release(frame, io_cb, fp);
+  if (rc < 0) {
+    BLOSC_TRACE_ERROR("Cannot read the offset index block table.");
+    frame_oidx_reset(frame);
+    return rc;
+  }
+
+  /* Validate every block start and derive each logical block's compressed
+     size by sorting the starts, exactly as frame_get_lazychunk() does for a
+     data chunk (compression may lay blocks out out of logical order). */
+  for (int32_t j = 0; j < nblocks; ++j) {
+    int32_t bstart = sw32_(buf + BLOSC_EXTENDED_HEADER_LENGTH + (size_t) j * sizeof(int32_t));
+    if (bstart < prefix_len || bstart > idx_cbytes) {
+      BLOSC_TRACE_ERROR("Offset index block %d start is out of bounds.", j);
+      free(entries);
+      frame_oidx_reset(frame);
+      return BLOSC2_ERROR_INVALID_HEADER;
+    }
+    entries[j].val = bstart;
+    entries[j].idx = j;
+  }
+  qsort(entries, (size_t) nblocks, sizeof(*entries), oidx_bstart_cmp);
+  for (int32_t k = 0; k < nblocks; ++k) {
+    int32_t start = entries[k].val;
+    int32_t csize;
+    if (k + 1 < nblocks) {
+      int32_t next_start = entries[k + 1].val;
+      if (next_start < start) {
+        /* qsort with the int64 comparator cannot produce this, but keep the
+           subtraction manifestly non-negative for UBSan. */
+        free(entries);
+        frame_oidx_reset(frame);
+        return BLOSC2_ERROR_INVALID_HEADER;
+      }
+      csize = next_start - start;
+    } else {
+      csize = idx_cbytes - start;
+    }
+    if (csize <= 0 || start + csize > idx_cbytes) {
+      BLOSC_TRACE_ERROR("Offset index block %d has an invalid compressed size.",
+                        entries[k].idx);
+      free(entries);
+      frame_oidx_reset(frame);
+      return BLOSC2_ERROR_INVALID_HEADER;
+    }
+    csizes[entries[k].idx] = csize;
+  }
+  free(entries);
+
+  frame->oidx_meta_ready = true;
+  return BLOSC2_ERROR_SUCCESS;
+}
+
+
+/* Fetch offset entries with chunk indices [lo, hi) into @p out (one int64 per
+   entry).  Reads only the index blocks covering the range.  Non-negative
+   entries are position-checked by the caller (get_coffset / the range logic). */
+static int frame_oidx_read_span(blosc2_frame_s *frame, int32_t header_len,
+                               int64_t cbytes, int64_t nchunks,
+                               int64_t lo, int64_t hi, int64_t *out) {
+  if (out == NULL || lo < 0 || hi < lo || hi > nchunks) {
+    return BLOSC2_ERROR_INVALID_PARAM;
+  }
+  int rc = frame_oidx_ensure_meta(frame, header_len, cbytes, nchunks);
+  if (rc < 0) {
+    return rc;
+  }
+  if (!frame->oidx_can_page) {
+    /* Special-value / VL-block index: let the caller use the full path. */
+    return FRAME_OIDX_FALLBACK;
+  }
+  int64_t span = hi - lo;
+  if (span == 0) {
+    return BLOSC2_ERROR_SUCCESS;
+  }
+  const blosc2_io *io = frame->schunk->storage->io;
+  blosc2_io_cb *io_cb = blosc2_get_io_cb(io->id);
+  if (io_cb == NULL) {
+    return BLOSC2_ERROR_PLUGIN_IO;
+  }
+
+  if (frame->oidx_memcpyed) {
+    /* The whole raw index was cached by frame_oidx_ensure_meta(); extract the
+       requested entries from that in-memory chunk.  No further I/O: offsets
+       already read stay available if the file is truncated or the index region
+       is replaced before the handle refreshes. */
+    int32_t out_bytes;
+    if (!blosc2_checked_mul_i32_nonneg((int32_t) span, (int32_t) sizeof(int64_t),
+                                       &out_bytes)) {
+      return BLOSC2_ERROR_INVALID_PARAM;
+    }
+    int grc = blosc2_getitem(frame->oidx_buf, frame->oidx_cbytes,
+                             (int32_t) lo, (int32_t) span, out, out_bytes);
+    if (grc < 0) {
+      BLOSC_TRACE_ERROR("Cannot extract memcpyed offset entries [%lld, %lld).",
+                        (long long) lo, (long long) hi);
+      return grc;
+    }
+    return BLOSC2_ERROR_SUCCESS;
+  }
+
+  /* Compressed index: map the requested entry byte range onto index blocks. */
+  int64_t byte_lo;
+  int64_t byte_last;
+  if (!blosc2_checked_mul_i64_nonneg(lo, (int64_t) sizeof(int64_t), &byte_lo) ||
+      !blosc2_checked_mul_i64_nonneg(hi - 1, (int64_t) sizeof(int64_t), &byte_last)) {
+    return BLOSC2_ERROR_INVALID_HEADER;
+  }
+  int64_t blo = byte_lo / (int64_t) frame->oidx_blocksize;
+  int64_t bhi = byte_last / (int64_t) frame->oidx_blocksize;
+  if (blo < 0 || bhi >= (int64_t) frame->oidx_nblocks) {
+    return BLOSC2_ERROR_INVALID_HEADER;
+  }
+
+  /* Fetch any not-yet-cached block of the range into its original slot in the
+     reconstructed index chunk. */
+  for (int64_t j = blo; j <= bhi; ++j) {
+    int32_t j32 = (int32_t) j;
+    if (frame->oidx_block_ready[j32]) {
+      continue;
+    }
+    int32_t bstart = sw32_(frame->oidx_buf + BLOSC_EXTENDED_HEADER_LENGTH +
+                           (size_t) j32 * sizeof(int32_t));
+    int32_t csize = frame->oidx_csize[j32];
+    int64_t pos;
+    if (bstart < 0 || csize <= 0 ||
+        !blosc2_checked_add_i64_nonneg(frame->oidx_pos, bstart, &pos)) {
+      return BLOSC2_ERROR_INVALID_HEADER;
+    }
+    void *fp = frame_reader_acquire(frame, io);
+    if (fp == NULL) {
+      return BLOSC2_ERROR_FILE_OPEN;
+    }
+    rc = frame_oidx_read_bytes(io, fp, pos, csize,
+                               frame->oidx_buf + bstart);
+    frame_reader_release(frame, io_cb, fp);
+    if (rc < 0) {
+      return rc;
+    }
+    frame->oidx_block_ready[j32] = true;
+  }
+
+  int32_t out_bytes;
+  if (!blosc2_checked_mul_i32_nonneg((int32_t) span, (int32_t) sizeof(int64_t), &out_bytes)) {
+    return BLOSC2_ERROR_INVALID_PARAM;
+  }
+  /* Same extraction path the full-index reader uses; only the blocks covering
+     the range are present in the buffer, and they are byte-identical to the
+     ones in the file at their original offsets. */
+  int grc = blosc2_getitem(frame->oidx_buf, frame->oidx_cbytes,
+                           (int32_t) lo, (int32_t) span, out, out_bytes);
+  if (grc < 0) {
+    BLOSC_TRACE_ERROR("Cannot extract offset entries [%lld, %lld) from the paged index.",
+                      (long long) lo, (long long) hi);
+    return grc;
+  }
+  return BLOSC2_ERROR_SUCCESS;
+}
+
+
+/* Open-time (and pre-read) structural validation of a disk contiguous frame's
+   offset index: header + block table only, no whole-index read.  The blocks
+   needed for the first chunk are paged in by the following chunk inspection. */
+static int frame_oidx_preflight(blosc2_frame_s *frame, int32_t header_len,
+                                int64_t cbytes, int64_t nchunks) {
+  return frame_oidx_ensure_meta(frame, header_len, cbytes, nchunks);
+}
+
+
+/* Read offset entries with chunk indices [lo, hi) into @p out.  Uses the
+   paged block reader for regular disk-contiguous indexes and the legacy
+   whole-index + blosc2_getitem path for in-memory cframes, sparse frames and
+   index layouts the pager does not serve (special-value / VL-block).
+   Returns 0 on the paged path, the blosc2_getitem byte count on the legacy
+   path, or a negative error code. */
+static int frame_index_read_entries(blosc2_frame_s *frame, int32_t header_len,
+                                   int64_t cbytes, int64_t nchunks,
+                                   int64_t lo, int64_t hi, int64_t *out) {
+  if (frame_oidx_applies(frame)) {
+    int rc = frame_oidx_read_span(frame, header_len, cbytes, nchunks, lo, hi, out);
+    if (rc != FRAME_OIDX_FALLBACK) {
+      return rc;
+    }
+    /* Unsupported index layout (special-value/VL chunk): fall through to the
+       legacy whole-index + blosc2_getitem path. */
+  }
+  int32_t off_cbytes;
+  uint8_t *coffsets = get_coffsets(frame, header_len, cbytes, nchunks, &off_cbytes);
+  if (coffsets == NULL) {
+    return BLOSC2_ERROR_DATA;
+  }
+  return blosc2_getitem(coffsets, off_cbytes, (int32_t) lo, (int32_t) (hi - lo), out,
+                        (int32_t) ((hi - lo) * (int64_t) sizeof(int64_t)));
+}
+
+
 static int validate_offsets_chunk(blosc2_frame_s* frame, int32_t header_len, int64_t cbytes,
                                   int64_t nchunks) {
+  /* Disk contiguous frames: the whole compressed index no longer has to be
+     read and decompressed at open (that read scaled with the chunk count).
+     Validate the index structure here; individual offset entries are checked
+     when their chunks are accessed.  In-memory cframes and sparse frames keep
+     the eager full validation below. */
+  if (frame_oidx_applies(frame)) {
+    return frame_oidx_preflight(frame, header_len, cbytes, nchunks);
+  }
+
   int32_t coffsets_cbytes = 0;
   uint8_t* coffsets = get_coffsets(frame, header_len, cbytes, nchunks, &coffsets_cbytes);
   if (coffsets == NULL) {
@@ -3886,19 +4426,15 @@ int sort_offset(const void* a, const void* b) {
 
 int get_coffset(blosc2_frame_s* frame, int32_t header_len, int64_t cbytes,
                 int64_t nchunk, int64_t nchunks, int64_t *offset) {
-  int32_t off_cbytes;
-  // Get the offset to nchunk
-  uint8_t *coffsets = get_coffsets(frame, header_len, cbytes, nchunks, &off_cbytes);
-  if (coffsets == NULL) {
-    BLOSC_TRACE_ERROR("Cannot get the offset for chunk %" PRId64 " for the frame.", nchunk);
-    return BLOSC2_ERROR_DATA;
-  }
-
-  // Get the 64-bit offset
-  int rc = blosc2_getitem(coffsets, off_cbytes, (int32_t)nchunk, 1, offset, (int32_t)sizeof(int64_t));
+  /* Disk contiguous frames page in just the index block holding this entry;
+     other layouts (and special/VL indexes) use the legacy whole-index path. */
+  int rc = frame_index_read_entries(frame, header_len, cbytes, nchunks,
+                                   nchunk, nchunk + 1, offset);
   if (rc < 0) {
     BLOSC_TRACE_ERROR("Problems retrieving a chunk offset.");
-  } else if (!frame->sframe && *offset >= 0) {
+    return rc;
+  }
+  if (!frame->sframe && *offset >= 0) {
     if (cbytes < 0 || cbytes > INT64_MAX - header_len) {
       BLOSC_TRACE_ERROR("Invalid compressed size in frame header.");
       return BLOSC2_ERROR_INVALID_HEADER;
@@ -3917,7 +4453,7 @@ int get_coffset(blosc2_frame_s* frame, int32_t header_len, int64_t cbytes,
     }
   }
 
-  return rc;
+  return BLOSC2_ERROR_SUCCESS;
 }
 
 
@@ -3968,18 +4504,15 @@ static int frame_read_index_span(blosc2_frame_s *frame, const int64_t *nchunks, 
   if (n <= 0) {
     return BLOSC2_ERROR_SUCCESS;
   }
-  int32_t off_cbytes;
-  uint8_t *coffsets = get_coffsets(frame, *header_len, *cbytes, frame_nchunks, &off_cbytes);
-  if (coffsets == NULL) {
-    return BLOSC2_ERROR_DATA;
-  }
   *span_end = hi + 1 + lookahead < frame_nchunks ? hi + 1 + lookahead : frame_nchunks;
   *off = malloc((size_t) (*span_end - *lo) * sizeof(int64_t));
   if (*off == NULL) {
     return BLOSC2_ERROR_MEMORY_ALLOC;
   }
-  rc = blosc2_getitem(coffsets, off_cbytes, (int32_t) *lo, (int32_t) (*span_end - *lo), *off,
-                      (int32_t) ((*span_end - *lo) * sizeof(int64_t)));
+  /* Paged block reads for regular disk indexes; the wrapper falls back to the
+     legacy whole-index path for in-memory/sparse frames and special/VL indexes. */
+  rc = frame_index_read_entries(frame, *header_len, *cbytes, frame_nchunks,
+                              *lo, *span_end, *off);
   if (rc < 0) {
     free(*off);
     *off = NULL;
@@ -4997,12 +5530,8 @@ int64_t frame_fill_special(blosc2_frame_s* frame, int64_t nitems, int special_va
     }
   }
 
-  // Invalidate the cache for chunk offsets
-  if (frame->coffsets != NULL) {
-    if (frame->coffsets_needs_free)
-      free(frame->coffsets);
-    frame->coffsets = NULL;
-  }
+  // Invalidate the cache for chunk offsets (and the paged index cache)
+  frame_index_caches_reset(frame);
   free(off_chunk);
 
   frame->len = new_frame_len;
@@ -5281,12 +5810,8 @@ void* frame_append_chunk(blosc2_frame_s* frame, void* chunk, blosc2_schunk* schu
       goto failed;
     }
   }
-  // Invalidate the cache for chunk offsets
-  if (frame->coffsets != NULL) {
-    if (frame->coffsets_needs_free)
-      free(frame->coffsets);
-    frame->coffsets = NULL;
-  }
+  // Invalidate the cache for chunk offsets (and the paged index cache)
+  frame_index_caches_reset(frame);
   free(off_chunk);
 
   frame->len = new_frame_len;
@@ -5394,12 +5919,7 @@ static int tally_finish(chunk_tally* tally, blosc2_frame_s* frame, blosc2_schunk
   schunk->cbytes = tally->cbytes;
   schunk->chunksize = tally->chunksize;
   schunk->flags2 = tally->flags2;
-  if (frame->coffsets != NULL) {
-    if (frame->coffsets_needs_free) {
-      free(frame->coffsets);
-    }
-    frame->coffsets = NULL;
-  }
+  frame_index_caches_reset(frame);
   frame->len = len;
   return frame_update_header(frame, schunk, false);
 }
@@ -6022,12 +6542,8 @@ void* frame_insert_chunk(blosc2_frame_s* frame, int64_t nchunk, void* chunk, blo
       frame->file_end = 0;
       goto failed;
     }
-    // Invalidate the cache for chunk offsets
-    if (frame->coffsets != NULL) {
-      if (frame->coffsets_needs_free)
-        free(frame->coffsets);
-      frame->coffsets = NULL;
-    }
+    // Invalidate the cache for chunk offsets (and the paged index cache)
+    frame_index_caches_reset(frame);
   }
   free(off_chunk);
 
@@ -6506,12 +7022,8 @@ void* frame_update_chunk(blosc2_frame_s* frame, int64_t nchunk, void* chunk, blo
       frame->file_end = 0;
       goto failed;
     }
-    // Invalidate the cache for chunk offsets
-    if (frame->coffsets != NULL) {
-      if (frame->coffsets_needs_free)
-        free(frame->coffsets);
-      frame->coffsets = NULL;
-    }
+    // Invalidate the cache for chunk offsets (and the paged index cache)
+    frame_index_caches_reset(frame);
   }
   free(off_chunk);
   off_chunk = NULL;
@@ -6709,12 +7221,7 @@ static int frame_compact(blosc2_frame_s* frame, blosc2_schunk* schunk) {
       goto out;
     }
   }
-  if (frame->coffsets != NULL) {
-    if (frame->coffsets_needs_free) {
-      free(frame->coffsets);
-    }
-    frame->coffsets = NULL;
-  }
+  frame_index_caches_reset(frame);
   schunk->cbytes = new_cbytes;
   frame->len = header_len + new_cbytes + off_cbytes + frame->trailer_len;
   rc = frame_update_header(frame, schunk, false);
@@ -6913,12 +7420,8 @@ void* frame_delete_chunk(blosc2_frame_s* frame, int64_t nchunk, blosc2_schunk* s
       BLOSC_TRACE_ERROR("Cannot write or close the offsets in frame.");
       goto failed;
     }
-    // Invalidate the cache for chunk offsets
-    if (frame->coffsets != NULL) {
-      if (frame->coffsets_needs_free)
-        free(frame->coffsets);
-      frame->coffsets = NULL;
-    }
+    // Invalidate the cache for chunk offsets (and the paged index cache)
+    frame_index_caches_reset(frame);
   }
   free(off_chunk);
   off_chunk = NULL;
@@ -7081,12 +7584,8 @@ int frame_reorder_offsets(blosc2_frame_s* frame, const int64_t* offsets_order, b
     }
   }
 
-  // Invalidate the cache for chunk offsets
-  if (frame->coffsets != NULL) {
-    if (frame->coffsets_needs_free)
-      free(frame->coffsets);
-    frame->coffsets = NULL;
-  }
+  // Invalidate the cache for chunk offsets (and the paged index cache)
+  frame_index_caches_reset(frame);
   free(off_chunk);
 
   frame->len = new_frame_len;

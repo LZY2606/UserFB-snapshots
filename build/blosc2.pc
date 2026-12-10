@@ -1,0 +1,11 @@
+libdir=/usr/local/lib
+includedir=/usr/local/include
+
+Name: blosc2
+Description: A blocking, shuffling and lossless compression library
+URL: https://blosc.org/
+Version: 3.9.2.dev
+
+Requires:
+Libs: -L${libdir} -lblosc2
+Cflags: -I${includedir}

@@ -1,0 +1,385 @@
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-UuFNAk7w' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-tEFerWFY' (errno=Operation not permitted)
+In file included from /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:24:
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:172:5: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  172 |     sprintf(test_name, "[%0*d/%d] %s(", count, niter + 1, niters, name);
+      |     ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:59:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+   59 |   CUTEST_ASSERT("Missing vlmetalayer", blosc2_vlmeta_get(schunk, name, &got, &got_len) >= 0);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:62:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+   62 |   CUTEST_ASSERT("Wrong vlmetalayer content", same);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:67:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+   67 |   CUTEST_ASSERT("Wrong small vlmetalayer",
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:69:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+   69 |   CUTEST_ASSERT("Wrong large vlmetalayer", check_vlmeta(schunk, "large", data->large, LARGE_LEN) == 0);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:108:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  108 |   CUTEST_ASSERT("Error creating schunk", schunk != NULL);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:116:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  116 |   CUTEST_ASSERT("Error appending data",
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:118:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  118 |   CUTEST_ASSERT("The prefilter should run on chunk data", nprefilter > 0);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:123:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  123 |   CUTEST_ASSERT("Error decompressing", nbytes > 0);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:124:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  124 |   CUTEST_ASSERT("The postfilter should run on chunk data", npostfilter > 0);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:129:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  129 |   CUTEST_ASSERT("Error adding a vlmetalayer",
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:132:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  132 |   CUTEST_ASSERT("Error adding a vlmetalayer",
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:134:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  134 |   CUTEST_ASSERT("The prefilter ran on vlmetalayer content", nprefilter == 0);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:135:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  135 |   CUTEST_ASSERT("Wrong vlmetalayers", check_both(schunk, data) == 0);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:136:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  136 |   CUTEST_ASSERT("The postfilter ran on vlmetalayer content", npostfilter == 0);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:139:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  139 |   CUTEST_ASSERT("Error updating a vlmetalayer",
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:141:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  141 |   CUTEST_ASSERT("The prefilter ran on vlmetalayer content", nprefilter == 0);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:142:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  142 |   CUTEST_ASSERT("Wrong vlmetalayers after an update", check_both(schunk, data) == 0);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:143:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  143 |   CUTEST_ASSERT("The postfilter ran on vlmetalayer content", npostfilter == 0);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:149:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  149 |   CUTEST_ASSERT("Error copying", copy != NULL);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:150:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  150 |   CUTEST_ASSERT("Wrong vlmetalayers in a copy", check_both(copy, data) == 0);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:156:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  156 |   CUTEST_ASSERT("Error serializing", len > 0);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:161:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  161 |   CUTEST_ASSERT("Error deserializing", back != NULL);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:162:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  162 |   CUTEST_ASSERT("Wrong vlmetalayers in a serialized frame", check_both(back, data) == 0);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:179:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  179 |   CUTEST_ASSERT("Error creating a context", ctx != NULL);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:182:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  182 |   CUTEST_ASSERT("Error creating an array",
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:186:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  186 |   CUTEST_ASSERT("Error adding a vlmetalayer",
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:188:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  188 |   CUTEST_ASSERT("Error adding a vlmetalayer",
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:197:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  197 |   CUTEST_ASSERT("Error creating a context", ctx != NULL);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:200:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  200 |   CUTEST_ASSERT("Error copying an array", b2nd_copy(ctx, src, &dest) >= 0);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:201:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  201 |   CUTEST_ASSERT("The prefilter should run on the chunks of the copy", nprefilter > 0);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:203:3: warning: 'sprintf' is deprecated: This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead. [-Wdeprecated-declarations]
+  203 |   CUTEST_ASSERT("Wrong vlmetalayers in a b2nd copy", check_both(dest->sc, data) == 0);
+      |   ^
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/cutest.h:80:13: note: expanded from macro 'CUTEST_ASSERT'
+   80 |             sprintf(_cutest_error_msg, "Error: %s %s:%d", msg, __FILE__, __LINE__); \
+      |             ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/_stdio.h:278:1: note: 'sprintf' has been explicitly marked deprecated here
+  278 | __deprecated_msg("This function is provided for compatibility reasons only.  Due to security concerns inherent in the design of sprintf(3), it is highly recommended that you use snprintf(3) instead.")
+      | ^
+/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/usr/include/sys/cdefs.h:227:48: note: expanded from macro '__deprecated_msg'
+  227 |         #define __deprecated_msg(_msg) __attribute__((__deprecated__(_msg)))
+      |                                                       ^
+32 warnings generated.

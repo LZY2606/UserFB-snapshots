@@ -1,0 +1,6 @@
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ReuL8sQa' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-pcQZcndF' (errno=Operation not permitted)
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlblocks.c:11:10: fatal error: 'config.h' file not found
+   11 | #include "config.h"
+      |          ^~~~~~~~~~
+1 error generated.

@@ -1,0 +1,10 @@
+[1/8] schunk_to_buffer_alloc(params[0]) [32m[  OK  ]
+[0m[2/8] schunk_to_buffer_alloc(params[1]) [32m[  OK  ]
+[0m[3/8] schunk_to_buffer_alloc(params[2]) [32m[  OK  ]
+[0m[4/8] schunk_to_buffer_alloc(params[3]) [32m[  OK  ]
+[0m[5/8] schunk_to_buffer_alloc(params[4]) [32m[  OK  ]
+[0m[6/8] schunk_to_buffer_alloc(params[5]) [32m[  OK  ]
+[0m[7/8] schunk_to_buffer_alloc(params[6]) [32m[  OK  ]
+[0m[8/8] schunk_to_buffer_alloc(params[7]) [32m[  OK  ]
+[0m
+TEST RESULTS: 8 tests (8 ok, 0 failed)

@@ -2271,10 +2271,20 @@ static int blosc_d(
   if (memcpyed) {
     int bsize_ = leftoverblock ? chunk_nbytes % context->blocksize : bsize;
     if (!context->special_type) {
-      if (chunk_nbytes + context->header_overhead != chunk_cbytes) {
+      /* Compute in 64 bits: a corrupted nbytes can be INT32_MAX and the
+         int32 addition with header_overhead is signed overflow (UBSan). */
+      int64_t expected_cbytes = (int64_t) chunk_nbytes + context->header_overhead;
+      if (chunk_nbytes < 0 || expected_cbytes != chunk_cbytes) {
         return BLOSC2_ERROR_WRITE_BUFFER;
       }
-      if (chunk_cbytes < context->header_overhead + (nblock * context->blocksize) + bsize_) {
+      /* Same for the end of the last copied block: nblock*blocksize +
+         header_overhead + bsize_ must stay inside the chunk. */
+      int64_t copy_end;
+      if (!blosc2_checked_mul_i64_nonneg((int64_t) nblock, (int64_t) context->blocksize,
+                                         &copy_end) ||
+          !blosc2_checked_add_i64(copy_end, context->header_overhead, &copy_end) ||
+          !blosc2_checked_add_i64(copy_end, bsize_, &copy_end) ||
+          copy_end > (int64_t) chunk_cbytes) {
         /* Not enough input to copy block */
         return BLOSC2_ERROR_READ_BUFFER;
       }

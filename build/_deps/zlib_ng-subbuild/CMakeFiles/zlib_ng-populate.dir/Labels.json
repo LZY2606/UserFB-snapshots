@@ -1,0 +1,46 @@
+{
+	"sources" : 
+	[
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/_deps/zlib_ng-subbuild/CMakeFiles/zlib_ng-populate"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/_deps/zlib_ng-subbuild/CMakeFiles/zlib_ng-populate.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/_deps/zlib_ng-subbuild/CMakeFiles/zlib_ng-populate-complete.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/_deps/zlib_ng-subbuild/zlib_ng-populate-prefix/src/zlib_ng-populate-stamp/zlib_ng-populate-build.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/_deps/zlib_ng-subbuild/zlib_ng-populate-prefix/src/zlib_ng-populate-stamp/zlib_ng-populate-configure.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/_deps/zlib_ng-subbuild/zlib_ng-populate-prefix/src/zlib_ng-populate-stamp/zlib_ng-populate-download.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/_deps/zlib_ng-subbuild/zlib_ng-populate-prefix/src/zlib_ng-populate-stamp/zlib_ng-populate-install.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/_deps/zlib_ng-subbuild/zlib_ng-populate-prefix/src/zlib_ng-populate-stamp/zlib_ng-populate-mkdir.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/_deps/zlib_ng-subbuild/zlib_ng-populate-prefix/src/zlib_ng-populate-stamp/zlib_ng-populate-patch.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/_deps/zlib_ng-subbuild/zlib_ng-populate-prefix/src/zlib_ng-populate-stamp/zlib_ng-populate-test.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/_deps/zlib_ng-subbuild/zlib_ng-populate-prefix/src/zlib_ng-populate-stamp/zlib_ng-populate-update.rule"
+		}
+	],
+	"target" : 
+	{
+		"labels" : 
+		[
+			"zlib_ng-populate"
+		],
+		"name" : "zlib_ng-populate"
+	}
+}

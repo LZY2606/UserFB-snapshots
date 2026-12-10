@@ -1,0 +1,169 @@
+Test project /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build
+      Start   24: test_b2nd_get_slice_lock
+ 1/11 Test   #24: test_b2nd_get_slice_lock .........***Failed    0.01 sec
+F (ERROR: cannot fill the array)
+	Tests run: 1
+
+      Start   25: test_b2nd_multiwriter_lock
+ 2/11 Test   #25: test_b2nd_multiwriter_lock .......***Failed    0.01 sec
+F (ERROR: cannot fill the prefix)
+	Tests run: 1
+
+      Start   26: test_b2nd_set_slice_lock
+ 3/11 Test   #26: test_b2nd_set_slice_lock .........***Failed    0.01 sec
+F (ERROR: cannot open the reader handle)
+	Tests run: 1
+
+      Start  170: test_chunk_ownership
+ 4/11 Test  #170: test_chunk_ownership .............***Failed    0.01 sec
+..F (Cannot write)
+	Tests run: 3
+
+      Start  443: test_deferred_updates
+ 5/11 Test  #443: test_deferred_updates ............***Failed    4.66 sec
+........F (ERROR: set_slice failed)
+	Tests run: 9
+
+      Start  451: test_failed_read_mask
+ 6/11 Test  #451: test_failed_read_mask ............***Failed    0.01 sec
+F (Cannot create the array)
+	Tests run: 1
+
+      Start  452: test_fill_special
+ 7/11 Test  #452: test_fill_special ................***Failed    9.66 sec
+[01/72] fill_special(svalue[0], leftover_items[0], backend[0], use_dict[0]) [32m[  OK  ]
+[0m[02/72] fill_special(svalue[1], leftover_items[0], backend[0], use_dict[0]) [32m[  OK  ]
+[0m[03/72] fill_special(svalue[2], leftover_items[0], backend[0], use_dict[0]) [32m[  OK  ]
+[0m[04/72] fill_special(svalue[0], leftover_items[1], backend[0], use_dict[0]) [32m[  OK  ]
+[0m[05/72] fill_special(svalue[1], leftover_items[1], backend[0], use_dict[0]) [32m[  OK  ]
+[0m[06/72] fill_special(svalue[2], leftover_items[1], backend[0], use_dict[0]) [32m[  OK  ]
+[0m[07/72] fill_special(svalue[0], leftover_items[2], backend[0], use_dict[0]) [32m[  OK  ]
+[0m[08/72] fill_special(svalue[1], leftover_items[2], backend[0], use_dict[0]) [32m[  OK  ]
+[0m[09/72] fill_special(svalue[2], leftover_items[2], backend[0], use_dict[0]) [32m[  OK  ]
+[0m[10/72] fill_special(svalue[0], leftover_items[0], backend[1], use_dict[0]) [32m[  OK  ]
+[0m[11/72] fill_special(svalue[1], leftover_items[0], backend[1], use_dict[0]) [32m[  OK  ]
+[0m[12/72] fill_special(svalue[2], leftover_items[0], backend[1], use_dict[0]) [32m[  OK  ]
+[0m[13/72] fill_special(svalue[0], leftover_items[1], backend[1], use_dict[0]) [32m[  OK  ]
+[0m[14/72] fill_special(svalue[1], leftover_items[1], backend[1], use_dict[0]) [32m[  OK  ]
+[0m[15/72] fill_special(svalue[2], leftover_items[1], backend[1], use_dict[0]) [32m[  OK  ]
+[0m[16/72] fill_special(svalue[0], leftover_items[2], backend[1], use_dict[0]) [32m[  OK  ]
+[0m[17/72] fill_special(svalue[1], leftover_items[2], backend[1], use_dict[0]) [32m[  OK  ]
+[0m[18/72] fill_special(svalue[2], leftover_items[2], backend[1], use_dict[0]) [32m[  OK  ]
+[0m[19/72] fill_special(svalue[0], leftover_items[0], backend[2], use_dict[0]) [31m[FAILED]
+[0m[31m    Error: Wrong size for last chunk. /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_fill_special.c:131
+[0m[20/72] fill_special(svalue[1], leftover_items[0], backend[2], use_dict[0]) [31m[FAILED]
+[0m[31m    Error: Wrong size for last chunk. /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_fill_special.c:131
+[0m[21/72] fill_special(svalue[2], leftover_items[0], backend[2], use_dict[0]) [31m[FAILED]
+[0m[31m    Error: Wrong size for last chunk. /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_fill_special.c:131
+[0m[22/72] fill_special(svalue[0], leftover_items[1], backend[2], use_dict[0]) [31m[FAILED]
+[0m[31m    Error: Wrong size for last chunk. /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_fill_special.c:131
+[0m[23/72] fill_special(svalue[1], leftover_items[1], backend[2], use_dict[0]) [31m[FAILED]
+[0m[31m    Error: Wrong size for last chunk. /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_fill_special.c:131
+[0m[24/72] fill_special(svalue[2], leftover_items[1], backend[2], use_dict[0]) [31m[FAILED]
+[0m[31m    Error: Wrong size for last chunk. /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_fill_special.c:131
+[0m[25/72] fill_special(svalue[0], leftover_items[2], backend[2], use_dict[0]) [31m[FAILED]
+[0m[31m    Error: Wrong size for last chunk. /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_fill_special.c:131
+[0m[26/72] fill_special(svalue[1], leftover_items[2], backend[2], use_dict[0]) [31m[FAILED]
+[0m[31m    Error: Wrong size for last chunk. /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_fill_special.c:131
+[0m[27/72] fill_special(svalue[2], leftover_items[2], backend[2], use_dict[0]) [31m[FAILED]
+[0m[31m    Error: Wrong size for last chunk. /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_fill_special.c:131
+[0m[28/72] fill_special(svalue[0], leftover_items[0], backend[3], use_dict[0]) [32m[  OK  ]
+[0m[29/72] fill_special(svalue[1], leftover_items[0], backend[3], use_dict[0]) [32m[  OK  ]
+[0m[30/72] fill_special(svalue[2], leftover_items[0], backend[3], use_dict[0]) [32m[  OK  ]
+[0m[31/72] fill_special(svalue[0], leftover_items[1], backend[3], use_dict[0]) [32m[  OK  ]
+[0m[32/72] fill_special(svalue[1], leftover_items[1], backend[3], use_dict[0]) [32m[  OK  ]
+[0m[33/72] fill_special(svalue[2], leftover_items[1], backend[3], use_dict[0]) [32m[  OK  ]
+[0m[34/72] fill_special(svalue[0], leftover_items[2], backend[3], use_dict[0]) [32m[  OK  ]
+[0m[35/72] fill_special(svalue[1], leftover_items[2], backend[3], use_dict[0]) [32m[  OK  ]
+[0m[36/72] fill_special(svalue[2], leftover_items[2], backend[3], use_dict[0]) [32m[  OK  ]
+[0m[37/72] fill_special(svalue[0], leftover_items[0], backend[0], use_dict[1]) [32m[  OK  ]
+[0m[38/72] fill_special(svalue[1], leftover_items[0], backend[0], use_dict[1]) [32m[  OK  ]
+[0m[39/72] fill_special(svalue[2], leftover_items[0], backend[0], use_dict[1]) [32m[  OK  ]
+[0m[40/72] fill_special(svalue[0], leftover_items[1], backend[0], use_dict[1]) [32m[  OK  ]
+[0m[41/72] fill_special(svalue[1], leftover_items[1], backend[0], use_dict[1]) [32m[  OK  ]
+[0m[42/72] fill_special(svalue[2], leftover_items[1], backend[0], use_dict[1]) [32m[  OK  ]
+[0m[43/72] fill_special(svalue[0], leftover_items[2], backend[0], use_dict[1]) [32m[  OK  ]
+[0m[44/72] fill_special(svalue[1], leftover_items[2], backend[0], use_dict[1]) [32m[  OK  ]
+[0m[45/72] fill_special(svalue[2], leftover_items[2], backend[0], use_dict[1]) [32m[  OK  ]
+[0m[46/72] fill_special(svalue[0], leftover_items[0], backend[1], use_dict[1]) [32m[  OK  ]
+[0m[47/72] fill_special(svalue[1], leftover_items[0], backend[1], use_dict[1]) [32m[  OK  ]
+[0m[48/72] fill_special(svalue[2], leftover_items[0], backend[1], use_dict[1]) [32m[  OK  ]
+[0m[49/72] fill_special(svalue[0], leftover_items[1], backend[1], use_dict[1]) [32m[  OK  ]
+[0m[50/72] fill_special(svalue[1], leftover_items[1], backend[1], use_dict[1]) [32m[  OK  ]
+[0m[51/72] fill_special(svalue[2], leftover_items[1], backend[1], use_dict[1]) [32m[  OK  ]
+[0m[52/72] fill_special(svalue[0], leftover_items[2], backend[1], use_dict[1]) [32m[  OK  ]
+[0m[53/72] fill_special(svalue[1], leftover_items[2], backend[1], use_dict[1]) [32m[  OK  ]
+[0m[54/72] fill_special(svalue[2], leftover_items[2], backend[1], use_dict[1]) [32m[  OK  ]
+[0m[55/72] fill_special(svalue[0], leftover_items[0], backend[2], use_dict[1]) [31m[FAILED]
+[0m[31m    Error: Wrong size for last chunk. /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_fill_special.c:131
+[0m[56/72] fill_special(svalue[1], leftover_items[0], backend[2], use_dict[1]) [31m[FAILED]
+[0m[31m    Error: Wrong size for last chunk. /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_fill_special.c:131
+[0m[57/72] fill_special(svalue[2], leftover_items[0], backend[2], use_dict[1]) [31m[FAILED]
+[0m[31m    Error: Wrong size for last chunk. /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_fill_special.c:131
+[0m[58/72] fill_special(svalue[0], leftover_items[1], backend[2], use_dict[1]) [31m[FAILED]
+[0m[31m    Error: Wrong size for last chunk. /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_fill_special.c:131
+[0m[59/72] fill_special(svalue[1], leftover_items[1], backend[2], use_dict[1]) [31m[FAILED]
+[0m[31m    Error: Wrong size for last chunk. /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_fill_special.c:131
+[0m[60/72] fill_special(svalue[2], leftover_items[1], backend[2], use_dict[1]) [31m[FAILED]
+[0m[31m    Error: Wrong size for last chunk. /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_fill_special.c:131
+[0m[61/72] fill_special(svalue[0], leftover_items[2], backend[2], use_dict[1]) [31m[FAILED]
+[0m[31m    Error: Wrong size for last chunk. /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_fill_special.c:131
+[0m[62/72] fill_special(svalue[1], leftover_items[2], backend[2], use_dict[1]) [31m[FAILED]
+[0m[31m    Error: Wrong size for last chunk. /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_fill_special.c:131
+[0m[63/72] fill_special(svalue[2], leftover_items[2], backend[2], use_dict[1]) [31m[FAILED]
+[0m[31m    Error: Wrong size for last chunk. /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_fill_special.c:131
+[0m[64/72] fill_special(svalue[0], leftover_items[0], backend[3], use_dict[1]) [32m[  OK  ]
+[0m[65/72] fill_special(svalue[1], leftover_items[0], backend[3], use_dict[1]) [32m[  OK  ]
+[0m[66/72] fill_special(svalue[2], leftover_items[0], backend[3], use_dict[1]) [32m[  OK  ]
+[0m[67/72] fill_special(svalue[0], leftover_items[1], backend[3], use_dict[1]) [32m[  OK  ]
+[0m[68/72] fill_special(svalue[1], leftover_items[1], backend[3], use_dict[1]) [32m[  OK  ]
+[0m[69/72] fill_special(svalue[2], leftover_items[1], backend[3], use_dict[1]) [32m[  OK  ]
+[0m[70/72] fill_special(svalue[0], leftover_items[2], backend[3], use_dict[1]) [32m[  OK  ]
+[0m[71/72] fill_special(svalue[1], leftover_items[2], backend[3], use_dict[1]) [32m[  OK  ]
+[0m[72/72] fill_special(svalue[2], leftover_items[2], backend[3], use_dict[1]) [32m[  OK  ]
+[0m
+TEST RESULTS: 72 tests (54 ok, 18 failed)
+
+      Start  458: test_frame_close_error
+ 8/11 Test  #458: test_frame_close_error ...........***Failed    0.02 sec
+.F (disk b2nd_from_cbuffer failed)
+Tests run: 2
+
+      Start  883: test_growth_swmr
+ 9/11 Test  #883: test_growth_swmr .................***Failed    0.01 sec
+F (ERROR: cannot open the writer handle)
+	Tests run: 1
+
+      Start 1599: test_tmp_cache
+10/11 Test #1599: test_tmp_cache ...................***Failed    0.37 sec
+...F (Cannot create the array)
+	Tests run: 4
+
+      Start 1608: test_vlmeta_prepostfilter
+11/11 Test #1608: test_vlmeta_prepostfilter ........***Failed    0.07 sec
+[1/4] vlmeta_prepostfilter(params[0]) [32m[  OK  ]
+[0m[2/4] vlmeta_prepostfilter(params[1]) [32m[  OK  ]
+[0m[3/4] vlmeta_prepostfilter(params[2]) [31m[FAILED]
+[0m[31m    Error: Error creating an array /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:183
+[0m[4/4] vlmeta_prepostfilter(params[3]) [32m[  OK  ]
+[0m
+TEST RESULTS: 4 tests (3 ok, 1 failed)
+
+
+0% tests passed, 11 tests failed out of 11
+
+Total Test time (real) =  14.87 sec
+
+The following tests FAILED:
+	 24 - test_b2nd_get_slice_lock (Failed)
+	 25 - test_b2nd_multiwriter_lock (Failed)
+	 26 - test_b2nd_set_slice_lock (Failed)
+	170 - test_chunk_ownership (Failed)
+	443 - test_deferred_updates (Failed)
+	451 - test_failed_read_mask (Failed)
+	452 - test_fill_special (Failed)
+	458 - test_frame_close_error (Failed)
+	883 - test_growth_swmr (Failed)
+	1599 - test_tmp_cache (Failed)
+	1608 - test_vlmeta_prepostfilter (Failed)
+Errors while running CTest

@@ -66,6 +66,30 @@ typedef struct {
   bool avoid_cframe_free;   //!< Whether the cframe can be freed (false) or not (true).
   uint8_t* coffsets;        //!< Pointers to the (compressed, on-disk) chunk offsets
   bool coffsets_needs_free; //!< Whether the coffsets memory need to be freed or not.
+  /* Paged access to the offset index of a disk contiguous frame.  The offset
+     index is itself a Blosc chunk holding nchunks int64 offsets; reading its
+     whole compressed bytes at open makes the I/O traffic grow linearly with
+     the chunk count.  The fields below cache a reconstructed copy of that
+     index chunk: its header and block-start table are read once, and each
+     compressed index block is fetched through the I/O callbacks only when an
+     requested offset entry lives in it.  Reset together with @ref coffsets by
+     frame_index_caches_reset() whenever the index is rewritten or the frame
+     state is refreshed. */
+  uint8_t* oidx_buf;            //!< Reconstructed index chunk, oidx_cbytes bytes
+  int64_t oidx_pos;             //!< Absolute file position of the index chunk start
+  int32_t oidx_cbytes;          //!< Index chunk compressed size including its header
+  int32_t oidx_nbytes;          //!< Index chunk uncompressed size (nchunks * 8)
+  int32_t oidx_blocksize;       //!< Index chunk block size
+  int32_t oidx_nblocks;         //!< Number of blocks in the index chunk
+  int32_t* oidx_csize;          //!< Computed compressed size of each logical block
+  bool* oidx_block_ready;       //!< Whether each block's bytes are in oidx_buf
+  bool oidx_memcpyed;           //!< The index chunk is stored memcpyed (no bstarts)
+  bool oidx_can_page;           //!< The index is a regular block chunk the pager serves
+  bool oidx_raw_ready;          //!< The whole memcpyed index payload is in oidx_buf
+  bool oidx_meta_ready;        //!< Header and block table loaded and validated
+  int32_t oidx_header_len;      //!< Frame header length the cached meta was read with
+  int64_t oidx_data_cbytes;     //!< Frame data cbytes the cached meta was read with
+  int64_t oidx_nchunks;         //!< Chunk count the cached meta was validated against
   int64_t len;              //!< The current length of the frame in (compressed) bytes
   int64_t maxlen;           //!< The maximum length of the frame; if 0, there is no maximum
   uint32_t trailer_len;     //!< The current length of the trailer in (compressed) bytes

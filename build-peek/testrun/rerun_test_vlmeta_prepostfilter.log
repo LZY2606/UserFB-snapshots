@@ -1,0 +1,6 @@
+[1/4] vlmeta_prepostfilter(params[0]) [32m[  OK  ]
+[0m[2/4] vlmeta_prepostfilter(params[1]) [32m[  OK  ]
+[0m[3/4] vlmeta_prepostfilter(params[2]) [32m[  OK  ]
+[0m[4/4] vlmeta_prepostfilter(params[3]) [32m[  OK  ]
+[0m
+TEST RESULTS: 4 tests (4 ok, 0 failed)

@@ -1,0 +1,35 @@
+FAIL test_frame_close_error ec=1
+.F (disk b2nd_from_cbuffer failed)
+Tests run: 2
+BUILD-FAIL test_frame_lock
+BUILD-FAIL test_sframe_get_sparse
+FAIL test_getitem ec=1
+Invalid number of arguments specified.
+Expected 7 arguments but was given 1.BUILD-FAIL test_getitem_ranges
+FAIL test_deferred_updates ec=1
+........F (ERROR: set_slice failed)
+	Tests run: 9
+FAIL test_growth_swmr ec=1
+F (ERROR: cannot open the writer handle)
+	Tests run: 1
+BUILD-FAIL test_vlblocks
+FAIL test_vlmeta_prepostfilter ec=1
+[1/4] vlmeta_prepostfilter(params[0]) [32m[  OK  ]
+[0m[2/4] vlmeta_prepostfilter(params[1]) [32m[  OK  ]
+[0m[3/4] vlmeta_prepostfilter(params[2]) [31m[FAILED]
+[0m[31m    Error: Error creating an array /Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_vlmeta_prepostfilter.c:183
+[0m[4/4] vlmeta_prepostfilter(params[3]) [32m[  OK  ]
+[0m
+TEST RESULTS: 4 tests (3 ok, 1 failed)
+FAIL test_chunk_ownership ec=1
+..F (Cannot write)
+	Tests run: 3
+FAIL test_failed_read_mask ec=1
+F (Cannot create the array)
+	Tests run: 1
+FAIL test_compress_roundtrip ec=1
+Invalid number of arguments specified.
+Expected 7 arguments but was given 1.BUILD-FAIL test_check_arith
+===================
+PASS=63 FAIL=8 BUILDFAIL=5
+FAILED: test_frame_close_error(ec=1) BUILD:test_frame_lock BUILD:test_sframe_get_sparse test_getitem(ec=1) BUILD:test_getitem_ranges test_deferred_updates(ec=1) test_growth_swmr(ec=1) BUILD:test_vlblocks test_vlmeta_prepostfilter(ec=1) test_chunk_ownership(ec=1) test_failed_read_mask(ec=1) test_compress_roundtrip(ec=1) BUILD:test_check_arith

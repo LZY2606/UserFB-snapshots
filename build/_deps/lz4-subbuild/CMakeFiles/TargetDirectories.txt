@@ -1,0 +1,3 @@
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/_deps/lz4-subbuild/CMakeFiles/lz4-populate.dir
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/_deps/lz4-subbuild/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/_deps/lz4-subbuild/CMakeFiles/rebuild_cache.dir

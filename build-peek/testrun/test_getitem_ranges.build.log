@@ -1,0 +1,6 @@
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-RmE9KT9A' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-SegXheNR' (errno=Operation not permitted)
+/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/tests/test_getitem_ranges.c:13:10: fatal error: 'config.h' file not found
+   13 | #include "config.h"
+      |          ^~~~~~~~~~
+1 error generated.

@@ -1,0 +1,1 @@
+/usr/bin/clang  -std=gnu99 -D_XOPEN_SOURCE=600 -g -dynamiclib -Wl,-headerpad_max_install_names -o libblosc2_plugin_threads_codec.so -install_name @rpath/libblosc2_plugin_threads_codec.so CMakeFiles/blosc2_plugin_threads_codec.dir/plugin_threads_lib.c.o   -L/Users/lzy/pro/UserFB/workspace/C01128/attempts/20261209T232949620116Z/repo/build/blosc

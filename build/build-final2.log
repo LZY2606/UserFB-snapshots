@@ -1,0 +1,754 @@
+make: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-x6nCx9DI' (errno=Operation not permitted)
+make: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-nPfMpxRL' (errno=Operation not permitted)
+[  0%] Built target blosc2_plugin_info_null
+[  0%] Built target blosc2_plugin_info_missing
+[  1%] Built target blosc2_plugin_info_none
+[  2%] Built target blosc2_plugin_threads_filter
+[  3%] Built target lz4_static
+[ 15%] Built target libzstd_static
+[ 16%] Built target zfp
+[ 24%] Built target zlib-ng
+[ 24%] Built target blosc2_plugin_threads_codec
+[ 24%] Building C object blosc/CMakeFiles/blosc2_static.dir/frame.c.o
+[ 25%] Building C object blosc/CMakeFiles/blosc_testing.dir/blosc2.c.o
+[ 25%] Building C object blosc/CMakeFiles/blosc2_static.dir/blosc2.c.o
+[ 25%] Building C object blosc/CMakeFiles/blosc2_shared.dir/blosc2.c.o
+[ 25%] Building C object blosc/CMakeFiles/blosc2_shared.dir/schunk.c.o
+[ 25%] Building C object blosc/CMakeFiles/blosc2_static.dir/schunk.c.o
+[ 25%] Building C object blosc/CMakeFiles/blosc_testing.dir/schunk.c.o
+[ 25%] Building C object blosc/CMakeFiles/blosc2_shared.dir/frame.c.o
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-PToaUIvU' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ajPHmQGe' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-KHnqeDCo' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-YtO3euGI' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-inn5rqXP' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-WJhb8L30' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-E59LklKJ' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-hdv3koFJ' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-OHcf8zE8' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-hyBdln36' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ZQxBbvMt' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-VH0aWiDG' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-vflxuIXy' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-krxOaqI6' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-kpTjby6N' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ehnyiw2Y' (errno=Operation not permitted)
+[ 26%] Building C object blosc/CMakeFiles/blosc2_static.dir/prefetch.c.o
+[ 26%] Building C object blosc/CMakeFiles/blosc2_static.dir/sframe.c.o
+[ 27%] Building C object blosc/CMakeFiles/blosc_testing.dir/frame.c.o
+[ 27%] Building C object blosc/CMakeFiles/blosc2_shared.dir/prefetch.c.o
+[ 27%] Building C object blosc/CMakeFiles/blosc2_static.dir/b2nd.c.o
+[ 27%] Building C object blosc/CMakeFiles/blosc_testing.dir/prefetch.c.o
+[ 28%] Building C object blosc/CMakeFiles/blosc2_shared.dir/sframe.c.o
+[ 28%] Building C object blosc/CMakeFiles/blosc_testing.dir/sframe.c.o
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-oi9UUOev' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qMP5iDaF' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-gKan2gMW' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-4XSnN3UF' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-DMCM8uTd' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-GRQNJ3yX' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-KWfT7gAB' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-p3kE9wz4' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-XQlQW82C' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ZA6Q71D4' (errno=Operation not permitted)
+[ 28%] Building C object blosc/CMakeFiles/blosc_testing.dir/b2nd.c.o
+[ 28%] Building C object blosc/CMakeFiles/blosc2_shared.dir/b2nd.c.o
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-JFu1CNv9' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-IeZgCzMY' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-dE4GFK3C' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-p0C8ldV1' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-tE1eiFEQ' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-OfQf6yc6' (errno=Operation not permitted)
+[ 28%] Linking C static library libblosc2.a
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-putovHYg' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-640dhCHH' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-1TzAahaO' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-BzwUd0g9' (errno=Operation not permitted)
+[ 28%] Linking C static library libblosc_testing.a
+[ 28%] Linking C shared library libblosc2.dylib
+ar: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ZRUMFMXx' (errno=Operation not permitted)
+ar: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ZZsjUUOO' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-y4U2J9Aw' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-c0Y7h7JS' (errno=Operation not permitted)
+ranlib: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-i8mj6qIx' (errno=Operation not permitted)
+ranlib: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-QovIM6L4' (errno=Operation not permitted)
+Merging bundled dependency archives into libblosc2.a
+ar: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-G9QJN5Xd' (errno=Operation not permitted)
+ar: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-WoGGLLNo' (errno=Operation not permitted)
+[ 33%] Built target blosc2_shared
+ranlib: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-lPUq6d5i' (errno=Operation not permitted)
+ranlib: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-75haZEZy' (errno=Operation not permitted)
+libtool: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-rxoULFfv' (errno=Operation not permitted)
+libtool: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-I6mO4u3f' (errno=Operation not permitted)
+libtool: warning: 'libzstd.a(threading.c.o)' has no symbols
+[ 39%] Built target blosc_testing
+[ 39%] Linking C executable test_zfp_oversized_blockshape
+[ 39%] Linking C executable test_zfp_rate_getitem
+[ 39%] Linking C executable test_zfp_rate_getitem_cells
+[ 40%] Linking C executable test_ndlz
+[ 40%] Linking C executable test_zfp_acc_float
+[ 40%] Linking C executable test_zfp_rate_float
+[ 41%] Linking C executable test_zfp_prec_float
+ranlib: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-lN05DR1q' (errno=Operation not permitted)
+ranlib: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Of35xleP' (errno=Operation not permitted)
+[ 45%] Built target blosc2_static
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-DtG8CVF6' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-XWRdCIhx' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-fgzjrwOX' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-x5Drl2vu' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-2ualPB9g' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-stFDeycW' (errno=Operation not permitted)
+[ 45%] Linking C executable test_zfp_getcell_oversized_ndim
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ffNlawxD' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qih137Xd' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-2UbOWp5g' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-CbH3ukGe' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-HfNMdvGp' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-5vn5epWg' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-agfDVrbw' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-znY4g1Cs' (errno=Operation not permitted)
+[ 46%] Built target test_zfp_rate_getitem_cells
+[ 46%] Built target test_zfp_acc_float
+[ 46%] Built target test_zfp_rate_getitem
+[ 46%] Built target test_zfp_oversized_blockshape
+[ 46%] Built target test_ndlz
+[ 46%] Built target test_zfp_rate_float
+[ 46%] Built target test_zfp_prec_float
+[ 46%] Linking C executable test_zfp_word_alignment
+[ 46%] Linking C executable test_zfp_compress_output_len
+[ 46%] Linking C executable test_ndcell
+[ 46%] Linking C executable test_ndcell_oversized_blockshape
+[ 47%] Linking C executable test_ndmean_mean
+[ 47%] Linking C executable test_ndmean_oversized
+[ 47%] Linking C executable test_ndmean_repart
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-8OPk6feb' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-DsdFjUSN' (errno=Operation not permitted)
+[ 48%] Built target test_zfp_getcell_oversized_ndim
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-r7pBXbyG' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-nzIbVtLr' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-EztvneZe' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-7JuW7jS5' (errno=Operation not permitted)
+[ 48%] Linking C executable test_shuffle_bytedelta
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-jBogsHWE' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ErLPqGLt' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-9GFXBbzg' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-wh5v73Cm' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-tayLyCAw' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-1wbS7zSi' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-fiu5Cnm3' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-jxTSBId1' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-WpRKiSRN' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-By3LIIuY' (errno=Operation not permitted)
+[ 48%] Built target test_ndcell_oversized_blockshape
+[ 48%] Built target test_ndmean_mean
+[ 49%] Built target test_ndmean_repart
+[ 49%] Built target test_ndcell
+[ 49%] Built target test_ndmean_oversized
+[ 49%] Built target test_zfp_compress_output_len
+[ 49%] Built target test_zfp_word_alignment
+[ 49%] Linking C executable bench_shuffle_bytedelta
+[ 50%] Linking C executable test_bytedelta
+[ 50%] Linking C executable gen_b2nd_corpus
+[ 50%] Linking C executable gen_schunk_corpus
+[ 50%] Linking C executable generate_inputs_corpus
+[ 50%] Linking C executable gen_plugins_corpus
+[ 50%] Linking C executable test_int_trunc
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-o6gu2WA5' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-77h0wr59' (errno=Operation not permitted)
+[ 50%] Built target test_shuffle_bytedelta
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qX19sjXz' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-gVDnhVjI' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-fP8EaG7I' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-bD77xl1Z'clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qukScJXH' (errno=Operation not permitted)
+ (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-dI2Oy4h5' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-cCR7yWr1' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-pSUmSM5P' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-XVjz5zVu' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-mTNMHXHz' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-x7ITCg9V' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-XKEPViWC' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-VBmWI8Bm' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Pa353oCS' (errno=Operation not permitted)
+[ 50%] Linking C executable test_api
+[ 51%] Built target gen_schunk_corpus
+[ 51%] Built target gen_b2nd_corpus
+[ 51%] Built target test_bytedelta
+[ 51%] Built target bench_shuffle_bytedelta
+[ 51%] Built target generate_inputs_corpus
+[ 52%] Built target test_int_trunc
+[ 52%] Built target gen_plugins_corpus
+[ 52%] Linking C executable test_b2nd_multiwriter_lock
+[ 52%] Linking C executable test_b2nd_get_slice_lock
+[ 52%] Linking C executable test_bitshuffle_scratch
+[ 52%] Linking C executable test_b2nd_set_slice_lock
+[ 53%] Linking C executable test_bitshuffle_roundtrip
+[ 53%] Linking C executable test_blocksize_typesize
+[ 53%] Linking C executable test_bitshuffle_leftovers
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Hjg2kSm1' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-fpQpJY1X' (errno=Operation not permitted)
+[ 54%] Built target test_api
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ijSJjcWh' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-kgHoAOgD' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-VRmphEJr' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-wmLQGrZt' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-X9J9WaIF' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-pWIC859l' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-1VzOiL75' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-731JXlOh' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-hI3z448x' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Wf0bfnYk' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-YbO9LHVT' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-EEOGT583' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-WPpPMFux' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-guY78PTG' (errno=Operation not permitted)
+[ 54%] Linking C executable test_blosc1_bitshuffle_leftover
+[ 54%] Built target test_b2nd_multiwriter_lock
+[ 55%] Built target test_b2nd_set_slice_lock
+[ 55%] Built target test_bitshuffle_scratch
+[ 55%] Built target test_bitshuffle_leftovers
+[ 55%] Built target test_blocksize_typesize
+[ 55%] Built target test_bitshuffle_roundtrip
+[ 55%] Built target test_b2nd_get_slice_lock
+[ 56%] Linking C executable test_blosc1_compat
+[ 56%] Linking C executable test_blosc1_format
+[ 56%] Linking C executable test_blosclz_bounds
+[ 56%] Linking C executable test_blosclz_state
+[ 56%] Linking C executable test_checked_arith
+[ 56%] Linking C executable test_chunk_ownership
+[ 56%] Linking C executable test_change_nthreads_append
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-bmfvlQg0' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-1vBotwSh' (errno=Operation not permitted)
+[ 57%] Built target test_blosc1_bitshuffle_leftover
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-IvSAoaOM' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-VLeOjCWF' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-viCGXcFc' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-aqzhNx6w' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-m2WbBUVK' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-X602aJT1' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qBlEUIHb' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Ur779o1c' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qIVv1SaT' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-RCg3BzT6' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-M9AILmSh' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-7C7xmF4C' (errno=Operation not permitted)
+[ 57%] Building C object tests/CMakeFiles/test_compact_tail_update.dir/test_compact_tail_update.c.o
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-6VcodwVR' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-rJnhahTc' (errno=Operation not permitted)
+[ 58%] Built target test_blosclz_state
+[ 58%] Built target test_checked_arith
+[ 58%] Built target test_chunk_ownership
+[ 58%] Built target test_blosc1_format
+[ 58%] Built target test_blosc1_compat
+[ 58%] Built target test_change_nthreads_append
+[ 58%] Built target test_blosclz_bounds
+[ 59%] Linking C executable test_copy
+[ 59%] Linking C executable test_compress_roundtrip
+[ 59%] Linking C executable test_compressor
+[ 59%] Linking C executable test_contexts
+[ 59%] Linking C executable test_copy_errors
+[ 59%] Building C object tests/CMakeFiles/test_create_ctx_errors.dir/test_create_ctx_errors.c.o
+[ 59%] Building C object tests/CMakeFiles/test_deferred_updates.dir/test_deferred_updates.c.o
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-IHSuCjbW' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-cxQQTCZv' (errno=Operation not permitted)
+[ 59%] Linking C executable test_compact_tail_update
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ZiEoqmAe' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-rxaE9eYd' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-SHPr8Mwu' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-5WVj2ZN6' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-rUv1SXvQ' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-YmAoob1X' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-LjCoROH1' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-wnefcLff' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-aG19N7eR' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-W6kayRXm' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-9WEBOAzX' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-O4XDepSn' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-yfrmOZRe' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-gZzLimT5' (errno=Operation not permitted)
+[ 60%] Built target test_copy
+[ 60%] Built target test_compressor
+[ 60%] Built target test_copy_errors
+[ 60%] Built target test_compress_roundtrip
+[ 60%] Built target test_contexts
+[ 61%] Linking C executable test_create_ctx_errors
+[ 61%] Linking C executable test_deferred_updates
+[ 61%] Linking C executable test_delta_schunk
+[ 61%] Linking C executable test_delete_chunk
+[ 62%] Linking C executable test_delta
+[ 62%] Linking C executable test_dict_lz4_content
+[ 62%] Linking C executable test_dict_memcpyed
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-k5qfa544' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-x2iXedDl' (errno=Operation not permitted)
+[ 62%] Built target test_compact_tail_update
+[ 62%] Linking C executable test_dict_schunk
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-dtfOJxHG' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-7zqdCATY' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-s4SRcKSK' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-IamYMa8b' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-mMr6bwMA' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-DltFwoIL' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-p1R5X05A' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-xsfhbbEA' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-l2h0TYn8' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-PhRK7zEE' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-3lKbQiPF' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-S4bYKEuW' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-aFYIMn7A' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-hVPcXwVP' (errno=Operation not permitted)
+[ 62%] Built target test_create_ctx_errors
+[ 62%] Built target test_deferred_updates
+[ 62%] Built target test_delta_schunk
+[ 62%] Built target test_dict_lz4_content
+[ 63%] Built target test_delta
+[ 63%] Built target test_delete_chunk
+[ 63%] Built target test_dict_memcpyed
+[ 64%] Linking C executable test_empty_buffer
+[ 64%] Building C object tests/CMakeFiles/test_failed_read_mask.dir/test_failed_read_mask.c.o
+[ 64%] Linking C executable test_fill_special
+[ 64%] Linking C executable test_filters
+[ 64%] Linking C executable test_fork_threads
+[ 64%] Building C object tests/CMakeFiles/test_frame.dir/test_frame.c.o
+[ 65%] Building C object tests/CMakeFiles/test_frame_cbytes_overflow.dir/test_frame_cbytes_overflow.c.o
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-OPXDPeJm' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-KQMj2kO6' (errno=Operation not permitted)
+[ 65%] Built target test_dict_schunk
+[ 65%] Building C object tests/CMakeFiles/test_frame_chunk_header.dir/test_frame_chunk_header.c.o
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-hWB6W2lf' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ASsMzrO8' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-xoukoKGO' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-XnfeGbIX' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-AtplINCR' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-44MhkkgA' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-4lLrE2vF' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-WaArzxuQ' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-L86E9xUE' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qvN3B740' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-NyvzmTx9' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-kEnHjDmS' (errno=Operation not permitted)
+[ 65%] Built target test_empty_buffer
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-3DUucRBa' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-lW8ilIVW' (errno=Operation not permitted)
+[ 65%] Linking C executable test_failed_read_mask
+[ 65%] Building C object tests/CMakeFiles/test_frame_close_error.dir/test_frame_close_error.c.o
+[ 66%] Built target test_filters
+[ 66%] Built target test_fill_special
+[ 66%] Built target test_fork_threads
+[ 66%] Linking C executable test_frame_cbytes_overflow
+[ 66%] Linking C executable test_frame
+[ 66%] Linking C executable test_frame_copy_bad_chunk
+[ 66%] Linking C executable test_frame_decompress_chunk_cbytes
+[ 66%] Linking C executable test_frame_get_offsets
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-sFYuSSU8' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-sgbPFJjY' (errno=Operation not permitted)
+[ 66%] Linking C executable test_frame_chunk_header
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-gIadKZd0' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-UKoYM1OU' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-fPRer8o5' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-uUXpvliM' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-jaICI6PJ' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-jhqUXXxd' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-KS0Ot9cP' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-yynjkg0k' (errno=Operation not permitted)
+[ 66%] Built target test_failed_read_mask
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Zq05OE5i' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-2aCsD2py' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-G5CjJmwr' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-5NUywgD9' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-LevovHCi' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-H2rHR8H4' (errno=Operation not permitted)
+[ 67%] Linking C executable test_frame_close_error
+[ 67%] Built target test_frame
+[ 67%] Building C object tests/CMakeFiles/test_frame_lazychunk_io.dir/test_frame_lazychunk_io.c.o
+[ 67%] Built target test_frame_cbytes_overflow
+[ 67%] Built target test_frame_decompress_chunk_cbytes
+[ 68%] Built target test_frame_get_offsets
+[ 68%] Built target test_frame_copy_bad_chunk
+[ 68%] Linking C executable test_frame_lock
+[ 68%] Building C object tests/CMakeFiles/test_frame_lazychunk_malformed_cbytes.dir/test_frame_lazychunk_malformed_cbytes.c.o
+[ 68%] Building C object tests/CMakeFiles/test_frame_malformed_offsets.dir/test_frame_malformed_offsets.c.o
+[ 68%] Building C object tests/CMakeFiles/test_frame_malformed_trailer_len.dir/test_frame_malformed_trailer_len.c.o
+[ 68%] Building C object tests/CMakeFiles/test_frame_metalayer_overflow.dir/test_frame_metalayer_overflow.c.o
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-t3CuzRNn' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-BaEhnQAv' (errno=Operation not permitted)
+[ 68%] Built target test_frame_chunk_header
+[ 68%] Linking C executable test_frame_offset
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-fMk9zN8L' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-a735AYwi' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-gCCJAi2P' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-OCP3PV99' (errno=Operation not permitted)
+[ 68%] Built target test_frame_close_error
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-AqW79gg5' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-b2a1AF4D' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-wwOGLMWK' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-twGqOyjw' (errno=Operation not permitted)
+[ 68%] Linking C executable test_frame_self_chunk
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Jy6Sd56n' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-9FX8hiFN' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-3DEheH9r' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-nX9D42K1' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-mkwdd6Pm' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-L0e6iCvS' (errno=Operation not permitted)
+[ 68%] Linking C executable test_frame_lazychunk_io
+[ 68%] Built target test_frame_lock
+[ 68%] Linking C executable test_frame_malformed_offsets
+[ 68%] Linking C executable test_frame_metalayer_overflow
+[ 70%] Linking C executable test_frame_lazychunk_malformed_cbytes
+[ 70%] Linking C executable test_frame_malformed_trailer_len
+[ 70%] Linking C executable test_frame_shared_reader
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-VrZUV1Fu' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-GPT6uV6Z' (errno=Operation not permitted)
+[ 70%] Built target test_frame_offset
+[ 71%] Linking C executable test_frame_symlink
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Jymp7Exm' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-d3LmYLH5' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-04lCMSaf' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-VxNSzzrw' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-vjUwY0EI' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Jo3pFUkv' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-v7AvJY9D' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-F7izsSa7' (errno=Operation not permitted)
+[ 72%] Built target test_frame_self_chunk
+[ 72%] Built target test_frame_lazychunk_io
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-EzsOnpbC' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-S03aSfCr' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-7isO5bMx' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-YOe4i8Le' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-gqQWljd5' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-57utArsR' (errno=Operation not permitted)
+[ 72%] Building C object tests/CMakeFiles/test_frame_trailer_neg_nvlmeta.dir/test_frame_trailer_neg_nvlmeta.c.o
+[ 72%] Built target test_frame_metalayer_overflow
+[ 72%] Built target test_frame_malformed_offsets
+[ 72%] Building C object tests/CMakeFiles/test_frame_writer_handle.dir/test_frame_writer_handle.c.o
+[ 72%] Built target test_frame_lazychunk_malformed_cbytes
+[ 72%] Built target test_frame_malformed_trailer_len
+[ 72%] Linking C executable test_get_slice_buffer
+[ 72%] Linking C executable test_get_slice_buffer_lock
+[ 72%] Built target test_frame_shared_reader
+[ 73%] Linking C executable test_get_slice_nchunks
+[ 73%] Linking C executable test_getitem
+[ 73%] Linking C executable test_getitem_bytes
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Z9kSAQpF' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-iv7vpKX8' (errno=Operation not permitted)
+[ 73%] Built target test_frame_symlink
+[ 74%] Linking C executable test_getitem_delta
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-TxPuyjd2' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-cNdbBSR9' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-wTR4LjAW' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-VMn2W9Xq' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-KNpcKRXa' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-hgAcQiNu' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-fONsNomO' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-OzNYEGEg' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-enTJb2yo' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-5dDyi4UB' (errno=Operation not permitted)
+[ 74%] Linking C executable test_frame_trailer_neg_nvlmeta
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-dfbngLJS' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Yh5A38eA' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-UzR3m72I' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qYEJ2HPM' (errno=Operation not permitted)
+[ 74%] Linking C executable test_frame_writer_handle
+[ 75%] Built target test_get_slice_buffer
+[ 75%] Built target test_get_slice_nchunks
+[ 75%] Built target test_get_slice_buffer_lock
+[ 75%] Linking C executable test_getitem_overflow
+[ 75%] Built target test_getitem
+[ 75%] Built target test_getitem_bytes
+[ 75%] Linking C executable test_getitem_special_value_typesize
+[ 75%] Linking C executable test_getitem_ranges
+[ 75%] Linking C executable test_growth_swmr
+[ 76%] Linking C executable test_init_threads
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-XuknBs1p' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-arde7Qmi' (errno=Operation not permitted)
+[ 76%] Built target test_getitem_delta
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-08AQlbCT' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-wd9pDlhN' (errno=Operation not permitted)
+[ 76%] Linking C executable test_insert_chunk
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-xrnTlMQ7' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qgK3CcPY' (errno=Operation not permitted)
+[ 76%] Built target test_frame_trailer_neg_nvlmeta
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-5SyWhUjk' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-DrUzy3ru' (errno=Operation not permitted)
+[ 76%] Built target test_frame_writer_handle
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-5QYTZdiC' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-tfchD7dn' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-O92q7LvN' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-mYUDHGJu' (errno=Operation not permitted)
+[ 76%] Linking C executable test_insert_chunk_reopen
+[ 76%] Linking C executable test_lazychunk
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-46Niggpg' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-CRvZBEBN' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-fSSxDQv3' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-AhbG92h0' (errno=Operation not permitted)
+[ 76%] Built target test_getitem_overflow
+[ 77%] Built target test_getitem_special_value_typesize
+[ 77%] Built target test_getitem_ranges
+[ 77%] Linking C executable test_lazychunk_memcpyed
+[ 77%] Built target test_init_threads
+[ 77%] Built target test_growth_swmr
+[ 77%] Linking C executable test_lazychunk_typesize_threads
+[ 77%] Linking C executable test_maskout
+[ 78%] Linking C executable test_maxout
+[ 78%] Linking C executable test_mmap
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-VKrEXQjb' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-9t4Jhd06' (errno=Operation not permitted)
+[ 78%] Built target test_insert_chunk
+[ 78%] Linking C executable test_mmap_arithmetic
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-lgrsA5Bd' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qgDxnYNC' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-81JzGY9n' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-c8bAX6Ip' (errno=Operation not permitted)
+[ 78%] Built target test_insert_chunk_reopen
+[ 78%] Built target test_lazychunk
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-XIn8Xgyc' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-xFXGxngu' (errno=Operation not permitted)
+[ 78%] Linking C executable test_noinit
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-8hcaUJYJ' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-V7OdNUG5' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-gap2nfYt' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-xhHrak2Q' (errno=Operation not permitted)
+[ 78%] Linking C executable test_nolock
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ejOUB3ai' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-PL08QvHV' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-E09UgIua' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-6nBqqdoJ' (errno=Operation not permitted)
+[ 78%] Built target test_lazychunk_memcpyed
+[ 78%] Built target test_maskout
+[ 79%] Built target test_lazychunk_typesize_threads
+[ 79%] Built target test_mmap
+[ 79%] Linking C executable test_nthreads
+[ 79%] Built target test_maxout
+[ 79%] Linking C executable test_offsets_typesize
+[ 80%] Linking C executable test_plugin_info
+[ 80%] Linking C executable test_plugin_threads
+[ 80%] Linking C executable test_pool_destroy_race
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-aLjjecFS' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-sYQlARLg' (errno=Operation not permitted)
+[ 80%] Built target test_mmap_arithmetic
+[ 80%] Linking C executable test_postfilter
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-8MTebT22' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-uxrOw7rm' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-aeRZd5MQ' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-2XWDcAwW' (errno=Operation not permitted)
+[ 80%] Built target test_noinit
+[ 80%] Built target test_nolock
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ZTpMgoOC' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-RUunPGkS' (errno=Operation not permitted)
+[ 80%] Linking C executable test_prefilter
+[ 81%] Linking C executable test_prefilter_full_write
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-S7VSiNIQ' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-u3ETNNYD' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-M6O6vBmg' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-lUV7ne0u' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-IaWmxvlO' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-brODfKD5' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Div5v6Tg' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-07jp8ubv' (errno=Operation not permitted)
+[ 82%] Built target test_nthreads
+[ 82%] Built target test_plugin_info
+[ 82%] Built target test_plugin_threads
+[ 82%] Built target test_offsets_typesize
+[ 82%] Built target test_pool_destroy_race
+[ 82%] Linking C executable test_race
+[ 82%] Linking C executable test_reorder_offsets
+[ 82%] Linking C executable test_schunk
+[ 82%] Linking C executable test_run_detection
+[ 83%] Linking C executable test_reorder_offsets_negative
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-vboqcij6' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-WXUaVKZr' (errno=Operation not permitted)
+[ 84%] Built target test_postfilter
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-AzoqQH0f' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-pgDHpl93' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-0X2LUTEz' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-38yTAb43' (errno=Operation not permitted)
+[ 84%] Linking C executable test_schunk_buffer
+[ 84%] Built target test_prefilter
+[ 84%] Built target test_prefilter_full_write
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-VSrkod3a' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-UQ1x82Ff' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-2MZyIlPD' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-FSsUMFTl' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-SFPcME2k' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-BLy6DhKr' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-WyQI5Buc' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-blfj6Oa0' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-prtbjE5d' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-SplqdFJf' (errno=Operation not permitted)
+[ 85%] Linking C executable test_schunk_get_sparse
+[ 85%] Building C object tests/CMakeFiles/test_schunk_frame.dir/test_schunk_frame.c.o
+[ 85%] Built target test_run_detection
+[ 85%] Built target test_schunk
+[ 85%] Built target test_race
+[ 85%] Built target test_reorder_offsets
+[ 85%] Built target test_reorder_offsets_negative
+[ 85%] Linking C executable test_schunk_negative_index
+[ 85%] Linking C executable test_schunk_min_header_chunk
+[ 85%] Linking C executable test_schunk_large_typesize
+[ 85%] Linking C executable test_schunk_header
+[ 85%] Building C object tests/CMakeFiles/test_schunk_slice_chunksize.dir/test_schunk_slice_chunksize.c.o
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Q0FCT2ka' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-8XzdQaAp' (errno=Operation not permitted)
+[ 86%] Built target test_schunk_buffer
+[ 86%] Linking C executable test_schunk_to_buffer_alloc
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-fYnIJ8Q5' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-9llTjGuv' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-lmAvlkFW' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-A30yhnZB' (errno=Operation not permitted)
+[ 86%] Built target test_schunk_get_sparse
+[ 86%] Linking C executable test_schunk_frame
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-DRncXbWD' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-bV81q5YL' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-57Lv3tv2' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-yDlS9PGl' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-dCPYdywD' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-04R0xK7g' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-IkOS3daK' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-oSonPZgF' (errno=Operation not permitted)
+[ 86%] Linking C executable test_schunk_to_buffer_filters
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-05jgzOK9' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-hwsMvvyv' (errno=Operation not permitted)
+[ 86%] Built target test_schunk_header
+[ 87%] Built target test_schunk_min_header_chunk
+[ 87%] Built target test_schunk_negative_index
+[ 87%] Built target test_schunk_large_typesize
+[ 87%] Linking C executable test_schunk_slice_chunksize
+[ 88%] Linking C executable test_serial_scratch
+[ 88%] Linking C executable test_set_slice_buffer
+[ 88%] Building C object tests/CMakeFiles/test_sframe.dir/test_sframe.c.o
+[ 88%] Linking C executable test_sframe_lazychunk
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-zAXI5X5d' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-e0iO8EI1' (errno=Operation not permitted)
+[ 89%] Built target test_schunk_to_buffer_alloc
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-rBchnODM' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-nGbTZ2Nx' (errno=Operation not permitted)
+[ 89%] Building C object tests/CMakeFiles/test_sframe_special_eviction.dir/test_sframe_special_eviction.c.o
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Igtzv9Ow' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-5LEfyRGr' (errno=Operation not permitted)
+[ 89%] Built target test_schunk_frame
+[ 90%] Linking C executable test_shared_pool
+[ 90%] Built target test_schunk_to_buffer_filters
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-30pDisCw' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-YpFCOEtC' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-LfiBySbQ' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-erGGDxer' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-zNXjvmsi' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-AfQqAy22' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-nnyyBDON' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-o1XarqLW' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-bJB7HPM7' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-LeJl41Gg' (errno=Operation not permitted)
+[ 90%] Linking C executable test_shared_thread_pool
+[ 90%] Built target test_schunk_slice_chunksize
+[ 90%] Built target test_serial_scratch
+[ 90%] Built target test_set_slice_buffer
+[ 91%] Built target test_sframe_lazychunk
+[ 91%] Linking C executable test_sframe
+[ 92%] Linking C executable test_shuffle_init_threads
+[ 92%] Linking C executable test_shuffle_roundtrip
+[ 92%] Linking C executable test_shuffle_roundtrip_generic
+[ 92%] Linking C executable test_shuffle_roundtrip_neon
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-jdzv0i2Y' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-t788AGoZ' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-eDKPseHz' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-lDT5MSD4' (errno=Operation not permitted)
+[ 92%] Linking C executable test_sframe_special_eviction
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-LJMmy15V' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-E0Rxuylj' (errno=Operation not permitted)
+[ 92%] Built target test_shared_pool
+[ 92%] Built target test_shared_thread_pool
+[ 92%] Linking C executable test_small_chunks
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-i3YgmaMa' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-A07pY9FL' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-SQquSnWZ' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-CuTNZZ03' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-EQ7ghDh2' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-gFz8Hizu' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-oAWkY3ip' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-MG789SVa' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-4Xq3jEDH' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-6L4I5cKR' (errno=Operation not permitted)
+[ 93%] Linking C executable test_special_chunk_copy
+[ 94%] Built target test_shuffle_roundtrip_neon
+[ 94%] Built target test_shuffle_roundtrip_generic
+[ 94%] Built target test_shuffle_init_threads
+[ 94%] Built target test_sframe
+[ 94%] Built target test_shuffle_roundtrip
+[ 94%] Linking C executable test_special_value_cbytes_srcsize
+[ 94%] Linking C executable test_special_zero_nonmultiple
+[ 94%] Linking C executable test_split_blocksize
+[ 95%] Linking C executable test_stdio_validation
+[ 95%] Linking C executable test_stale_sframe
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-7lb1YNk8' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-7M9DeQH2' (errno=Operation not permitted)
+[ 95%] Built target test_sframe_special_eviction
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-7J6gDlnI' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-yWxjpks5' (errno=Operation not permitted)
+[ 95%] Linking C executable test_tmp_cache
+[ 95%] Built target test_small_chunks
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-85LP2cax' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-riq4VoDu' (errno=Operation not permitted)
+[ 95%] Linking C executable test_udio
+[ 95%] Built target test_special_chunk_copy
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-NN2txUVT' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Hy8ImoIW' (errno=Operation not permitted)
+[ 96%] Linking C executable test_update_chunk
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-wbPfIbuZ' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-iL7VWXf2' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-WtgdHCfT' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-nVeVgscs' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-FCgnf46A' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-MXo1ikDR' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-JR4B1O4N' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-PDGdjlPy' (errno=Operation not permitted)
+[ 96%] Built target test_special_value_cbytes_srcsize
+[ 96%] Built target test_stdio_validation
+[ 96%] Built target test_stale_sframe
+[ 97%] Built target test_special_zero_nonmultiple
+[ 97%] Built target test_split_blocksize
+[ 97%] Linking C executable test_urcodecs
+[ 98%] Linking C executable test_urfilters
+[ 98%] Linking C executable test_vl_block_overflow
+[ 98%] Linking C executable test_urfilter_delta
+[ 98%] Building C object tests/CMakeFiles/test_variable_chunks.dir/test_variable_chunks.c.o
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-iqX1WNoI' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ia4DHO8R' (errno=Operation not permitted)
+[ 98%] Built target test_tmp_cache
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-DoQaWnpn' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-BUujGfIs' (errno=Operation not permitted)
+[ 98%] Built target test_udio
+[ 98%] Building C object tests/CMakeFiles/test_vlblocks.dir/test_vlblocks.c.o
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-cToerARq' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-1fhNEXnv' (errno=Operation not permitted)
+[ 98%] Linking C executable test_vlmeta_prepostfilter
+[ 98%] Built target test_update_chunk
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-kZShIPAJ' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-vK2Qculk' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-lwhwrxLx' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-rd6Ml4Ec' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-9G47UCwt' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-F5ZGl4lM' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-MSgBq3nV' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-TGCJFjfZ' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-BzjruHpd' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-nJy5FOzI' (errno=Operation not permitted)
+[ 98%] Linking C executable test_zero_runlen
+[ 98%] Built target test_urcodecs
+[ 99%] Built target test_vl_block_overflow
+[ 99%] Built target test_urfilters
+[ 99%] Built target test_urfilter_delta
+[ 99%] Linking C executable test_variable_chunks
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-X8eWHESp' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-XoZmKeBN' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-asQL6sZH' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-rYDK7Px4' (errno=Operation not permitted)
+[ 99%] Linking C executable test_vlblocks
+[ 99%] Built target test_vlmeta_prepostfilter
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-huAUsrcv' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-GSTNKEU6' (errno=Operation not permitted)
+[100%] Built target test_zero_runlen
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-AuykNT2Y' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-KNyf0NBN' (errno=Operation not permitted)
+[100%] Built target test_variable_chunks
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-0qBb6RmN' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-p61gI1LZ' (errno=Operation not permitted)
+[100%] Built target test_vlblocks

@@ -1,0 +1,8 @@
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-CFainFmm' (errno=Operation not permitted)
+clang: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-gf0Kp8Fz' (errno=Operation not permitted)
+Undefined symbols for architecture arm64:
+  "_blosc2_test_arm_open_race", referenced from:
+      _test_open_race_deterministic in test_frame_lock-3eb5c9.o
+      _test_open_race_deterministic in test_frame_lock-3eb5c9.o
+ld: symbol(s) not found for architecture arm64
+clang: error: linker command failed with exit code 1 (use -v to see invocation)
