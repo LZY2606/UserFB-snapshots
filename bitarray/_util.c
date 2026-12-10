@@ -2219,24 +2219,52 @@ untouched.  Use `sc_encode()` for compressing (encoding).");
 
 /* --------------------------- run-length codec ------------------------ */
 
-static Py_ssize_t
-rl_find(bitarrayobject *a, int vi, Py_ssize_t start)
+/* Reverse the order of the 8 bits in b. */
+static inline unsigned char
+rl_rev8(unsigned char b)
 {
-    PyObject *res;
-    Py_ssize_t index;
+    b = (unsigned char) ((b >> 4) | (b << 4));
+    b = (unsigned char) (((b & 0xcc) >> 2) | ((b & 0x33) << 2));
+    b = (unsigned char) (((b & 0xaa) >> 1) | ((b & 0x55) << 1));
+    return b;
+}
 
-    assert(vi == 0 || vi == 1);
-    assert(0 <= start && start <= a->nbits);
+/* Return the index of the least significant set bit of x (x != 0). */
+static inline int
+rl_ctz64(uint64_t x)
+{
+#if defined(__clang__) || defined(__GNUC__)
+    return __builtin_ctzll((unsigned long long) x);
+#else
+    int n = 0;
+    while ((x & 1) == 0) {
+        x >>= 1;
+        n++;
+    }
+    return n;
+#endif
+}
 
-    /* bitarray.find(a, vi, start) */
-    res = PyObject_CallMethod((PyObject *) bitarray_type, "find", "Oin",
-                              (PyObject *) a, vi, start);
-    if (res == NULL)
+/* Ensure that at least `extra` bytes can be written at offset `len` in
+   the bytes object referenced by *out.  The object may be reallocated,
+   so *str is updated.  Return 0 on success, -1 on error. */
+static int
+rl_reserve(PyObject **out, char **str, Py_ssize_t len, int extra)
+{
+    Py_ssize_t allocated = PyBytes_GET_SIZE(*out);
+
+    if (allocated - len >= extra)
+        return 0;
+
+    if (allocated > PY_SSIZE_T_MAX - ALLOC_SIZE) {
+        PyErr_SetString(PyExc_OverflowError,
+                        "run-length encoding too large");
         return -1;
-
-    index = PyLong_AsSsize_t(res);
-    Py_DECREF(res);
-    return index;
+    }
+    if (_PyBytes_Resize(out, allocated + ALLOC_SIZE) < 0)
+        return -1;
+    *str = PyBytes_AS_STRING(*out);
+    return 0;
 }
 
 /* Encode bitarray `a` into the bytes object referenced by `*out`.
@@ -2245,44 +2273,90 @@ rl_find(bitarrayobject *a, int vi, Py_ssize_t start)
 static Py_ssize_t
 rl_encode_lock_held(bitarrayobject *a, PyObject **out)
 {
-    char *str;                          /* output buffer */
-    Py_ssize_t len = 0;                 /* bytes written into output buffer */
-    Py_ssize_t start = 0;               /* start index */
-    int vi = a->nbits && getbit(a, 0);  /* current bit value */
+    char *str = PyBytes_AS_STRING(*out);  /* output buffer */
+    Py_ssize_t len = 0;                  /* bytes written into output */
+    const Py_ssize_t nbits = a->nbits;
+    const int be = IS_BE(a);
+    const char *base = a->ob_item;
+    int vi = nbits ? getbit(a, 0) : 0;   /* current (first) bit value */
+    Py_ssize_t start = 0;                 /* start index of current run */
+    Py_ssize_t P = 0;                     /* start of current 64-bit chunk */
+    uint64_t prev_last = 0;               /* last bit of previous chunk */
 
-    str = PyBytes_AS_STRING(*out);
+    /* write RL header: ASCII '0'/'1' for the first bit, then nbits */
+    str[len++] = (char) ('0' + vi);                /* first bit */
+    len += uleb128_encode(str + len, a->nbits);     /* nbits */
 
-    /* write RL header */
-    str[len++] = (char) '0' + vi;                /* first bit */
-    len += uleb128_encode(str + len, a->nbits);  /* nbits */
+    if (nbits == 0)
+        return len;
 
-    while (start < a->nbits) {
-        Py_ssize_t allocated = PyBytes_GET_SIZE(*out);
-        Py_ssize_t stop = rl_find(a, !vi, start);
+    /* The body consists of the ULEB128 lengths of the alternating runs.
+       Run boundaries are exactly the positions t (1 <= t < nbits) where
+       two adjacent logical bits differ.  Enumerating those boundaries
+       directly from the storage buffer in 64-bit chunks avoids the
+       per-run bitarray.find() Python method dispatch used previously.
 
-        if (stop < 0) {
-            if (PyErr_Occurred())
-                return -1;
-            stop = a->nbits;
+       For each chunk we assemble a word W whose bit k represents logical
+       bit P+k (least significant bit first), independent of the host
+       byte order.  For big-endian bitarrays the bits within every
+       storage byte are reversed, because logical bits are stored
+       MSB-first within a byte.  In `W ^ (W >> 1)`, set bit k marks an
+       internal boundary between logical bits P+k and P+k+1. */
+    while (P < nbits) {
+        Py_ssize_t r = nbits - P;         /* valid bits in this chunk */
+        unsigned int nbytes, j;
+        uint64_t w = 0, d;
+
+        if (r > 64)
+            r = 64;
+        nbytes = (unsigned int) ((r + 7) / 8);
+
+        for (j = 0; j < nbytes; j++) {
+            unsigned char b =
+                (unsigned char) base[(P >> 3) + (Py_ssize_t) j];
+            if (be)
+                b = rl_rev8(b);
+            w |= (uint64_t) b << (8 * j);
         }
 
-        if (allocated - 10 < len) {
-            if (allocated > PY_SSIZE_T_MAX - ALLOC_SIZE) {
-                PyErr_SetString(PyExc_OverflowError,
-                                "run-length encoding too large");
+        if (r < 64)
+            w &= (1ULL << r) - 1;         /* discard pad/absent bits */
+
+        /* boundary between the previous chunk and this one, at index P */
+        if (P > 0 && (int) (w & 1) != (int) prev_last) {
+            if (rl_reserve(out, &str, len, 10) < 0)
                 return -1;
-            }
-            if (_PyBytes_Resize(out, allocated + ALLOC_SIZE) < 0)
-                return -1;
-            str = PyBytes_AS_STRING(*out);
+            len += uleb128_encode(str + len, P - start);
+            start = P;
         }
 
-        assert(start < stop && stop <= a->nbits);
-        len += uleb128_encode(str + len, stop - start);
+        /* internal boundaries: marker bit k corresponds to t = P+k+1 */
+        d = w ^ (w >> 1);
+        if (r < 64)
+            d &= (1ULL << (r - 1)) - 1;   /* markers k = 0 .. r-2 */
+        else
+            d &= 0x7fffffffffffffffULL;   /* drop spurious marker at bit 63 */
 
-        start = stop;
-        vi = !vi;
+        while (d) {
+            int k = rl_ctz64(d);
+            Py_ssize_t t = P + k + 1;
+
+            if (rl_reserve(out, &str, len, 10) < 0)
+                return -1;
+            len += uleb128_encode(str + len, t - start);
+
+            start = t;
+            d &= d - 1;
+        }
+
+        prev_last = (uint64_t) ((w >> (r - 1)) & 1);
+        P += r;
     }
+
+    /* length of the final run [start, nbits) */
+    if (rl_reserve(out, &str, len, 10) < 0)
+        return -1;
+    len += uleb128_encode(str + len, nbits - start);
 
     return len;
 }
@@ -2373,6 +2447,164 @@ rl_decode_core(bitarrayobject *a, PyObject *iter, int vi)
     return 0;
 }
 
+/* Decode one ULEB128 integer from the contiguous byte buffer p[0..n),
+   advancing *pos.  On truncation raise StopIteration and on overflow
+   raise OverflowError, matching uleb128_decode()/next_char(). */
+static Py_ssize_t
+rl_uleb_from_bytes(const unsigned char *p, Py_ssize_t n, Py_ssize_t *pos)
+{
+    Py_ssize_t i = 0;
+    int shift = 0;
+
+    while (1) {
+        int c;
+
+        if (*pos >= n) {
+            PyErr_SetString(PyExc_StopIteration, "unexpected end of stream");
+            return -1;
+        }
+        c = p[(*pos)++];
+
+        if ((c & 0x7f) > (PY_SSIZE_T_MAX >> shift))
+            goto overflow;
+
+        i |= ((Py_ssize_t) (c & 0x7f)) << shift;
+        if ((c & 0x80) == 0)
+            return i;
+
+        if (shift + 7 >= 8 * (int) sizeof(Py_ssize_t) - 1)
+            goto overflow;
+
+        shift += 7;
+    }
+
+ overflow:
+    PyErr_SetString(PyExc_OverflowError,
+                    "ULEB128 value does not fit in Py_ssize_t");
+    return -1;
+}
+
+/* Set logical bits [a, b) of bitarray `self` to 1 using contiguous
+   byte masks (and memset for full bytes).  This is the same
+   endian-aware operation as set_span_1(), but inlined into the RL
+   decode hot loop and without debug asserts.  The destination buffer
+   is zero-initialized, so only runs with value 1 need writing. */
+static inline void
+rl_fill_ones(bitarrayobject *self, Py_ssize_t a, Py_ssize_t b)
+{
+    unsigned char *buf = (unsigned char *) self->ob_item;
+    const int be = IS_BE(self);
+    const Py_ssize_t ba = a >> 3;            /* byte containing bit a */
+    const Py_ssize_t bb = (b - 1) >> 3;      /* byte containing bit b-1 */
+    const int sa = (int) (a & 7);            /* first logical offset in ba */
+    const int sb = (int) ((b - 1) & 7) + 1; /* bits used in byte bb */
+
+    if (ba == bb) {
+        /* the whole span lies in a single storage byte */
+        unsigned int m;
+        if (be)
+            m = (0xffu >> sa) & (0xffu << (8 - sb));
+        else
+            m = ((1u << sb) - 1u) & ~((1u << sa) - 1u);
+        buf[ba] = (unsigned char) (buf[ba] | (unsigned char) m);
+    }
+    else {
+        /* partial first byte: logical offsets [sa, 8) */
+        buf[ba] |= (unsigned char) (be ? (0xffu >> sa)
+                                        : (0xffu << sa));
+        /* fully covered bytes */
+        if (bb - ba > 1)
+            memset(buf + ba + 1, 0xff, (size_t) (bb - ba - 1));
+        /* partial last byte: logical offsets [0, sb) */
+        buf[bb] |= (unsigned char) (be ? (0xffu << (8 - sb))
+                                        : ((1u << sb) - 1u));
+    }
+}
+
+/* Decode an RL stream from a contiguous byte buffer (bytes, bytearray,
+   or a byte-format memoryview).  The parse and all error messages are
+   identical to the iterator-based rl_decode_header()/rl_decode_core(). */
+static bitarrayobject *
+rl_decode_buffer(const Py_buffer *view, PyObject *endian)
+{
+    const unsigned char *p = (const unsigned char *) view->buf;
+    const Py_ssize_t blen = view->len;
+    Py_ssize_t pos = 1;
+    Py_ssize_t nbits, i = 0, nrun;
+    const unsigned char *q, *end;
+    int vi, c;
+    bitarrayobject *a;
+
+    if (blen < 1) {
+        PyErr_SetString(PyExc_StopIteration, "unexpected end of stream");
+        return NULL;
+    }
+
+    c = p[0];
+    if (c != '0' && c != '1') {
+        PyErr_Format(PyExc_ValueError, "invalid first bit: 0x%02x", c);
+        return NULL;
+    }
+    vi = c - '0';
+
+    /* nbits uses the general ULEB reader (its encoding is a few bytes) */
+    if ((nbits = rl_uleb_from_bytes(p, blen, &pos)) < 0)
+        return NULL;
+
+    a = new_bitarray(nbits, endian, 0);
+    if (a == NULL)
+        return NULL;
+
+    q = p + pos;
+    end = p + blen;
+
+    while (i < nbits) {
+        /* Decode one run length.  In the workloads here nearly all run
+           lengths fit in a single terminal ULEB128 byte (< 0x80); the
+           general reader is only used for multi-byte encodings. */
+        if (q >= end) {
+            PyErr_SetString(PyExc_StopIteration, "unexpected end of stream");
+            goto error;
+        }
+        c = *q;
+        if ((c & 0x80) == 0) {
+            q++;
+            nrun = c;
+        }
+        else {
+            pos = (Py_ssize_t) (q - p);
+            nrun = rl_uleb_from_bytes(p, blen, &pos);
+            if (nrun < 0)
+                goto error;
+            q = p + pos;
+        }
+
+        if (nrun == 0) {
+            PyErr_SetString(PyExc_ValueError, "run length cannot be zero");
+            goto error;
+        }
+
+        if (nrun > nbits - i) {
+            PyErr_Format(PyExc_ValueError,
+                         "run length %zd exceeds remaining length %zd",
+                         nrun, nbits - i);
+            goto error;
+        }
+
+        if (vi)
+            rl_fill_ones(a, i, i + nrun);
+
+        i += nrun;
+        vi = !vi;
+    }
+
+    return a;
+
+ error:
+    Py_XDECREF((PyObject *) a);
+    return NULL;
+}
+
 static PyObject *
 rl_decode(PyObject *module, PyObject *args, PyObject *kwds)
 {
@@ -2381,10 +2613,32 @@ rl_decode(PyObject *module, PyObject *args, PyObject *kwds)
     bitarrayobject *a = NULL;
     Py_ssize_t nbits;
     int vi;
+    Py_buffer view;
 
     if (!PyArg_ParseTupleAndKeywords(args, kwds, "O|O:rl_decode", kwlist,
                                      &obj, &endian))
         return NULL;
+
+    /* Fast path for contiguous byte buffers.  Lists of integers and
+       arbitrary iterators (including iter(bytes)) do not expose a
+       byte buffer and fall through to the generic iterator path, which
+       also preserves the exact stream-position semantics. */
+    if (PyObject_GetBuffer(obj, &view,
+                           PyBUF_CONTIG_RO | PyBUF_FORMAT) == 0) {
+        if (view.itemsize == 1 &&
+            (view.format == NULL ||
+             (view.format[0] == 'B' && view.format[1] == '\0'))) {
+            a = rl_decode_buffer(&view, endian);
+            PyBuffer_Release(&view);
+            return (PyObject *) a;
+        }
+        PyBuffer_Release(&view);
+    }
+    else {
+        /* Not a buffer (or the request is unsupported); the iterator
+           path below produces the canonical error for non-iterables. */
+        PyErr_Clear();
+    }
 
     iter = PyObject_GetIter(obj);
     if (iter == NULL)
