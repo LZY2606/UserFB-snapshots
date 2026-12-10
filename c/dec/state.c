@@ -15,6 +15,11 @@
 extern "C" {
 #endif
 
+/* Huffman tree storage above this many slots (a "bulk" metablock) is
+   allocated exactly; small ones (flush-per-event streams) get a little slack
+   so consecutive metablocks can reuse the storage. */
+#define kBulkTableLimit 16384u
+
 #ifdef BROTLI_REPORTING
 /* When BROTLI_REPORTING is defined extra reporting module have to be linked. */
 void BrotliDecoderOnStart(const BrotliDecoderState* s);
@@ -69,19 +74,29 @@ BROTLI_BOOL BrotliDecoderStateInit(BrotliDecoderState* s,
   s->ringbuffer_size = 0;
   s->new_ringbuffer_size = 0;
   s->ringbuffer_mask = 0;
+  s->ringbuffer_capacity = 0;
 
   s->context_map = NULL;
   s->context_modes = NULL;
   s->dist_context_map = NULL;
+  s->context_map_capacity = 0;
+  s->dist_context_map_capacity = 0;
+  s->context_modes_capacity = 0;
   s->context_map_slice = NULL;
   s->dist_context_map_slice = NULL;
 
   s->literal_hgroup.codes = NULL;
   s->literal_hgroup.htrees = NULL;
+  s->literal_hgroup.num_htrees_capacity = 0;
+  s->literal_hgroup.codes_capacity = 0;
   s->insert_copy_hgroup.codes = NULL;
   s->insert_copy_hgroup.htrees = NULL;
+  s->insert_copy_hgroup.num_htrees_capacity = 0;
+  s->insert_copy_hgroup.codes_capacity = 0;
   s->distance_hgroup.codes = NULL;
   s->distance_hgroup.htrees = NULL;
+  s->distance_hgroup.num_htrees_capacity = 0;
+  s->distance_hgroup.codes_capacity = 0;
 
   s->is_last_metablock = 0;
   s->is_uncompressed = 0;
@@ -127,9 +142,8 @@ void BrotliDecoderStateMetablockBegin(BrotliDecoderState* s) {
   s->block_type_rb[3] = 0;
   s->block_type_rb[4] = 1;
   s->block_type_rb[5] = 0;
-  s->context_map = NULL;
-  s->context_modes = NULL;
-  s->dist_context_map = NULL;
+  /* Note: context buffers and Huffman tree group storage from a previous
+     metablock are kept for reuse; only the "live" pointers are reset. */
   s->context_map_slice = NULL;
   s->literal_htree = NULL;
   s->dist_context_map_slice = NULL;
@@ -138,13 +152,20 @@ void BrotliDecoderStateMetablockBegin(BrotliDecoderState* s) {
 }
 
 void BrotliDecoderStateCleanupAfterMetablock(BrotliDecoderState* s) {
-  BROTLI_DECODER_FREE(s, s->context_modes);
-  BROTLI_DECODER_FREE(s, s->context_map);
-  BROTLI_DECODER_FREE(s, s->dist_context_map);
+  /* Buffers from the finished metablock are deliberately not released: the
+     next metablock of a flush-per-event stream asks for buffers of the very
+     same (small) size, and only a metablock that needs a bigger capacity
+     causes a reallocation. Everything is released by
+     BrotliDecoderStateCleanup. */
+  s->context_map_slice = NULL;
+  s->dist_context_map_slice = NULL;
+  s->literal_htree = NULL;
 }
 
 void BrotliDecoderStateCleanup(BrotliDecoderState* s) {
-  BrotliDecoderStateCleanupAfterMetablock(s);
+  BROTLI_DECODER_FREE(s, s->context_modes);
+  BROTLI_DECODER_FREE(s, s->context_map);
+  BROTLI_DECODER_FREE(s, s->dist_context_map);
   BROTLI_DECODER_FREE(s, s->literal_hgroup.htrees);
   BROTLI_DECODER_FREE(s, s->insert_copy_hgroup.htrees);
   BROTLI_DECODER_FREE(s, s->distance_hgroup.htrees);
@@ -166,23 +187,47 @@ BROTLI_BOOL BrotliDecoderHuffmanTreeGroupInit(BrotliDecoderState* s,
      a wee bigger than required in several cases (especially for alphabets with
      less than 16 symbols). */
   const size_t max_table_size = alphabet_size_limit + 376;
-  const size_t code_size = sizeof(HuffmanCode) * ntrees * max_table_size;
-  const size_t htree_size = sizeof(HuffmanCode*) * ntrees;
   HuffmanCode** p;
-  if (group->htrees != NULL && ntrees <= group->num_htrees) {
+  /* Tables are rebuilt for every metablock, so a metablock might need more
+     trees or longer codes than the previous one. Reuse the existing storage
+     only if this metablock's tables are guaranteed to fit. The distance
+     alphabet varies slightly from metablock to metablock in flush-per-event
+     streams, so small allocations are rounded up a little to avoid an
+     allocation per event; large tables (bulk streams) are allocated exactly,
+     which keeps peak memory tight. */
+  if (group->htrees != NULL && ntrees <= group->num_htrees_capacity &&
+      (uint32_t)ntrees * (uint32_t)max_table_size <= group->codes_capacity) {
     group->alphabet_size_max = (uint16_t)alphabet_size_max;
     group->alphabet_size_limit = (uint16_t)alphabet_size_limit;
     group->num_htrees = (uint16_t)ntrees;
     return BROTLI_TRUE;
   }
   BROTLI_DECODER_FREE(s, group->htrees);
-  /* Pointer alignment is, hopefully, wider than sizeof(HuffmanCode). */
-  p = (HuffmanCode**)BROTLI_DECODER_ALLOC(s, code_size + htree_size);
-  group->alphabet_size_max = (uint16_t)alphabet_size_max;
-  group->alphabet_size_limit = (uint16_t)alphabet_size_limit;
-  group->num_htrees = (uint16_t)ntrees;
-  group->htrees = p;
-  group->codes = p ? (HuffmanCode*)(&p[ntrees]) : NULL;
+  {
+    const uint32_t wanted = (uint32_t)(ntrees * max_table_size);
+    size_t alloc_tables = wanted;
+    size_t alloc_bytes;
+    if (wanted <= kBulkTableLimit) {
+      /* +25%, rounded to 64 slots (mirrors the ring buffer policy for the
+         many-tiny-metablock regime). */
+      size_t grown = wanted + (wanted >> 2);
+      grown = (grown + 63) & ~(size_t)63;
+      if (grown < wanted + 64) grown = wanted + 64;
+      if (grown > (size_t)kBulkTableLimit) grown = kBulkTableLimit;
+      if (grown > wanted) alloc_tables = grown;
+    }
+    alloc_bytes = sizeof(size_t) * (size_t)ntrees +
+                  sizeof(HuffmanCode) * alloc_tables;
+    /* Pointer alignment is, hopefully, wider than sizeof(HuffmanCode). */
+    p = (HuffmanCode**)BROTLI_DECODER_ALLOC(s, alloc_bytes);
+    group->alphabet_size_max = (uint16_t)alphabet_size_max;
+    group->alphabet_size_limit = (uint16_t)alphabet_size_limit;
+    group->num_htrees = (uint16_t)ntrees;
+    group->num_htrees_capacity = p ? (uint16_t)ntrees : 0;
+    group->codes_capacity = p ? (uint32_t)alloc_tables : 0;
+    group->htrees = p;
+    group->codes = p ? (HuffmanCode*)(&p[ntrees]) : NULL;
+  }
   return !!p;
 }
 

@@ -337,6 +337,11 @@ struct BrotliDecoderStateStruct {
   BrotliRunningReadBlockLengthState substate_read_block_length;
 
   int new_ringbuffer_size;
+  /* Capacity of the current ring buffer allocation (bytes, excluding slack).
+     With the "canny" strategy the buffer is grown on demand; as long as a
+     later metablock still fits in the current allocation it is kept as-is,
+     instead of being freed and re-allocated with the very same size. */
+  int ringbuffer_capacity;
   /* TODO(eustas): +4 bytes padding */
 
   unsigned int is_last_metablock : 1;
@@ -352,6 +357,13 @@ struct BrotliDecoderStateStruct {
   brotli_reg_t num_literal_htrees;
   uint8_t* context_map;
   uint8_t* context_modes;
+  /* Capacities of the per-metablock context buffers (0 if not allocated).
+     Consecutive metablocks of a flush-per-event stream request the very same
+     tiny buffers, so they are retained between metablocks and only replaced
+     when a larger capacity is needed. */
+  brotli_reg_t context_map_capacity;
+  brotli_reg_t dist_context_map_capacity;
+  brotli_reg_t context_modes_capacity;
 
   BrotliSharedDictionary* dictionary;
   BrotliDecoderCompoundDictionary* compound_dictionary;

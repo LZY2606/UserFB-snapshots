@@ -111,6 +111,11 @@ typedef struct {
   uint16_t alphabet_size_max;
   uint16_t alphabet_size_limit;
   uint16_t num_htrees;
+  /* Capacities of the current allocation. A metablock may reuse the buffers
+     only if its `num_htrees * (alphabet_size_limit + 376)` table budget fits
+     in |codes_capacity| and `num_htrees` fits in |num_htrees_capacity|. */
+  uint16_t num_htrees_capacity;
+  uint32_t codes_capacity;
 } HuffmanTreeGroup;
 
 #if defined(__cplusplus) || defined(c_plusplus)

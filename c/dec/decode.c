@@ -44,6 +44,12 @@ extern "C" {
         255 prefix + 32 base + 255 suffix */
 static const brotli_reg_t kRingBufferWriteAheadSlack = 542;
 
+/* Ring-buffer requests up to this size (the many-tiny-metablock regime of
+   flush-per-event streams) get a rounded-up allocation, so a run of events is
+   served by a few allocations; larger requests are allocated exactly, which
+   keeps peak memory tight. */
+#define kRingBufferSlackRequest (1 << 16)
+
 static const BROTLI_MODEL("small")
 uint8_t kCodeLengthCodeOrder[BROTLI_CODE_LENGTH_CODES] = {
   1, 2, 3, 4, 0, 5, 17, 6, 16, 7, 8, 9, 10, 11, 12, 13, 14, 15,
@@ -1046,6 +1052,7 @@ static BrotliDecoderErrorCode HuffmanTreeGroupDecode(
 static BrotliDecoderErrorCode DecodeContextMap(brotli_reg_t context_map_size,
                                                brotli_reg_t* num_htrees,
                                                uint8_t** context_map_arg,
+                                               brotli_reg_t* capacity,
                                                BrotliDecoderState* s) {
   BrotliBitReader* br = &s->br;
   BrotliDecoderErrorCode result = BROTLI_DECODER_SUCCESS;
@@ -1061,8 +1068,23 @@ static BrotliDecoderErrorCode DecodeContextMap(brotli_reg_t context_map_size,
       h->context_index = 0;
       BROTLI_LOG_UINT(context_map_size);
       BROTLI_LOG_UINT(*num_htrees);
-      *context_map_arg =
-          (uint8_t*)BROTLI_DECODER_ALLOC(s, (size_t)context_map_size);
+      /* The buffer is retained between metablocks (a flush-per-event stream
+         repeats the same small context maps); only a map that does not fit
+         causes a reallocation. A small floor (128) covers the typical
+         literal/distance context map sizes, so the first few maps of a
+         stream share one allocation. */
+      if (*context_map_arg == NULL || context_map_size > *capacity) {
+        brotli_reg_t new_capacity = context_map_size;
+        if (context_map_size <= 256) {
+          new_capacity = context_map_size + (context_map_size >> 2) + 4;
+          if (new_capacity < 128) new_capacity = 128;
+          if (new_capacity < context_map_size) new_capacity = context_map_size;
+        }
+        BROTLI_DECODER_FREE(s, *context_map_arg);
+        *context_map_arg = (uint8_t*)BROTLI_DECODER_ALLOC(s,
+            (size_t)new_capacity);
+        *capacity = *context_map_arg ? new_capacity : 0;
+      }
       if (*context_map_arg == 0) {
         return BROTLI_FAILURE(BROTLI_DECODER_ERROR_ALLOC_CONTEXT_MAP);
       }
@@ -1393,13 +1415,49 @@ static BROTLI_BOOL BROTLI_NOINLINE BrotliEnsureRingBuffer(
   if (s->ringbuffer_size == s->new_ringbuffer_size) {
     return BROTLI_TRUE;
   }
+  /* The existing allocation may already be large enough: growth is rounded up
+     internally, and metablocks of a flush-per-event stream repeatedly ask for
+     similar sizes. Only grow the allocation when it is actually too small. */
+  if (old_ringbuffer != 0 &&
+      s->new_ringbuffer_size <= s->ringbuffer_capacity &&
+      s->ringbuffer_capacity <= (1 << s->window_bits)) {
+    s->ringbuffer[s->new_ringbuffer_size - 2] = 0;
+    s->ringbuffer[s->new_ringbuffer_size - 1] = 0;
+    s->ringbuffer_size = s->new_ringbuffer_size;
+    s->ringbuffer_mask = s->new_ringbuffer_size - 1;
+    s->ringbuffer_end = s->ringbuffer + s->ringbuffer_size;
+    return BROTLI_TRUE;
+  }
 
-  s->ringbuffer = (uint8_t*)BROTLI_DECODER_ALLOC(s,
-      (size_t)(s->new_ringbuffer_size) + kRingBufferWriteAheadSlack);
-  if (s->ringbuffer == 0) {
-    /* Restore previous value. */
-    s->ringbuffer = old_ringbuffer;
-    return BROTLI_FALSE;
+  /* From the outside the ring buffer behaves exactly as requested; the
+     allocation may be rounded up so that later metablocks of the same stream
+     (which often ask for a size only slightly above the current one, as in
+     flush-per-event streams) can reuse it. The slack is only granted for
+     compressed, non-final metablocks whose request is still small: that is
+     the many-tiny-metablock regime, where the buffer would otherwise be
+     re-grown several times per stream. Bulk metablocks, uncompressed
+     metablocks and the final metablock get exactly what they ask for, so
+     single-metablock and incompressible streams are unaffected. */
+  {
+    const int window_size = 1 << s->window_bits;
+    int requested = s->new_ringbuffer_size;
+    int capacity = requested;
+    /* Slack is bounded by 2x of the request and by the window. */
+    if (requested >= 2048 && requested <= kRingBufferSlackRequest &&
+        requested < window_size &&
+        !s->is_last_metablock && !s->is_uncompressed) {
+      int grown = requested << 1;
+      if (grown > window_size) grown = window_size;
+      if (grown > requested) capacity = grown;
+    }
+    s->ringbuffer = (uint8_t*)BROTLI_DECODER_ALLOC(s,
+        (size_t)capacity + kRingBufferWriteAheadSlack);
+    if (s->ringbuffer == 0) {
+      /* Restore previous value. */
+      s->ringbuffer = old_ringbuffer;
+      return BROTLI_FALSE;
+    }
+    s->ringbuffer_capacity = capacity;
   }
   s->ringbuffer[s->new_ringbuffer_size - 2] = 0;
   s->ringbuffer[s->new_ringbuffer_size - 1] = 0;
@@ -2732,8 +2790,16 @@ BrotliDecoderResult BrotliDecoderDecompressStream(
         s->num_direct_distance_codes = bits << s->distance_postfix_bits;
         BROTLI_LOG_UINT(s->num_direct_distance_codes);
         BROTLI_LOG_UINT(s->distance_postfix_bits);
-        s->context_modes =
-            (uint8_t*)BROTLI_DECODER_ALLOC(s, (size_t)s->num_block_types[0]);
+        /* Retained between metablocks, reallocated only on growth. */
+        if (s->context_modes == NULL ||
+            (brotli_reg_t)s->num_block_types[0] > s->context_modes_capacity) {
+          BROTLI_DECODER_FREE(s, s->context_modes);
+          s->context_modes =
+              (uint8_t*)BROTLI_DECODER_ALLOC(s,
+                  (size_t)s->num_block_types[0]);
+          s->context_modes_capacity =
+              s->context_modes ? s->num_block_types[0] : 0;
+        }
         if (s->context_modes == 0) {
           result = BROTLI_FAILURE(BROTLI_DECODER_ERROR_ALLOC_CONTEXT_MODES);
           break;
@@ -2754,7 +2820,8 @@ BrotliDecoderResult BrotliDecoderDecompressStream(
       case BROTLI_STATE_CONTEXT_MAP_1:
         result = DecodeContextMap(
             s->num_block_types[0] << BROTLI_LITERAL_CONTEXT_BITS,
-            &s->num_literal_htrees, &s->context_map, s);
+            &s->num_literal_htrees, &s->context_map,
+            &s->context_map_capacity, s);
         if (result != BROTLI_DECODER_SUCCESS) {
           break;
         }
@@ -2779,7 +2846,8 @@ BrotliDecoderResult BrotliDecoderDecompressStream(
         }
         result = DecodeContextMap(
             s->num_block_types[2] << BROTLI_DISTANCE_CONTEXT_BITS,
-            &s->num_dist_htrees, &s->dist_context_map, s);
+            &s->num_dist_htrees, &s->dist_context_map,
+            &s->dist_context_map_capacity, s);
         if (result != BROTLI_DECODER_SUCCESS) {
           break;
         }
