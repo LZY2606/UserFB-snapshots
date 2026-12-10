@@ -27,6 +27,15 @@ type Sketch struct {
 	tmpSet     set
 	sparseList *compressedList
 	regs       []uint8
+
+	// allKeys is an in-memory index of every distinct encoded sparse key in
+	// the union of tmpSet and sparseList. It lets Estimate report the sparse
+	// linear count in O(1) without rebuilding the sorted compressed list on
+	// every read. It is purely a cache: it is never part of the version 2
+	// encoding (the sparse payload still carries tmpSet and sparseList), is
+	// released when the sketch promotes to dense, and is rebuilt lazily after
+	// Unmarshal or for a sketch assembled by hand.
+	allKeys set
 }
 
 // New returns a HyperLogLog Sketch with 2^14 registers (precision 14)
@@ -105,14 +114,56 @@ func (sk *Sketch) Clone() *Sketch {
 	clone.regs = append([]uint8(nil), sk.regs...)
 	clone.tmpSet = sk.tmpSet.Clone()
 	clone.sparseList = sk.sparseList.Clone()
+	clone.allKeys = sk.allKeys.Clone()
 	return &clone
 }
 
 func (sk *Sketch) maybeToNormal() {
 	if uint32(sk.tmpSet.Len())*100 > sk.m {
 		sk.mergeSparse()
-		if uint32(sk.sparseList.Len()) > sk.m {
+		if sk.sparseUnionCount() > sk.m {
 			sk.toNormal()
+		}
+	}
+}
+
+// sparseUnionCount returns the number of distinct encoded keys in the sparse
+// state, i.e. |tmpSet ∪ sparseList|. The incremental allKeys index makes this
+// O(1) for sketches fed through InsertHash; a sketch without the index (a fresh
+// Unmarshal result or one built by manipulating the staging fields directly)
+// indexes the union once. The returned count is exactly what mergeSparse would
+// leave in sparseList.count after draining tmpSet.
+func (sk *Sketch) sparseUnionCount() uint32 {
+	if sk.allKeys.m != nil {
+		return uint32(sk.allKeys.Len())
+	}
+	idx := makeSet(0)
+	sk.tmpSet.ForEach(func(k uint32) { idx.add(k) })
+	if sk.sparseList != nil {
+		for iter := sk.sparseList.Iter(); iter.HasNext(); {
+			idx.add(iter.Next())
+		}
+	}
+	sk.allKeys = idx
+	return uint32(idx.Len())
+}
+
+// absorbKeys adds every encoded sparse key held by other (its union index when
+// available, otherwise its tmp set and compressed list) into sk's union index.
+// It is a no-op when sk has no index of its own: the next sparseUnionCount
+// rebuilds the index from sk's staging structures after the merge.
+func (sk *Sketch) absorbKeys(other *Sketch) {
+	if sk.allKeys.m == nil {
+		return
+	}
+	if other.allKeys.m != nil {
+		other.allKeys.ForEach(func(k uint32) { sk.allKeys.add(k) })
+		return
+	}
+	other.tmpSet.ForEach(func(k uint32) { sk.allKeys.add(k) })
+	if other.sparseList != nil {
+		for iter := other.sparseList.Iter(); iter.HasNext(); {
+			sk.allKeys.add(iter.Next())
 		}
 	}
 }
@@ -139,6 +190,7 @@ func (sk *Sketch) Merge(other *Sketch) error {
 }
 
 func (sk *Sketch) mergeSparseSketch(other *Sketch) {
+	sk.absorbKeys(other)
 	sk.tmpSet.Merge(other.tmpSet)
 	for iter := other.sparseList.Iter(); iter.HasNext(); {
 		sk.tmpSet.add(iter.Next())
@@ -182,6 +234,9 @@ func (sk *Sketch) toNormal() {
 
 	sk.tmpSet = nilSet
 	sk.sparseList = nil
+	// The dense register array is now the authoritative state; the sparse
+	// union index and its map buffers are no longer needed.
+	sk.allKeys = nilSet
 }
 
 func (sk *Sketch) insert(i uint32, r uint8) { sk.regs[i] = max(r, sk.regs[i]) }
@@ -195,7 +250,15 @@ func (sk *Sketch) InsertHash(x uint64) {
 		*sk = *New()
 	}
 	if sk.sparse() {
-		if sk.tmpSet.add(encodeHash(x, sk.p, pp)) {
+		k := encodeHash(x, sk.p, pp)
+		if sk.allKeys.m == nil {
+			sk.allKeys = makeSet(0)
+		}
+		// The union index deduplicates across the staging set and the compacted
+		// list, so the sparse estimate stays O(1) even when a key was compacted
+		// by an earlier batch and is re-inserted later.
+		sk.allKeys.add(k)
+		if sk.tmpSet.add(k) {
 			sk.maybeToNormal()
 		}
 		return
@@ -204,21 +267,24 @@ func (sk *Sketch) InsertHash(x uint64) {
 	sk.insert(uint32(i), r)
 }
 
-// Estimate returns the cardinality estimate and may compact sparse state.
+// Estimate returns the cardinality estimate.
+//
+// In the sparse representation the estimate is the near-exact linear count
+// over the 2^pp encoded-key space, computed from the maintained union key count
+// without merging or rebuilding the compressed list, so reading after every
+// event is O(1) and allocates nothing. A sparse sketch whose distinct key count
+// has grown past m is promoted to the dense representation once; afterwards
+// Estimate evaluates the dense register estimator over the m registers.
 func (sk *Sketch) Estimate() uint64 {
 	if sk.p == 0 {
 		return 0
 	}
 	if sk.sparse() {
-		sk.mergeSparse()
-		// mergeSparse drains tmpSet into sparseList without consulting
-		// maybeToNormal, whose threshold only ever fires on insertion. Without
-		// this check a caller alternating small batches of Insert with
-		// Estimate keeps the sparse list growing past m forever.
-		if uint32(sk.sparseList.Len()) > sk.m {
+		count := sk.sparseUnionCount()
+		if count > sk.m {
 			sk.toNormal()
 		} else {
-			return uint64(linearCount(mp, mp-min(sk.sparseList.count, mp-1)))
+			return uint64(linearCount(mp, mp-min(count, mp-1)))
 		}
 	}
 
@@ -583,6 +649,7 @@ func (sk *Sketch) Reset() {
 	if sk.sparse() {
 		sk.tmpSet.clear()
 		sk.sparseList.clear()
+		sk.allKeys.clear()
 		return
 	}
 	clear(sk.regs)
