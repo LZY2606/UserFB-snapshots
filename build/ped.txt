@@ -1,0 +1,445 @@
+In file included from build/inc_test.c:1:
+In file included from src/fluxsort.h:20:
+In file included from src/quadsort.h:124:
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                                                    ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                 ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                              ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                                                       ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                   ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                               ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:579:64: warning: unused parameter 'swap_size' [-Wunused-parameter]
+  579 | void FUNC(partial_forward_merge)(VAR *array, VAR *swap, size_t swap_size, size_t nmemb, size_t block, CMPFUNC *cmp)
+      |                                                                ^
+In file included from build/inc_test.c:1:
+In file included from src/fluxsort.h:20:
+In file included from src/quadsort.h:135:
+src/quadsort.c:5:50: warning: unused parameter 'cmp' [-Wunused-parameter]
+    5 | void FUNC(parity_swap_four)(VAR *array, CMPFUNC *cmp)
+      |                                                  ^
+src/quadsort.c:23:50: warning: unused parameter 'cmp' [-Wunused-parameter]
+   23 | void FUNC(parity_swap_five)(VAR *array, CMPFUNC *cmp)
+      |                                                  ^
+src/quadsort.c:44:60: warning: unused parameter 'cmp' [-Wunused-parameter]
+   44 | void FUNC(parity_swap_six)(VAR *array, VAR *swap, CMPFUNC *cmp)
+      |                                                            ^
+src/quadsort.c:76:62: warning: unused parameter 'cmp' [-Wunused-parameter]
+   76 | void FUNC(parity_swap_seven)(VAR *array, VAR *swap, CMPFUNC *cmp)
+      |                                                              ^
+src/quadsort.c:145:83: warning: unused parameter 'cmp' [-Wunused-parameter]
+  145 | void FUNC(parity_merge)(VAR *dest, VAR *from, size_t left, size_t right, CMPFUNC *cmp)
+      |                                                                                   ^
+src/quadsort.c:243:60: warning: unused parameter 'cmp' [-Wunused-parameter]
+  243 | void FUNC(quad_swap_merge)(VAR *array, VAR *swap, CMPFUNC *cmp)
+      |                                                            ^
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                                                    ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                 ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                              ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                                                       ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                   ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                               ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:579:64: warning: unused parameter 'swap_size' [-Wunused-parameter]
+  579 | void FUNC(partial_forward_merge)(VAR *array, VAR *swap, size_t swap_size, size_t nmemb, size_t block, CMPFUNC *cmp)
+      |                                                                ^
+src/quadsort.c:579:112: warning: unused parameter 'cmp' [-Wunused-parameter]
+  579 | void FUNC(partial_forward_merge)(VAR *array, VAR *swap, size_t swap_size, size_t nmemb, size_t block, CMPFUNC *cmp)
+      |                                                                                                                ^
+src/quadsort.c:930:82: warning: unused parameter 'cmp' [-Wunused-parameter]
+  930 | size_t FUNC(monobound_binary_first)(VAR *array, VAR *value, size_t top, CMPFUNC *cmp)
+      |                                                                                  ^
+In file included from build/inc_test.c:1:
+In file included from src/fluxsort.h:20:
+In file included from src/quadsort.h:147:
+src/quadsort.c:5:50: warning: unused parameter 'cmp' [-Wunused-parameter]
+    5 | void FUNC(parity_swap_four)(VAR *array, CMPFUNC *cmp)
+      |                                                  ^
+src/quadsort.c:23:50: warning: unused parameter 'cmp' [-Wunused-parameter]
+   23 | void FUNC(parity_swap_five)(VAR *array, CMPFUNC *cmp)
+      |                                                  ^
+src/quadsort.c:44:60: warning: unused parameter 'cmp' [-Wunused-parameter]
+   44 | void FUNC(parity_swap_six)(VAR *array, VAR *swap, CMPFUNC *cmp)
+      |                                                            ^
+src/quadsort.c:76:62: warning: unused parameter 'cmp' [-Wunused-parameter]
+   76 | void FUNC(parity_swap_seven)(VAR *array, VAR *swap, CMPFUNC *cmp)
+      |                                                              ^
+src/quadsort.c:145:83: warning: unused parameter 'cmp' [-Wunused-parameter]
+  145 | void FUNC(parity_merge)(VAR *dest, VAR *from, size_t left, size_t right, CMPFUNC *cmp)
+      |                                                                                   ^
+src/quadsort.c:243:60: warning: unused parameter 'cmp' [-Wunused-parameter]
+  243 | void FUNC(quad_swap_merge)(VAR *array, VAR *swap, CMPFUNC *cmp)
+      |                                                            ^
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                                                    ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                 ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                              ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                                                       ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                   ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                               ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:579:64: warning: unused parameter 'swap_size' [-Wunused-parameter]
+  579 | void FUNC(partial_forward_merge)(VAR *array, VAR *swap, size_t swap_size, size_t nmemb, size_t block, CMPFUNC *cmp)
+      |                                                                ^
+src/quadsort.c:579:112: warning: unused parameter 'cmp' [-Wunused-parameter]
+  579 | void FUNC(partial_forward_merge)(VAR *array, VAR *swap, size_t swap_size, size_t nmemb, size_t block, CMPFUNC *cmp)
+      |                                                                                                                ^
+src/quadsort.c:930:82: warning: unused parameter 'cmp' [-Wunused-parameter]
+  930 | size_t FUNC(monobound_binary_first)(VAR *array, VAR *value, size_t top, CMPFUNC *cmp)
+      |                                                                                  ^
+In file included from build/inc_test.c:1:
+In file included from src/fluxsort.h:20:
+In file included from src/quadsort.h:169:
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                                                    ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                 ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                              ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                                                       ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                   ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                               ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:579:64: warning: unused parameter 'swap_size' [-Wunused-parameter]
+  579 | void FUNC(partial_forward_merge)(VAR *array, VAR *swap, size_t swap_size, size_t nmemb, size_t block, CMPFUNC *cmp)
+      |                                                                ^
+In file included from build/inc_test.c:1:
+In file included from src/fluxsort.h:20:
+In file included from src/quadsort.h:180:
+src/quadsort.c:5:50: warning: unused parameter 'cmp' [-Wunused-parameter]
+    5 | void FUNC(parity_swap_four)(VAR *array, CMPFUNC *cmp)
+      |                                                  ^
+src/quadsort.c:23:50: warning: unused parameter 'cmp' [-Wunused-parameter]
+   23 | void FUNC(parity_swap_five)(VAR *array, CMPFUNC *cmp)
+      |                                                  ^
+src/quadsort.c:44:60: warning: unused parameter 'cmp' [-Wunused-parameter]
+   44 | void FUNC(parity_swap_six)(VAR *array, VAR *swap, CMPFUNC *cmp)
+      |                                                            ^
+src/quadsort.c:76:62: warning: unused parameter 'cmp' [-Wunused-parameter]
+   76 | void FUNC(parity_swap_seven)(VAR *array, VAR *swap, CMPFUNC *cmp)
+      |                                                              ^
+src/quadsort.c:145:83: warning: unused parameter 'cmp' [-Wunused-parameter]
+  145 | void FUNC(parity_merge)(VAR *dest, VAR *from, size_t left, size_t right, CMPFUNC *cmp)
+      |                                                                                   ^
+src/quadsort.c:243:60: warning: unused parameter 'cmp' [-Wunused-parameter]
+  243 | void FUNC(quad_swap_merge)(VAR *array, VAR *swap, CMPFUNC *cmp)
+      |                                                            ^
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                                                    ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                 ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                              ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                                                       ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                   ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                               ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:579:64: warning: unused parameter 'swap_size' [-Wunused-parameter]
+  579 | void FUNC(partial_forward_merge)(VAR *array, VAR *swap, size_t swap_size, size_t nmemb, size_t block, CMPFUNC *cmp)
+      |                                                                ^
+src/quadsort.c:579:112: warning: unused parameter 'cmp' [-Wunused-parameter]
+  579 | void FUNC(partial_forward_merge)(VAR *array, VAR *swap, size_t swap_size, size_t nmemb, size_t block, CMPFUNC *cmp)
+      |                                                                                                                ^
+src/quadsort.c:930:82: warning: unused parameter 'cmp' [-Wunused-parameter]
+  930 | size_t FUNC(monobound_binary_first)(VAR *array, VAR *value, size_t top, CMPFUNC *cmp)
+      |                                                                                  ^
+In file included from build/inc_test.c:1:
+In file included from src/fluxsort.h:20:
+In file included from src/quadsort.h:192:
+src/quadsort.c:5:50: warning: unused parameter 'cmp' [-Wunused-parameter]
+    5 | void FUNC(parity_swap_four)(VAR *array, CMPFUNC *cmp)
+      |                                                  ^
+src/quadsort.c:23:50: warning: unused parameter 'cmp' [-Wunused-parameter]
+   23 | void FUNC(parity_swap_five)(VAR *array, CMPFUNC *cmp)
+      |                                                  ^
+src/quadsort.c:44:60: warning: unused parameter 'cmp' [-Wunused-parameter]
+   44 | void FUNC(parity_swap_six)(VAR *array, VAR *swap, CMPFUNC *cmp)
+      |                                                            ^
+src/quadsort.c:76:62: warning: unused parameter 'cmp' [-Wunused-parameter]
+   76 | void FUNC(parity_swap_seven)(VAR *array, VAR *swap, CMPFUNC *cmp)
+      |                                                              ^
+src/quadsort.c:145:83: warning: unused parameter 'cmp' [-Wunused-parameter]
+  145 | void FUNC(parity_merge)(VAR *dest, VAR *from, size_t left, size_t right, CMPFUNC *cmp)
+      |                                                                                   ^
+src/quadsort.c:243:60: warning: unused parameter 'cmp' [-Wunused-parameter]
+  243 | void FUNC(quad_swap_merge)(VAR *array, VAR *swap, CMPFUNC *cmp)
+      |                                                            ^
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                                                    ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                 ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                              ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                                                       ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                   ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                               ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:579:64: warning: unused parameter 'swap_size' [-Wunused-parameter]
+  579 | void FUNC(partial_forward_merge)(VAR *array, VAR *swap, size_t swap_size, size_t nmemb, size_t block, CMPFUNC *cmp)
+      |                                                                ^
+src/quadsort.c:579:112: warning: unused parameter 'cmp' [-Wunused-parameter]
+  579 | void FUNC(partial_forward_merge)(VAR *array, VAR *swap, size_t swap_size, size_t nmemb, size_t block, CMPFUNC *cmp)
+      |                                                                                                                ^
+src/quadsort.c:930:82: warning: unused parameter 'cmp' [-Wunused-parameter]
+  930 | size_t FUNC(monobound_binary_first)(VAR *array, VAR *value, size_t top, CMPFUNC *cmp)
+      |                                                                                  ^
+In file included from build/inc_test.c:1:
+In file included from src/fluxsort.h:20:
+In file included from src/quadsort.h:220:
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                                                    ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                 ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                              ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                                                       ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                   ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                               ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:579:64: warning: unused parameter 'swap_size' [-Wunused-parameter]
+  579 | void FUNC(partial_forward_merge)(VAR *array, VAR *swap, size_t swap_size, size_t nmemb, size_t block, CMPFUNC *cmp)
+      |                                                                ^
+In file included from build/inc_test.c:1:
+In file included from src/fluxsort.h:20:
+In file included from src/quadsort.h:239:
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                                                    ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                 ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:310:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  310 |                         if ((v1 = cmp(pta + 0, pta + 1) > 0) | (v2 = cmp(pta + 2, pta + 3) > 0) | (v3 = cmp(pta + 4, pta + 5) > 0) | (v4 = cmp(pta + 6, pta + 7) > 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                              ||
+src/quadsort.c:310:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                                                       ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                                                                   ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:335:8: warning: use of bitwise '|' with boolean operands [-Wbitwise-instead-of-logical]
+  335 |                         if ((v1 = cmp(pta + 0, pta + 1) <= 0) | (v2 = cmp(pta + 2, pta + 3) <= 0) | (v3 = cmp(pta + 4, pta + 5) <= 0) | (v4 = cmp(pta + 6, pta + 7) <= 0))
+      |                             ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                               ||
+src/quadsort.c:335:8: note: cast one or both operands to int to silence this warning
+src/quadsort.c:579:64: warning: unused parameter 'swap_size' [-Wunused-parameter]
+  579 | void FUNC(partial_forward_merge)(VAR *array, VAR *swap, size_t swap_size, size_t nmemb, size_t block, CMPFUNC *cmp)
+      |                                                                ^
+In file included from build/inc_test.c:1:
+In file included from src/fluxsort.h:50:
+src/fluxsort.c:304:13: warning: use of bitwise '&' with boolean operands [-Wbitwise-instead-of-logical]
+  304 |         *generic = (cmp(pts + cbrt * 2 - 1, pts) <= 0) & (cmp(pts + cbrt - 1, pts) <= 0);
+      |                    ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                        &&
+src/fluxsort.c:304:13: note: cast one or both operands to int to silence this warning
+In file included from build/inc_test.c:1:
+In file included from src/fluxsort.h:61:
+src/fluxsort.c:227:66: warning: unused parameter 'cmp' [-Wunused-parameter]
+  227 | VAR FUNC(binary_median)(VAR *pta, VAR *ptb, size_t len, CMPFUNC *cmp)
+      |                                                                  ^
+src/fluxsort.c:236:41: warning: unused parameter 'cmp' [-Wunused-parameter]
+  236 | void FUNC(trim_four)(VAR *pta, CMPFUNC *cmp)
+      |                                         ^
+In file included from build/inc_test.c:1:
+In file included from src/fluxsort.h:73:
+src/fluxsort.c:227:66: warning: unused parameter 'cmp' [-Wunused-parameter]
+  227 | VAR FUNC(binary_median)(VAR *pta, VAR *ptb, size_t len, CMPFUNC *cmp)
+      |                                                                  ^
+src/fluxsort.c:236:41: warning: unused parameter 'cmp' [-Wunused-parameter]
+  236 | void FUNC(trim_four)(VAR *pta, CMPFUNC *cmp)
+      |                                         ^
+In file included from build/inc_test.c:1:
+In file included from src/fluxsort.h:95:
+src/fluxsort.c:304:13: warning: use of bitwise '&' with boolean operands [-Wbitwise-instead-of-logical]
+  304 |         *generic = (cmp(pts + cbrt * 2 - 1, pts) <= 0) & (cmp(pts + cbrt - 1, pts) <= 0);
+      |                    ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                        &&
+src/fluxsort.c:304:13: note: cast one or both operands to int to silence this warning
+In file included from build/inc_test.c:1:
+In file included from src/fluxsort.h:106:
+src/fluxsort.c:227:66: warning: unused parameter 'cmp' [-Wunused-parameter]
+  227 | VAR FUNC(binary_median)(VAR *pta, VAR *ptb, size_t len, CMPFUNC *cmp)
+      |                                                                  ^
+src/fluxsort.c:236:41: warning: unused parameter 'cmp' [-Wunused-parameter]
+  236 | void FUNC(trim_four)(VAR *pta, CMPFUNC *cmp)
+      |                                         ^
+In file included from build/inc_test.c:1:
+In file included from src/fluxsort.h:118:
+src/fluxsort.c:227:66: warning: unused parameter 'cmp' [-Wunused-parameter]
+  227 | VAR FUNC(binary_median)(VAR *pta, VAR *ptb, size_t len, CMPFUNC *cmp)
+      |                                                                  ^
+src/fluxsort.c:236:41: warning: unused parameter 'cmp' [-Wunused-parameter]
+  236 | void FUNC(trim_four)(VAR *pta, CMPFUNC *cmp)
+      |                                         ^
+In file included from build/inc_test.c:1:
+In file included from src/fluxsort.h:146:
+src/fluxsort.c:304:13: warning: use of bitwise '&' with boolean operands [-Wbitwise-instead-of-logical]
+  304 |         *generic = (cmp(pts + cbrt * 2 - 1, pts) <= 0) & (cmp(pts + cbrt - 1, pts) <= 0);
+      |                    ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                        &&
+src/fluxsort.c:304:13: note: cast one or both operands to int to silence this warning
+In file included from build/inc_test.c:1:
+In file included from src/fluxsort.h:165:
+src/fluxsort.c:304:13: warning: use of bitwise '&' with boolean operands [-Wbitwise-instead-of-logical]
+  304 |         *generic = (cmp(pts + cbrt * 2 - 1, pts) <= 0) & (cmp(pts + cbrt - 1, pts) <= 0);
+      |                    ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+      |                                                        &&
+src/fluxsort.c:304:13: note: cast one or both operands to int to silence this warning
+100 warnings generated.
