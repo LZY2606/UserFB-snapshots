@@ -35,6 +35,7 @@
 #include "merge_r.h"
 #include "poly_r.h"
 #include "io_r.h"
+#include "accel_r.h"
 
 #include <setjmp.h>
 #include <string.h>

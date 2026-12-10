@@ -1652,6 +1652,38 @@ facetT *qh_findbestfacet(qhT *qh, pointT *point, boolT bestoutside,
   facetT *bestfacet= NULL;
   int numpart, totpart= 0;
 
+  /* Fast seed for the documented incremental 2-D Delaunay pattern
+     (qh_setdelaunay + qh_findbestfacet(..., !qh_ALL, ...) + qh_addpoint).
+     The spatial index proposes a live lower facet in/near the point's
+     cell; the unchanged qh_findbest() then takes its start-facet early
+     exit after a single plane-distance test for an ordinary new point.
+     If the proposal is degenerate (duplicate/coplanar point, no clear
+     outside distance), discard it and run the original search from
+     qh.facet_list below, so every result is identical to the stock
+     library.  Other call patterns (bestoutside=qh_ALL, non-Delaunay,
+     other dimensions) keep the original path. */
+  if (!bestoutside && qh->DELAUNAY && qh->hull_dim == 3) {
+    facetT *seed= qh_accel_locate(qh, point);
+    if (seed) {
+      realT seeddist;
+      boolT seedoutside;
+      int seedpart= 0;
+      facetT *seedbest= qh_findbest(qh, point, seed,
+                                    False /* bestoutside */,
+                                    !qh_ISnewfacets,
+                                    False /* qh_NOupper */,
+                                    &seeddist, &seedoutside, &seedpart);
+      if (seedbest && seedoutside && seeddist >= qh->MINoutside) {
+        *bestdist= seeddist;
+        if (isoutside)
+          *isoutside= True;
+        trace3((qh, qh->ferr, 3014, "qh_findbestfacet: accel seed f%d dist %2.2g isoutside %d\n",
+                seedbest->id, *bestdist, (isoutside ? *isoutside : UINT_MAX)));
+        return seedbest;
+      }
+    }
+  }
+
   bestfacet= qh_findbest(qh, point, qh->facet_list,
                             bestoutside, !qh_ISnewfacets, bestoutside /* qh_NOupper */,
                             bestdist, isoutside, &totpart);

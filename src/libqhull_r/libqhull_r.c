@@ -181,8 +181,10 @@ boolT qh_addpoint(qhT *qh, pointT *furthest, facetT *facet, boolT checkdist) {
   int numpart, numpoints, goodvisible, goodhorizon, apexpointid;
 
   qh->maxoutdone= False;
-  if (qh_pointid(qh, furthest) == qh_IDunknown)
+  if (qh_pointid(qh, furthest) == qh_IDunknown) {
     qh_setappend(qh, &qh->other_points, furthest);
+    qh_accel_note_other(qh, furthest, qh_setsize(qh, qh->other_points)-1);
+  }
   if (!facet) {
     qh_fprintf(qh, qh->ferr, 6213, "qhull internal error (qh_addpoint): NULL facet.  Need to call qh_findbestfacet first\n");
     qh_errexit(qh, qh_ERRqhull, NULL, NULL);

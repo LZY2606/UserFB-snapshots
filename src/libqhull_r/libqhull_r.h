@@ -815,6 +815,8 @@ struct qhT {
   setT *other_points;     /* additional points */
   setT *del_vertices;     /* vertices to partition and delete with visible
                              facets.  v.deleted is set for checkfacet */
+  void *qh_accel;         /* internal incremental-insertion indexes
+                             (accel_r.c, qhAccel*), freed by qh_accel_free */
 
 /*-<a                             href="qh-globa_r.htm#TOC"
   >--------------------------------</a><a name="qh-buf">-</a>

@@ -280,6 +280,7 @@ void qh_delfacet(qhT *qh, facetT *facet) {
     qh->tracefacet= NULL;
   if (facet == qh->GOODclosest)
     qh->GOODclosest= NULL;
+  qh_accel_delfacet(qh, facet);
   qh_removefacet(qh, facet);
   if (!facet->tricoplanar || facet->keepcentrum) {
     qh_memfree_(qh, facet->normal, qh->normal_size, freelistp);
@@ -1094,6 +1095,7 @@ facetT *qh_newfacet(qhT *qh) {
   if (qh->facet_id == qh->tracefacet_id)
     qh->tracefacet= facet;
   facet->id= qh->facet_id++;
+  qh_accel_newfacet(qh, facet);
   facet->neighbors= qh_setnew(qh, qh->hull_dim);
 #if !qh_COMPUTEfurthest
   facet->furthestdist= 0.0;
@@ -1165,10 +1167,18 @@ int qh_pointid(qhT *qh, pointT *point) {
   && point < qh->first_point + qh->num_points * qh->hull_dim) {
     offset= (ptr_intT)(point - qh->first_point);
     id= offset / qh->hull_dim;
-  }else if ((id= qh_setindex(qh->other_points, point)) != -1)
-    id += qh->num_points;
-  else
-    return qh_IDunknown;
+  }else {
+    int accel_id= qh_accel_other_index(qh, point);
+    if (accel_id >= 0)
+      id= accel_id + qh->num_points;
+    else if (accel_id == -1)
+      return qh_IDunknown;  /* authoritative O(1) map miss */
+    else if ((id= qh_setindex(qh->other_points, point)) != -1) {
+      qh_accel_note_other(qh, point, (int)id); /* backfill O(1) map */
+      id += qh->num_points;
+    }else
+      return qh_IDunknown;
+  }
   return (int)id;
 } /* pointid */
 

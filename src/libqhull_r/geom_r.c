@@ -1102,6 +1102,7 @@ void qh_setfacetplane(qhT *qh, facetT *facet) {
     qh->IStracing= oldtrace;
     qh_printfacet(qh, qh->ferr, facet);
   }
+  qh_accel_setplane(qh, facet);
 } /* setfacetplane */
 
 
