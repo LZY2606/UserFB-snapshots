@@ -3331,122 +3331,52 @@ local unsigned inb(void *desc, unsigned char **buf) {
 #define OUTSIZE 32768U      // must be at least 32K for inflateBack() window
 local unsigned char out_buf[OUTSIZE];
 
-#ifndef NOTHREAD
-// Output data for parallel write and check.
-local unsigned char out_copy[OUTSIZE];
-local size_t out_len;
+// Coalescing output buffer for decompressed data.  In the log-forwarding use
+// case stdout is a UNIX socket and a single archive holds thousands of gzip
+// members, each decompressing to only a few hundred to a few thousand bytes.
+// The previous pipeline launched a write thread and a check thread for every
+// member (creating and joining both threads and their locks per member) and
+// issued one small write per member, which cost over a billion instructions
+// and tens of thousands of context switches on a multi-member archive and
+// produced one socket message per member.  Decompressed bytes are now checksummed
+// inline and accumulated here; full buffers are emitted as large writes and the
+// buffer is flushed at file and error boundaries.  The resulting byte stream is
+// identical; only the grouping of write() calls changes.
+#define OUT_COAL_SIZE (1U << 20)   // 1 MiB: at most ~8 messages per MiB even
+                                   // with partial writes and boundary flushes
+local unsigned char out_coal[OUT_COAL_SIZE];
+local size_t out_coal_len;
 
-// outb threads states.
-local lock *outb_write_more = NULL;
-local lock *outb_check_more;
-
-// Output write thread.
-local void outb_write(void *dummy) {
-    size_t len;
-    ball_t err;                     // error information from throw()
-
-    (void)dummy;
-
-    Trace(("-- launched decompress write thread"));
-    try {
-        do {
-            possess(outb_write_more);
-            wait_for(outb_write_more, TO_BE, 1);
-            len = out_len;
-            if (len && g.decode == 1)
-                writen(g.outd, out_copy, len);
-            Trace(("-- decompress wrote %lu bytes", len));
-            twist(outb_write_more, TO, 0);
-        } while (len);
+// Flush the coalesced output buffer to g.outd.  For -t (g.decode == 2) no data
+// is retained, so this is a no-op.  Throws through writen() on a write error.
+local void out_coal_flush(void) {
+    if (out_coal_len != 0) {
+        if (g.decode == 1)
+            writen(g.outd, out_coal, out_coal_len);
+        out_coal_len = 0;
     }
-    catch (err) {
-        THREADABORT(err);
-    }
-    Trace(("-- exited decompress write thread"));
 }
 
-// Output check thread.
-local void outb_check(void *dummy) {
-    size_t len;
-    ball_t err;                     // error information from throw()
-
-    (void)dummy;
-
-    Trace(("-- launched decompress check thread"));
-    try {
-        do {
-            possess(outb_check_more);
-            wait_for(outb_check_more, TO_BE, 1);
-            len = out_len;
-            g.out_check = CHECK(g.out_check, out_copy, len);
-            Trace(("-- decompress checked %lu bytes", len));
-            twist(outb_check_more, TO, 0);
-        } while (len);
-    }
-    catch (err) {
-        THREADABORT(err);
-    }
-    Trace(("-- exited decompress check thread"));
-}
-#endif
-
-// Call-back output function for inflateBack(). Wait for the last write and
-// check calculation to complete, copy the write buffer, and then alert the
-// write and check threads and return for more decompression while that's going
-// on (or just write and check if no threads or if proc == 1).
+// Call-back output function for inflateBack().  Compute the check value inline
+// and append the decompressed bytes to the coalescing buffer, flushing full
+// buffers as they fill.  Returns 0 as inflateBack requires.
 local int outb(void *desc, unsigned char *buf, unsigned len) {
     (void)desc;
 
-#ifndef NOTHREAD
-    static thread *wr, *ch;
-
-    if (g.procs > 1) {
-        // if first time, initialize state and launch threads
-        if (outb_write_more == NULL) {
-            outb_write_more = new_lock(0);
-            outb_check_more = new_lock(0);
-            wr = launch(outb_write, NULL);
-            ch = launch(outb_check, NULL);
-        }
-
-        // wait for previous write and check threads to complete
-        possess(outb_check_more);
-        wait_for(outb_check_more, TO_BE, 0);
-        possess(outb_write_more);
-        wait_for(outb_write_more, TO_BE, 0);
-
-        // copy the output and alert the worker bees
-        out_len = len;
-        if (len) {
-            g.out_tot += len;
-            memcpy(out_copy, buf, len);
-        }
-        twist(outb_write_more, TO, 1);
-        twist(outb_check_more, TO, 1);
-
-        // if requested with len == 0, clean up -- terminate and join write and
-        // check threads, free lock
-        if (len == 0 && outb_write_more != NULL) {
-            join(ch);
-            join(wr);
-            free_lock(outb_check_more);
-            free_lock(outb_write_more);
-            outb_write_more = NULL;
-        }
-
-        // return for more decompression while last buffer is being written and
-        // having its check value calculated -- we wait for those to finish the
-        // next time this function is called
+    g.out_check = CHECK(g.out_check, buf, len);
+    g.out_tot += len;
+    if (g.decode != 1)
         return 0;
-    }
-#endif
 
-    // if just one process or no threads, then do it without threads
-    if (len) {
-        if (g.decode == 1)
-            writen(g.outd, buf, len);
-        g.out_check = CHECK(g.out_check, buf, len);
-        g.out_tot += len;
+    while (len != 0) {
+        size_t room = OUT_COAL_SIZE - out_coal_len;
+        size_t take = len < (unsigned)room ? (size_t)len : room;
+        memcpy(out_coal + out_coal_len, buf, take);
+        out_coal_len += take;
+        buf += take;
+        len -= (unsigned)take;
+        if (out_coal_len == OUT_COAL_SIZE)
+            out_coal_flush();
     }
     return 0;
 }
@@ -3492,7 +3422,6 @@ local void infchk(void) {
         inflateBackEnd(&strm);
         g.in_left += strm.avail_in;
         g.in_next = strm.next_in;
-        outb(NULL, NULL, 0);        // finish off final write and check
         if (ret == Z_DATA_ERROR)
             throw(EDOM, "%s: corrupted -- invalid deflate data (%s)",
                   g.inf, strm.msg);
@@ -3607,6 +3536,12 @@ local void infchk(void) {
         // if a gzip entry follows a gzip entry, decompress it (don't replace
         // saved header information from first entry)
     } while (g.form == 0 && (ret = get_header(0)) == 8);
+
+    // All members of this file are done.  Emit the coalesced output before the
+    // optional direct copy of trailing junk (cat()) or the listing totals.
+    // Errors raised above jump to process()'s catch, which flushes as well so
+    // that output already decompressed is delivered exactly as before.
+    out_coal_flush();
 
     // show totals if more than one gzip member
     if (cont > 1 && g.verbosity > 0) {
@@ -4080,11 +4015,11 @@ local void process(char *path) {
                 }
             }
             catch (err) {
+                out_coal_flush();
                 if (err.code != EDOM)
                     punt(err);
                 complain("skipping: %s", err.why);
                 drop(err);
-                outb(NULL, NULL, 0);
             }
             load_end();
             return;
@@ -4179,11 +4114,11 @@ local void process(char *path) {
                 cat();
         }
         catch (err) {
+            out_coal_flush();
             if (err.code != EDOM)
                 punt(err);
             complain("skipping: %s", err.why);
             drop(err);
-            outb(NULL, NULL, 0);
             if (g.outd != -1 && g.outd != 1) {
                 close(g.outd);
                 g.outd = -1;
