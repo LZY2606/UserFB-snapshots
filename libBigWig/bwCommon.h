@@ -59,6 +59,9 @@ void bwDestroyIndex(bwRTree_t *idx);
 /// @cond SKIP
 bwOverlapBlock_t *walkRTreeNodes(bigWigFile_t *bw, bwRTreeNode_t *root, uint32_t tid, uint32_t start, uint32_t end);
 void destroyBWOverlapBlock(bwOverlapBlock_t *b);
+//Like bwGetOverlappingIntervals(), but returns the ordered list of overlapping
+//data blocks instead of decoded intervals. Used by the fast bulk stats engine.
+bwOverlapBlock_t *bwGetOverlappingBlocksByName(bigWigFile_t *fp, const char *chrom, uint32_t start, uint32_t end);
 /// @endcond
 
 /*!

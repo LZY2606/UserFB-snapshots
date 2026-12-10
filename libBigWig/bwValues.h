@@ -74,4 +74,7 @@ typedef struct {
     uint16_t nItems; /**<The number of values in a given block.*/
 } bwDataHeader_t;
 
+/* Fill a bwDataHeader_t from the raw (decompressed) bytes of a data block. */
+void bwFillDataHdr(bwDataHeader_t *hdr, void *b);
+
 #endif // LIBBIGWIG_VALUES_H

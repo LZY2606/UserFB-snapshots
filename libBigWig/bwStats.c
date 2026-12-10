@@ -243,6 +243,13 @@ static double intDev(bwOverlappingIntervals_t* ints, uint32_t start, uint32_t en
     return rv;
 }
 
+/* Thin exported wrapper around intDev() so the single-pass fast stats engine
+ * (bwFastStats.c) can reduce a per-bin interval list with the exact same
+ * compiled arithmetic as the per-bin bwStatsFromFull() path. */
+double bwFastExactStdDev(bwOverlappingIntervals_t *ints, uint32_t start, uint32_t end) {
+    return intDev(ints, start, end);
+}
+
 static double blockMax(bigWigFile_t *fp, bwOverlapBlock_t *blocks, uint32_t tid, uint32_t start, uint32_t end) {
     uint32_t i, j, isNA = 1;
     double o = strtod("NaN", NULL);

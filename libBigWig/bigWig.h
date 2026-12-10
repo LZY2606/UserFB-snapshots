@@ -215,6 +215,7 @@ typedef struct {
     bwWriteBuffer_t *writeBuffer; /**<The buffer used for writing.*/
     int isWrite; /**<0: Opened for reading, 1: Opened for writing.*/
     int type; /**<0: bigWig, 1: bigBed.*/
+    void *fastStatsCache; /**<Opaque small LRU cache of decompressed blocks used by bwFastStats (NULL until first stats call).*/
 } bigWigFile_t;
 
 /*!
@@ -474,6 +475,31 @@ double *bwStats(bigWigFile_t *fp, const char *chrom, uint32_t start, uint32_t en
  * @return A pointer to an array of double precission floating point values. Note that bigWig files only hold 32-bit values, so this is done to help prevent overflows.
 */
 double *bwStatsFromFull(bigWigFile_t *fp, const char *chrom, uint32_t start, uint32_t end, uint32_t nBins, enum bwStatsType type);
+
+/*!
+ * @brief Fast per-bin statistics with identical results to bwStats/bwStatsFromFull.
+ *
+ * Performs one R-tree query over the requested range, streams the overlapping
+ * blocks (with a small per-handle LRU cache of decompressed blocks) and scatters
+ * every record into the bins it overlaps, reproducing the exact bin edges,
+ * overlap predicates, accumulation order and floating-point operation sequence
+ * of the per-bin implementations. Full-resolution std reduces compact per-bin
+ * segments through the original intDev(). Memory is O(nBins + records) plus a
+ * bounded block cache.
+ *
+ * @param exact If non-zero, never use zoom levels (equivalent to bwStatsFromFull).
+ * @return A malloc'd array of nBins doubles (caller frees), or NULL on error.
+ */
+double *bwFastStats(bigWigFile_t *fp, const char *chrom, uint32_t start, uint32_t end, uint32_t nBins, enum bwStatsType type, int exact);
+
+/* Exact original intDev() reduction for one bin's interval list (used by the
+ * fast engine for full-resolution standard deviation to guarantee bit-identical
+ * results). */
+double bwFastExactStdDev(bwOverlappingIntervals_t *ints, uint32_t start, uint32_t end);
+
+/* Free the per-handle decompressed-block LRU cache owned by bwFastStats (called
+ * from bwClose). Safe with NULL. */
+void bwFastStatsCacheDestroy(void *cache);
 
 //Writer functions
 

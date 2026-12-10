@@ -301,6 +301,7 @@ void bwClose(bigWigFile_t *fp) {
     if(fp->cl) destroyChromList(fp->cl);
     if(fp->idx) bwDestroyIndex(fp->idx);
     if(fp->writeBuffer) bwDestroyWriteBuffer(fp->writeBuffer);
+    bwFastStatsCacheDestroy(fp->fastStatsCache);
     free(fp);
 }
 

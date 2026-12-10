@@ -523,12 +523,12 @@ static PyObject *pyBwGetStats(pyBigWigFile_t *self, PyObject *args, PyObject *kw
         return ret;
     }
 
-    //Get the actual statistics
-    if(exact == Py_True) {
-        val = bwStatsFromFull(bw, chrom, start, end, nBins, char2enum(type));
-    } else {
-        val = bwStats(bw, chrom, start, end, nBins, char2enum(type));
-    }
+    //Get the actual statistics. bwFastStats is a single-pass streaming engine
+    //that reproduces the results of bwStats/bwStatsFromFull bit-for-bit
+    //(including the exact==Py_True distinction: only the singleton True takes
+    //the exact/full path; e.g. exact=1 still goes through zoom selection).
+    val = bwFastStats(bw, chrom, start, end, (uint32_t) nBins,
+                      char2enum(type), (exact == Py_True) ? 1 : 0);
 
     if(!val) {
         PyErr_SetString(PyExc_RuntimeError, "An error was encountered while fetching statistics.");

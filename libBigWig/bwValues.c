@@ -311,6 +311,12 @@ static bwOverlapBlock_t *bwGetOverlappingBlocks(bigWigFile_t *fp, const char *ch
     return walkRTreeNodes(fp, fp->idx->root, tid, start, end);
 }
 
+//Public wrapper around the above (the fast bulk stats engine needs the ordered
+//block list so it can read/decompress each block exactly once).
+bwOverlapBlock_t *bwGetOverlappingBlocksByName(bigWigFile_t *fp, const char *chrom, uint32_t start, uint32_t end) {
+    return bwGetOverlappingBlocks(fp, chrom, start, end);
+}
+
 void bwFillDataHdr(bwDataHeader_t *hdr, void *b) {
     hdr->tid = ((uint32_t*)b)[0];
     hdr->start = ((uint32_t*)b)[1];
