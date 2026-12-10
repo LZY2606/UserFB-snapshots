@@ -148,10 +148,10 @@ static int check_common_crc(LHAFileHeader *header)
 
 static unsigned int decode_ftime(uint8_t *buf)
 {
-	int raw;
+	uint32_t raw;
 	struct tm datetime;
 
-	raw = (int) lha_decode_uint32(buf);
+	raw = lha_decode_uint32(buf);
 
 	if (raw == 0) {
 		return 0;
@@ -161,16 +161,17 @@ static unsigned int decode_ftime(uint8_t *buf)
 	// 'datetime' structure. Note that 'mktime' generates a timestamp for
 	// the local time zone: this is unfortunate, but probably the best
 	// that can be done, due to the limited data stored in MS-DOS time
-	// values.
+	// values. Use unsigned arithmetic for the bit shifts so that input
+	// values with the high bit set do not trigger signed-overflow UB.
 
 	memset(&datetime, 0, sizeof(struct tm));
 
-	datetime.tm_sec = (raw << 1) & 0x3e;
-	datetime.tm_min = (raw >> 5) & 0x3f;
-	datetime.tm_hour = (raw >> 11) & 0x1f;
-	datetime.tm_mday = (raw >> 16) & 0x1f;
-	datetime.tm_mon = ((raw >> 21) & 0xf) - 1;
-	datetime.tm_year = 80 + ((raw >> 25) & 0x7f);
+	datetime.tm_sec = (int) ((raw << 1) & 0x3e);
+	datetime.tm_min = (int) ((raw >> 5) & 0x3f);
+	datetime.tm_hour = (int) ((raw >> 11) & 0x1f);
+	datetime.tm_mday = (int) ((raw >> 16) & 0x1f);
+	datetime.tm_mon = (int) ((raw >> 21) & 0xf) - 1;
+	datetime.tm_year = 80 + (int) ((raw >> 25) & 0x7f);
 	datetime.tm_wday = 0;
 	datetime.tm_yday = 0;
 	datetime.tm_isdst = -1;
@@ -432,6 +433,7 @@ static int decode_extended_headers(LHAFileHeader **header,
 		// Advance to next header.
 
 		offset += ext_header_len;
+		available_length -= ext_header_len;
 	}
 
 	return 1;
@@ -661,7 +663,7 @@ static int decode_level0_header(LHAFileHeader **header, LHAInputStream *stream)
 
 	path_len = RAW_DATA(header, 21);
 
-	if (LEVEL_0_MIN_HEADER_LEN + path_len > header_len) {
+	if (min_len + path_len > header_len) {
 		return 0;
 	}
 

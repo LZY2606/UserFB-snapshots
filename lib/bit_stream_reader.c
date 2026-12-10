@@ -24,6 +24,11 @@ CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 // This file is designed to be #included by other source files to
 // make a complete decoder.
 //
+// The bit accumulator is 64 bits wide and kept left-aligned: the next
+// bit to read is the top bit of bit_buffer.  This lets callers peek
+// at a wide chunk of bits with a single shift and keeps the refill
+// path cheap.
+//
 
 typedef struct {
 
@@ -34,8 +39,9 @@ typedef struct {
 	void *callback_data;
 
 	// Bits from the input stream that are waiting to be read.
+	// The valid bits are left-aligned in the 64-bit word.
 
-	uint32_t bit_buffer;
+	uint64_t bit_buffer;
 	unsigned int bits;
 
 } BitStreamReader;
@@ -53,27 +59,30 @@ static void bit_stream_reader_init(BitStreamReader *reader,
 	reader->bit_buffer = 0;
 }
 
-// Return the next n bits waiting to be read from the input stream,
-// without removing any.  Returns -1 for failure.
+// Refill the bit accumulator until at least n bits are available.
+// Returns 0 on success, or -1 if the input stream ended before enough
+// bits could be read.
 
-static int peek_bits(BitStreamReader *reader,
-                     unsigned int n)
+static int bit_stream_reader_ensure(BitStreamReader *reader,
+                                    unsigned int n)
 {
-	uint8_t buf[4];
-	size_t bytes, i;
+	uint8_t buf[8];
 
-	if (n == 0) {
+	if (n == 0 || reader->bits >= n) {
 		return 0;
 	}
 
-	// If there are not enough bits in the buffer to satisfy this
-	// request, we need to fill up the buffer with more bits.
-
 	while (reader->bits < n) {
+		unsigned int fill_bytes;
+		size_t bytes, i;
 
-		// Maximum number of bytes we can fill?
+		// Number of bytes that fit into the accumulator.
 
-		const unsigned int fill_bytes = (32 - reader->bits) / 8;
+		fill_bytes = (64 - reader->bits) / 8;
+
+		if (fill_bytes == 0) {
+			return -1;
+		}
 
 		// Read from input and fill bit_buffer.
 
@@ -86,18 +95,35 @@ static int peek_bits(BitStreamReader *reader,
 			return -1;
 		}
 
-		for (i = 0; i < bytes; i++) {
+		for (i = 0; i < bytes; ++i) {
 			reader->bit_buffer |=
-				(uint32_t) buf[i] << (24 - reader->bits);
+			    (uint64_t) buf[i] << (64 - reader->bits - 8);
 			reader->bits += 8;
 		}
 	}
 
-	return (signed int) (reader->bit_buffer >> (32 - n));
+	return 0;
 }
 
-// Read a bit from the input stream.
-// Returns -1 for failure.
+// Return the next n bits waiting to be read from the input stream,
+// without removing them.  Returns -1 for failure.
+
+static int peek_bits(BitStreamReader *reader,
+                     unsigned int n)
+{
+	if (n == 0) {
+		return 0;
+	}
+
+	if (bit_stream_reader_ensure(reader, n) < 0) {
+		return -1;
+	}
+
+	return (int) (reader->bit_buffer >> (64 - n));
+}
+
+// Read n bits from the input stream.
+// Returns the result, or -1 for failure.
 
 static int read_bits(BitStreamReader *reader,
                      unsigned int n)

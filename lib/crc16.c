@@ -20,7 +20,7 @@ CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 #include "crc16.h"
 
-static unsigned int crc16_table[] = {
+static const uint16_t crc16_table[] = {
 	0x0000, 0xc0c1, 0xc181, 0x0140, 0xc301, 0x03c0, 0x0280, 0xc241,
 	0xc601, 0x06c0, 0x0780, 0xc741, 0x0500, 0xc5c1, 0xc481, 0x0440,
 	0xcc01, 0x0cc0, 0x0d80, 0xcd41, 0x0f00, 0xcfc1, 0xce81, 0x0e40,
@@ -55,17 +55,73 @@ static unsigned int crc16_table[] = {
 	0x8201, 0x42c0, 0x4380, 0x8341, 0x4100, 0x81c1, 0x8081, 0x4040
 };
 
+// Slice-by-4 tables derived from crc16_table by composing the byte
+// update.  crc_slice_table[0] is the ordinary byte table.
+
+static uint16_t crc_slice_table[4][256];
+static int crc_slice_ready = 0;
+
+static void crc_slice_init(void)
+{
+	unsigned int k, i;
+
+	for (i = 0; i < 256; ++i) {
+		crc_slice_table[0][i] = crc16_table[i];
+	}
+
+	for (k = 1; k < 4; ++k) {
+		for (i = 0; i < 256; ++i) {
+			uint16_t c = crc_slice_table[k - 1][i];
+
+			// One zero byte through the reflected byte update:
+			// c' = (c >> 8) ^ table[c & 0xff].
+			crc_slice_table[k][i] =
+			    (uint16_t) ((c >> 8) ^ crc16_table[c & 0xff]);
+		}
+	}
+
+	crc_slice_ready = 1;
+}
+
 void lha_crc16_buf(uint16_t *crc, uint8_t *buf, size_t buf_len)
 {
 	uint16_t tmp;
-	unsigned int index;
-	unsigned int i;
+	size_t i;
 
 	tmp = *crc;
 
-	for (i = 0; i < buf_len; ++i) {
-		index = (tmp ^ buf[i]) & 0xff;
-		tmp = ((tmp >> 8) ^ crc16_table[index]) & 0xffff;
+	if (!crc_slice_ready) {
+		crc_slice_init();
+	}
+
+	// Process four bytes at a time.  The four table lookups for a
+	// group are independent and the loop-carried CRC dependency is
+	// reduced from one step per byte to one step per four bytes.
+
+	i = 0;
+
+	while (buf_len - i >= 4) {
+		uint32_t word = (uint32_t) buf[i]
+		              | ((uint32_t) buf[i + 1] << 8)
+		              | ((uint32_t) buf[i + 2] << 16)
+		              | ((uint32_t) buf[i + 3] << 24);
+		uint32_t x = (uint32_t) tmp ^ word;
+
+		tmp = (uint16_t)(
+		    crc_slice_table[3][x & 0xff]
+		    ^ crc_slice_table[2][(x >> 8) & 0xff]
+		    ^ crc_slice_table[1][(x >> 16) & 0xff]
+		    ^ crc_slice_table[0][(x >> 24) & 0xff]);
+
+		i += 4;
+	}
+
+	// Any remaining bytes use the ordinary byte-at-a-time update.
+
+	for (; i < buf_len; ++i) {
+		unsigned int index = (unsigned int) (tmp ^ buf[i]) & 0xff;
+
+		tmp = (uint16_t) ((tmp >> 8) ^ crc16_table[index]);
 	}
 
 	*crc = tmp;

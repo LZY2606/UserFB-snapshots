@@ -23,6 +23,15 @@ CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 //
 // This file is designed to be a template. It is #included by other
 // files to generate an optimized decoder.
+//
+// The hot decode loop uses a small multi-bit lookup table built by
+// walking the same binary tree used by read_from_tree(); the lookup is
+// therefore always consistent with the generic tree walker (including
+// for the unusual table encodings found in old archives), and codes
+// longer than the lookup width simply fall back to the tree walk.
+// Multiple commands are decoded per read() call and written directly
+// into the output buffer, which removes one decoder invocation and one
+// byte-at-a-time buffer copy per command.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,6 +55,7 @@ typedef uint16_t TreeElement;
 // The number of bits is specified.
 
 #define RING_BUFFER_SIZE     (1 << HISTORY_BITS)
+#define RING_BUFFER_MASK      (RING_BUFFER_SIZE - 1)
 
 // Required size of the output buffer.  At most, a single call to read()
 // might result in a copy of the entire ring buffer.
@@ -59,15 +69,43 @@ typedef uint16_t TreeElement;
 #define TEMP_CODE_BITS       5
 #define MAX_TEMP_CODES       ((1 << TEMP_CODE_BITS) - 1)
 
-// Number of distinct values in the temporary table: code lengths of
-// up to 16 bits, plus the three run-length codes.
-
-#define NUM_TEMP_CODES       19
-
 // Similarly, the maximum # of offset codes is a function of the number
 // of offset bits.
 
 #define MAX_OFFSET_CODES     ((1 << OFFSET_BITS) - 1)
+
+// Width of the first-level Huffman lookup table.  Codes of this length
+// or shorter are decoded in a single table lookup; longer codes fall
+// back to the generic tree walker.  Overridable for benchmarking.
+
+#ifndef FAST_TREE_BITS
+#define FAST_TREE_BITS       12
+#endif
+#define FAST_TREE_SIZE       (1u << FAST_TREE_BITS)
+
+// Packed lookup entry: low 9 bits hold the decoded symbol (code values
+// are at most 511), bits 9..15 hold the code length.  A length of
+// FAST_LEN_MISS means the code is longer than FAST_TREE_BITS and
+// read_from_tree() must be used.
+
+#define FAST_SYMBOL_MASK     0x1ffu
+#define FAST_LEN_SHIFT       9
+#define FAST_LEN_MISS        0x7fu
+
+// Flattened lookup table for one of the Huffman trees.
+
+typedef struct {
+
+	// Underlying tree, used for the slow-path fallback.
+
+	TreeElement *tree;
+
+	// Packed (length, symbol) entries indexed by the next
+	// FAST_TREE_BITS bits.
+
+	uint16_t entry[FAST_TREE_SIZE];
+
+} FastTree;
 
 typedef struct {
 	// Input bit stream.
@@ -83,6 +121,11 @@ typedef struct {
 
 	unsigned int block_remaining;
 
+	// Set once the bit stream has failed; subsequent reads return
+	// zero immediately so the caller stops decoding.
+
+	unsigned int decode_failed;
+
 	// This table is used to encode the temp-tree, which
 	// is itself used to encode the code tree.
 
@@ -96,6 +139,11 @@ typedef struct {
 	// into the history buffer.
 
 	TreeElement offset_tree[MAX_OFFSET_CODES * 2];
+
+	// Fast lookup tables derived from the trees above.
+
+	FastTree code_fast;
+	FastTree offset_fast;
 } LHANewDecoder;
 
 // Initialize the history ring buffer.
@@ -123,6 +171,7 @@ static int lha_lh_new_init(void *data, LHADecoderCallback callback,
 	// First read starts the first block.
 
 	decoder->block_remaining = 0;
+	decoder->decode_failed = 0;
 
 	// Initialize tree tables to a known state.
 
@@ -131,6 +180,73 @@ static int lha_lh_new_init(void *data, LHADecoderCallback callback,
 	init_tree(decoder->temp_tree, MAX_TEMP_CODES * 2);
 
 	return 1;
+}
+
+// Build a FAST_TREE_BITS-wide lookup table by walking the exact tree
+// used by read_from_tree().  Every prefix therefore decodes to the same
+// symbol and consumes the same number of bits as the tree walk would.
+
+static void fast_tree_build(FastTree *fast, TreeElement *tree)
+{
+	unsigned int prefix;
+
+	fast->tree = tree;
+
+	for (prefix = 0; prefix < FAST_TREE_SIZE; ++prefix) {
+		TreeElement code = tree[0];
+		unsigned int depth = 0;
+
+		while ((code & TREE_NODE_LEAF) == 0
+		       && depth < FAST_TREE_BITS) {
+			unsigned int bit =
+			    (prefix >> (FAST_TREE_BITS - 1 - depth)) & 1u;
+
+			code = tree[code + bit];
+			++depth;
+		}
+
+		if (code & TREE_NODE_LEAF) {
+			unsigned int symbol = code & ~TREE_NODE_LEAF;
+
+			fast->entry[prefix] =
+			    (uint16_t) (symbol
+			              | (depth << FAST_LEN_SHIFT));
+		} else {
+			fast->entry[prefix] =
+			    (uint16_t) (FAST_LEN_MISS << FAST_LEN_SHIFT);
+		}
+	}
+}
+
+// Decode one symbol using the fast table when possible, falling back to
+// the generic tree walker for long codes or when fewer than
+// FAST_TREE_BITS bits are currently buffered (the tail of a stream).
+
+static int fast_tree_decode(FastTree *fast, BitStreamReader *reader)
+{
+	unsigned int prefix;
+	uint16_t entry;
+	unsigned int length;
+
+	(void) bit_stream_reader_ensure(reader, FAST_TREE_BITS);
+
+	if (reader->bits >= FAST_TREE_BITS) {
+		prefix = (unsigned int)
+		    (reader->bit_buffer >> (64 - FAST_TREE_BITS));
+		entry = fast->entry[prefix];
+		length = entry >> FAST_LEN_SHIFT;
+
+		if (length != FAST_LEN_MISS) {
+			if (length != 0) {
+				reader->bit_buffer <<= length;
+				reader->bits -= length;
+			}
+
+			return (int) (entry & FAST_SYMBOL_MASK);
+		}
+	}
+
+	return read_from_tree(reader, fast->tree);
 }
 
 // Read a length value - this is normally a value in the 0-7 range, but
@@ -166,12 +282,12 @@ static int read_length_value(LHANewDecoder *decoder)
 }
 
 // Read the values from the input stream that define the temporary table
-// used for encoding the code table.
+// used to encode the code table.
 
 static int read_temp_table(LHANewDecoder *decoder)
 {
 	int i, j, n, len, code;
-	uint8_t code_lengths[NUM_TEMP_CODES];
+	uint8_t code_lengths[MAX_TEMP_CODES];
 
 	// How many codes?
 
@@ -195,7 +311,8 @@ static int read_temp_table(LHANewDecoder *decoder)
 		return 1;
 	}
 
-	// Enforce a hard limit on the number of codes.
+	// The count field is only TEMP_CODE_BITS wide, so n can never
+	// exceed MAX_TEMP_CODES; clamp defensively.
 
 	if (n > MAX_TEMP_CODES) {
 		n = MAX_TEMP_CODES;
@@ -210,7 +327,7 @@ static int read_temp_table(LHANewDecoder *decoder)
 			return 0;
 		}
 
-		code_lengths[i] = len;
+		code_lengths[i] = (uint8_t) len;
 
 		// After the first three lengths, there is a 2-bit
 		// field to allow skipping over up to a further three
@@ -304,6 +421,13 @@ static int read_code_table(LHANewDecoder *decoder)
 		return 1;
 	}
 
+	// The table only has NUM_CODES entries; reject any count
+	// beyond that rather than overflowing code_lengths[].
+
+	if (n > NUM_CODES) {
+		n = NUM_CODES;
+	}
+
 	// Read the length of each code.
 	// The lengths are encoded using the temp-table previously read.
 
@@ -334,7 +458,7 @@ static int read_code_table(LHANewDecoder *decoder)
 				++i;
 			}
 		} else {
-			code_lengths[i] = code - 2;
+			code_lengths[i] = (uint8_t) (code - 2);
 			++i;
 		}
 	}
@@ -386,7 +510,7 @@ static int read_offset_table(LHANewDecoder *decoder)
 			return 0;
 		}
 
-		code_lengths[i] = len;
+		code_lengths[i] = (uint8_t) len;
 	}
 
 	build_tree(decoder->offset_tree, MAX_OFFSET_CODES * 2, code_lengths, n);
@@ -428,15 +552,13 @@ static int start_new_block(LHANewDecoder *decoder)
 		return 0;
 	}
 
+	// Derive the fast lookup tables from the trees that will be
+	// used for the command stream.
+
+	fast_tree_build(&decoder->code_fast, decoder->code_tree);
+	fast_tree_build(&decoder->offset_fast, decoder->offset_tree);
+
 	return 1;
-}
-
-// Read the next code from the input stream. Returns the code, or -1 if
-// an error occurred.
-
-static int read_code(LHANewDecoder *decoder)
-{
-	return read_from_tree(&decoder->bit_stream_reader, decoder->code_tree);
 }
 
 #ifdef LHARK
@@ -454,20 +576,20 @@ static int lhark_read_offset_code(LHANewDecoder *decoder, int code)
 	if (low_bits < 0) {
 		return -1;
 	}
-	return ((2 + (code % 2)) << num_low_bits)
-	     + low_bits;
+	return (int) (((unsigned int) (2 + (code % 2)) << num_low_bits)
+	              + (unsigned int) low_bits);
 }
 #endif
 
 // Read an offset distance from the input stream.
-// Returns the code, or -1 if an error occurred.
+// Returns the offset, or -1 if an error occurred.
 
 static int read_offset_code(LHANewDecoder *decoder)
 {
 	int bits;
 
-	bits = read_from_tree(&decoder->bit_stream_reader,
-	                      decoder->offset_tree);
+	bits = fast_tree_decode(&decoder->offset_fast,
+	                         &decoder->bit_stream_reader);
 
 	if (bits < 0) {
 		return -1;
@@ -490,7 +612,6 @@ static int read_offset_code(LHANewDecoder *decoder)
 #ifdef LHARK
 	} else {
 		return lhark_read_offset_code(decoder, bits);
-	}
 #else
 	} else {
 		int result;
@@ -501,42 +622,7 @@ static int read_offset_code(LHANewDecoder *decoder)
 		}
 
 		return result + (1 << (bits - 1));
-	}
 #endif
-}
-
-// Add a byte value to the output stream.
-
-static void output_byte(LHANewDecoder *decoder, uint8_t *buf,
-                        size_t *buf_len, uint8_t b)
-{
-	buf[*buf_len] = b;
-	++*buf_len;
-
-	decoder->ringbuf[decoder->ringbuf_pos] = b;
-	decoder->ringbuf_pos = (decoder->ringbuf_pos + 1) % RING_BUFFER_SIZE;
-}
-
-// Copy a block from the history buffer.
-
-static void copy_from_history(LHANewDecoder *decoder, uint8_t *buf,
-                              size_t *buf_len, size_t count)
-{
-	int offset;
-	unsigned int i, start;
-
-	offset = read_offset_code(decoder);
-
-	if (offset < 0) {
-		return;
-	}
-
-	start = decoder->ringbuf_pos + RING_BUFFER_SIZE
-	      - (unsigned int) offset - 1;
-
-	for (i = 0; i < count; ++i) {
-		output_byte(decoder, buf, buf_len,
-		            decoder->ringbuf[(start + i) % RING_BUFFER_SIZE]);
 	}
 }
 
@@ -560,47 +646,191 @@ static int lhark_decode_copy_count(LHANewDecoder *decoder, int code)
 }
 #endif
 
+// Maximum number of output bytes that a single command can produce.
+// Ordinary copy codes encode at most NUM_CODES-1 -> NUM_CODES - 254
+// bytes (256 for the standard 510-code tables; the n=0 single-code
+// path can yield 511 -> 258); the LHARK variant can produce up to 514.
+
+#define MAX_COMMAND_OUTPUT   514
+
+// Append a history copy of @count bytes (at encoded @offset) to the
+// output buffer at *result and to the ring buffer.  The semantics are
+// identical to the original byte-at-a-time copy, including forward
+// propagation for overlapping copies (where the copy distance is
+// shorter than the length).  The common non-overlapping and repeated-
+// byte cases are served with memcpy/memset.
+
+static void copy_history(LHANewDecoder *decoder, uint8_t *buf,
+                        size_t *result, unsigned int count, int offset)
+{
+	uint8_t *ring = decoder->ringbuf;
+	unsigned int pos = decoder->ringbuf_pos;
+	unsigned int dist = ((unsigned int) offset + 1) & RING_BUFFER_MASK;
+	unsigned int i;
+
+	if (dist == 1) {
+		// Distance one: every byte is a repeat of the byte most
+		// recently written to the ring (the zero-run case).
+
+		uint8_t b = ring[(pos - 1) & RING_BUFFER_MASK];
+		unsigned int first = RING_BUFFER_SIZE - pos;
+
+		memset(buf + *result, b, count);
+
+		if (count <= first) {
+			memset(ring + pos, b, count);
+		} else {
+			memset(ring + pos, b, first);
+			memset(ring, b, count - first);
+		}
+
+		decoder->ringbuf_pos = (pos + count) & RING_BUFFER_MASK;
+		*result += count;
+		return;
+	}
+
+	if (dist == 0 || dist >= count) {
+		// The source and destination ring intervals are disjoint
+		// (dist == 0 means they share the same phase).  Materialize
+		// the cyclic source sequence into the output buffer first,
+		// then write it into the ring at the new write position.
+
+		unsigned int src = (pos - dist) & RING_BUFFER_MASK;
+		unsigned int src_first = RING_BUFFER_SIZE - src;
+		unsigned int dst_first = RING_BUFFER_SIZE - pos;
+
+		if (count <= src_first) {
+			memcpy(buf + *result, ring + src, count);
+		} else {
+			memcpy(buf + *result, ring + src, src_first);
+			memcpy(buf + *result + src_first, ring,
+			       count - src_first);
+		}
+
+		if (count <= dst_first) {
+			memcpy(ring + pos, buf + *result, count);
+		} else {
+			memcpy(ring + pos, buf + *result, dst_first);
+			memcpy(ring, buf + *result + dst_first,
+			       count - dst_first);
+		}
+
+		decoder->ringbuf_pos = (pos + count) & RING_BUFFER_MASK;
+		*result += count;
+		return;
+	}
+
+	// Overlapping copy with a small repeat distance: preserve the
+	// byte-by-byte forward propagation semantics.  The source base is
+	// fixed at the start of the copy; the destination cursor advances
+	// independently so that a source slot which was already written
+	// by this copy is read back (repeat propagation).
+
+	unsigned int src_base = (pos - dist) & RING_BUFFER_MASK;
+	unsigned int dst_pos = pos;
+
+	for (i = 0; i < count; ++i) {
+		uint8_t b = ring[(src_base + i) & RING_BUFFER_MASK];
+
+		buf[*result] = b;
+		++*result;
+
+		ring[dst_pos] = b;
+		dst_pos = (dst_pos + 1) & RING_BUFFER_MASK;
+	}
+
+	decoder->ringbuf_pos = dst_pos;
+}
+
+// Decode as many commands as fit into buf (which has at least
+// OUTPUT_BUFFER_SIZE bytes).  Returns the number of bytes written.
+// A return value of zero with decode_failed set indicates that the
+// stream could not be decoded.
+
 static size_t lha_lh_new_read(void *data, uint8_t *buf)
 {
 	LHANewDecoder *decoder = data;
-	size_t result;
-	int code, copy_count;
+	size_t result = 0;
 
-	// Start of new block?
-
-	while (decoder->block_remaining == 0) {
-		if (!start_new_block(decoder)) {
-			return 0;
-		}
-	}
-
-	--decoder->block_remaining;
-
-	// Read next command from input stream.
-
-	result = 0;
-
-	code = read_code(decoder);
-
-	if (code < 0) {
+	if (decoder->decode_failed) {
 		return 0;
 	}
 
-	// The code may be either a literal byte value or a copy command.
+	while (result + MAX_COMMAND_OUTPUT <= OUTPUT_BUFFER_SIZE) {
+		int code, copy_count, offset;
 
-	if (code < 256) {
-		output_byte(decoder, buf, &result, (uint8_t) code);
-	} else {
+		// Start of a new block?
+
+		while (decoder->block_remaining == 0) {
+			if (!start_new_block(decoder)) {
+				decoder->decode_failed = 1;
+				return result;
+			}
+		}
+
+		--decoder->block_remaining;
+
+		// Read next command from input stream.
+
+		code = fast_tree_decode(&decoder->code_fast,
+		                        &decoder->bit_stream_reader);
+
+		if (code < 0) {
+			decoder->decode_failed = 1;
+			break;
+		}
+
+		// The code may be either a literal byte value or a copy
+		// command.
+
+		if (code < 256) {
+			uint8_t b = (uint8_t) code;
+
+			buf[result++] = b;
+			decoder->ringbuf[decoder->ringbuf_pos] = b;
+			decoder->ringbuf_pos
+			    = (decoder->ringbuf_pos + 1) & RING_BUFFER_MASK;
+			continue;
+		}
+
 #ifdef LHARK
 		copy_count = lhark_decode_copy_count(decoder, code);
 		if (copy_count < 0) {
-			return 0;
+			decoder->decode_failed = 1;
+			break;
 		}
 #else
 		copy_count = code - 256 + COPY_THRESHOLD;
 #endif
 
-		copy_from_history(decoder, buf, &result, copy_count);
+		// Defensive bound: every command reachable through a
+		// valid table is within MAX_COMMAND_OUTPUT; anything
+		// larger means the table/stream is corrupt.
+
+		if (copy_count < COPY_THRESHOLD
+		 || copy_count > MAX_COMMAND_OUTPUT) {
+			decoder->decode_failed = 1;
+			break;
+		}
+
+		offset = read_offset_code(decoder);
+
+		if (offset < 0) {
+			// The old single-command decoder swallowed an
+			// offset read failure and returned zero for the
+			// command, which the outer layer treats as end of
+			// stream.  Stop the batch and report failure on
+			// the next refill.
+
+			decoder->decode_failed = 1;
+			break;
+		}
+
+		// Copy from the history ring (with exact overlap
+		// semantics handled by copy_history()).
+
+		copy_history(decoder, buf, &result,
+		             (unsigned int) copy_count, offset);
 	}
 
 	return result;
