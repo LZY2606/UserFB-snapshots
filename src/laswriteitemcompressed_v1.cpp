@@ -175,8 +175,8 @@ inline BOOL LASwriteItemCompressed_POINT10_v1::write(const U8* item, U32& contex
   }
 
   // compress x y z coordinates
-  I32 x_diff = ((const LASpoint10*)item)->x - ((LASpoint10*)last_item)->x;
-  I32 y_diff = ((const LASpoint10*)item)->y - ((LASpoint10*)last_item)->y;
+  I32 x_diff = las_wrap_sub_i32(((const LASpoint10*)item)->x, ((LASpoint10*)last_item)->x);
+  I32 y_diff = las_wrap_sub_i32(((const LASpoint10*)item)->y, ((LASpoint10*)last_item)->y);
 
   ic_dx->compress(median_x, x_diff);
   // we use the number k of bits corrector bits to switch contexts
@@ -319,7 +319,7 @@ inline BOOL LASwriteItemCompressed_GPSTIME11_v1::write(const U8* item, U32& cont
     else
     {
       // calculate the difference between the two doubles as an integer
-      I64 curr_gpstime_diff_64 = this_gpstime.i64 - last_gpstime.i64;
+      I64 curr_gpstime_diff_64 = las_wrap_sub_i64(this_gpstime.i64, last_gpstime.i64);
       I32 curr_gpstime_diff = (I32)curr_gpstime_diff_64;
       if (curr_gpstime_diff_64 == (I64)(curr_gpstime_diff))
       {
@@ -345,7 +345,7 @@ inline BOOL LASwriteItemCompressed_GPSTIME11_v1::write(const U8* item, U32& cont
     else
     {
       // calculate the difference between the two doubles as an integer
-      I64 curr_gpstime_diff_64 = this_gpstime.i64 - last_gpstime.i64;
+      I64 curr_gpstime_diff_64 = las_wrap_sub_i64(this_gpstime.i64, last_gpstime.i64);
       I32 curr_gpstime_diff = (I32)curr_gpstime_diff_64;
       // if the current gpstime difference can be represented with 32 bits
       if (curr_gpstime_diff_64 == (I64)(curr_gpstime_diff))

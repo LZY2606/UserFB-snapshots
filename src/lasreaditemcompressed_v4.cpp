@@ -488,6 +488,10 @@ BOOL LASreadItemCompressed_POINT14_v4::init(const U8* item, U32& context)
     if (num_bytes > std::numeric_limits<size_t>::max()) {
         return false;
     }
+    // reject corrupted layer size fields before they can inflate the heap
+    if (!las_reader_alloc_allowed(static_cast<size_t>(num_bytes))) {
+        return FALSE;
+    }
     bytes = new U8[static_cast<size_t>(num_bytes)];
     if (bytes == 0) return FALSE;
     num_bytes_allocated = num_bytes;
@@ -875,14 +879,14 @@ inline void LASreadItemCompressed_POINT14_v4::read(U8* item, U32& context)
   // decompress X coordinate
   median = contexts[current_context].last_X_diff_median5[(m<<1) | gps_time_change].get();
   diff = contexts[current_context].ic_dX->decompress(median, n==1);
-  ((LASpoint14*)last_item)->X += diff;
+  ((LASpoint14*)last_item)->X = las_wrap_add_i32(((LASpoint14*)last_item)->X, diff);
   contexts[current_context].last_X_diff_median5[(m<<1) | gps_time_change].add(diff);
 
   // decompress Y coordinate
   median = contexts[current_context].last_Y_diff_median5[(m<<1) | gps_time_change].get();
   k_bits = contexts[current_context].ic_dX->getK();
   diff = contexts[current_context].ic_dY->decompress(median, (n==1) + ( k_bits < 20 ? U32_ZERO_BIT_0(k_bits) : 20 ));
-  ((LASpoint14*)last_item)->Y += diff;
+  ((LASpoint14*)last_item)->Y = las_wrap_add_i32(((LASpoint14*)last_item)->Y, diff);
   contexts[current_context].last_Y_diff_median5[(m<<1) | gps_time_change].add(diff);
 
   ////////////////////////////////////////
@@ -1027,8 +1031,8 @@ void LASreadItemCompressed_POINT14_v4::read_gps_time()
     if (multi == 0) // the difference can be represented with 32 bits
     {
       contexts[current_context].last_gpstime_diff[contexts[current_context].last] = contexts[current_context].ic_gpstime->decompress(0, 0);
-      contexts[current_context].last_gpstime[contexts[current_context].last].i64 += contexts[current_context].last_gpstime_diff[contexts[current_context].last];
-      contexts[current_context].multi_extreme_counter[contexts[current_context].last] = 0; 
+      contexts[current_context].last_gpstime[contexts[current_context].last].i64 = las_wrap_add_i64(contexts[current_context].last_gpstime[contexts[current_context].last].i64, contexts[current_context].last_gpstime_diff[contexts[current_context].last]);
+      contexts[current_context].multi_extreme_counter[contexts[current_context].last] = 0;
     }
     else if (multi == 1) // the difference is huge
     {
@@ -1051,7 +1055,7 @@ void LASreadItemCompressed_POINT14_v4::read_gps_time()
     multi = dec_gps_time->decodeSymbol(contexts[current_context].m_gpstime_multi);
     if (multi == 1)
     {
-      contexts[current_context].last_gpstime[contexts[current_context].last].i64 += contexts[current_context].ic_gpstime->decompress(contexts[current_context].last_gpstime_diff[contexts[current_context].last], 1);;
+      contexts[current_context].last_gpstime[contexts[current_context].last].i64 = las_wrap_add_i64(contexts[current_context].last_gpstime[contexts[current_context].last].i64, contexts[current_context].ic_gpstime->decompress(contexts[current_context].last_gpstime_diff[contexts[current_context].last], 1));
       contexts[current_context].multi_extreme_counter[contexts[current_context].last] = 0;
     }
     else if (multi < LASZIP_GPSTIME_MULTI_CODE_FULL)
@@ -1070,13 +1074,13 @@ void LASreadItemCompressed_POINT14_v4::read_gps_time()
       else if (multi < LASZIP_GPSTIME_MULTI)
       {
         if (multi < 10)
-          gpstime_diff = contexts[current_context].ic_gpstime->decompress(multi*contexts[current_context].last_gpstime_diff[contexts[current_context].last], 2);
+          gpstime_diff = contexts[current_context].ic_gpstime->decompress(las_wrap_mul_i32(multi, contexts[current_context].last_gpstime_diff[contexts[current_context].last]), 2);
         else
-          gpstime_diff = contexts[current_context].ic_gpstime->decompress(multi*contexts[current_context].last_gpstime_diff[contexts[current_context].last], 3);
+          gpstime_diff = contexts[current_context].ic_gpstime->decompress(las_wrap_mul_i32(multi, contexts[current_context].last_gpstime_diff[contexts[current_context].last]), 3);
       }
       else if (multi == LASZIP_GPSTIME_MULTI)
       {
-        gpstime_diff = contexts[current_context].ic_gpstime->decompress(LASZIP_GPSTIME_MULTI*contexts[current_context].last_gpstime_diff[contexts[current_context].last], 4);
+        gpstime_diff = contexts[current_context].ic_gpstime->decompress(las_wrap_mul_i32(LASZIP_GPSTIME_MULTI, contexts[current_context].last_gpstime_diff[contexts[current_context].last]), 4);
         contexts[current_context].multi_extreme_counter[contexts[current_context].last]++;
         if (contexts[current_context].multi_extreme_counter[contexts[current_context].last] > 3)
         {
@@ -1089,11 +1093,11 @@ void LASreadItemCompressed_POINT14_v4::read_gps_time()
         multi = LASZIP_GPSTIME_MULTI - multi;
         if (multi > LASZIP_GPSTIME_MULTI_MINUS)
         {
-          gpstime_diff = contexts[current_context].ic_gpstime->decompress(multi*contexts[current_context].last_gpstime_diff[contexts[current_context].last], 5);
+          gpstime_diff = contexts[current_context].ic_gpstime->decompress(las_wrap_mul_i32(multi, contexts[current_context].last_gpstime_diff[contexts[current_context].last]), 5);
         }
         else
         {
-          gpstime_diff = contexts[current_context].ic_gpstime->decompress(LASZIP_GPSTIME_MULTI_MINUS*contexts[current_context].last_gpstime_diff[contexts[current_context].last], 6);
+          gpstime_diff = contexts[current_context].ic_gpstime->decompress(las_wrap_mul_i32(LASZIP_GPSTIME_MULTI_MINUS, contexts[current_context].last_gpstime_diff[contexts[current_context].last]), 6);
           contexts[current_context].multi_extreme_counter[contexts[current_context].last]++;
           if (contexts[current_context].multi_extreme_counter[contexts[current_context].last] > 3)
           {
@@ -1102,7 +1106,7 @@ void LASreadItemCompressed_POINT14_v4::read_gps_time()
           }
         }
       }
-      contexts[current_context].last_gpstime[contexts[current_context].last].i64 += gpstime_diff;
+      contexts[current_context].last_gpstime[contexts[current_context].last].i64 = las_wrap_add_i64(contexts[current_context].last_gpstime[contexts[current_context].last].i64, gpstime_diff);
     }
     else if (multi ==  LASZIP_GPSTIME_MULTI_CODE_FULL)
     {
@@ -1292,6 +1296,10 @@ BOOL LASreadItemCompressed_RGB14_v4::init(const U8* item, U32& context)
     // check if required memory would be larger than allowed memory allocation (e.g. > 4GB for 32 bit version)
     if (num_bytes_RGB > std::numeric_limits<size_t>::max()) {
         return false;
+    }
+    // reject corrupted layer size fields before they can inflate the heap
+    if (!las_reader_alloc_allowed(static_cast<size_t>(num_bytes_RGB))) {
+        return FALSE;
     }
     bytes = new U8[static_cast<size_t>(num_bytes_RGB)];
     if (bytes == 0) return FALSE;
@@ -1658,6 +1666,10 @@ BOOL LASreadItemCompressed_RGBNIR14_v4::init(const U8* item, U32& context)
     // check if required memory would be larger than allowed memory allocation (e.g. > 4GB for 32 bit version)
     if (num_bytes > std::numeric_limits<size_t>::max()) {
         return false;
+    }
+    // reject corrupted layer size fields before they can inflate the heap
+    if (!las_reader_alloc_allowed(static_cast<size_t>(num_bytes))) {
+        return FALSE;
     }
     bytes = new U8[static_cast<size_t>(num_bytes)];
     if (bytes == 0) return FALSE;
@@ -2051,6 +2063,10 @@ BOOL LASreadItemCompressed_WAVEPACKET14_v4::init(const U8* item, U32& context)
     if (num_bytes_wavepacket > std::numeric_limits<size_t>::max()) {
         return false;
     }
+    // reject corrupted layer size fields before they can inflate the heap
+    if (!las_reader_alloc_allowed(static_cast<size_t>(num_bytes_wavepacket))) {
+        return FALSE;
+    }
     bytes = new U8[static_cast<size_t>(num_bytes_wavepacket)];
     if (bytes == 0) return FALSE;
     num_bytes_allocated = num_bytes_wavepacket;
@@ -2406,6 +2422,10 @@ BOOL LASreadItemCompressed_BYTE14_v4::init(const U8* item, U32& context)
     // check if required memory would be larger than allowed memory allocation (e.g. > 4GB for 32 bit version)
     if (num_bytes > std::numeric_limits<size_t>::max()) {
         return false;
+    }
+    // reject corrupted layer size fields before they can inflate the heap
+    if (!las_reader_alloc_allowed(static_cast<size_t>(num_bytes))) {
+        return FALSE;
     }
     bytes = new U8[static_cast<size_t>(num_bytes)];
     if (bytes == 0) return FALSE;

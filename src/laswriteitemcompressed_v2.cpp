@@ -209,14 +209,14 @@ inline BOOL LASwriteItemCompressed_POINT10_v2::write(const U8* item, U32& contex
 
   // compress x coordinate
   median = last_x_diff_median5[m].get();
-  diff = ((const LASpoint10*)item)->x - ((const LASpoint10*)last_item)->x;
+  diff = las_wrap_sub_i32(((const LASpoint10*)item)->x, ((const LASpoint10*)last_item)->x);
   ic_dx->compress(median, diff, n==1);
   last_x_diff_median5[m].add(diff);
 
   // compress y coordinate
   k_bits = ic_dx->getK();
   median = last_y_diff_median5[m].get();
-  diff = ((const LASpoint10*)item)->y - ((const LASpoint10*)last_item)->y;
+  diff = las_wrap_sub_i32(((const LASpoint10*)item)->y, ((const LASpoint10*)last_item)->y);
   ic_dy->compress(median, diff, (n==1) + ( k_bits < 20 ? U32_ZERO_BIT_0(k_bits) : 20 ));
   last_y_diff_median5[m].add(diff);
 
@@ -303,7 +303,7 @@ inline BOOL LASwriteItemCompressed_GPSTIME11_v2::write(const U8* item, U32& cont
     else
     {
       // calculate the difference between the two doubles as an integer
-      I64 curr_gpstime_diff_64 = this_gpstime.i64 - last_gpstime[last].i64;
+      I64 curr_gpstime_diff_64 = las_wrap_sub_i64(this_gpstime.i64, last_gpstime[last].i64);
       I32 curr_gpstime_diff = (I32)curr_gpstime_diff_64;
       if (curr_gpstime_diff_64 == (I64)(curr_gpstime_diff))
       {
@@ -318,7 +318,7 @@ inline BOOL LASwriteItemCompressed_GPSTIME11_v2::write(const U8* item, U32& cont
         // maybe the double belongs to another time sequence
         for (i = 1; i < 4; i++)
         {
-          I64 other_gpstime_diff_64 = this_gpstime.i64 - last_gpstime[(last+i)&3].i64;
+          I64 other_gpstime_diff_64 = las_wrap_sub_i64(this_gpstime.i64, last_gpstime[(last+i)&3].i64);
           I32 other_gpstime_diff = (I32)other_gpstime_diff_64;
           if (other_gpstime_diff_64 == (I64)(other_gpstime_diff))
           {
@@ -349,7 +349,7 @@ inline BOOL LASwriteItemCompressed_GPSTIME11_v2::write(const U8* item, U32& cont
     else
     {
       // calculate the difference between the two doubles as an integer
-      I64 curr_gpstime_diff_64 = this_gpstime.i64 - last_gpstime[last].i64;
+      I64 curr_gpstime_diff_64 = las_wrap_sub_i64(this_gpstime.i64, last_gpstime[last].i64);
       I32 curr_gpstime_diff = (I32)curr_gpstime_diff_64;
 
       // if the current gpstime difference can be represented with 32 bits
@@ -426,7 +426,7 @@ inline BOOL LASwriteItemCompressed_GPSTIME11_v2::write(const U8* item, U32& cont
         // maybe the double belongs to another time sequence
         for (i = 1; i < 4; i++)
         {
-          I64 other_gpstime_diff_64 = this_gpstime.i64 - last_gpstime[(last+i)&3].i64;
+          I64 other_gpstime_diff_64 = las_wrap_sub_i64(this_gpstime.i64, last_gpstime[(last+i)&3].i64);
           I32 other_gpstime_diff = (I32)other_gpstime_diff_64;
           if (other_gpstime_diff_64 == (I64)(other_gpstime_diff))
           {

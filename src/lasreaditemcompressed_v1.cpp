@@ -177,11 +177,11 @@ inline void LASreadItemCompressed_POINT10_v1::read(U8* item, U32& context)
 
   // decompress x y z coordinates
   I32 x_diff = ic_dx->decompress(median_x);
-  ((LASpoint10*)last_item)->x += x_diff;
+  ((LASpoint10*)last_item)->x = las_wrap_add_i32(((LASpoint10*)last_item)->x, x_diff);
   // we use the number k of bits corrector bits to switch contexts
   U32 k_bits = ic_dx->getK();
   I32 y_diff = ic_dy->decompress(median_y, (k_bits < 19 ? k_bits : 19));
-  ((LASpoint10*)last_item)->y += y_diff;
+  ((LASpoint10*)last_item)->y = las_wrap_add_i32(((LASpoint10*)last_item)->y, y_diff);
   k_bits = (k_bits + ic_dy->getK())/2;
   ((LASpoint10*)last_item)->z = ic_z->decompress(((LASpoint10*)last_item)->z, (k_bits < 19 ? k_bits : 19));
 
@@ -309,7 +309,7 @@ inline void LASreadItemCompressed_GPSTIME11_v1::read(U8* item, U32& context)
     if (multi == 1) // the difference can be represented with 32 bits
     {
       last_gpstime_diff = ic_gpstime->decompress(0, 0);
-      last_gpstime.i64 += last_gpstime_diff;      
+      last_gpstime.i64 = las_wrap_add_i64(last_gpstime.i64, last_gpstime_diff);
     }
     else if (multi == 2) // the difference is huge
     {
@@ -341,15 +341,15 @@ inline void LASreadItemCompressed_GPSTIME11_v1::read(U8* item, U32& context)
       }
       else if (multi < 10)
       {
-        gpstime_diff = ic_gpstime->decompress(multi*last_gpstime_diff, 3);
+        gpstime_diff = ic_gpstime->decompress(las_wrap_mul_i32(multi, last_gpstime_diff), 3);
       }
       else if (multi < 50)
       {
-        gpstime_diff = ic_gpstime->decompress(multi*last_gpstime_diff, 4);
+        gpstime_diff = ic_gpstime->decompress(las_wrap_mul_i32(multi, last_gpstime_diff), 4);
       }
       else
       {
-        gpstime_diff = ic_gpstime->decompress(multi*last_gpstime_diff, 5);
+        gpstime_diff = ic_gpstime->decompress(las_wrap_mul_i32(multi, last_gpstime_diff), 5);
         if (multi == LASZIP_GPSTIME_MULTIMAX-3)
         {
           multi_extreme_counter++;
@@ -360,7 +360,7 @@ inline void LASreadItemCompressed_GPSTIME11_v1::read(U8* item, U32& context)
           }
         }
       }
-      last_gpstime.i64 += gpstime_diff;
+      last_gpstime.i64 = las_wrap_add_i64(last_gpstime.i64, gpstime_diff);
     }
     else if (multi <  LASZIP_GPSTIME_MULTIMAX-1)
     {

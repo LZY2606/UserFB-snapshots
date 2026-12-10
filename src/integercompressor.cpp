@@ -265,7 +265,8 @@ void IntegerCompressor::compress(I32 pred, I32 real, U32 context)
 {
   assert(enc);
   // the corrector will be within the interval [ - (corr_range - 1)  ...  + (corr_range - 1) ]
-  I32 corr = real - pred;
+  // wrap-around subtraction keeps the two's-complement result without signed overflow UB
+  I32 corr = las_wrap_sub_i32(real, pred);
   // we fold the corrector into the interval [ corr_min  ...  corr_max ]
   if (corr < corr_min) corr += corr_range;
   else if (corr > corr_max) corr -= corr_range;
@@ -320,7 +321,10 @@ void IntegerCompressor::initDecompressor()
 I32 IntegerCompressor::decompress(I32 pred, U32 context)
 {
   assert(dec);
-  I32 real = pred + readCorrector(mBits[context]);
+  // wrap-around addition: corrupted streams can drive the operands out of the
+  // representable range, but the two's-complement result is the same value the
+  // code has always produced on well-formed data
+  I32 real = las_wrap_add_i32(pred, readCorrector(mBits[context]));
   if (real < 0) real += corr_range;
   else if ((U32)(real) >= corr_range) real -= corr_range;
   return real;
@@ -371,7 +375,7 @@ void IntegerCompressor::writeCorrector(I32 c, ArithmeticModel* mBits)
 
   // do this by checking the absolute value of c (adjusted for the case that c is 2^k)
 
-  c1 = (c <= 0 ? -c : c-1);
+  c1 = (U32)(c <= 0 ? las_wrap_sub_i32(0, c) : las_wrap_sub_i32(c, 1));
 
   // this loop could be replaced with more efficient code
 
@@ -429,12 +433,12 @@ void IntegerCompressor::writeCorrector(I32 c, ArithmeticModel* mBits)
       if (c < 0) // then c is in the interval [ - (2^k - 1)  ...  - (2^(k-1)) ]
       {
         // so we translate c into the interval [ 0 ...  + 2^(k-1) - 1 ] by adding (2^k - 1)
-        c += ((1<<k) - 1);
+        c = las_wrap_add_i32(c, (I32)((1u<<k) - 1u));
       }
       else // then c is in the interval [ 2^(k-1) + 1  ...  2^k ]
       {
         // so we translate c into the interval [ 2^(k-1) ...  + 2^k - 1 ] by subtracting 1
-        c -= 1;
+        c = las_wrap_sub_i32(c, 1);
       }
       if (k <= bits_high) // for small k we code the interval in one step
       {
@@ -443,10 +447,10 @@ void IntegerCompressor::writeCorrector(I32 c, ArithmeticModel* mBits)
       }
       else // for larger k we need to code the interval in two steps
       {
-        // figure out how many lower bits there are 
+        // figure out how many lower bits there are
         int k1 = k-bits_high;
         // c1 represents the lowest k-bits_high+1 bits
-        c1 = c & ((1<<k1) - 1);
+        c1 = (U32)c & ((1u<<k1) - 1u);
         // c represents the highest bits_high bits
         c = c >> k1;
         // compress the higher bits using a context table
@@ -513,25 +517,26 @@ I32 IntegerCompressor::readCorrector(ArithmeticModel* mBits)
       }
       else
       {
-        // for larger k we need to do this in two steps
+        // for larger k we need to code this in two steps
         int k1 = k-bits_high;
         // decompress higher bits with table
         c = dec->decodeSymbol(mCorrector[k]);
         // read lower bits raw
         int c1 = dec->readBits(k1);
-        // put the corrector back together
-        c = (c << k1) | c1;
+        // put the corrector back together (unsigned shift: corrupted streams may
+        // drive the value up to the sign bit)
+        c = (I32)(((U32)c << k1) | (U32)c1);
       }
       // translate c back into its correct interval
-      if (c >= (1<<(k-1))) // if c is in the interval [ 2^(k-1)  ...  + 2^k - 1 ]
+      if ((U32)c >= (1u<<(k-1))) // if c is in the interval [ 2^(k-1)  ...  + 2^k - 1 ]
       {
-        // so we translate c back into the interval [ 2^(k-1) + 1  ...  2^k ] by adding 1 
-        c += 1;
+        // so we translate c back into the interval [ 2^(k-1) + 1  ...  2^k ] by adding 1
+        c = las_wrap_add_i32(c, 1);
       }
       else // otherwise c is in the interval [ 0 ...  + 2^(k-1) - 1 ]
       {
         // so we translate c back into the interval [ - (2^k - 1)  ...  - (2^(k-1)) ] by subtracting (2^k - 1)
-        c -= ((1<<k) - 1);
+        c = las_wrap_sub_i32(c, (I32)((1u<<k) - 1u));
       }
     }
     else

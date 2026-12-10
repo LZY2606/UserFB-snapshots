@@ -214,6 +214,44 @@ typedef union U64F64 {
 #define U32_ZERO_BIT_0(n) (((n) & (U32)0xFFFFFFFE))
 #define U32_ZERO_BIT_0_1(n) (((n) & (U32)0xFFFFFFFC))
 
+// Signed integer arithmetic on corrupted data can overflow. These compute the
+// two's-complement wrap-around result without signed integer overflow UB, so the
+// observable result (which is what well-formed inputs always produced under the
+// usual compiler flags) stays identical while UBSan stays quiet.
+inline I32 las_wrap_add_i32(I32 a, I32 b)
+{
+  return (I32)((U32)a + (U32)b);
+}
+
+inline I32 las_wrap_sub_i32(I32 a, I32 b)
+{
+  return (I32)((U32)a - (U32)b);
+}
+
+inline I32 las_wrap_mul_i32(I32 a, I32 b)
+{
+  return (I32)((U32)((I64)a * (I64)b));
+}
+
+inline I64 las_wrap_add_i64(I64 a, I64 b)
+{
+  return (I64)((U64)a + (U64)b);
+}
+
+inline I64 las_wrap_sub_i64(I64 a, I64 b)
+{
+  return (I64)((U64)a - (U64)b);
+}
+
+// Hard ceiling for a single allocation whose size is derived from untrusted
+// file metadata. It stays below the 8 MiB process heap budget for damaged
+// inputs, so a rejected request can never dominate the heap high-water mark.
+#define LASZIP_READER_ALLOC_HARD_CAP ((size_t)(7u * 1024u * 1024u))
+
+// Returns TRUE when an allocation of 'size' driven by input file metadata is
+// acceptable, FALSE when it must be rejected without calling the allocator.
+LASLIB_DLL BOOL las_reader_alloc_allowed(size_t size);
+
 // MSVC does not like std::max({a, b, c}) nor std::max() and wants max(). g++ want std::max not max().
 #define MIN2(a, b) ((a) < (b) ? (a) : (b))
 #define MAX2(a, b) ((a) > (b) ? (a) : (b))

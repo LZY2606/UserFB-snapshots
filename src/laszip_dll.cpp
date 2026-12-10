@@ -151,6 +151,9 @@ typedef struct laszip_dll
   U8** point_items;
   FILE* file;
   ByteStreamIn* streamin;
+  // size of the file currently being read (0 when unknown, e.g. an istream);
+  // used to reject file-controlled allocations that cannot fit in the input
+  I64 input_file_size;
   LASreadPoint* reader;
   ByteStreamOut* streamout;
   LASwritePoint* writer;
@@ -229,8 +232,28 @@ typedef struct laszip_dll
     start_NIR_band = 0;
     inventory = NULL;
     message_callback_data = NULL;
+    input_file_size = 0;
   };
 } laszip_dll_struct;
+
+// Gate for allocations whose size comes from untrusted file metadata. The hard
+// cap keeps any single request below the 8 MiB damaged-input heap budget. If a
+// request is larger than that, it is only allowed when the actual input file is
+// known and big enough to plausibly contain the claimed data (all reader
+// structures stay within a small factor of the file size), which still rejects
+// every inflated count embedded in a small damaged file.
+static BOOL las_read_allocation_ok(const laszip_dll_struct* laszip_dll, U64 size)
+{
+  if (size <= (U64)LASZIP_READER_ALLOC_HARD_CAP)
+  {
+    return TRUE;
+  }
+  if (laszip_dll->input_file_size > 0 && size <= 2u * (U64)laszip_dll->input_file_size)
+  {
+    return TRUE;
+  }
+  return FALSE;
+}
 
 /*---------------------------------------------------------------------------*/
 LASZIP_API laszip_I32
@@ -3975,6 +3998,11 @@ laszip_read_header(
     {
       delete [] laszip_dll->header.user_data_in_header;
     }
+    if (!las_read_allocation_ok(laszip_dll, (U64)laszip_dll->header.user_data_in_header_size))
+    {
+      snprintf(laszip_dll->error, sizeof(laszip_dll->error), "header.user_data_in_header_size of %u bytes is implausible for this file", laszip_dll->header.user_data_in_header_size);
+      return 1;
+    }
     laszip_dll->header.user_data_in_header = new U8[laszip_dll->header.user_data_in_header_size];
 
     try { laszip_dll->streamin->getBytes((U8*)laszip_dll->header.user_data_in_header, laszip_dll->header.user_data_in_header_size); } catch(...)
@@ -3992,6 +4020,33 @@ laszip_read_header(
   if (laszip_dll->header.number_of_variable_length_records)
   {
     U32 i;
+
+    // A corrupted VLR count can be far larger than anything the file could
+    // contain. Clamp it to what actually fits before allocating: each VLR has
+    // a 54 byte header on disk, the block cannot exceed the point data offset,
+    // it cannot exceed the real file size, and the array itself stays under the
+    // hard allocation cap. The read loop below independently skips any VLRs for
+    // which the remaining space is insufficient, so results are unchanged.
+    {
+      U32 declared_vlrs = laszip_dll->header.number_of_variable_length_records;
+      U32 max_vlrs = laszip_dll->header.offset_to_point_data / 54u;
+      if (laszip_dll->input_file_size > 0)
+      {
+        U32 max_by_file = (U32)((U64)laszip_dll->input_file_size / 54ull);
+        if (max_by_file < max_vlrs) max_vlrs = max_by_file;
+      }
+      U32 max_by_cap = (U32)((U64)LASZIP_READER_ALLOC_HARD_CAP / (U64)sizeof(laszip_vlr));
+      if (max_by_cap < max_vlrs) max_vlrs = max_by_cap;
+      if (max_vlrs == 0)
+      {
+        snprintf(laszip_dll->error, sizeof(laszip_dll->error), "number_of_variable_length_records of %u is implausible for this file", declared_vlrs);
+        return 1;
+      }
+      if (declared_vlrs > max_vlrs)
+      {
+        laszip_dll->header.number_of_variable_length_records = max_vlrs;
+      }
+    }
 
     laszip_dll->header.vlrs = (laszip_vlr*)calloc(laszip_dll->header.number_of_variable_length_records, sizeof(laszip_vlr));
 
@@ -4189,6 +4244,12 @@ laszip_read_header(
         }
         else
         {
+          if (!las_read_allocation_ok(laszip_dll, (U64)laszip_dll->header.vlrs[i].record_length_after_header))
+          {
+            snprintf(laszip_dll->error, sizeof(laszip_dll->error), "vlrs[%u].record_length_after_header of %d is implausible for this file", i, laszip_dll->header.vlrs[i].record_length_after_header);
+            delete laszip;
+            return 1;
+          }
           laszip_dll->header.vlrs[i].data = new U8[laszip_dll->header.vlrs[i].record_length_after_header];
 
           try { laszip_dll->streamin->getBytes(laszip_dll->header.vlrs[i].data, laszip_dll->header.vlrs[i].record_length_after_header); } catch(...)
@@ -4244,6 +4305,11 @@ laszip_read_header(
     if (laszip_dll->header.user_data_after_header)
     {
       delete [] laszip_dll->header.user_data_after_header;
+    }
+    if (!las_read_allocation_ok(laszip_dll, (U64)laszip_dll->header.user_data_after_header_size))
+    {
+      snprintf(laszip_dll->error, sizeof(laszip_dll->error), "header.user_data_after_header_size of %u bytes is implausible for this file", laszip_dll->header.user_data_after_header_size);
+      return 1;
     }
     laszip_dll->header.user_data_after_header = new U8[laszip_dll->header.user_data_after_header_size];
 
@@ -4677,6 +4743,16 @@ laszip_open_reader(
     if (setvbuf(laszip_dll->file, NULL, _IOFBF, 262144) != 0)
     {
       snprintf(laszip_dll->warning, sizeof(laszip_dll->warning), "setvbuf() failed with buffer size 262144\n");
+    }
+
+    // remember the input file size so allocations driven by file metadata can
+    // be rejected when they cannot plausibly fit in the actual file
+    {
+      las_stat_t st;
+      if (stat_las(file_name, &st) == 0)
+      {
+        laszip_dll->input_file_size = (I64)st.st_size;
+      }
     }
 
     if (Endian::IS_LITTLE_ENDIAN)
@@ -5120,6 +5196,9 @@ laszip_open_reader_stream(
     }
 
     // open the file
+
+    // no file size is available for an istream: fall back to the hard allocation cap
+    laszip_dll->input_file_size = 0;
 
     if (Endian::IS_LITTLE_ENDIAN)
       laszip_dll->streamin = new ByteStreamInIstreamLE(stream);

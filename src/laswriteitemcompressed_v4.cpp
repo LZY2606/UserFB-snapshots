@@ -629,14 +629,14 @@ inline BOOL LASwriteItemCompressed_POINT14_v4::write(const U8* item, U32& contex
 
   // compress X coordinate
   median = contexts[current_context].last_X_diff_median5[(m<<1) | gps_time_change].get();
-  diff = ((const LASpoint14*)item)->X - ((LASpoint14*)last_item)->X;
+  diff = las_wrap_sub_i32(((const LASpoint14*)item)->X, ((LASpoint14*)last_item)->X);
   contexts[current_context].ic_dX->compress(median, diff, n==1);
   contexts[current_context].last_X_diff_median5[(m<<1) | gps_time_change].add(diff);
 
   // compress Y coordinate
   k_bits = contexts[current_context].ic_dX->getK();
   median = contexts[current_context].last_Y_diff_median5[(m<<1) | gps_time_change].get();
-  diff = ((const LASpoint14*)item)->Y - ((LASpoint14*)last_item)->Y;
+  diff = las_wrap_sub_i32(((const LASpoint14*)item)->Y, ((LASpoint14*)last_item)->Y);
   contexts[current_context].ic_dY->compress(median, diff, (n==1) + ( k_bits < 20 ? U32_ZERO_BIT_0(k_bits) : 20 ));
   contexts[current_context].last_Y_diff_median5[(m<<1) | gps_time_change].add(diff);
 
@@ -974,7 +974,7 @@ void LASwriteItemCompressed_POINT14_v4::write_gps_time(const U64I64F64 gps_time)
   if (contexts[current_context].last_gpstime_diff[contexts[current_context].last] == 0) // if the last integer difference was zero
   {
     // calculate the difference between the two doubles as an integer
-    I64 curr_gpstime_diff_64 = gps_time.i64 - contexts[current_context].last_gpstime[contexts[current_context].last].i64;
+    I64 curr_gpstime_diff_64 = las_wrap_sub_i64(gps_time.i64, contexts[current_context].last_gpstime[contexts[current_context].last].i64);
     I32 curr_gpstime_diff = (I32)curr_gpstime_diff_64;
     if (curr_gpstime_diff_64 == (I64)(curr_gpstime_diff))
     {
@@ -989,7 +989,7 @@ void LASwriteItemCompressed_POINT14_v4::write_gps_time(const U64I64F64 gps_time)
       // maybe the double belongs to another time sequence
       for (i = 1; i < 4; i++)
       {
-        I64 other_gpstime_diff_64 = gps_time.i64 - contexts[current_context].last_gpstime[(contexts[current_context].last+i)&3].i64;
+        I64 other_gpstime_diff_64 = las_wrap_sub_i64(gps_time.i64, contexts[current_context].last_gpstime[(contexts[current_context].last+i)&3].i64);
         I32 other_gpstime_diff = (I32)other_gpstime_diff_64;
         if (other_gpstime_diff_64 == (I64)(other_gpstime_diff))
         {
@@ -1013,7 +1013,7 @@ void LASwriteItemCompressed_POINT14_v4::write_gps_time(const U64I64F64 gps_time)
   else // the last integer difference was *not* zero
   {
     // calculate the difference between the two doubles as an integer
-    I64 curr_gpstime_diff_64 = gps_time.i64 - contexts[current_context].last_gpstime[contexts[current_context].last].i64;
+    I64 curr_gpstime_diff_64 = las_wrap_sub_i64(gps_time.i64, contexts[current_context].last_gpstime[contexts[current_context].last].i64);
     I32 curr_gpstime_diff = (I32)curr_gpstime_diff_64;
 
     // if the current gpstime difference can be represented with 32 bits
@@ -1090,7 +1090,7 @@ void LASwriteItemCompressed_POINT14_v4::write_gps_time(const U64I64F64 gps_time)
       // maybe the double belongs to another time sequence
       for (i = 1; i < 4; i++)
       {
-        I64 other_gpstime_diff_64 = gps_time.i64 - contexts[current_context].last_gpstime[(contexts[current_context].last+i)&3].i64;
+        I64 other_gpstime_diff_64 = las_wrap_sub_i64(gps_time.i64, contexts[current_context].last_gpstime[(contexts[current_context].last+i)&3].i64);
         I32 other_gpstime_diff = (I32)other_gpstime_diff_64;
         if (other_gpstime_diff_64 == (I64)(other_gpstime_diff))
         {

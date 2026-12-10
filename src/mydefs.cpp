@@ -681,6 +681,15 @@ void* malloc_las(size_t size) {
   return ptr;
 }
 
+// Hard allocation gate for reader paths that only have the requested size and
+// no access to the input file size. Anything above the cap is rejected without
+// calling the allocator so the heap high-water mark cannot be inflated by
+// corrupted size/count fields.
+BOOL las_reader_alloc_allowed(size_t size)
+{
+  return size <= LASZIP_READER_ALLOC_HARD_CAP;
+}
+
 /// Wrapper for `vsscanf`
 int sscanf_las(const char* buffer, const char* format, ...) {
   va_list args;

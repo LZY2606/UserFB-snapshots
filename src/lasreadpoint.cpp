@@ -514,6 +514,16 @@ BOOL LASreadPoint::read(U8* const * point)
               return FALSE;
             }
 
+            if (((U64)new_number_chunks + 1) * (U64)sizeof(I64) > (U64)LASZIP_READER_ALLOC_HARD_CAP)
+            {
+              if (last_error == 0)
+              {
+                last_error = new CHAR[128];
+              }
+              snprintf(last_error, 128, "chunk start table exceeds the allocation limit after %u entries", number_chunks);
+              return FALSE;
+            }
+
             if (!try_realloc_las(chunk_starts, sizeof(I64)*((U64)new_number_chunks+1)))
             {
               if (last_error == 0)
@@ -827,6 +837,13 @@ BOOL LASreadPoint::read_chunk_table()
     if (chunk_starts) free(chunk_starts);
     chunk_starts = 0;
     if (((U64)number_chunks + 1) > (U64)(std::numeric_limits<size_t>::max() / sizeof(I64)))
+    {
+      throw 1;
+    }
+    // hard cap so a corrupted chunk count cannot drive an oversized allocation:
+    // this throws into the existing corrupt-table handling below (fallback to
+    // building the table while reading, or an error for adaptive chunking)
+    if (((U64)number_chunks + 1) * (U64)sizeof(I64) > (U64)LASZIP_READER_ALLOC_HARD_CAP)
     {
       throw 1;
     }

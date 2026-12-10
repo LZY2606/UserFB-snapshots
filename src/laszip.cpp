@@ -268,6 +268,18 @@ bool LASzip::check_coder(const U16 coder)
 
 bool LASzip::check_item(const LASitem* item)
 {
+  // a corrupted LAZ descriptor can carry an out-of-range item type; merely
+  // loading such a value through the enum (and switching on it) is undefined
+  // behavior, so read the field as a plain integer and report exactly the same
+  // "item unknown" error as the switch default case
+  unsigned int type_value;
+  memcpy(&type_value, &item->type, sizeof(type_value));
+  if (type_value > (unsigned int)LASitem::BYTE14)
+  {
+    char error[64];
+    snprintf(error, sizeof(error), "item unknown (%d,%d,%d)", (int)type_value, item->size, item->version);
+    return return_error(error);
+  }
   switch (item->type)
   {
   case LASitem::POINT10:
