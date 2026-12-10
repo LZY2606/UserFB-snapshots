@@ -49,7 +49,16 @@ func TestMannWhitneyUTest(t *testing.T) {
 	// TODO: Check these against some other implementation.
 	check3(s1, s1, 8, 0.6285714285714286, 1, 0.6285714285714286)
 	check3(s1, s4, 10, 0.8571428571428571, 0.7142857142857143, 0.3571428571428571)
-	check3(s1, s5, 17.5, 1, 0, 0.04761904761904767)
+	// s1 contains one of the six tied 1s and all three larger values,
+	// so its U=17.5 is the maximum attainable for n1=4: exactly 6 of
+	// the C(9,4)=126 allocations share this arrangement, giving the
+	// one-sided greater p=6/126=0.047619... The old two-sided
+	// expectation of 0 came from evaluating CDF(2.5) against the
+	// N1=4 distribution, whose minimum U is 4; swapping the samples
+	// instead produced 0.095238... (12/126). The corrected exact
+	// two-sided test doubles the smaller inclusive tail
+	// (2*6/126=0.095238...) and is invariant to swapping.
+	check3(s1, s5, 17.5, 1, 0.09523809523809523, 0.04761904761904767)
 
 	r, err := MannWhitneyUTest(s4, s4, LocationDiffers)
 	if err != ErrSamplesEqual {

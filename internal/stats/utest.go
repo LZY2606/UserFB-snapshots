@@ -128,50 +128,82 @@ func MannWhitneyUTest(x1, x2 []float64, alt LocationHypothesis) (*MannWhitneyUTe
 		return nil, ErrSampleSize
 	}
 
-	// Compute the U statistic and tie vector T.
-	x1 = append([]float64(nil), x1...)
-	x2 = append([]float64(nil), x2...)
-	sort.Float64s(x1)
-	sort.Float64s(x2)
-	merged, labels := labeledMerge(x1, x2)
+	// Sort copies of the inputs so the caller's slices are not
+	// modified. Both copies share one backing allocation and are
+	// sorted independently as the two halves of buf.
+	buf := make([]float64, n1+n2)
+	copy(buf[:n1], x1)
+	copy(buf[n1:], x2)
+	s1, s2 := buf[:n1], buf[n1:]
+	sort.Float64s(s1)
+	sort.Float64s(s2)
 
+	// Walk the pooled values in ascending order, one tie group at a
+	// time. For each group of size t occupying ranks rankPos ..
+	// rankPos+t-1, its average rank is (2*rankPos+t-1)/2. Accumulate
+	// R1 (the rank sum of the first sample) as a float64 for the
+	// reported U statistic and twoR1 = 2*R1 as an exact integer.
+	// The same walk accumulates the tie correction factor
+	// Σ(t_j³ - t_j) and records whether any tie group has size > 1.
 	R1 := 0.0
-	T, hasTies := []int{}, false
-	for i := 0; i < len(merged); {
-		rank1, nx1, v1 := i+1, 0, merged[i]
-		// Consume samples that tie this sample (including itself).
-		for ; i < len(merged) && merged[i] == v1; i++ {
-			if labels[i] == 1 {
-				nx1++
-			}
+	twoR1 := 0
+	tieSum := 0
+	groups := 0
+	hasTies := false
+	i, j, rankPos := 0, 0, 1
+	for i < n1 || j < n2 {
+		var v float64
+		if j == n2 || (i < n1 && s1[i] <= s2[j]) {
+			v = s1[i]
+		} else {
+			v = s2[j]
 		}
-		// Assign all tied samples the average rank of the
-		// samples, where merged[0] has rank 1.
-		if nx1 != 0 {
-			rank := float64(i+rank1) / 2
-			R1 += rank * float64(nx1)
+
+		ni, nj, nx1 := i, j, 0
+		for ni < n1 && s1[ni] == v {
+			ni++
+			nx1++
 		}
-		T = append(T, i-rank1+1)
-		if i > rank1 {
+		for nj < n2 && s2[nj] == v {
+			nj++
+		}
+		t := (ni - i) + (nj - j)
+		groups++
+		if t > 1 {
 			hasTies = true
 		}
+		tieSum += t*t*t - t
+		if nx1 != 0 {
+			twoAvgRank := 2*rankPos + t - 1 // 2 * average rank of this group
+			R1 += float64(twoAvgRank) * float64(nx1) / 2
+			twoR1 += twoAvgRank * nx1
+		}
+		rankPos += t
+		i, j = ni, nj
 	}
 	U1 := R1 - float64(n1*(n1+1))/2
+	// 2*U1 is an exact integer because midranks are multiples of 0.5.
+	twoU1 := twoR1 - n1*(n1+1)
 
-	// Compute the smaller of U1 and U2
+	if groups == 1 {
+		// All values are equal. Test is meaningless.
+		return nil, ErrSamplesEqual
+	}
+
+	// Compute the smaller of U1 and U2. U2 is the mirror statistic
+	// for the other sample.
 	U2 := float64(n1*n2) - U1
 	Usmall := math.Min(U1, U2)
 
 	var p float64
-	if !hasTies && n1 <= MannWhitneyExactLimit && n2 <= MannWhitneyExactLimit ||
-		hasTies && n1 <= MannWhitneyTiesExactLimit && n2 <= MannWhitneyTiesExactLimit {
-		// Use exact U distribution. U1 will be an integer.
-		if len(T) == 1 {
-			// All values are equal. Test is meaningless.
-			return nil, ErrSamplesEqual
-		}
-
-		dist := UDist{N1: n1, N2: n2, T: T}
+	exactNoTies := !hasTies && n1 <= MannWhitneyExactLimit && n2 <= MannWhitneyExactLimit
+	exactTies := hasTies && n1 <= MannWhitneyTiesExactLimit && n2 <= MannWhitneyTiesExactLimit
+	switch {
+	case exactNoTies:
+		// Use the exact U distribution without ties. U1 will be
+		// an integer and every U in [0, n1*n2] has positive
+		// probability, so doubling the smaller tail is valid.
+		dist := UDist{N1: n1, N2: n2}
 		switch alt {
 		case LocationDiffers:
 			if U1 == U2 {
@@ -195,10 +227,19 @@ func MannWhitneyUTest(x1, x2 []float64, alt LocationHypothesis) (*MannWhitneyUTe
 		case LocationGreater:
 			p = 1 - dist.CDF(U1-1)
 		}
-	} else {
+
+	case exactTies:
+		// Use the exact tie-aware distribution, enumerated over
+		// all allocations of the pooled observations. The tail
+		// probabilities include the observed atom and the
+		// two-sided value doubles the smaller tail (capped at 1),
+		// which is invariant to swapping the two samples.
+		p = tieExactPFromSorted(s1, s2, twoU1, alt)
+
+	default:
 		// Use normal approximation (with tie and continuity
 		// correction).
-		t := tieCorrection(T)
+		t := float64(tieSum)
 		N := float64(n1 + n2)
 		μ_U := float64(n1*n2) / 2
 		σ_U := math.Sqrt(float64(n1*n2) * ((N + 1) - t/(N*(N-1))) / 12)

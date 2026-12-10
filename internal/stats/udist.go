@@ -326,14 +326,15 @@ func (d UDist) PMF(U float64) float64 {
 	}
 
 	if d.hasTies() {
-		// makeUmemo computes the CDF directly. Take its
-		// difference to get the PMF.
-		p1, ok1 := makeUmemo(int(2*U)-1, d.N1, d.T)[len(d.T)][ukey{d.N1, int(2*U) - 1}]
-		p2, ok2 := makeUmemo(int(2*U), d.N1, d.T)[len(d.T)][ukey{d.N1, int(2 * U)}]
-		if !ok1 || !ok2 {
-			panic("makeUmemo did not return expected memoization table")
+		// Use the dense exact enumeration. The distribution is
+		// defined on half-integer U, so round down to index
+		// k = 2U per the DiscreteDist contract.
+		pmf := exactTiePMF(d.N1, d.N2, d.T)
+		k := int(math.Floor(2 * U))
+		if k < 0 || k >= len(pmf) {
+			return 0
 		}
-		return (p2 - p1) / mathChoose(d.N1+d.N2, d.N1)
+		return pmf[k]
 	}
 
 	// There are no ties. Use the fast algorithm. U must be integral.
@@ -350,12 +351,9 @@ func (d UDist) CDF(U float64) float64 {
 	}
 
 	if d.hasTies() {
-		// TODO: Minimize U?
-		p, ok := makeUmemo(int(2*U), d.N1, d.T)[len(d.T)][ukey{d.N1, int(2 * U)}]
-		if !ok {
-			panic("makeUmemo did not return expected memoization table")
-		}
-		return p / mathChoose(d.N1+d.N2, d.N1)
+		// Dense exact enumeration over 2U indices.
+		k := int(math.Floor(2 * U))
+		return tieCDFTwo(d.N1, d.N2, d.T, k)
 	}
 
 	// There are no ties. Use the fast algorithm. U must be integral.
