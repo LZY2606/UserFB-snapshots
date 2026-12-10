@@ -1,5 +1,4 @@
 use super::{Class, Header, Length, Tag};
-use crate::ber::ber_read_element_content_as;
 use crate::ber::bitstring_to_u64;
 use crate::ber::integer::*;
 use crate::ber::MAX_RECURSION;
@@ -725,16 +724,7 @@ impl<'a> TryFrom<Any<'a>> for BerObject<'a> {
     type Error = asn1_rs::Error;
 
     fn try_from(any: Any<'a>) -> Result<Self, Self::Error> {
-        let (header, data) = (any.header, any.data);
-        let (_, content) = ber_read_element_content_as(
-            data,
-            header.tag(),
-            header.length(),
-            header.constructed(),
-            MAX_RECURSION,
-        )?;
-        let obj = BerObject::from_header_and_content(header, content);
-        Ok(obj)
+        crate::ber::wrap_any::try_berobject_from_any_ignore_class(any, MAX_RECURSION)
     }
 }
 
@@ -742,16 +732,7 @@ impl<'a, 'b> TryFrom<&'b Any<'a>> for BerObject<'a> {
     type Error = asn1_rs::Error;
 
     fn try_from(any: &'b Any<'a>) -> Result<Self, Self::Error> {
-        let (header, data) = (any.header.clone(), any.data);
-        let (_, content) = ber_read_element_content_as(
-            data,
-            header.tag(),
-            header.length(),
-            header.constructed(),
-            MAX_RECURSION,
-        )?;
-        let obj = BerObject::from_header_and_content(header, content);
-        Ok(obj)
+        crate::ber::wrap_any::try_berobject_from_any_ignore_class(any.clone(), MAX_RECURSION)
     }
 }
 

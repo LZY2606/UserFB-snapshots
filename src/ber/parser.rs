@@ -2,7 +2,7 @@ use crate::ber::*;
 use crate::error::*;
 use asn1_rs::FromBer;
 use nom::bytes::streaming::take;
-use nom::{Err, Offset};
+use nom::Err;
 
 /// Default maximum recursion limit
 pub const MAX_RECURSION: usize = 50;
@@ -10,37 +10,61 @@ pub const MAX_RECURSION: usize = 50;
 /// Default maximum object size (2^32)
 pub const MAX_OBJECT_SIZE: usize = 4_294_967_295;
 
-/// Skip object content, and return true if object was End-Of-Content
+/// Test if a header is the End-Of-Content marker (X.690 8.1.2.4 / 8.1.3.6)
+///
+/// An End-Of-Content is a *universal*, *primitive*, tag 0 object with a zero length. Checking the
+/// class is essential: empty application/context-specific/private fields (`[0]`, `[1]`, ...) also
+/// have tag number 0 and a zero length, and must not terminate an indefinite-length object.
+#[inline]
+pub(crate) fn is_end_of_content(hdr: &Header) -> bool {
+    hdr.class() == Class::Universal
+        && hdr.tag() == Tag::EndOfContent
+        && hdr.is_primitive()
+        && hdr.length() == Length::Definite(0)
+}
+
+/// Test if `hdr` is the canonical End-Of-Content marker (`00 00`)
+///
+/// X.690 8.1.2.4 requires the marker to be encoded as two zero octets, so `header_len` must be 2.
+#[inline]
+pub(crate) fn is_canonical_end_of_content(hdr: &Header, header_len: usize) -> bool {
+    header_len == 2 && is_end_of_content(hdr)
+}
+
+/// Skip the (raw) content of an object, returning the input following it
+///
+/// For indefinite lengths, the content is scanned until the matching End-Of-Content marker, which
+/// is consumed. `max_depth` limits the nesting of indefinite-length objects: the End-Of-Content
+/// marker itself consumes one level, so an indefinite-length object requires `max_depth >= 2`.
 pub(crate) fn ber_skip_object_content<'a>(
     i: &'a [u8],
     hdr: &Header,
     max_depth: usize,
-) -> BerResult<'a, bool> {
+) -> BerResult<'a, ()> {
     if max_depth == 0 {
         return Err(Err::Error(BerError::BerMaxDepth));
     }
     match hdr.length() {
         Length::Definite(l) => {
-            if l == 0 && hdr.tag() == Tag::EndOfContent {
-                return Ok((i, true));
-            }
             let (i, _) = take(l)(i)?;
-            Ok((i, false))
+            Ok((i, ()))
         }
         Length::Indefinite => {
             if hdr.is_primitive() {
                 return Err(Err::Error(BerError::ConstructExpected));
             }
+            if max_depth < 2 {
+                return Err(Err::Error(BerError::BerMaxDepth));
+            }
             // read objects until EndOfContent (00 00)
-            // this is recursive
             let mut i = i;
             loop {
                 let (i2, header2) = ber_read_element_header(i)?;
-                let (i3, eoc) = ber_skip_object_content(i2, &header2, max_depth - 1)?;
-                if eoc {
-                    // return false, since top object was not EndOfContent
-                    return Ok((i3, false));
+                let header_len = i.len() - i2.len();
+                if is_canonical_end_of_content(&header2, header_len) {
+                    return Ok((i2, ()));
                 }
+                let (i3, ()) = ber_skip_object_content(i2, &header2, max_depth - 1)?;
                 i = i3;
             }
         }
@@ -48,22 +72,23 @@ pub(crate) fn ber_skip_object_content<'a>(
 }
 
 /// Read object raw content (bytes)
+///
+/// For indefinite lengths, the terminating End-Of-Content marker is consumed and is *not* part of
+/// the returned content.
 pub(crate) fn ber_get_object_content<'a>(
     i: &'a [u8],
     hdr: &Header,
     max_depth: usize,
 ) -> BerResult<'a, &'a [u8]> {
     let start_i = i;
-    let (i, _) = ber_skip_object_content(i, hdr, max_depth)?;
-    let len = start_i.offset(i);
-    let (content, i) = start_i.split_at(len);
-    // if len is indefinite, there are 2 extra bytes for EOC
+    let (rest, ()) = ber_skip_object_content(i, hdr, max_depth)?;
+    let len = start_i.len() - rest.len();
+    let content = &start_i[..len];
     if hdr.length() == Length::Indefinite {
-        let len = content.len();
-        assert!(len >= 2);
-        Ok((i, &content[..len - 2]))
+        // strip the two-octet End-Of-Content marker
+        Ok((rest, &content[..len - 2]))
     } else {
-        Ok((i, content))
+        Ok((rest, content))
     }
 }
 

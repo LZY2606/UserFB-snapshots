@@ -1,18 +1,35 @@
 use alloc::string::String;
 
 use super::{BerObject, BerObjectContent, BitStringObject};
-use crate::ber::{ber_get_object_content, MAX_OBJECT_SIZE};
+use crate::ber::parser::is_canonical_end_of_content;
+use crate::ber::{
+    ber_get_object_content, ber_read_element_header, ber_skip_object_content, MAX_OBJECT_SIZE,
+    MAX_RECURSION,
+};
 use crate::error::{BerError, BerResult};
 use alloc::vec::Vec;
 use asn1_rs::*;
+use nom::bytes::streaming::take;
+use nom::Err;
 use rusticata_macros::custom_check;
+
+/// Read a BER header and scan its content, with class-aware End-Of-Content detection.
+///
+/// This is the equivalent of `asn1_rs::Any::from_ber`, but fixes the End-Of-Content detection
+/// (asn1-rs only checks the tag number and length, so empty `[0]` fields would wrongly terminate
+/// indefinite-length objects).
+fn read_any_class_aware(i: &[u8]) -> BerResult<'_, Any<'_>> {
+    let (i, hdr) = ber_read_element_header(i)?;
+    let (rem, data) = ber_get_object_content(i, &hdr, MAX_RECURSION)?;
+    Ok((rem, Any::new(hdr, data)))
+}
 
 /// Parse any BER object recursively, specifying the maximum recursion depth and expected tag
 ///
 /// Raise an error if the maximum recursion depth was reached.
 pub fn parse_ber_any_with_tag_r(i: &[u8], tag: Tag, max_depth: usize) -> BerResult<'_> {
     custom_check!(i, max_depth == 0, BerError::BerMaxDepth)?;
-    let (rem, any) = Any::from_ber(i)?;
+    let (rem, any) = read_any_class_aware(i)?;
     any.header.assert_tag(tag)?;
     let obj = try_berobject_from_any(any, max_depth)?;
     Ok((rem, obj))
@@ -23,14 +40,14 @@ pub fn parse_ber_any_with_tag_r(i: &[u8], tag: Tag, max_depth: usize) -> BerResu
 /// Raise an error if the maximum recursion depth was reached.
 pub fn parse_ber_any_r(i: &[u8], max_depth: usize) -> BerResult<'_> {
     custom_check!(i, max_depth == 0, BerError::BerMaxDepth)?;
-    let (rem, any) = Any::from_ber(i)?;
+    let (rem, any) = read_any_class_aware(i)?;
     let obj = try_berobject_from_any(any, max_depth)?;
     Ok((rem, obj))
 }
 
 /// Parse any BER object (not recursive)
 pub fn parse_ber_any(i: &[u8]) -> BerResult<'_, Any<'_>> {
-    Any::from_ber(i)
+    read_any_class_aware(i)
 }
 
 macro_rules! from_obj {
@@ -52,37 +69,13 @@ macro_rules! from_obj {
     }};
 }
 
-/// Read element content as Universal object, or Unknown
-// TODO implement the function for BerObjectContent (to replace ber_read_element_content_as)
-// note: we cannot implement TryFrom because of the `max_depth` argument
-pub(crate) fn try_read_berobjectcontent_as(
-    i: &[u8],
-    tag: Tag,
-    length: Length,
-    constructed: bool,
-    max_depth: usize,
-) -> BerResult<'_, BerObjectContent<'_>> {
-    if let Length::Definite(l) = length {
-        custom_check!(i, l > MAX_OBJECT_SIZE, BerError::InvalidLength)?;
-        if i.len() < l {
-            return Err(Err::Incomplete(Needed::new(l)));
-        }
-    }
-    let header = Header::new(Class::Universal, constructed, tag, length);
-    let (rem, i) = ber_get_object_content(i, &header, max_depth)?;
-    let any = Any::new(header, i);
-    let object = try_berobject_from_any(any, max_depth)?;
-    Ok((rem, object.content))
-}
-
-// note: we cannot implement TryFrom because of the `max_depth` argument
-fn try_berobject_from_any(any: Any, max_depth: usize) -> Result<BerObject> {
-    custom_check!(any.data, max_depth == 0, BerError::BerMaxDepth)?;
+/// Build an object from a universal-class header and the (already delimited) content bytes.
+///
+/// Sequence and Set objects are *not* handled here: their children must be parsed
+/// incrementally by the caller (see [`read_berobject_inner`]).
+fn build_leaf_object<'a>(any: Any<'a>) -> Result<BerObject<'a>> {
     let obj_from = BerObject::from_header_and_content;
     let header = any.header.clone();
-    if any.class() != Class::Universal {
-        return Ok(obj_from(header, BerObjectContent::Unknown(any)));
-    }
     match any.tag() {
         Tag::BitString => {
             if any.data.is_empty() {
@@ -142,28 +135,6 @@ fn try_berobject_from_any(any: Any, max_depth: usize) -> Result<BerObject> {
             let oid = any.relative_oid()?;
             Ok(obj_from(header, BerObjectContent::RelativeOID(oid)))
         }
-        Tag::Sequence => {
-            header.assert_constructed()?;
-            let objects: Result<Vec<_>> = SequenceIterator::<Any, BerParser>::new(any.data)
-                .map(|item| {
-                    let item = item?;
-                    try_berobject_from_any(item, max_depth - 1)
-                })
-                .collect();
-            let objects = objects?;
-            Ok(obj_from(header, BerObjectContent::Sequence(objects)))
-        }
-        Tag::Set => {
-            header.assert_constructed()?;
-            let objects: Result<Vec<_>> = SetIterator::<Any, BerParser>::new(any.data)
-                .map(|item| {
-                    let item = item?;
-                    try_berobject_from_any(item, max_depth - 1)
-                })
-                .collect();
-            let objects = objects?;
-            Ok(obj_from(header, BerObjectContent::Set(objects)))
-        }
         Tag::TeletexString => from_obj!(STRING TeletexString, T61String, any, header),
         Tag::UtcTime => {
             let time = any.utctime()?;
@@ -182,6 +153,10 @@ fn try_berobject_from_any(any: Any, max_depth: usize) -> Result<BerObject> {
         Tag::Utf8String => from_obj!(STRING Utf8String, UTF8String, any, header),
         Tag::VideotexString => from_obj!(STRING VideotexString, any, header),
         Tag::VisibleString => from_obj!(STRING VisibleString, any, header),
+        Tag::Sequence | Tag::Set => {
+            // handled by the caller, which parses children incrementally
+            Err(BerError::BerTypeError)
+        }
         _ => {
             // Note for: Tag::EmbeddedPdv | Tag::External | Tag::RealType
             // these types have no mapping in the BerObjectContent enum,
@@ -189,6 +164,230 @@ fn try_berobject_from_any(any: Any, max_depth: usize) -> Result<BerObject> {
             Ok(obj_from(header, BerObjectContent::Unknown(any)))
         }
     }
+}
+
+/// Parse the children of a constructed object from an already-delimited content slice.
+///
+/// The slice must contain exactly the concatenation of the children: parsing stops when it is
+/// empty. Every child is parsed independently, so it starts with a fresh indefinite-length scan
+/// budget (this mirrors the historical parser, which parsed each child from its own `Any`).
+fn parse_children_until_end<'a>(
+    mut data: &'a [u8],
+    child_depth: usize,
+) -> Result<Vec<BerObject<'a>>> {
+    let mut objects = Vec::new();
+    while !data.is_empty() {
+        let (rem, hdr) = ber_read_element_header(data)?;
+        let (rem, obj) = read_berobject_inner(rem, &hdr, child_depth, MAX_RECURSION)?;
+        objects.push(obj);
+        data = rem;
+    }
+    Ok(objects)
+}
+
+/// Parse the children of an indefinite-length constructed object, in a single pass, until the
+/// End-Of-Content marker (which is consumed but not returned).
+///
+/// `scan_budget` is the remaining budget of the enclosing indefinite-length scan. Each child
+/// consumes one level of it, as does the End-Of-Content marker itself; this reproduces the depth
+/// limit of the historical pre-scan.
+fn parse_children_until_eoc<'a>(
+    mut i: &'a [u8],
+    child_depth: usize,
+    scan_budget: usize,
+) -> BerResult<'a, Vec<BerObject<'a>>> {
+    let mut objects = Vec::new();
+    let child_scan = scan_budget - 1;
+    loop {
+        let (i2, hdr) = ber_read_element_header(i)?;
+        let header_len = i.len() - i2.len();
+        if is_canonical_end_of_content(&hdr, header_len) {
+            // The marker itself is a child of the indefinite object for depth accounting.
+            if child_scan == 0 {
+                return Err(Err::Error(BerError::BerMaxDepth));
+            }
+            return Ok((i2, objects));
+        }
+        let (i3, obj) = read_berobject_inner(i2, &hdr, child_depth, child_scan)?;
+        objects.push(obj);
+        i = i3;
+    }
+}
+
+/// Parse one BER object, given its header and the input following it.
+///
+/// `depth` is the remaining object-nesting budget (decremented for each constructed object).
+/// `scan` is the remaining budget of the enclosing indefinite-length scan.
+///
+/// Both budgets are preserved from the historical (scan first, then rebuild) implementation:
+/// - `scan` mirrors `ber_skip_object_content`: a value of 0 is an immediate `BerMaxDepth`, and each
+///   child of an indefinite-length object (including the End-Of-Content marker) consumes one level;
+/// - `depth` mirrors `try_berobject_from_any`: it is checked when the object is built, and
+///   decremented for the children of constructed objects.
+fn read_berobject_inner<'a>(
+    i: &'a [u8],
+    hdr: &Header<'a>,
+    depth: usize,
+    scan: usize,
+) -> BerResult<'a, BerObject<'a>> {
+    let obj_from = BerObject::from_header_and_content;
+    let universal = hdr.class() == Class::Universal;
+    if scan == 0 {
+        return Err(Err::Error(BerError::BerMaxDepth));
+    }
+    match hdr.length() {
+        Length::Definite(l) => {
+            let (rest, data) = take(l)(i)?;
+            if depth == 0 {
+                return Err(Err::Error(BerError::BerMaxDepth));
+            }
+            let content = if universal {
+                match hdr.tag() {
+                    Tag::Sequence | Tag::Set => {
+                        hdr.assert_constructed()?;
+                        let objects = parse_children_until_end(data, depth - 1)?;
+                        if hdr.tag() == Tag::Sequence {
+                            BerObjectContent::Sequence(objects)
+                        } else {
+                            BerObjectContent::Set(objects)
+                        }
+                    }
+                    _ => build_leaf_object(Any::new(hdr.clone(), data))?.content,
+                }
+            } else {
+                BerObjectContent::Unknown(Any::new(hdr.clone(), data))
+            };
+            Ok((rest, obj_from(hdr.clone(), content)))
+        }
+        Length::Indefinite => {
+            // X.690 8.1.3.2: indefinite length form is only allowed for constructed encodings
+            if hdr.is_primitive() {
+                return Err(Err::Error(BerError::ConstructExpected));
+            }
+            if universal && matches!(hdr.tag(), Tag::Sequence | Tag::Set) {
+                if depth == 0 {
+                    // Preserve error precedence: the historical parser scanned the whole content
+                    // (which may fail with `Incomplete`) before reporting the depth error.
+                    let _ = ber_skip_object_content(i, hdr, scan)?;
+                    return Err(Err::Error(BerError::BerMaxDepth));
+                }
+                hdr.assert_constructed()?;
+                let (rest, objects) = parse_children_until_eoc(i, depth - 1, scan)?;
+                let content = if hdr.tag() == Tag::Sequence {
+                    BerObjectContent::Sequence(objects)
+                } else {
+                    BerObjectContent::Set(objects)
+                };
+                Ok((rest, obj_from(hdr.clone(), content)))
+            } else {
+                // Not a sequence/set: the raw content is needed as-is.
+                let (rest, data) = ber_get_object_content(i, hdr, scan)?;
+                if depth == 0 {
+                    return Err(Err::Error(BerError::BerMaxDepth));
+                }
+                let content = if universal {
+                    build_leaf_object(Any::new(hdr.clone(), data))?.content
+                } else {
+                    BerObjectContent::Unknown(Any::new(hdr.clone(), data))
+                };
+                Ok((rest, obj_from(hdr.clone(), content)))
+            }
+        }
+    }
+}
+
+/// Read element content as Universal object, or Unknown
+// TODO implement the function for BerObjectContent (to replace ber_read_element_content_as)
+// note: we cannot implement TryFrom because of the `max_depth` argument
+pub(crate) fn try_read_berobjectcontent_as(
+    i: &[u8],
+    tag: Tag,
+    length: Length,
+    constructed: bool,
+    max_depth: usize,
+) -> BerResult<'_, BerObjectContent<'_>> {
+    if let Length::Definite(l) = length {
+        custom_check!(i, l > MAX_OBJECT_SIZE, BerError::InvalidLength)?;
+        if i.len() < l {
+            return Err(Err::Incomplete(Needed::new(l)));
+        }
+    }
+    let header = Header::new(Class::Universal, constructed, tag, length);
+    // The historical implementation scanned the content with `max_depth` (not `MAX_RECURSION`)
+    // before rebuilding the object, so use the same budget for the scan here.
+    let (rem, object) = read_berobject_inner(i, &header, max_depth, max_depth)?;
+    Ok((rem, object.content))
+}
+
+/// Build a `BerObject` from an `Any` object.
+///
+/// Objects that are not in the universal class are returned as `Unknown`, preserving the
+/// historical behaviour of the `parse_ber_any_*` entry points.
+///
+/// This follows the asn1-rs convention: `any.data` is the object content, with the
+/// End-Of-Content marker of indefinite-length objects already removed. The content is therefore
+/// considered delimited: a constructed object's children are parsed until `any.data` is exhausted.
+pub(crate) fn try_berobject_from_any<'a>(any: Any<'a>, max_depth: usize) -> Result<BerObject<'a>> {
+    custom_check!(any.data, max_depth == 0, BerError::BerMaxDepth)?;
+    let header = any.header.clone();
+    if header.class() != Class::Universal {
+        return Ok(BerObject::from_header_and_content(
+            header,
+            BerObjectContent::Unknown(any),
+        ));
+    }
+    let decode = header.clone();
+    build_object_from_content(header, decode, any.data, max_depth)
+}
+
+/// Build a `BerObject` from an `Any` object, decoding the content according to the tag.
+///
+/// This follows the historical `TryFrom<Any>` semantics: the object class is *not* checked, so
+/// implicitly tagged objects are decoded by their (implicit) tag. Content is decoded as if the
+/// object were universal, but the returned object keeps the original header.
+pub(crate) fn try_berobject_from_any_ignore_class<'a>(
+    any: Any<'a>,
+    max_depth: usize,
+) -> Result<BerObject<'a>> {
+    custom_check!(any.data, max_depth == 0, BerError::BerMaxDepth)?;
+    let outer = any.header.clone();
+    let decode = Header::new(Class::Universal, outer.constructed(), outer.tag(), outer.length());
+    build_object_from_content(outer, decode, any.data, max_depth)
+}
+
+/// Build an object from a header and its (already delimited) content bytes.
+///
+/// `content` must exclude the End-Of-Content marker for indefinite-length objects. `decode` is the
+/// header used to interpret the content (its class is used for `Unknown` objects); `outer` is the
+/// header of the returned object.
+fn build_object_from_content<'a>(
+    outer: Header<'a>,
+    decode: Header<'a>,
+    content: &'a [u8],
+    max_depth: usize,
+) -> Result<BerObject<'a>> {
+    let data = match outer.length() {
+        Length::Definite(l) => {
+            if content.len() < l {
+                return Err(BerError::Incomplete(Needed::new(l)));
+            }
+            &content[..l]
+        }
+        Length::Indefinite => content,
+    };
+    let obj_content = match outer.tag() {
+        Tag::Sequence | Tag::Set => {
+            decode.assert_constructed()?;
+            let objects = parse_children_until_end(data, max_depth - 1)?;
+            if outer.tag() == Tag::Sequence {
+                BerObjectContent::Sequence(objects)
+            } else {
+                BerObjectContent::Set(objects)
+            }
+        }
+        _ => build_leaf_object(Any::new(decode, data))?.content,
+    };
+    Ok(BerObject::from_header_and_content(outer, obj_content))
 }
 
 #[cfg(test)]
