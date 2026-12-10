@@ -137,9 +137,11 @@ impl<S, C> Load for PeakEwma<S, C> {
     fn load(&self) -> Self::Metric {
         let pending = Arc::strong_count(&self.rtt_estimate) as u32 - 1;
 
-        // Update the RTT estimate to account for decay since the last update.
-        // If an estimate has not been established, a default is provided
-        let estimate = self.update_estimate();
+        // Reading the load must not modify the estimator: callers may sample it
+        // any number of times, and the samples they observe must not change what
+        // is measured later. The decay since the last update is therefore
+        // computed on the fly instead of being written back.
+        let estimate = self.estimate(pending);
 
         let cost = Cost(estimate * f64::from(pending + 1));
         trace!(
@@ -153,9 +155,23 @@ impl<S, C> Load for PeakEwma<S, C> {
 }
 
 impl<S, C> PeakEwma<S, C> {
-    fn update_estimate(&self) -> f64 {
-        let mut rtt = self.rtt_estimate.lock().expect("peak ewma prior_estimate");
-        rtt.decay(self.decay_ns)
+    fn estimate(&self, pending: u32) -> f64 {
+        let rtt = self.rtt_estimate.lock().expect("peak ewma prior_estimate");
+
+        if pending == 0 {
+            // With no work in flight there is nothing to keep the estimate
+            // alive; decay it towards zero so that idle or newly discovered
+            // endpoints are considered again.
+            rtt.decayed(Instant::now(), self.decay_ns)
+        } else {
+            // Requests are still outstanding. Letting the estimate decay here
+            // would understate their latency: an endpoint that has stopped
+            // responding accrues no new measurements, so its cost would shrink
+            // the longer it remains stuck, eventually making it look like the
+            // least loaded endpoint. The pending multiplier grows with the
+            // number of such requests instead.
+            rtt.rtt_ns
+        }
     }
 }
 
@@ -224,11 +240,12 @@ impl RttEstimate {
         }
     }
 
-    /// Decays the RTT estimate with a decay period of `decay_ns`.
-    fn decay(&mut self, decay_ns: f64) -> f64 {
-        // Updates with a 0 duration so that the estimate decays towards 0.
-        let now = Instant::now();
-        self.update(now, now, decay_ns)
+    /// Returns the RTT estimate decayed towards zero as of `now`, without
+    /// modifying the stored estimate.
+    fn decayed(&self, now: Instant, decay_ns: f64) -> f64 {
+        let elapsed = nanos(now.saturating_duration_since(self.update_at));
+        let decay = (-elapsed / decay_ns).exp();
+        self.rtt_ns * decay
     }
 
     /// Updates the Peak-EWMA RTT estimate.
@@ -390,6 +407,136 @@ mod tests {
 
         time::advance(Duration::from_secs(10)).await;
         assert!(svc.load() < Cost(100_000.0));
+    }
+
+    /// A stalled endpoint accrues pending requests without completing any, so
+    /// its load must not decay towards zero as it becomes more stuck.
+    #[tokio::test]
+    async fn stalled_endpoint_stays_loaded() {
+        time::pause();
+
+        let mut svc = PeakEwma::new(
+            Svc,
+            Duration::from_millis(10),
+            NANOS_PER_MILLI * 1_000.0,
+            CompleteOnResponse,
+        );
+
+        // An in-flight request whose response never arrives is represented by
+        // holding onto the handle without resolving the future.
+        let mut stuck = task::spawn(svc.call(()));
+        assert_eq!(svc.load(), Cost(2.0 * 10.0 * NANOS_PER_MILLI));
+
+        time::advance(Duration::from_secs(30)).await;
+        let stalled = svc.load();
+        assert_eq!(stalled, Cost(2.0 * 10.0 * NANOS_PER_MILLI));
+
+        // More stuck requests make the endpoint more expensive, not cheaper.
+        let mut stuck2 = task::spawn(svc.call(()));
+        assert_eq!(svc.load(), Cost(3.0 * 10.0 * NANOS_PER_MILLI));
+
+        drop(stuck);
+        drop(stuck2);
+    }
+
+    /// Once pending work drains, the estimate decays again so that an endpoint
+    /// that recovers is reconsidered.
+    #[tokio::test]
+    async fn idle_endpoint_decays() {
+        time::pause();
+
+        let mut svc = PeakEwma::new(
+            Svc,
+            Duration::from_millis(10),
+            NANOS_PER_MILLI * 1_000.0,
+            CompleteOnResponse,
+        );
+
+        let mut rsp = task::spawn(svc.call(()));
+        time::advance(Duration::from_millis(100)).await;
+        let () = assert_ready_ok!(rsp.poll());
+        assert_eq!(svc.load(), Cost(100.0 * NANOS_PER_MILLI));
+
+        time::advance(Duration::from_millis(1_000)).await;
+        assert!(svc.load() < Cost(100.0 * NANOS_PER_MILLI));
+    }
+
+    /// Sampling the load must not alter the estimate: observing a value twice,
+    /// or not at all, must leave the subsequent readings unchanged.
+    #[tokio::test]
+    async fn load_is_read_only() {
+        time::pause();
+
+        // Two identical estimators, created at the same instant. Only `svc`
+        // is ever sampled; `quiet` is read once at the very end.
+        let svc = PeakEwma::new(
+            Svc,
+            Duration::from_millis(10),
+            NANOS_PER_MILLI * 1_000.0,
+            CompleteOnResponse,
+        );
+        let quiet = PeakEwma::new(
+            Svc,
+            Duration::from_millis(10),
+            NANOS_PER_MILLI * 1_000.0,
+            CompleteOnResponse,
+        );
+
+        time::advance(Duration::from_millis(500)).await;
+
+        // Many reads at the same instant must agree with one another...
+        let first = svc.load();
+        let mut last = first;
+        for _ in 0..1_000 {
+            let next = svc.load();
+            assert_eq!(next, last);
+            last = next;
+        }
+
+        // ...and must not affect what is observed later.
+        time::advance(Duration::from_millis(500)).await;
+        let after_reads = svc.load();
+        let without_reads = quiet.load();
+
+        assert!((without_reads.0 - after_reads.0).abs() / without_reads.0 < 1e-9);
+    }
+
+    /// Interleaved reads must not change the load observed once the requests
+    /// complete, compared with an estimator that is only read at the end.
+    #[tokio::test]
+    async fn load_reads_do_not_change_later_observations() {
+        time::pause();
+
+        let mut sampled = PeakEwma::new(
+            Svc,
+            Duration::from_millis(10),
+            NANOS_PER_MILLI * 1_000.0,
+            CompleteOnResponse,
+        );
+        let mut quiet = PeakEwma::new(
+            Svc,
+            Duration::from_millis(10),
+            NANOS_PER_MILLI * 1_000.0,
+            CompleteOnResponse,
+        );
+
+        let mut sampled_rsp = task::spawn(sampled.call(()));
+        let mut quiet_rsp = task::spawn(quiet.call(()));
+
+        // The sampled estimator is read repeatedly while a request is in
+        // flight; the quiet one is left alone.
+        for _ in 0..10 {
+            time::advance(Duration::from_millis(10)).await;
+            let _ = sampled.load();
+        }
+
+        time::advance(Duration::from_millis(10)).await;
+        let () = assert_ready_ok!(sampled_rsp.poll());
+        let () = assert_ready_ok!(quiet_rsp.poll());
+
+        let sampled_load = sampled.load();
+        let quiet_load = quiet.load();
+        assert!((sampled_load.0 - quiet_load.0).abs() / quiet_load.0 < 1e-9);
     }
 
     #[test]

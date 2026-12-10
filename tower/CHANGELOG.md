@@ -11,6 +11,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **builder**: Remove Future Sync bound from ServiceBuilder::boxed_clone_sync() ([#851])
 
+### Fixed
+
+- **load**: `PeakEwma::load` is now read-only. It no longer writes the decayed
+  estimate back, so sampling the load any number of times cannot change later
+  readings.
+- **load**: A `PeakEwma` endpoint with requests in flight no longer decays its
+  latency estimate. Previously, an endpoint that stopped responding accrued no
+  new measurements, so its cost shrank the longer it was stuck and it was
+  eventually selected more often than healthy endpoints. The estimate only
+  decays once all its requests have completed, so a recovered endpoint is
+  reconsidered.
+- **ready-cache**: Pending services are polled directly rather than through a
+  `FuturesUnordered`, so dispatching a request no longer allocates.
+
 # 0.5.3
 
 ### Added
