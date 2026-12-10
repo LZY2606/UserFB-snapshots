@@ -299,7 +299,14 @@ export class Parser implements Callbacks {
     private readonly tokenizer: Tokenizer;
     private readonly options: ParserOptions;
 
+    /*
+     * `buffers` holds the chunks written since the last `reset`. Consumed
+     * chunks stay in the array but `bufferStart` marks the first one that
+     * can still hold data needed for a slice; this avoids shifting the
+     * whole array (and its backing store) on every chunk.
+     */
     private readonly buffers: string[] = [];
+    private bufferStart = 0;
     private bufferOffset = 0;
     /** The index of the last written buffer. Used when resuming after a `pause()`. */
     private writeIndex = 0;
@@ -506,27 +513,56 @@ export class Parser implements Callbacks {
             return "";
         }
 
-        while (start - this.bufferOffset >= this.buffers[0].length) {
-            this.shiftBuffer();
+        // Absolute position up to which the current buffer has been scanned.
+        let bufferEnd = this.bufferOffset + this.buffers[this.bufferStart].length;
+        while (start >= bufferEnd) {
+            this.bufferOffset = bufferEnd;
+            this.bufferStart++;
+            if (this.bufferStart > 1024) this.compactBuffers();
+            bufferEnd = this.bufferOffset + this.buffers[this.bufferStart].length;
         }
 
-        let slice = this.buffers[0].slice(
+        let slice = this.buffers[this.bufferStart].slice(
             start - this.bufferOffset,
             end - this.bufferOffset,
         );
 
-        while (end - this.bufferOffset > this.buffers[0].length) {
-            this.shiftBuffer();
-            slice += this.buffers[0].slice(0, end - this.bufferOffset);
+        if (end > bufferEnd) {
+            this.bufferOffset = bufferEnd;
+            this.bufferStart++;
+            if (this.bufferStart > 1024) this.compactBuffers();
+            bufferEnd = this.bufferOffset + this.buffers[this.bufferStart].length;
+
+            slice += this.buffers[this.bufferStart].slice(
+                0,
+                end - this.bufferOffset,
+            );
+
+            while (end > bufferEnd) {
+                this.bufferOffset = bufferEnd;
+                this.bufferStart++;
+                if (this.bufferStart > 1024) this.compactBuffers();
+                bufferEnd =
+                    this.bufferOffset + this.buffers[this.bufferStart].length;
+                slice += this.buffers[this.bufferStart].slice(
+                    0,
+                    end - this.bufferOffset,
+                );
+            }
         }
 
         return slice;
     }
 
-    private shiftBuffer(): void {
-        this.bufferOffset += this.buffers[0].length;
-        this.writeIndex--;
-        this.buffers.shift();
+    /**
+     * Drop the consumed prefix once it grows large, so long-running streams
+     * do not retain every chunk ever written. This keeps `bufferStart` and
+     * `writeIndex` (both absolute indices) aligned.
+     */
+    private compactBuffers(): void {
+        this.buffers.splice(0, this.bufferStart);
+        this.writeIndex -= this.bufferStart;
+        this.bufferStart = 0;
     }
 
     // Tokenizer event handlers
@@ -847,6 +883,7 @@ export class Parser implements Callbacks {
         this.endIndex = 0;
         this.cbs.onparserinit?.(this);
         this.buffers.length = 0;
+        this.bufferStart = 0;
         this.foreignContext.length = 0;
         this.foreignContext.unshift(ForeignContext.None);
         this.bufferOffset = 0;
@@ -875,25 +912,14 @@ export class Parser implements Callbacks {
         }
 
         /*
-         * Sockets can hand us a few bytes at a time. Fold such fragments
-         * into the previous buffer so `getSlice` does not have to walk
-         * thousands of tiny strings.
+         * Queue the chunk so `getSlice` can reach the data it points at,
+         * and so `resume` can replay chunks written while paused. Only
+         * count it when the tokenizer is running: a callback may call
+         * `reset()` and clear the queue.
          */
-        const last = this.buffers.length - 1;
-        if (
-            last >= 0 &&
-            chunk.length < 64 &&
-            this.buffers[last].length < 2048
-        ) {
-            this.buffers[last] += chunk;
-        } else {
-            this.buffers.push(chunk);
-            if (this.tokenizer.running) {
-                // Count the chunk first, as a callback may call `reset()`.
-                this.writeIndex++;
-            }
-        }
+        this.buffers.push(chunk);
         if (this.tokenizer.running) {
+            this.writeIndex++;
             this.tokenizer.write(chunk);
         }
     }
@@ -925,6 +951,16 @@ export class Parser implements Callbacks {
      */
     resume(): void {
         this.tokenizer.resume();
+
+        /*
+         * The tokenizer can only continue the input it is currently
+         * parsing. Buffers that were already handed to it (`bufferStart`
+         * and before) must not be replayed, otherwise data would be
+         * parsed twice.
+         */
+        if (this.writeIndex < this.bufferStart) {
+            this.writeIndex = this.bufferStart;
+        }
 
         while (
             this.tokenizer.running &&

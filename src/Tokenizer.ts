@@ -182,6 +182,15 @@ const specialStartSequences = new Map<number, Uint8Array>([
 ]);
 
 /**
+ * Comment and CDATA terminators as well as quoted attribute values are
+ * matched against a sequence that may continue in the next chunk (the
+ * longest is `--!>`, four characters). When a chunk ends inside such a
+ * section we only need to retain that many trailing characters; keeping
+ * the whole unfinished section would copy it again per chunk.
+ */
+const KEPT_TAIL = 4;
+
+/**
  * Tokenizer implementation used by `Parser`.
  */
 export default class Tokenizer {
@@ -211,6 +220,16 @@ export default class Tokenizer {
 
     private currentSequence: Uint8Array = Sequences.Empty;
     private sequenceIndex = 0;
+    /*
+     * Cached scan result for the quoted attribute value currently being
+     * parsed: the position of the next quote in `buffer`, or
+     * `buffer.length` if the rest of the buffer was searched and it is
+     * absent. The tokenizer only moves forward within a chunk, so this
+     * stays valid until `write` replaces the buffer. Without it, every
+     * entity in a long attribute value would rescan to the value's
+     * closing quote; with many entities that is quadratic.
+     */
+    private nextQuote = -1;
     /** Indicates whether the end of the input has been handled. */
     private finished = false;
     /** Indicates whether the tokenizer has been paused. */
@@ -701,9 +720,11 @@ export default class Tokenizer {
         if (c === CharCodes.DoubleQuote) {
             this.state = State.InAttributeValueDq;
             this.sectionStart = this.index + 1;
+            this.nextQuote = -1;
         } else if (c === CharCodes.SingleQuote) {
             this.state = State.InAttributeValueSq;
             this.sectionStart = this.index + 1;
+            this.nextQuote = -1;
         } else if (!isWhitespace(c)) {
             this.sectionStart = this.index;
             this.state = State.InAttributeValueNq;
@@ -715,6 +736,7 @@ export default class Tokenizer {
             c === quote ||
             (!this.decodeEntities && this.fastForwardTo(quote))
         ) {
+            this.nextQuote = -1;
             this.cbs.onattribdata(this.sectionStart, this.index);
             this.sectionStart = -1;
             this.cbs.onattribend(
@@ -729,13 +751,25 @@ export default class Tokenizer {
                 this.startEntity();
                 return;
             }
-            // Skip to the next quote or `&`, or the end of the buffer.
+            /*
+             * Skip to the next quote or `&`, or the end of the buffer.
+             * The position of the closing quote is cached per buffer: the
+             * tokenizer only moves forward, so the cached result stays
+             * valid within a chunk. The next `&` is found with `indexOf`
+             * from the current position, which is monotonic and therefore
+             * cheap even with many entities.
+             */
             const { buffer, offset } = this;
             const from = this.index - offset + 1;
-            const quoteAt = buffer.indexOf(quote === CharCodes.DoubleQuote ? '"' : "'", from);
+            if (this.nextQuote < from) {
+                const hit = buffer.indexOf(
+                    quote === CharCodes.DoubleQuote ? '"' : "'",
+                    from,
+                );
+                this.nextQuote = hit < 0 ? buffer.length : hit;
+            }
             const ampAt = buffer.indexOf("&", from);
-            let index = buffer.length;
-            if (quoteAt >= 0) index = quoteAt;
+            let index = this.nextQuote;
             if (ampAt >= 0 && ampAt < index) index = ampAt;
             this.index = index + offset - 1;
         }
@@ -891,6 +925,27 @@ export default class Tokenizer {
             this.state = this.baseState;
 
             if (length === 0) {
+                /*
+                 * The decoder decided this is not an entity. When the
+                 * sequence started in an earlier chunk, the characters it
+                 * has already consumed are no longer in `buffer`; emit them
+                 * (together with any preceding text) as one slice and
+                 * resume normal parsing at the current character. For an
+                 * entity that starts and fails within this chunk, nothing
+                 * has been consumed yet, so the regular states can simply
+                 * re-read it.
+                 */
+                if (this.entityStart < this.offset) {
+                    if (
+                        this.baseState === State.Text ||
+                        this.baseState === State.InSpecialTag
+                    ) {
+                        this.cbs.ontext(this.sectionStart, this.index);
+                    } else {
+                        this.cbs.onattribdata(this.sectionStart, this.index);
+                    }
+                    this.sectionStart = this.index;
+                }
                 this.index -= 1;
             }
         } else {
@@ -928,17 +983,13 @@ export default class Tokenizer {
         }
     }
 
-    private shouldContinue() {
-        return this.index < this.buffer.length + this.offset && this.running;
-    }
-
     /**
      * Iterates through the buffer, calling the function corresponding to the current state.
      *
      * States that are more likely to be hit are higher up, as a performance improvement.
      */
     private parse() {
-        while (this.shouldContinue()) {
+        while (this.running && this.index < this.buffer.length + this.offset) {
             const c = this.buffer.charCodeAt(this.index - this.offset);
             switch (this.state) {
                 case State.Text: {
@@ -1209,19 +1260,27 @@ export default class Tokenizer {
         this.running = true;
         this.finished = false;
         this.offset = 0;
+        this.nextQuote = -1;
     }
 
     write(chunk: string): void {
+        this.nextQuote = -1;
         const end = this.buffer.length + this.offset;
         if (this.sectionStart < end && this.isKeptSection()) {
             /*
              * Comments, CDATA and quoted attribute values are matched on
              * their terminator, which may straddle the chunk boundary.
+             * Only the last few characters can take part in such a
+             * terminator (the longest sequence is `--!>`), so retain just
+             * that tail. Keeping the whole unfinished section would copy
+             * it again for every chunk, which is quadratic for long
+             * comments and attribute values.
              */
-            this.buffer =
-                this.buffer.slice(this.sectionStart - this.offset) + chunk;
-            this.offset = this.sectionStart;
-            this.index = Math.max(this.sectionStart, end - 2);
+            const keep = Math.min(end - this.sectionStart, KEPT_TAIL);
+            const from = end - keep;
+            this.buffer = this.buffer.slice(from - this.offset) + chunk;
+            this.offset = from;
+            this.index = from;
         } else {
             this.offset += this.buffer.length;
             this.buffer = chunk;
