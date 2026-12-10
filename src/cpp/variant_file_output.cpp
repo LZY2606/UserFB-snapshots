@@ -4080,16 +4080,12 @@ void variant_file::output_windowed_nucleotide_diversity(const parameters &params
 
 	LOG.printLOG("Outputting Windowed Nucleotide Diversity Statistics...\n");
 
-	ifstream mask;
 	bool use_mask = false;
 	if (params.mask_file != "")
 	{
 		LOG.printLOG("Using mask in Windowed Nucleotide Diversity calculation...\n");
-		mask.open(params.mask_file.c_str());
-		if (!mask.is_open())
-			LOG.error("Could not open mask file: " + params.mask_file);
+		entry::load_mask_sequences(params.mask_file);
 		use_mask = true;
-		mask.close();
 	} else {
 		LOG.warning("Calculating Windowed Nucleotide Diversity without a mask can give misleading results. It is recommended you use a mask to define well characterized sites in the genome.");
 	}
@@ -4198,7 +4194,8 @@ void variant_file::output_windowed_nucleotide_diversity(const parameters &params
 	N_comparisons = (N_kept_chr * (N_kept_chr - 1)); 	// Number of pairwise comparisons at a monomorphic site
 	unsigned long N_pairs = 0; 								// Number of pairwise comparisons within a window
 	double pi = 0;
-	vector<char> mask_data; // Used to store mask data if needed.
+	const vector<char> *mask_data = NULL; // Used to store mask data if needed.
+	static const vector<char> empty_mask;
 
 	for (unsigned int ui=0; ui<chrs.size(); ui++)
 	{
@@ -4206,38 +4203,9 @@ void variant_file::output_windowed_nucleotide_diversity(const parameters &params
 
 		if (use_mask == true)
 		{
-			LOG.printLOG("Reading mask for chromosome: " + CHROM + "\n");
-	                mask.open(params.mask_file.c_str());
-        	        if (!mask.is_open())
-                        LOG.error("Could not open mask file: " + params.mask_file);
-			string mask_chr = "";
-			string line;
-			while (!mask.eof())
-			{
-				getline(mask, line);
-				line.erase( line.find_last_not_of(" \t") + 1);
-
-				if (line[0] == '>')
-				{
-					mask_chr = line.substr(1, line.find_first_of(" \t")-1);
-					if (mask_chr == CHROM)
-						break;
-				}
-			}
-			mask_data.resize(0);
-			while (!mask.eof())
-			{
-				getline(mask, line);
-				line.erase( line.find_last_not_of(" \t") + 1);
-
-				if (line[0] == '>')
-					break;
-				vector<short> digits(line.begin(), line.end());
-				for (unsigned int uj=0; uj < digits.size(); uj++)
-					digits[uj] -= '0';
-				mask_data.insert(mask_data.end(), digits.begin(), digits.end());
-			}
-			mask.close();
+			mask_data = entry::get_mask_sequence(CHROM);
+			if (mask_data == NULL)
+				mask_data = &empty_mask;
 		}
 
 		for (unsigned int s=0; s<bins[CHROM].size(); s++)
@@ -4253,9 +4221,9 @@ void variant_file::output_windowed_nucleotide_diversity(const parameters &params
 				} else {
 					bool keep;
 					unsigned long N_unmasked_sites = 0;
-					for (unsigned int uj=(s*window_step); uj < min((unsigned int)((s*window_step) + window_size), (unsigned int)mask_data.size()); uj++)
+					for (unsigned int uj=(s*window_step); uj < min((unsigned int)((s*window_step) + window_size), (unsigned int)mask_data->size()); uj++)
 					{
-						keep = mask_data[uj] <= params.min_kept_mask_value;
+						keep = (*mask_data)[uj] <= params.min_kept_mask_value;
 						if (params.invert_mask == true)
 							keep = !keep;
 						if (keep == true)

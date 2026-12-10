@@ -13,10 +13,8 @@ vector< set<int > > entry::keep_positions;
 vector< set<int > > entry::exclude_positions;
 map<string,int> entry::chr_to_idx;
 vector< deque<pair<int,int> > > entry::lims;
-ifstream entry::mask;
-string entry::mask_chr;
-string entry::mask_line;
-int entry::mask_pos;
+map<string, vector<char> > entry::mask_sequences;
+bool entry::mask_sequences_loaded = false;
 string entry::thin_chrom;
 int entry::thin_pos;
 
@@ -671,83 +669,82 @@ void entry::filter_sites_by_BED_file(const string &bed_file, bool BED_exclude)
 	}
 }
 
+void entry::load_mask_sequences(const string &mask_file)
+{
+	// Read a fasta-like mask file of single-digit characters into memory.
+	// Sequences are stored by name so that lookups are independent of the
+	// order in which sequences appear, and concatenated across lines so
+	// that lookups are independent of the line-wrapping width.
+	if (mask_sequences_loaded == true)
+		return;
+
+	ifstream mask(mask_file.c_str());
+	if (!mask.is_open())
+		LOG.error("Could not open mask file: " + mask_file);
+
+	string line;
+	string name;
+	vector<char> *seq = NULL;
+	while (getline(mask, line))
+	{
+		size_t end = line.find_last_not_of(" \t\r");
+		if (end == string::npos)
+			continue;	// Blank line.
+		line.erase(end + 1);
+
+		if (line[0] == '>')
+		{
+			name = line.substr(1, line.find_first_of(" \t") - 1);
+			seq = &mask_sequences[name];
+			seq->clear();
+		}
+		else if (seq != NULL)
+		{
+			for (string::const_iterator c = line.begin(); c != line.end(); ++c)
+				seq->push_back(*c - '0');
+		}
+	}
+	mask.close();
+	mask_sequences_loaded = true;
+}
+
+const vector<char> *entry::get_mask_sequence(const string &chrom)
+{
+	map<string, vector<char> >::const_iterator it = mask_sequences.find(chrom);
+	if (it == mask_sequences.end())
+		return NULL;
+	return &it->second;
+}
+
 void entry::filter_sites_by_mask(const string &mask_file, bool invert_mask, int min_kept_mask_value)
 {
 	// Filter sites on the basis of a fasta-like mask file.
 	if (passed_filters == false || mask_file == "")
 		return;
 
-	if (!mask.is_open())
-	{
-		mask.open(mask_file.c_str());
-		mask_chr = "";
-		mask_line = "";
-		mask_pos = 1;
-
-		if (!mask.is_open())
-			LOG.error("Could not open mask file: " + mask_file);
-	}
-
-	string line;
-	string next_chr="";
-	unsigned int next_pos = 0;
+	load_mask_sequences(mask_file);
 
 	parse_basic_entry();
-	next_chr = CHROM;
 
-	while (mask_chr != next_chr && !mask.eof())
-	{
-		getline(mask, line);
-		line.erase( line.find_last_not_of(" \t") + 1);
-
-		if (line[0] == '>')
-		{
-			mask_chr = line.substr(1, line.find_first_of(" \t")-1);
-			mask_pos = 1;
-			getline(mask, line);
-			mask_line = line;
-		}
-	}
-
-	if (next_chr == mask_chr)
-		next_pos = (unsigned)POS;
-	else
-	{
+	const vector<char> *seq = get_mask_sequence(CHROM);
+	if (seq == NULL)
+	{	// Chromosome is not present in the mask: skip it entirely.
 		passed_filters = false;
 		return;
 	}
 
-	while (next_pos > (mask_pos + mask_line.size()) && !mask.eof())
-	{
-		getline(mask, line);
-		line.erase( line.find_last_not_of(" \t") + 1);
-
-		if (line[0] == '>')
-		{
-			mask_chr = line.substr(1, line.find_first_of(" \t")-1);
-			mask_pos = 1;
-			passed_filters = false;
-			return;
-		}
-		else
-		{
-			mask_pos += mask_line.size();
-			mask_line = line;
-		}
+	if ((POS < 1) || ((unsigned int)POS > seq->size()))
+	{	// Position lies outside the masked region.
+		passed_filters = false;
+		return;
 	}
 
-	if (next_chr == mask_chr && next_pos <= (mask_pos+mask_line.size()))
-	{
-		char mask_base = mask_line[next_pos-mask_pos]-48;
-		bool keep = (mask_base <= min_kept_mask_value);
+	bool keep = ((*seq)[POS - 1] <= min_kept_mask_value);
 
-		if (invert_mask == true)
-			keep = !keep;
+	if (invert_mask == true)
+		keep = !keep;
 
-		if (keep == false)
-			passed_filters = false;
-	}
-	else
+	if (keep == false)
 		passed_filters = false;
 }
 

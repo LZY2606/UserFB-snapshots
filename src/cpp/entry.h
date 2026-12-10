@@ -153,10 +153,13 @@ public:
 	static vector< set<int > > exclude_positions;
 	static map<string,int> chr_to_idx;
 	static vector< deque<pair<int,int> > > lims;
-	static ifstream mask;
-	static string mask_chr;
-	static string mask_line;
-	static int mask_pos;
+	// Accessibility mask, loaded from file at most once per run and
+	// indexed by sequence name, so that lookups do not depend on the
+	// order or line-wrapping of sequences within the mask file.
+	static map<string, vector<char> > mask_sequences;
+	static bool mask_sequences_loaded;
+	static void load_mask_sequences(const string &mask_file);
+	static const vector<char> *get_mask_sequence(const string &chrom);
 	static string thin_chrom;
 	static int thin_pos;
 

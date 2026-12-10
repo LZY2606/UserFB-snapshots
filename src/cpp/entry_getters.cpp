@@ -99,7 +99,15 @@ bool entry::is_diploid() const
 		{
 			assert(parsed_GT[ui] == true);
 			if (ploidy[ui] != 2)
-				return false;
+			{
+				// A completely missing genotype (e.g. "." or "./.") carries
+				// no alleles regardless of how it is written, so it should
+				// not disqualify the site from being treated as diploid.
+				pair<int, int> genotype;
+				get_indv_GENOTYPE_ids(ui, genotype);
+				if ((genotype.first > -1) || (genotype.second > -1))
+					return false;
+			}
 		}
 	}
 	return true;
