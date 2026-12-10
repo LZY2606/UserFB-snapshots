@@ -27,6 +27,9 @@
 
 #pragma once
 
+#include <unordered_map>
+#include <vector>
+
 namespace SpatialIndex
 {
 	namespace StorageManager
@@ -42,6 +45,11 @@ namespace SpatialIndex
 			void storeByteArray(id_type& page, const uint32_t len, const uint8_t* const data) override;
 			void deleteByteArray(const id_type page) override;
 
+			// Position-independent page I/O. pread/pwrite on POSIX; lseek plus
+			// read/write on platforms without them. Returns the byte count or -1.
+			ssize_t readPage(uint8_t* buf, uint32_t pageSize, id_type page) const;
+			ssize_t writePage(const uint8_t* buf, uint32_t pageSize, id_type page);
+
 		private:
 			class Entry
 			{
@@ -53,10 +61,15 @@ namespace SpatialIndex
 		protected:
 			std::fstream m_dataFile;
 			std::fstream m_indexFile;
+			// Data file on position-independent raw I/O: one pread/pwrite per
+			// page instead of an fstream seek plus read/write pair.
+			int m_dataFd{-1};
 			uint32_t m_pageSize;
 			id_type m_nextPage;
-			std::set<id_type> m_emptyPages;
-			std::map<id_type, Entry*> m_pageIndex;
+			// LIFO free page list: O(1) reuse instead of ordered-tree removal.
+			std::vector<id_type> m_emptyPages;
+			// Exact-key page lookup only, so a hash table replaces the ordered map.
+			std::unordered_map<id_type, Entry*> m_pageIndex;
 
 			uint8_t* m_buffer;
 		}; // DiskStorageManager

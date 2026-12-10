@@ -31,6 +31,7 @@
 
 #include <spatialindex/SpatialIndex.h>
 #include <spatialindex/capi/IdVisitor.h>
+#include "../storagemanager/Buffer.h"
 #include "Node.h"
 #include "Leaf.h"
 #include "Index.h"
@@ -357,6 +358,7 @@ SpatialIndex::ISpatialIndex* SpatialIndex::RTree::loadRTree(IStorageManager& sm,
 
 SpatialIndex::RTree::RTree::RTree(IStorageManager& sm, Tools::PropertySet& ps) :
 	m_pStorageManager(&sm),
+	m_pBuffer(dynamic_cast<StorageManager::Buffer*>(&sm)),
 	m_rootID(StorageManager::NewPage),
 	m_headerID(StorageManager::NewPage),
 	m_treeVariant(RV_RSTAR),
@@ -1264,39 +1266,31 @@ void SpatialIndex::RTree::RTree::insertData_impl(uint32_t dataLength, uint8_t* p
 {
 	assert(mbr.getDimension() == m_dimension);
 
-	std::stack<id_type> pathBuffer;
-	uint8_t* overflowTable = nullptr;
+	id_stack pathBuffer;
 
-	try
+	NodePtr root = readNode(m_rootID);
+
+	// One byte per tree level; a reusable stack buffer instead of a per-insert
+	// heap allocation. Zero size is valid for a single-level (empty) tree.
+	std::vector<uint8_t> overflowTableVec(root->m_level, 0);
+	uint8_t* overflowTable = overflowTableVec.data();
+
+	NodePtr l = root->chooseSubtree(mbr, 0, pathBuffer);
+	if (l.get() == root.get())
 	{
-		NodePtr root = readNode(m_rootID);
-
-		overflowTable = new uint8_t[root->m_level];
-		memset(overflowTable, 0, root->m_level);
-
-		NodePtr l = root->chooseSubtree(mbr, 0, pathBuffer);
-		if (l.get() == root.get())
-		{
-			assert(root.unique());
-			root.relinquish();
-		}
-		l->insertData(dataLength, pData, mbr, id, pathBuffer, overflowTable);
-
-		delete[] overflowTable;
-		++(m_stats.m_u64Data);
+		assert(root.unique());
+		root.relinquish();
 	}
-	catch (...)
-	{
-		delete[] overflowTable;
-		throw;
-	}
+	l->insertData(dataLength, pData, mbr, id, pathBuffer, overflowTable);
+
+	++(m_stats.m_u64Data);
 }
 
 void SpatialIndex::RTree::RTree::insertData_impl(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type id, uint32_t level, uint8_t* overflowTable)
 {
 	assert(mbr.getDimension() == m_dimension);
 
-	std::stack<id_type> pathBuffer;
+	id_stack pathBuffer;
 	NodePtr root = readNode(m_rootID);
 	NodePtr n = root->chooseSubtree(mbr, level, pathBuffer);
 
@@ -1314,7 +1308,7 @@ bool SpatialIndex::RTree::RTree::deleteData_impl(const Region& mbr, id_type id)
 {
 	assert(mbr.m_dimension == m_dimension);
 
-	std::stack<id_type> pathBuffer;
+	id_stack pathBuffer;
 	NodePtr root = readNode(m_rootID);
 	NodePtr l = root->findLeaf(mbr, id, pathBuffer);
 	if (l.get() == root.get())
@@ -1338,20 +1332,32 @@ SpatialIndex::id_type SpatialIndex::RTree::RTree::writeNode(Node* n)
 {
 	uint8_t* buffer;
 	uint32_t dataLength;
-	n->storeToByteArray(&buffer, dataLength);
 
 	id_type page;
 	if (n->m_identifier < 0) page = StorageManager::NewPage;
 	else page = n->m_identifier;
 
+	Buffer* pBuffer = m_pBuffer;
+
 	try
 	{
-		m_pStorageManager->storeByteArray(page, dataLength, buffer);
-		delete[] buffer;
+		if (pBuffer != nullptr)
+		{
+			// Serialize into the node's reusable buffer and copy into the
+			// page-buffer entry (which also reuses its allocation), avoiding a
+			// per-write new/delete pair.
+			buffer = n->storeToReusableBuffer(dataLength);
+			pBuffer->storeByteArray(page, dataLength, buffer);
+		}
+		else
+		{
+			n->storeToByteArray(&buffer, dataLength);
+			m_pStorageManager->storeByteArray(page, dataLength, buffer);
+			delete[] buffer;
+		}
 	}
 	catch (InvalidPageException& e)
 	{
-		delete[] buffer;
 		std::cerr << e.what() << std::endl;
 		throw;
 	}
@@ -1377,11 +1383,23 @@ SpatialIndex::id_type SpatialIndex::RTree::RTree::writeNode(Node* n)
 SpatialIndex::RTree::NodePtr SpatialIndex::RTree::RTree::readNode(id_type page)
 {
 	uint32_t dataLength;
-	uint8_t* buffer;
+	uint8_t* buffer = nullptr;
+	Buffer* pBuffer = m_pBuffer;
+	const uint8_t* borrowed = nullptr;
 
 	try
 	{
-		m_pStorageManager->loadByteArray(page, dataLength, &buffer);
+		if (pBuffer != nullptr)
+		{
+			// Borrow the cached page bytes: no per-read allocation or copy, and
+			// the pointer is only consumed by loadFromByteArray() below.
+			borrowed = pBuffer->loadByteArrayBorrowed(page, dataLength);
+			buffer = const_cast<uint8_t*>(borrowed);
+		}
+		else
+		{
+			m_pStorageManager->loadByteArray(page, dataLength, &buffer);
+		}
 	}
 	catch (InvalidPageException& e)
 	{
@@ -1417,12 +1435,13 @@ SpatialIndex::RTree::NodePtr SpatialIndex::RTree::RTree::readNode(id_type page)
 			m_readNodeCommands[cIndex]->execute(*n);
 		}
 
-		delete[] buffer;
+		// A borrowed pointer belongs to the buffer and must not be freed.
+		if (pBuffer == nullptr) delete[] buffer;
 		return n;
 	}
 	catch (...)
 	{
-		delete[] buffer;
+		if (pBuffer == nullptr) delete[] buffer;
 		throw;
 	}
 }

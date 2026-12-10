@@ -511,6 +511,7 @@ void Region::getCombinedRegion(Region& out, const Region& in) const
 	out.combineRegion(in);
 }
 
+
 double Region::getLow(uint32_t index) const
 {
 	if (index >= m_dimension)

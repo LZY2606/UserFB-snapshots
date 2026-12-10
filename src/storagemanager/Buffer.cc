@@ -18,8 +18,8 @@
  *
  * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
  * OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
- * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
  * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
  * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
  * DEALINGS IN THE SOFTWARE.
@@ -49,6 +49,11 @@ Buffer::Buffer(IStorageManager& sm, Tools::PropertySet& ps) :
 		if (var.m_varType != Tools::VT_BOOL) throw Tools::IllegalArgumentException("Property WriteThrough must be Tools::VT_BOOL");
 		m_bWriteThrough = var.m_val.blVal;
 	}
+
+	// Avoid repeated rehashing/reallocation as the buffer fills.
+	m_index.reserve(static_cast<size_t>(m_capacity) * 2 + 1);
+	m_entries.reserve(m_capacity + 1);
+	m_pages.reserve(m_capacity + 1);
 }
 
 Buffer::~Buffer()
@@ -58,33 +63,60 @@ Buffer::~Buffer()
 
 void Buffer::flush()
 {
-	for (auto it = m_buffer.begin(); it != m_buffer.end(); ++it)
+	for (size_t i = 0; i < m_entries.size(); ++i)
 	{
-		if ((*it).second->m_bDirty)
+		Entry* e = m_entries[i];
+		if (e->m_bDirty)
 		{
-			id_type page = (*it).first;
-			m_pStorageManager->storeByteArray(page, (*it).second->m_length, (*it).second->m_pData);
+			id_type page = m_pages[i];
+			m_pStorageManager->storeByteArray(page, e->m_length, e->m_pData);
 		}
-		delete (*it).second;
+		delete e;
 	}
+
+	m_entries.clear();
+	m_pages.clear();
+	m_index.clear();
 }
 
 void Buffer::loadByteArray(const id_type page, uint32_t& len, uint8_t** data)
 {
-	auto it = m_buffer.find(page);
+	auto it = m_index.find(page);
 
-	if (it != m_buffer.end())
+	if (it != m_index.end())
 	{
 		++m_u64Hits;
-		len = (*it).second->m_length;
+		Entry* e = m_entries[it->second];
+		len = e->m_length;
+		// Public contract: the caller owns the returned allocation.
 		*data = new uint8_t[len];
-		memcpy(*data, (*it).second->m_pData, len);
+		memcpy(*data, e->m_pData, len);
 	}
 	else
 	{
 		m_pStorageManager->loadByteArray(page, len, data);
-		addEntry(page, new Entry(len, static_cast<const uint8_t*>(*data)));
+		// The backing manager allocated *data; adopt that allocation instead
+		// of copying it into yet another buffer.
+		addEntry(page, Entry::adopt(*data, len));
 	}
+}
+
+const uint8_t* Buffer::loadByteArrayBorrowed(const id_type page, uint32_t& len)
+{
+	auto it = m_index.find(page);
+
+	if (it != m_index.end())
+	{
+		++m_u64Hits;
+		Entry* e = m_entries[it->second];
+		len = e->m_length;
+		return e->m_pData;
+	}
+
+	uint8_t* data = nullptr;
+	m_pStorageManager->loadByteArray(page, len, &data);
+	addEntry(page, Entry::adopt(data, len));
+	return data;
 }
 
 void Buffer::storeByteArray(id_type& page, const uint32_t len, const uint8_t* const data)
@@ -92,7 +124,7 @@ void Buffer::storeByteArray(id_type& page, const uint32_t len, const uint8_t* co
 	if (page == NewPage)
 	{
 		m_pStorageManager->storeByteArray(page, len, data);
-		assert(m_buffer.find(page) == m_buffer.end());
+		assert(m_index.find(page) == m_index.end());
 		addEntry(page, new Entry(len, data));
 	}
 	else
@@ -102,18 +134,20 @@ void Buffer::storeByteArray(id_type& page, const uint32_t len, const uint8_t* co
 			m_pStorageManager->storeByteArray(page, len, data);
 		}
 
-		Entry* e = new Entry(len, data);
-		if (m_bWriteThrough == false) e->m_bDirty = true;
-
-		auto it = m_buffer.find(page);
-		if (it != m_buffer.end())
+		auto it = m_index.find(page);
+		if (it != m_index.end())
 		{
-			delete (*it).second;
-			(*it).second = e;
+			// Reuse the cached entry's allocation for repeated same-page stores.
+			Entry* e = m_entries[it->second];
+			uint8_t* dst = e->ensureCapacity(len);
+			memcpy(dst, data, len);
+			if (m_bWriteThrough == false) e->m_bDirty = true;
 			if (m_bWriteThrough == false) ++m_u64Hits;
 		}
 		else
 		{
+			Entry* e = new Entry(len, data);
+			if (m_bWriteThrough == false) e->m_bDirty = true;
 			addEntry(page, e);
 		}
 	}
@@ -121,11 +155,23 @@ void Buffer::storeByteArray(id_type& page, const uint32_t len, const uint8_t* co
 
 void Buffer::deleteByteArray(const id_type page)
 {
-	auto it = m_buffer.find(page);
-	if (it != m_buffer.end())
+	auto it = m_index.find(page);
+	if (it != m_index.end())
 	{
-		delete (*it).second;
-		m_buffer.erase(it);
+		size_t slot = it->second;
+		delete m_entries[slot];
+		m_index.erase(it);
+
+		// swap with the last occupied slot to keep storage compact.
+		size_t last = m_entries.size() - 1;
+		if (slot != last)
+		{
+			m_entries[slot] = m_entries[last];
+			m_pages[slot] = m_pages[last];
+			m_index[m_pages[slot]] = slot;
+		}
+		m_entries.pop_back();
+		m_pages.pop_back();
 	}
 
 	m_pStorageManager->deleteByteArray(page);
@@ -133,18 +179,20 @@ void Buffer::deleteByteArray(const id_type page)
 
 void Buffer::clear()
 {
-	for (auto it = m_buffer.begin(); it != m_buffer.end(); ++it)
+	for (size_t i = 0; i < m_entries.size(); ++i)
 	{
-		if ((*it).second->m_bDirty)
+		Entry* e = m_entries[i];
+		if (e->m_bDirty)
 		{
-			id_type page = (*it).first;
-			m_pStorageManager->storeByteArray(page, ((*it).second)->m_length, static_cast<const uint8_t*>(((*it).second)->m_pData));
+			id_type page = m_pages[i];
+			m_pStorageManager->storeByteArray(page, e->m_length, e->m_pData);
 		}
-
-		delete (*it).second;
+		delete e;
 	}
 
-	m_buffer.clear();
+	m_entries.clear();
+	m_pages.clear();
+	m_index.clear();
 	m_u64Hits = 0;
 }
 

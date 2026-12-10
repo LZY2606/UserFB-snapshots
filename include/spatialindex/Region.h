@@ -27,6 +27,10 @@
 
 #pragma once
 
+#include <cmath>
+#include <cstdint>
+#include <algorithm>
+
 namespace SpatialIndex
 {
 	class SIDX_DLL Region : public IShape, public Tools::IObject
@@ -83,6 +87,80 @@ namespace SpatialIndex
 		virtual void combineRegion(const Region& in);
 		virtual void combinePoint(const Point& in);
 		virtual void getCombinedRegion(Region& out, const Region& in) const;
+
+		// Raw-bounds counterparts of the geometry routines above. These take
+		// dimension-matched plain double arrays instead of Region objects, so
+		// the R*-tree hot loops can work directly on the stored child bounds
+		// without constructing temporary Region objects. They compute exactly
+		// the same values as the Region-based versions. Defined inline because
+		// they are invoked millions of times inside the split/subtree loops.
+		static double areaOfBounds(const double* low, const double* high, uint32_t dimension)
+		{
+			double area = 1.0;
+			for (uint32_t i = 0; i < dimension; ++i) area *= high[i] - low[i];
+			return area;
+		}
+		static double marginOfBounds(const double* low, const double* high, uint32_t dimension)
+		{
+			double mul = std::pow(2.0, static_cast<double>(dimension) - 1.0);
+			double margin = 0.0;
+			for (uint32_t i = 0; i < dimension; ++i) margin += (high[i] - low[i]) * mul;
+			return margin;
+		}
+		static double intersectingAreaOfBounds(
+			const double* low1, const double* high1,
+			const double* low2, const double* high2, uint32_t dimension)
+		{
+			double ret = 1.0;
+			for (uint32_t i = 0; i < dimension; ++i)
+			{
+				if (low1[i] > high2[i] || high1[i] < low2[i]) return 0.0;
+				double f1 = std::max(low1[i], low2[i]);
+				double f2 = std::min(high1[i], high2[i]);
+				ret *= f2 - f1;
+			}
+			return ret;
+		}
+		static void combinedBounds(
+			const double* low1, const double* high1,
+			const double* low2, const double* high2,
+			double* outLow, double* outHigh, uint32_t dimension)
+		{
+			for (uint32_t i = 0; i < dimension; ++i)
+			{
+				outLow[i] = std::min(low1[i], low2[i]);
+				outHigh[i] = std::max(high1[i], high2[i]);
+			}
+		}
+		static bool boundsContainBounds(
+			const double* outerLow, const double* outerHigh,
+			const double* innerLow, const double* innerHigh, uint32_t dimension)
+		{
+			for (uint32_t i = 0; i < dimension; ++i)
+			{
+				if (outerLow[i] > innerLow[i] || outerHigh[i] < innerHigh[i]) return false;
+			}
+			return true;
+		}
+		static double minDistanceSquaredToPoint(
+			const double* low, const double* high, const double* p, uint32_t dimension)
+		{
+			double ret = 0.0;
+			for (uint32_t i = 0; i < dimension; ++i)
+			{
+				if (p[i] < low[i])
+				{
+					double d = low[i] - p[i];
+					ret += d * d;
+				}
+				else if (p[i] > high[i])
+				{
+					double d = p[i] - high[i];
+					ret += d * d;
+				}
+			}
+			return ret;
+		}
 
 		virtual double getLow(uint32_t index) const;
 		virtual double getHigh(uint32_t index) const;

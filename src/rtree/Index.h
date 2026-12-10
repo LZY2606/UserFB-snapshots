@@ -42,37 +42,16 @@ namespace SpatialIndex
 		protected:
 			Index(RTree* pTree, id_type id, uint32_t level);
 
-			NodePtr chooseSubtree(const Region& mbr, uint32_t level, std::stack<id_type>& pathBuffer) override;
-			NodePtr findLeaf(const Region& mbr, id_type id, std::stack<id_type>& pathBuffer) override;
+			NodePtr chooseSubtree(const Region& mbr, uint32_t level, id_stack& pathBuffer) override;
+			NodePtr findLeaf(const Region& mbr, id_type id, id_stack& pathBuffer) override;
 
 			void split(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type id, NodePtr& left, NodePtr& right) override;
 
 			uint32_t findLeastEnlargement(const Region&) const;
 			uint32_t findLeastOverlap(const Region&) const;
 
-			void adjustTree(Node*, std::stack<id_type>&, bool force = false);
-			void adjustTree(Node*, Node*, std::stack<id_type>&, uint8_t* overflowTable);
-
-			class OverlapEntry
-			{
-			public:
-				uint32_t m_index;
-				double m_enlargement;
-				RegionPtr m_original;
-				RegionPtr m_combined;
-				double m_oa;
-				double m_ca;
-
-				static int compareEntries(const void* pv1, const void* pv2)
-				{
-					OverlapEntry* pe1 = * (OverlapEntry**) pv1;
-					OverlapEntry* pe2 = * (OverlapEntry**) pv2;
-
-					if (pe1->m_enlargement < pe2->m_enlargement) return -1;
-					if (pe1->m_enlargement > pe2->m_enlargement) return 1;
-					return 0;
-				}
-			}; // OverlapEntry
+			void adjustTree(Node*, id_stack&, bool force = false);
+			void adjustTree(Node*, Node*, id_stack&, uint8_t* overflowTable);
 
 			friend class RTree;
 			friend class Node;

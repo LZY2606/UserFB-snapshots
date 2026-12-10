@@ -34,6 +34,8 @@
 
 namespace SpatialIndex
 {
+	namespace StorageManager { class Buffer; }
+
 	namespace RTree
 	{
 		class RTree : public ISpatialIndex
@@ -103,6 +105,9 @@ namespace SpatialIndex
 			void visitSubTree(NodePtr subTree, IVisitor& v);
 
 			IStorageManager* m_pStorageManager;
+			// Non-null when the storage manager is a page Buffer; resolved once
+			// at construction so readNode/writeNode avoid a dynamic_cast per I/O.
+			StorageManager::Buffer* m_pBuffer;
 
 			id_type m_rootID, m_headerID;
 

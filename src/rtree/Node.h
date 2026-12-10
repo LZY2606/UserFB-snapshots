@@ -41,6 +41,11 @@ namespace SpatialIndex
 
 		typedef Tools::PoolPointer<Node> NodePtr;
 
+		// Vector-backed page-id stack: unlike the deque-backed std::stack
+		// default, its buffer is reusable and it avoids a heap allocation
+		// per insert. The insert path pushes/pops only page ids here.
+		typedef std::stack<id_type, std::vector<id_type> > id_stack;
+
 		class Node : public SpatialIndex::INode
 		{
 		public:
@@ -57,6 +62,10 @@ namespace SpatialIndex
 			uint32_t getByteArraySize() override;
 			void loadFromByteArray(const uint8_t* data) override;
 			void storeToByteArray(uint8_t** data, uint32_t& len) override;
+			// Serialize into the node's reusable buffer; returns its pointer and
+			// length. The pointer is valid until the next call on this node.
+			uint8_t* storeToReusableBuffer(uint32_t& len);
+			uint8_t* storeBody(uint8_t* ptr) const;
 
 			//
 			// SpatialIndex::IEntry interface
@@ -84,7 +93,22 @@ namespace SpatialIndex
 			virtual void insertEntry(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type id);
 			virtual void deleteEntry(uint32_t index);
 
-			virtual bool insertData(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type id, std::stack<id_type>& pathBuffer, uint8_t* overflowTable);
+			// Acquire a Region from the tree pool that is initialized for this
+			// tree's dimension. Fresh pooled regions get initialized once;
+			// reused ones already have matching storage.
+			RegionPtr acquireRegion();
+			// Copy the bounds of r into an acquired, dimension-ready Region.
+			RegionPtr acquireRegionCopy(const Region& r);
+			// Fill child slot s with a copy of r's bounds, reusing the Region
+			// already held by the slot when the node is recycled from a pool.
+			void setChildRegion(uint32_t s, const Region& r);
+			// Recompute m_nodeMBR as the combination of all child MBRs in a
+			// single child pass (the dimension/child loops are fused). Bit-for
+			// bit identical to the dimension-outer formulation because min/max
+			// only select an operand and perform no arithmetic.
+			void recomputeNodeMBR();
+
+			virtual bool insertData(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type id, id_stack& pathBuffer, uint8_t* overflowTable);
 			virtual void reinsertData(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type id, std::vector<uint32_t>& reinsert, std::vector<uint32_t>& keep);
 
 			virtual void rtreeSplit(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type id, std::vector<uint32_t>& group1, std::vector<uint32_t>& group2);
@@ -92,10 +116,10 @@ namespace SpatialIndex
 
 			virtual void pickSeeds(uint32_t& index1, uint32_t& index2);
 
-			virtual void condenseTree(std::stack<NodePtr>& toReinsert, std::stack<id_type>& pathBuffer, NodePtr& ptrThis);
+			virtual void condenseTree(std::stack<NodePtr>& toReinsert, id_stack& pathBuffer, NodePtr& ptrThis);
 
-			virtual NodePtr chooseSubtree(const Region& mbr, uint32_t level, std::stack<id_type>& pathBuffer) = 0;
-			virtual NodePtr findLeaf(const Region& mbr, id_type id, std::stack<id_type>& pathBuffer) = 0;
+			virtual NodePtr chooseSubtree(const Region& mbr, uint32_t level, id_stack& pathBuffer) = 0;
+			virtual NodePtr findLeaf(const Region& mbr, id_type id, id_stack& pathBuffer) = 0;
 
 			virtual void split(uint32_t dataLength, uint8_t* pData, Region& mbr, id_type id, NodePtr& left, NodePtr& right) = 0;
 
@@ -131,20 +155,23 @@ namespace SpatialIndex
 
 			uint32_t m_totalDataLength{0};
 
-			class RstarSplitEntry
+			// Reusable serialization scratch for RTree::writeNode, so repeated
+			// writes of a pooled node do not allocate a fresh byte array.
+			std::vector<uint8_t> m_serialized;
+
+
+			// Value variant of RstarSplitEntry, used by the allocation-free
+			// rstarSplit() fast path.
+			struct SplitItem
 			{
-			public:
 				Region* m_pRegion;
 				uint32_t m_index;
 				uint32_t m_sortDim;
 
-				RstarSplitEntry(Region* pr, uint32_t index, uint32_t dimension) :
-					m_pRegion(pr), m_index(index), m_sortDim(dimension) {}
-
 				static int compareLow(const void* pv1, const void* pv2)
 				{
-                    RstarSplitEntry* pe1 = * (RstarSplitEntry**) pv1;
-					RstarSplitEntry* pe2 = * (RstarSplitEntry**) pv2;
+					const SplitItem* pe1 = static_cast<const SplitItem*>(pv1);
+					const SplitItem* pe2 = static_cast<const SplitItem*>(pv2);
 
 					assert(pe1->m_sortDim == pe2->m_sortDim);
 
@@ -155,8 +182,8 @@ namespace SpatialIndex
 
 				static int compareHigh(const void* pv1, const void* pv2)
 				{
-					RstarSplitEntry* pe1 = * (RstarSplitEntry**) pv1;
-					RstarSplitEntry* pe2 = * (RstarSplitEntry**) pv2;
+					const SplitItem* pe1 = static_cast<const SplitItem*>(pv1);
+					const SplitItem* pe2 = static_cast<const SplitItem*>(pv2);
 
 					assert(pe1->m_sortDim == pe2->m_sortDim);
 
@@ -164,26 +191,66 @@ namespace SpatialIndex
 					if (pe1->m_pRegion->m_pHigh[pe1->m_sortDim] > pe2->m_pRegion->m_pHigh[pe2->m_sortDim]) return 1;
 					return 0;
 				}
-			}; // RstarSplitEntry
+			}; // SplitItem
 
-			class ReinsertEntry
+			struct ReinsertItem
 			{
-			public:
 				uint32_t m_index;
 				double m_dist;
 
-				ReinsertEntry(uint32_t index, double dist) : m_index(index), m_dist(dist) {}
-
-				static int compareReinsertEntry(const void* pv1, const void* pv2)
+				static int compare(const void* pv1, const void* pv2)
 				{
-					ReinsertEntry* pe1 = * (ReinsertEntry**) pv1;
-					ReinsertEntry* pe2 = * (ReinsertEntry**) pv2;
-
+					const ReinsertItem* pe1 = static_cast<const ReinsertItem*>(pv1);
+					const ReinsertItem* pe2 = static_cast<const ReinsertItem*>(pv2);
 					if (pe1->m_dist < pe2->m_dist) return -1;
 					if (pe1->m_dist > pe2->m_dist) return 1;
 					return 0;
 				}
-			}; // ReinsertEntry
+			};
+
+			// Value candidate for Index::findLeastOverlap, kept in reusable
+			// node scratch so the level-1 subtree choice does not allocate
+			// on every insert.
+			struct OverlapCandidate
+			{
+				uint32_t m_index;
+				double m_enlargement;
+				double m_oa;
+				double* m_combinedLow;
+				double* m_combinedHigh;
+
+				static int compareEntries(const void* pv1, const void* pv2)
+				{
+					const OverlapCandidate* pe1 = static_cast<const OverlapCandidate*>(pv1);
+					const OverlapCandidate* pe2 = static_cast<const OverlapCandidate*>(pv2);
+					if (pe1->m_enlargement < pe2->m_enlargement) return -1;
+					if (pe1->m_enlargement > pe2->m_enlargement) return 1;
+					return 0;
+				}
+			};
+
+			// Reusable scratch storage. A split/reinsert completes before any
+			// recursive one starts, so per-node members are safe and avoid a
+			// heap allocation on every overflow.
+			std::vector<SplitItem> m_scratchLow, m_scratchHigh;
+			std::vector<double> m_scratchPreLow, m_scratchPreHigh, m_scratchSufLow, m_scratchSufHigh;
+			std::vector<ReinsertItem> m_scratchReinsert;
+			std::vector<double> m_scratchCenter;
+
+			// Forced-reinsert scratch. Holds the entries being removed until
+			// they are re-inserted, and a temporary copy of the kept entries
+			// used to compact the node's own child arrays in place. All are
+			// grown lazily to node capacity and reused across overflows.
+			std::vector<uint8_t*> m_reinsertData, m_keepData;
+			std::vector<RegionPtr> m_reinsertMBR, m_keepMBR;
+			std::vector<id_type> m_reinsertId, m_keepId;
+			std::vector<uint32_t> m_reinsertLen, m_keepLen;
+
+			// Index::findLeastOverlap scratch (one vector instead of a heap
+			// candidate plus two pooled Regions per child, per subtree choice).
+			// mutable: pure reusable scratch used by a const subtree lookup.
+			mutable std::vector<OverlapCandidate> m_overlapCandidates;
+			mutable std::vector<double> m_overlapCombinedLow, m_overlapCombinedHigh;
 
 			// Needed to access protected members without having to cast from Node.
 			// It is more efficient than using member functions to access protected members.

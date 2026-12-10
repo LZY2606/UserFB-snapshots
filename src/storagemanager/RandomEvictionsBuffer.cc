@@ -70,32 +70,41 @@ RandomEvictionsBuffer::~RandomEvictionsBuffer()
 
 void RandomEvictionsBuffer::addEntry(id_type page, Entry* e)
 {
-	assert(m_buffer.size() <= m_capacity);
+	assert(m_index.size() <= m_capacity);
 
-	if (m_buffer.size() == m_capacity) removeEntry();
-	assert(m_buffer.find(page) == m_buffer.end());
-	m_buffer.insert(std::pair<id_type, Entry*>(page, e));
+	if (m_index.size() == m_capacity) removeEntry();
+	assert(m_index.find(page) == m_index.end());
+	m_index.insert(std::pair<id_type, size_t>(page, m_entries.size()));
+	m_entries.push_back(e);
+	m_pages.push_back(page);
 }
 
 void RandomEvictionsBuffer::removeEntry()
 {
-	if (m_buffer.size() == 0) return;
+	if (m_entries.size() == 0) return;
 
-    double random;
+	double random = drand48();
 
-    random = drand48();
+	size_t entry = static_cast<size_t>(floor(static_cast<double>(m_entries.size()) * random));
+	id_type page = m_pages[entry];
+	Entry* e = m_entries[entry];
 
-	uint32_t entry = static_cast<uint32_t>(floor(((double) m_buffer.size()) * random));
-
-	std::map<id_type, Entry*>::iterator it = m_buffer.begin();
-	for (uint32_t cIndex = 0; cIndex < entry; cIndex++) ++it;
-
-	if ((*it).second->m_bDirty)
+	if (e->m_bDirty)
 	{
-		id_type page = (*it).first;
-		m_pStorageManager->storeByteArray(page, ((*it).second)->m_length, (const uint8_t *) ((*it).second)->m_pData);
+		m_pStorageManager->storeByteArray(page, e->m_length, e->m_pData);
 	}
 
-	delete (*it).second;
-	m_buffer.erase(it);
+	delete e;
+	m_index.erase(page);
+
+	// swap with the last occupied slot to keep storage compact.
+	size_t last = m_entries.size() - 1;
+	if (entry != last)
+	{
+		m_entries[entry] = m_entries[last];
+		m_pages[entry] = m_pages[last];
+		m_index[m_pages[entry]] = entry;
+	}
+	m_entries.pop_back();
+	m_pages.pop_back();
 }
