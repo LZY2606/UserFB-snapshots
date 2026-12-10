@@ -85,16 +85,64 @@ int more_rbsp_data(bs_t* bs)
 
 int more_rbsp_trailing_data(h264_stream_t* h, bs_t* b) { return !bs_eof(b); }
 
+/* H.264 parameter set identifiers are bounded by the tables in
+   h264_stream_t: 32 SPS ids (0..31) and 256 PPS ids (0..255).  Values are
+   carried as ue(v), so out-of-range ones must be rejected explicitly rather
+   than used as array subscripts. */
+#define H264_MAX_SPS_ID        31
+#define H264_MAX_PPS_ID        255
+#define H264_MAX_SUBSET_SPS_ID 63
+
+/* Upper bounds on syntax element counts that index fixed-size arrays in the
+   public structures.  These are the semantic limits imposed by the standard
+   (and by the largest array the structures can represent). */
+#define H264_MAX_POC_CYCLE             255  /* num_ref_frames_in_pic_order_cnt_cycle */
+#define H264_MAX_HRD_CPB_CNT           32   /* cpb_cnt_minus1 <= 31 */
+#define H264_MAX_SLICE_GROUPS          8    /* num_slice_groups_minus1 + 1 */
+#define H264_MAX_PIC_SIZE_IN_MAP_UNITS 65536 /* PicWidthInMbs * PicHeightInMapUnits <= 256*256 */
+#define H264_MAX_REF_IDX               32   /* num_ref_idx_l{0,1}_active_minus1 + 1 */
+#define H264_MAX_BIT_DEPTH_MINUS8      6
+#define H264_MAX_LOG2_FRAME_NUM_MINUS4 12
+#define H264_MAX_LOG2_POC_LSB_MINUS4   12
+#define H264_MAX_NUM_REF_FRAMES        16
+#define H264_MAX_CHROMA_FORMAT_IDC     3
+#define H264_MAX_SLICE_GROUP_MAP_TYPE  6
+#define H264_MAX_REORDER_ENTRIES       64
+
+/* A parameter set (or a slice) is rejected as soon as any read overruns the
+   RBSP or any syntax element falls outside the range that the standard (or
+   the public structure) can represent.  bs_error()/bs_overrun() are sticky,
+   so a single failed element invalidates the whole parse. */
+static int _bs_failed(bs_t* b) { return bs_error(b) || bs_overrun(b); }
+
+/* Validate a ue(v) value just read against its semantic limit.  On failure
+   the bitstream is flagged and the caller clamps the field before using it
+   as a loop bound or array subscript. */
+static int _ue_ok(uint32_t v, uint32_t hi) { return v <= hi; }
+
+
 int _read_ff_coded_number(bs_t* b)
 {
-    int n1 = 0;
+    int64_t n1 = 0;
     int n2;
-    do 
+    int guard = 0;
+    do
     {
+        if ( bs_eof(b) || guard++ > 1000000 )
+        {
+            /* truncated or runaway ff_coded value */
+            bs_set_error(b);
+            return 0;
+        }
         n2 = bs_read_u8(b);
         n1 += n2;
+        if ( n1 > 0x7FFFFFFF )
+        {
+            bs_set_error(b);
+            return 0x7FFFFFFF;
+        }
     } while (n2 == 0xff);
-    return n1;
+    return (int)n1;
 }
 
 void _write_ff_coded_number(bs_t* b, int n)
@@ -214,18 +262,12 @@ int read_nal_unit(h264_stream_t* h, uint8_t* buf, int size)
             break;
 #endif
 
-        case NAL_UNIT_TYPE_SPS: 
+        case NAL_UNIT_TYPE_SPS:
             read_seq_parameter_set_rbsp(h->sps, b);
             read_rbsp_trailing_bits(b);
-            
-            if( 1 )
-            {
-                memcpy(h->sps_table[h->sps->seq_parameter_set_id], h->sps, sizeof(sps_t));
-            }
-
             break;
 
-        case NAL_UNIT_TYPE_PPS:   
+        case NAL_UNIT_TYPE_PPS:
             read_pic_parameter_set_rbsp(h, b);
             read_rbsp_trailing_bits(b);
             break;
@@ -249,15 +291,6 @@ int read_nal_unit(h264_stream_t* h, uint8_t* buf, int size)
         case NAL_UNIT_TYPE_SUBSET_SPS:
             read_subset_seq_parameter_set_rbsp(h->sps_subset, b);
             read_rbsp_trailing_bits(b);
-            
-            if( 1 )
-            {
-                memcpy(h->sps_subset_table[h->sps_subset->sps->seq_parameter_set_id], h->sps_subset, sizeof(sps_subset_t));
-                //memcpy(h->sps_subset_table[h->sps_subset->sps->seq_parameter_set_id]->sps, h->sps_subset->sps, sizeof(sps_t));
-                //memcpy(h->sps_subset_table[h->sps_subset->sps->seq_parameter_set_id]->sps_svc_ext, h->sps_subset->sps_svc_ext, sizeof(sps_svc_ext_t));
-                //h->sps_subset_table[h->sps_subset->sps->seq_parameter_set_id]->additional_extension2_flag = h->sps_subset->additional_extension2_flag;
-            }
-
             break;
             
         //prefix NAL
@@ -275,8 +308,8 @@ int read_nal_unit(h264_stream_t* h, uint8_t* buf, int size)
         case NAL_UNIT_TYPE_FILLER:
         case NAL_UNIT_TYPE_SPS_EXT:
         case NAL_UNIT_TYPE_UNSPECIFIED:
-        case NAL_UNIT_TYPE_CODED_SLICE_DATA_PARTITION_A:  
-        case NAL_UNIT_TYPE_CODED_SLICE_DATA_PARTITION_B: 
+        case NAL_UNIT_TYPE_CODED_SLICE_DATA_PARTITION_A:
+        case NAL_UNIT_TYPE_CODED_SLICE_DATA_PARTITION_B:
         case NAL_UNIT_TYPE_CODED_SLICE_DATA_PARTITION_C:
         default:
             bs_free(b);
@@ -284,7 +317,37 @@ int read_nal_unit(h264_stream_t* h, uint8_t* buf, int size)
             return -1;
     }
 
-    if (bs_overrun(b)) { bs_free(b); free(rbsp_buf); return -1; }
+    /* Any read past the end of the RBSP means the NAL unit was truncated.
+       Any syntax element outside the standard's value range flags the
+       bitstream as errored as it is read.  In both cases the NAL is
+       rejected, and parameter sets are not installed into the tables. */
+    if( 1 )
+    {
+        if ( bs_error(b) || bs_overrun(b) ) { bs_free(b); free(rbsp_buf); return -1; }
+
+        /* Slice headers must only reference parameter sets that were accepted
+           earlier in the stream.  A missing (never received or rejected) entry
+           is a hard error. */
+        if ( nal->nal_unit_type == NAL_UNIT_TYPE_CODED_SLICE_IDR ||
+             nal->nal_unit_type == NAL_UNIT_TYPE_CODED_SLICE_NON_IDR ||
+             nal->nal_unit_type == NAL_UNIT_TYPE_CODED_SLICE_AUX )
+        {
+            int pps_id = h->sh->pic_parameter_set_id;
+            if ( pps_id < 0 || pps_id > H264_MAX_PPS_ID || h->pps_table[ pps_id ] == NULL )
+            {
+                bs_free(b); free(rbsp_buf); return -1;
+            }
+        }
+        if ( nal->nal_unit_type == NAL_UNIT_TYPE_CODED_SLICE_SVC_EXTENSION )
+        {
+            int pps_id = h->sh->pic_parameter_set_id;
+            if ( pps_id < 0 || pps_id > H264_MAX_PPS_ID || h->pps_table[ pps_id ] == NULL ||
+                 h->sps_subset_table[ h->pps_table[ pps_id ]->seq_parameter_set_id ] == NULL )
+            {
+                bs_free(b); free(rbsp_buf); return -1;
+            }
+        }
+    }
 
     if( 0 )
     {
@@ -293,6 +356,81 @@ int read_nal_unit(h264_stream_t* h, uint8_t* buf, int size)
 
         int rc = rbsp_to_nal(rbsp_buf, &rbsp_size, buf, &nal_size);
         if (rc < 0) { bs_free(b); free(rbsp_buf); return -1; }
+    }
+
+    /* Only a fully accepted parameter set replaces the previous one with the
+       same id; a rejected one leaves the stored copy untouched. */
+    if( 1 )
+    {
+        if ( nal->nal_unit_type == NAL_UNIT_TYPE_SPS )
+        {
+            int id = h->sps->seq_parameter_set_id;
+            if ( id >= 0 && id <= H264_MAX_SPS_ID )
+            {
+                if ( h->sps_table[ id ] == NULL )
+                {
+                    h->sps_table[ id ] = (sps_t*)malloc(sizeof(sps_t));
+                    if ( h->sps_table[ id ] == NULL ) { bs_free(b); free(rbsp_buf); return -1; }
+                }
+                memcpy( h->sps_table[ id ], h->sps, sizeof(sps_t) );
+            }
+        }
+        else if ( nal->nal_unit_type == NAL_UNIT_TYPE_PPS )
+        {
+            int id = h->pps->pic_parameter_set_id;
+            if ( id >= 0 && id <= H264_MAX_PPS_ID )
+            {
+                if ( h->pps_table[ id ] == NULL )
+                {
+                    h->pps_table[ id ] = (pps_t*)calloc( 1, sizeof(pps_t) );
+                    if ( h->pps_table[ id ] == NULL ) { bs_free(b); free(rbsp_buf); return -1; }
+                }
+                /* release the previous map before the shallow copy below
+                   overwrites the pointer with the working pps_t's map */
+                if ( h->pps_table[ id ]->slice_group_id != NULL )
+                {
+                    free( h->pps_table[ id ]->slice_group_id );
+                }
+                memcpy( h->pps_table[ id ], h->pps, sizeof(pps_t) );
+                /* the slice group map is heap owned: deep-copy it so the
+                   table entry does not alias the working pps_t */
+                h->pps_table[ id ]->slice_group_id = NULL;
+                h->pps_table[ id ]->slice_group_id_size = 0;
+                if ( h->pps->slice_group_id != NULL && h->pps->slice_group_id_size > 0 )
+                {
+                    int* map = (int*)malloc( h->pps->slice_group_id_size * sizeof(int) );
+                    if ( map == NULL ) { bs_free(b); free(rbsp_buf); return -1; }
+                    memcpy( map, h->pps->slice_group_id, h->pps->slice_group_id_size * sizeof(int) );
+                    h->pps_table[ id ]->slice_group_id = map;
+                    h->pps_table[ id ]->slice_group_id_size = h->pps->slice_group_id_size;
+                }
+            }
+        }
+        else if ( nal->nal_unit_type == NAL_UNIT_TYPE_SUBSET_SPS )
+        {
+            int id = h->sps_subset->sps->seq_parameter_set_id;
+            if ( id >= 0 && id <= H264_MAX_SUBSET_SPS_ID )
+            {
+                if ( h->sps_subset_table[ id ] == NULL )
+                {
+                    h->sps_subset_table[ id ] = (sps_subset_t*)calloc( 1, sizeof(sps_subset_t) );
+                    if ( h->sps_subset_table[ id ] != NULL )
+                    {
+                        h->sps_subset_table[ id ]->sps = (sps_t*)malloc(sizeof(sps_t));
+                        h->sps_subset_table[ id ]->sps_svc_ext = (sps_svc_ext_t*)malloc(sizeof(sps_svc_ext_t));
+                    }
+                    if ( h->sps_subset_table[ id ] == NULL ||
+                         h->sps_subset_table[ id ]->sps == NULL ||
+                         h->sps_subset_table[ id ]->sps_svc_ext == NULL )
+                    {
+                        bs_free(b); free(rbsp_buf); return -1;
+                    }
+                }
+                memcpy( h->sps_subset_table[ id ]->sps, h->sps_subset->sps, sizeof(sps_t) );
+                memcpy( h->sps_subset_table[ id ]->sps_svc_ext, h->sps_subset->sps_svc_ext, sizeof(sps_svc_ext_t) );
+                h->sps_subset_table[ id ]->additional_extension2_flag = h->sps_subset->additional_extension2_flag;
+            }
+        }
     }
 
     bs_free(b);
@@ -375,6 +513,11 @@ void read_seq_parameter_set_rbsp(sps_t* sps, bs_t* b)
     /* reserved_zero_2bits */ bs_skip_u(b, 2);
     sps->level_idc = bs_read_u8(b);
     sps->seq_parameter_set_id = bs_read_ue(b);
+    if( 1 && !_ue_ok( sps->seq_parameter_set_id, H264_MAX_SPS_ID ) )
+    {
+        bs_set_error(b);
+        sps->seq_parameter_set_id = 0;
+    }
 
     if( sps->profile_idc == 100 || sps->profile_idc == 110 ||
         sps->profile_idc == 122 || sps->profile_idc == 244 ||
@@ -385,17 +528,33 @@ void read_seq_parameter_set_rbsp(sps_t* sps, bs_t* b)
        )
     {
         sps->chroma_format_idc = bs_read_ue(b);
+        if( 1 && !_ue_ok( sps->chroma_format_idc, H264_MAX_CHROMA_FORMAT_IDC ) )
+        {
+            bs_set_error(b);
+            sps->chroma_format_idc = 1;
+        }
         if( sps->chroma_format_idc == 3 )
         {
             sps->residual_colour_transform_flag = bs_read_u1(b);
         }
         sps->bit_depth_luma_minus8 = bs_read_ue(b);
+        if( 1 && !_ue_ok( sps->bit_depth_luma_minus8, H264_MAX_BIT_DEPTH_MINUS8 ) )
+        {
+            bs_set_error(b);
+            sps->bit_depth_luma_minus8 = 0;
+        }
         sps->bit_depth_chroma_minus8 = bs_read_ue(b);
+        if( 1 && !_ue_ok( sps->bit_depth_chroma_minus8, H264_MAX_BIT_DEPTH_MINUS8 ) )
+        {
+            bs_set_error(b);
+            sps->bit_depth_chroma_minus8 = 0;
+        }
         sps->qpprime_y_zero_transform_bypass_flag = bs_read_u1(b);
         sps->seq_scaling_matrix_present_flag = bs_read_u1(b);
         if( sps->seq_scaling_matrix_present_flag )
         {
-            for( i = 0; i < ((sps->chroma_format_idc != 3) ? 8 : 12); i++ )
+            int num_lists = ((sps->chroma_format_idc != 3) ? 8 : 12);
+            for( i = 0; i < num_lists; i++ )
             {
                 sps->seq_scaling_list_present_flag[ i ] = bs_read_u1(b);
                 if( sps->seq_scaling_list_present_flag[ i ] )
@@ -415,10 +574,25 @@ void read_seq_parameter_set_rbsp(sps_t* sps, bs_t* b)
         }
     }
     sps->log2_max_frame_num_minus4 = bs_read_ue(b);
+    if( 1 && !_ue_ok( sps->log2_max_frame_num_minus4, H264_MAX_LOG2_FRAME_NUM_MINUS4 ) )
+    {
+        bs_set_error(b);
+        sps->log2_max_frame_num_minus4 = 0;
+    }
     sps->pic_order_cnt_type = bs_read_ue(b);
+    if( 1 && !_ue_ok( sps->pic_order_cnt_type, 2 ) )
+    {
+        bs_set_error(b);
+        sps->pic_order_cnt_type = 0;
+    }
     if( sps->pic_order_cnt_type == 0 )
     {
         sps->log2_max_pic_order_cnt_lsb_minus4 = bs_read_ue(b);
+        if( 1 && !_ue_ok( sps->log2_max_pic_order_cnt_lsb_minus4, H264_MAX_LOG2_POC_LSB_MINUS4 ) )
+        {
+            bs_set_error(b);
+            sps->log2_max_pic_order_cnt_lsb_minus4 = 0;
+        }
     }
     else if( sps->pic_order_cnt_type == 1 )
     {
@@ -426,12 +600,22 @@ void read_seq_parameter_set_rbsp(sps_t* sps, bs_t* b)
         sps->offset_for_non_ref_pic = bs_read_se(b);
         sps->offset_for_top_to_bottom_field = bs_read_se(b);
         sps->num_ref_frames_in_pic_order_cnt_cycle = bs_read_ue(b);
+        if( 1 && !_ue_ok( sps->num_ref_frames_in_pic_order_cnt_cycle, H264_MAX_POC_CYCLE ) )
+        {
+            bs_set_error(b);
+            sps->num_ref_frames_in_pic_order_cnt_cycle = 0;
+        }
         for( i = 0; i < sps->num_ref_frames_in_pic_order_cnt_cycle; i++ )
         {
             sps->offset_for_ref_frame[ i ] = bs_read_se(b);
         }
     }
     sps->num_ref_frames = bs_read_ue(b);
+    if( 1 && !_ue_ok( sps->num_ref_frames, H264_MAX_NUM_REF_FRAMES ) )
+    {
+        bs_set_error(b);
+        sps->num_ref_frames = 0;
+    }
     sps->gaps_in_frame_num_value_allowed_flag = bs_read_u1(b);
     sps->pic_width_in_mbs_minus1 = bs_read_ue(b);
     sps->pic_height_in_map_units_minus1 = bs_read_ue(b);
@@ -671,6 +855,11 @@ void read_vui_parameters(sps_t* sps, bs_t* b)
 void read_hrd_parameters(hrd_t* hrd, bs_t* b)
 {
     hrd->cpb_cnt_minus1 = bs_read_ue(b);
+    if( 1 && !_ue_ok( hrd->cpb_cnt_minus1, H264_MAX_HRD_CPB_CNT - 1 ) )
+    {
+        bs_set_error(b);
+        hrd->cpb_cnt_minus1 = 0;
+    }
     hrd->bit_rate_scale = bs_read_u(b, 4);
     hrd->cpb_size_scale = bs_read_u(b, 4);
     for( int SchedSelIdx = 0; SchedSelIdx <= hrd->cpb_cnt_minus1; SchedSelIdx++ )
@@ -709,18 +898,43 @@ void read_pic_parameter_set_rbsp(h264_stream_t* h, bs_t* b)
     pps_t* pps = h->pps;
     if( 1 )
     {
+        /* keep the heap owned slice group map buffer (reused across parses),
+           but reset everything else */
+        int* old_map = pps->slice_group_id;
+        int old_map_size = pps->slice_group_id_size;
         memset(pps, 0, sizeof(pps_t));
+        pps->slice_group_id = old_map;
+        pps->slice_group_id_size = old_map_size;
     }
-
     pps->pic_parameter_set_id = bs_read_ue(b);
+    if( 1 && !_ue_ok( pps->pic_parameter_set_id, H264_MAX_PPS_ID ) )
+    {
+        bs_set_error(b);
+        pps->pic_parameter_set_id = 0;
+    }
     pps->seq_parameter_set_id = bs_read_ue(b);
+    if( 1 && !_ue_ok( pps->seq_parameter_set_id, H264_MAX_SPS_ID ) )
+    {
+        bs_set_error(b);
+        pps->seq_parameter_set_id = 0;
+    }
     pps->entropy_coding_mode_flag = bs_read_u1(b);
     pps->pic_order_present_flag = bs_read_u1(b);
     pps->num_slice_groups_minus1 = bs_read_ue(b);
+    if( 1 && !_ue_ok( pps->num_slice_groups_minus1, H264_MAX_SLICE_GROUPS - 1 ) )
+    {
+        bs_set_error(b);
+        pps->num_slice_groups_minus1 = 0;
+    }
 
     if( pps->num_slice_groups_minus1 > 0 )
     {
         pps->slice_group_map_type = bs_read_ue(b);
+        if( 1 && !_ue_ok( pps->slice_group_map_type, H264_MAX_SLICE_GROUP_MAP_TYPE ) )
+        {
+            bs_set_error(b);
+            pps->slice_group_map_type = 0;
+        }
         if( pps->slice_group_map_type == 0 )
         {
             for( int i_group = 0; i_group <= pps->num_slice_groups_minus1; i_group++ )
@@ -742,10 +956,32 @@ void read_pic_parameter_set_rbsp(h264_stream_t* h, bs_t* b)
         {
             pps->slice_group_change_direction_flag = bs_read_u1(b);
             pps->slice_group_change_rate_minus1 = bs_read_ue(b);
+            if( 1 && !_ue_ok( pps->slice_group_change_rate_minus1, H264_MAX_PIC_SIZE_IN_MAP_UNITS - 1 ) )
+            {
+                bs_set_error(b);
+                pps->slice_group_change_rate_minus1 = 0;
+            }
         }
         else if( pps->slice_group_map_type == 6 )
         {
             pps->pic_size_in_map_units_minus1 = bs_read_ue(b);
+            if( 1 )
+            {
+                if( pps->pic_size_in_map_units_minus1 < 0 ||
+                    pps->pic_size_in_map_units_minus1 > H264_MAX_PIC_SIZE_IN_MAP_UNITS - 1 )
+                {
+                    bs_set_error(b);
+                    pps->pic_size_in_map_units_minus1 = 0;
+                }
+                int map_entries = pps->pic_size_in_map_units_minus1 + 1;
+                if ( pps->slice_group_id == NULL || pps->slice_group_id_size < map_entries )
+                {
+                    int* grown = (int*)realloc( pps->slice_group_id, map_entries * sizeof(int) );
+                    if ( grown == NULL ) { bs_set_error(b); return; }
+                    pps->slice_group_id = grown;
+                    pps->slice_group_id_size = map_entries;
+                }
+            }
             for( int i = 0; i <= pps->pic_size_in_map_units_minus1; i++ )
             {
                 int v = intlog2( pps->num_slice_groups_minus1 + 1 );
@@ -754,7 +990,17 @@ void read_pic_parameter_set_rbsp(h264_stream_t* h, bs_t* b)
         }
     }
     pps->num_ref_idx_l0_active_minus1 = bs_read_ue(b);
+    if( 1 && !_ue_ok( pps->num_ref_idx_l0_active_minus1, H264_MAX_REF_IDX - 1 ) )
+    {
+        bs_set_error(b);
+        pps->num_ref_idx_l0_active_minus1 = 0;
+    }
     pps->num_ref_idx_l1_active_minus1 = bs_read_ue(b);
+    if( 1 && !_ue_ok( pps->num_ref_idx_l1_active_minus1, H264_MAX_REF_IDX - 1 ) )
+    {
+        bs_set_error(b);
+        pps->num_ref_idx_l1_active_minus1 = 0;
+    }
     pps->weighted_pred_flag = bs_read_u1(b);
     pps->weighted_bipred_idc = bs_read_u(b, 2);
     pps->pic_init_qp_minus26 = bs_read_se(b);
@@ -796,11 +1042,6 @@ void read_pic_parameter_set_rbsp(h264_stream_t* h, bs_t* b)
             }
         }
         pps->second_chroma_qp_index_offset = bs_read_se(b);
-    }
-
-    if( 1 )
-    {
-        memcpy(h->pps_table[pps->pic_parameter_set_id], h->pps, sizeof(pps_t));
     }
 }
 
@@ -890,14 +1131,22 @@ void read_slice_layer_rbsp(h264_stream_t* h,  bs_t* b)
 
     if ( slice_data != NULL )
     {
-        if ( slice_data->rbsp_buf != NULL ) free( slice_data->rbsp_buf ); 
+        if ( slice_data->rbsp_buf != NULL ) free( slice_data->rbsp_buf );
         uint8_t *sptr = b->p + (!!b->bits_left); // CABAC-specific: skip alignment bits, if there are any
         slice_data->rbsp_size = b->end - sptr;
-        
-        slice_data->rbsp_buf = (uint8_t*)malloc(slice_data->rbsp_size);
-        memcpy( slice_data->rbsp_buf, sptr, slice_data->rbsp_size );
-        // ugly hack: since next NALU starts at byte border, we are going to be padded by trailing_bits;
-        return;
+
+        if ( slice_data->rbsp_size > 0 )
+        {
+            slice_data->rbsp_buf = (uint8_t*)malloc(slice_data->rbsp_size);
+            memcpy( slice_data->rbsp_buf, sptr, slice_data->rbsp_size );
+            // ugly hack: since next NALU starts at byte border, we are going to be padded by trailing_bits;
+            return;
+        }
+        else
+        {
+            slice_data->rbsp_buf = NULL;
+            slice_data->rbsp_size = 0;
+        }
     }
 
     // FIXME should read or skip data
@@ -973,11 +1222,59 @@ void read_slice_header(h264_stream_t* h, bs_t* b)
     sh->slice_type = bs_read_ue(b);
     sh->pic_parameter_set_id = bs_read_ue(b);
 
-    // TODO check existence, otherwise fail
+    if( 1 && !_ue_ok( sh->pic_parameter_set_id, H264_MAX_PPS_ID ) )
+    {
+        bs_set_error(b);
+        sh->pic_parameter_set_id = 0;
+    }
+
     pps_t* pps = h->pps;
     sps_t* sps = h->sps;
-    memcpy(h->pps, h->pps_table[sh->pic_parameter_set_id], sizeof(pps_t));
-    memcpy(h->sps, h->sps_table[pps->seq_parameter_set_id], sizeof(sps_t));
+
+    if( 1 )
+    {
+        /* A slice must reference a PPS that was received and accepted, and
+           that PPS must reference an accepted SPS.  Never fall back to a
+           stale/default copy. */
+        if ( h->pps_table[ sh->pic_parameter_set_id ] == NULL )
+        {
+            bs_set_error(b);
+        }
+        else
+        {
+            /* preserve the working PPS's own heap buffer; the shallow copy
+               below must not alias the table entry's owned slice group map */
+            int* keep_map = h->pps->slice_group_id;
+            int keep_map_size = h->pps->slice_group_id_size;
+            memcpy( h->pps, h->pps_table[ sh->pic_parameter_set_id ], sizeof(pps_t) );
+            h->pps->slice_group_id = keep_map;
+            h->pps->slice_group_id_size = keep_map_size;
+            if ( h->sps_table[ pps->seq_parameter_set_id ] == NULL )
+            {
+                bs_set_error(b);
+            }
+            else
+            {
+                memcpy( h->sps, h->sps_table[ pps->seq_parameter_set_id ], sizeof(sps_t) );
+            }
+        }
+    }
+    else
+    {
+        if ( h->pps_table[sh->pic_parameter_set_id] != NULL )
+        {
+            memcpy(h->pps, h->pps_table[sh->pic_parameter_set_id], sizeof(pps_t));
+        }
+        if ( h->sps_table[pps->seq_parameter_set_id] != NULL )
+        {
+            memcpy(h->sps, h->sps_table[pps->seq_parameter_set_id], sizeof(sps_t));
+        }
+    }
+
+    if( 1 && _bs_failed(b) )
+    {
+        return;
+    }
 
     if (sps->residual_colour_transform_flag)
     {
@@ -1027,9 +1324,19 @@ void read_slice_header(h264_stream_t* h, bs_t* b)
         if( sh->num_ref_idx_active_override_flag )
         {
             sh->num_ref_idx_l0_active_minus1 = bs_read_ue(b); // FIXME does this modify the pps?
+            if( 1 && !_ue_ok( sh->num_ref_idx_l0_active_minus1, H264_MAX_REF_IDX - 1 ) )
+            {
+                bs_set_error(b);
+                sh->num_ref_idx_l0_active_minus1 = 0;
+            }
             if( is_slice_type( sh->slice_type, SH_SLICE_TYPE_B ) )
             {
                 sh->num_ref_idx_l1_active_minus1 = bs_read_ue(b);
+                if( 1 && !_ue_ok( sh->num_ref_idx_l1_active_minus1, H264_MAX_REF_IDX - 1 ) )
+                {
+                    bs_set_error(b);
+                    sh->num_ref_idx_l1_active_minus1 = 0;
+                }
             }
         }
     }
@@ -1088,6 +1395,11 @@ void read_ref_pic_list_reordering(h264_stream_t* h, bs_t* b)
             do
             {
                 n++;
+                if( n >= H264_MAX_REORDER_ENTRIES )
+                {
+                    if( 1 ) bs_set_error(b);
+                    break;
+                }
                 sh->rplr.reorder_l0.reordering_of_pic_nums_idc[ n ] = bs_read_ue(b);
                 if( sh->rplr.reorder_l0.reordering_of_pic_nums_idc[ n ] == 0 ||
                     sh->rplr.reorder_l0.reordering_of_pic_nums_idc[ n ] == 1 )
@@ -1097,6 +1409,11 @@ void read_ref_pic_list_reordering(h264_stream_t* h, bs_t* b)
                 else if( sh->rplr.reorder_l0.reordering_of_pic_nums_idc[ n ] == 2 )
                 {
                     sh->rplr.reorder_l0.long_term_pic_num[ n ] = bs_read_ue(b);
+                }
+                else if( sh->rplr.reorder_l0.reordering_of_pic_nums_idc[ n ] != 3 )
+                {
+                    if( 1 ) bs_set_error(b);
+                    break;
                 }
             } while( sh->rplr.reorder_l0.reordering_of_pic_nums_idc[ n ] != 3 && ! bs_eof(b) );
         }
@@ -1110,6 +1427,11 @@ void read_ref_pic_list_reordering(h264_stream_t* h, bs_t* b)
             do
             {
                 n++;
+                if( n >= H264_MAX_REORDER_ENTRIES )
+                {
+                    if( 1 ) bs_set_error(b);
+                    break;
+                }
                 sh->rplr.reorder_l1.reordering_of_pic_nums_idc[ n ] = bs_read_ue(b);
                 if( sh->rplr.reorder_l1.reordering_of_pic_nums_idc[ n ] == 0 ||
                     sh->rplr.reorder_l1.reordering_of_pic_nums_idc[ n ] == 1 )
@@ -1119,6 +1441,11 @@ void read_ref_pic_list_reordering(h264_stream_t* h, bs_t* b)
                 else if( sh->rplr.reorder_l1.reordering_of_pic_nums_idc[ n ] == 2 )
                 {
                     sh->rplr.reorder_l1.long_term_pic_num[ n ] = bs_read_ue(b);
+                }
+                else if( sh->rplr.reorder_l1.reordering_of_pic_nums_idc[ n ] != 3 )
+                {
+                    if( 1 ) bs_set_error(b);
+                    break;
                 }
             } while( sh->rplr.reorder_l1.reordering_of_pic_nums_idc[ n ] != 3 && ! bs_eof(b) );
         }
@@ -1206,7 +1533,16 @@ void read_dec_ref_pic_marking(h264_stream_t* h, bs_t* b)
             do
             {
                 n++;
+                if( n >= H264_MAX_REORDER_ENTRIES )
+                {
+                    if( 1 ) bs_set_error(b);
+                    break;
+                }
                 sh->drpm.memory_management_control_operation[ n ] = bs_read_ue(b);
+                if( 1 && sh->drpm.memory_management_control_operation[ n ] > 6 )
+                {
+                    bs_set_error(b);
+                }
                 if( sh->drpm.memory_management_control_operation[ n ] == 1 ||
                     sh->drpm.memory_management_control_operation[ n ] == 3 )
                 {
@@ -1246,14 +1582,56 @@ void read_slice_header_in_scalable_extension(h264_stream_t* h, bs_t* b)
     sh->first_mb_in_slice = bs_read_ue(b);
     sh->slice_type = bs_read_ue(b);
     sh->pic_parameter_set_id = bs_read_ue(b);
-    
-    // TODO check existence, otherwise fail
+
+    if( 1 && !_ue_ok( sh->pic_parameter_set_id, H264_MAX_PPS_ID ) )
+    {
+        bs_set_error(b);
+        sh->pic_parameter_set_id = 0;
+    }
+
     pps_t* pps = h->pps;
     sps_subset_t* sps_subset = h->sps_subset;
-    memcpy(h->pps, h->pps_table[sh->pic_parameter_set_id], sizeof(pps_t));
-    memcpy(sps_subset, h->sps_subset_table[pps->seq_parameter_set_id], sizeof(sps_subset_t));
-    //memcpy(h->sps_subset->sps, h->sps_subset_table[pps->seq_parameter_set_id]->sps, sizeof(sps_t));
-    //memcpy(h->sps_subset->sps_svc_ext, h->sps_subset_table[pps->seq_parameter_set_id]->sps_svc_ext, sizeof(sps_svc_ext_t));
+
+    if( 1 )
+    {
+        if ( h->pps_table[ sh->pic_parameter_set_id ] == NULL )
+        {
+            bs_set_error(b);
+        }
+        else
+        {
+            int* keep_map = h->pps->slice_group_id;
+            int keep_map_size = h->pps->slice_group_id_size;
+            memcpy( h->pps, h->pps_table[ sh->pic_parameter_set_id ], sizeof(pps_t) );
+            h->pps->slice_group_id = keep_map;
+            h->pps->slice_group_id_size = keep_map_size;
+            if ( h->sps_subset_table[ pps->seq_parameter_set_id ] == NULL )
+            {
+                bs_set_error(b);
+            }
+            else
+            {
+                memcpy( sps_subset->sps, h->sps_subset_table[ pps->seq_parameter_set_id ]->sps, sizeof(sps_t) );
+                memcpy( sps_subset->sps_svc_ext, h->sps_subset_table[ pps->seq_parameter_set_id ]->sps_svc_ext, sizeof(sps_svc_ext_t) );
+            }
+        }
+    }
+    else
+    {
+        if ( h->pps_table[sh->pic_parameter_set_id] != NULL )
+        {
+            memcpy(h->pps, h->pps_table[sh->pic_parameter_set_id], sizeof(pps_t));
+        }
+        if ( h->sps_subset_table[pps->seq_parameter_set_id] != NULL )
+        {
+            memcpy(sps_subset, h->sps_subset_table[pps->seq_parameter_set_id], sizeof(sps_subset_t));
+        }
+    }
+
+    if( 1 && _bs_failed(b) )
+    {
+        return;
+    }
     
     if (sps_subset->sps->residual_colour_transform_flag)
     {
@@ -1306,9 +1684,19 @@ void read_slice_header_in_scalable_extension(h264_stream_t* h, bs_t* b)
             if( sh->num_ref_idx_active_override_flag )
             {
                 sh->num_ref_idx_l0_active_minus1 = bs_read_ue(b); // FIXME does this modify the pps?
+                if( 1 && !_ue_ok( sh->num_ref_idx_l0_active_minus1, H264_MAX_REF_IDX - 1 ) )
+                {
+                    bs_set_error(b);
+                    sh->num_ref_idx_l0_active_minus1 = 0;
+                }
                 if( is_slice_type( sh->slice_type, SH_SLICE_TYPE_EB ) )
                 {
                     sh->num_ref_idx_l1_active_minus1 = bs_read_ue(b);
+                    if( 1 && !_ue_ok( sh->num_ref_idx_l1_active_minus1, H264_MAX_REF_IDX - 1 ) )
+                    {
+                        bs_set_error(b);
+                        sh->num_ref_idx_l1_active_minus1 = 0;
+                    }
                 }
             }
         }
@@ -1545,18 +1933,12 @@ int write_nal_unit(h264_stream_t* h, uint8_t* buf, int size)
             break;
 #endif
 
-        case NAL_UNIT_TYPE_SPS: 
+        case NAL_UNIT_TYPE_SPS:
             write_seq_parameter_set_rbsp(h->sps, b);
             write_rbsp_trailing_bits(b);
-            
-            if( 0 )
-            {
-                memcpy(h->sps_table[h->sps->seq_parameter_set_id], h->sps, sizeof(sps_t));
-            }
-
             break;
 
-        case NAL_UNIT_TYPE_PPS:   
+        case NAL_UNIT_TYPE_PPS:
             write_pic_parameter_set_rbsp(h, b);
             write_rbsp_trailing_bits(b);
             break;
@@ -1580,15 +1962,6 @@ int write_nal_unit(h264_stream_t* h, uint8_t* buf, int size)
         case NAL_UNIT_TYPE_SUBSET_SPS:
             write_subset_seq_parameter_set_rbsp(h->sps_subset, b);
             write_rbsp_trailing_bits(b);
-            
-            if( 0 )
-            {
-                memcpy(h->sps_subset_table[h->sps_subset->sps->seq_parameter_set_id], h->sps_subset, sizeof(sps_subset_t));
-                //memcpy(h->sps_subset_table[h->sps_subset->sps->seq_parameter_set_id]->sps, h->sps_subset->sps, sizeof(sps_t));
-                //memcpy(h->sps_subset_table[h->sps_subset->sps->seq_parameter_set_id]->sps_svc_ext, h->sps_subset->sps_svc_ext, sizeof(sps_svc_ext_t));
-                //h->sps_subset_table[h->sps_subset->sps->seq_parameter_set_id]->additional_extension2_flag = h->sps_subset->additional_extension2_flag;
-            }
-
             break;
             
         //prefix NAL
@@ -1606,14 +1979,46 @@ int write_nal_unit(h264_stream_t* h, uint8_t* buf, int size)
         case NAL_UNIT_TYPE_FILLER:
         case NAL_UNIT_TYPE_SPS_EXT:
         case NAL_UNIT_TYPE_UNSPECIFIED:
-        case NAL_UNIT_TYPE_CODED_SLICE_DATA_PARTITION_A:  
-        case NAL_UNIT_TYPE_CODED_SLICE_DATA_PARTITION_B: 
+        case NAL_UNIT_TYPE_CODED_SLICE_DATA_PARTITION_A:
+        case NAL_UNIT_TYPE_CODED_SLICE_DATA_PARTITION_B:
         case NAL_UNIT_TYPE_CODED_SLICE_DATA_PARTITION_C:
         default:
+            bs_free(b);
+            free(rbsp_buf);
             return -1;
     }
 
-    if (bs_overrun(b)) { bs_free(b); free(rbsp_buf); return -1; }
+    /* Any read past the end of the RBSP means the NAL unit was truncated.
+       Any syntax element outside the standard's value range flags the
+       bitstream as errored as it is read.  In both cases the NAL is
+       rejected, and parameter sets are not installed into the tables. */
+    if( 0 )
+    {
+        if ( bs_error(b) || bs_overrun(b) ) { bs_free(b); free(rbsp_buf); return -1; }
+
+        /* Slice headers must only reference parameter sets that were accepted
+           earlier in the stream.  A missing (never received or rejected) entry
+           is a hard error. */
+        if ( nal->nal_unit_type == NAL_UNIT_TYPE_CODED_SLICE_IDR ||
+             nal->nal_unit_type == NAL_UNIT_TYPE_CODED_SLICE_NON_IDR ||
+             nal->nal_unit_type == NAL_UNIT_TYPE_CODED_SLICE_AUX )
+        {
+            int pps_id = h->sh->pic_parameter_set_id;
+            if ( pps_id < 0 || pps_id > H264_MAX_PPS_ID || h->pps_table[ pps_id ] == NULL )
+            {
+                bs_free(b); free(rbsp_buf); return -1;
+            }
+        }
+        if ( nal->nal_unit_type == NAL_UNIT_TYPE_CODED_SLICE_SVC_EXTENSION )
+        {
+            int pps_id = h->sh->pic_parameter_set_id;
+            if ( pps_id < 0 || pps_id > H264_MAX_PPS_ID || h->pps_table[ pps_id ] == NULL ||
+                 h->sps_subset_table[ h->pps_table[ pps_id ]->seq_parameter_set_id ] == NULL )
+            {
+                bs_free(b); free(rbsp_buf); return -1;
+            }
+        }
+    }
 
     if( 1 )
     {
@@ -1622,6 +2027,81 @@ int write_nal_unit(h264_stream_t* h, uint8_t* buf, int size)
 
         int rc = rbsp_to_nal(rbsp_buf, &rbsp_size, buf, &nal_size);
         if (rc < 0) { bs_free(b); free(rbsp_buf); return -1; }
+    }
+
+    /* Only a fully accepted parameter set replaces the previous one with the
+       same id; a rejected one leaves the stored copy untouched. */
+    if( 0 )
+    {
+        if ( nal->nal_unit_type == NAL_UNIT_TYPE_SPS )
+        {
+            int id = h->sps->seq_parameter_set_id;
+            if ( id >= 0 && id <= H264_MAX_SPS_ID )
+            {
+                if ( h->sps_table[ id ] == NULL )
+                {
+                    h->sps_table[ id ] = (sps_t*)malloc(sizeof(sps_t));
+                    if ( h->sps_table[ id ] == NULL ) { bs_free(b); free(rbsp_buf); return -1; }
+                }
+                memcpy( h->sps_table[ id ], h->sps, sizeof(sps_t) );
+            }
+        }
+        else if ( nal->nal_unit_type == NAL_UNIT_TYPE_PPS )
+        {
+            int id = h->pps->pic_parameter_set_id;
+            if ( id >= 0 && id <= H264_MAX_PPS_ID )
+            {
+                if ( h->pps_table[ id ] == NULL )
+                {
+                    h->pps_table[ id ] = (pps_t*)calloc( 1, sizeof(pps_t) );
+                    if ( h->pps_table[ id ] == NULL ) { bs_free(b); free(rbsp_buf); return -1; }
+                }
+                /* release the previous map before the shallow copy below
+                   overwrites the pointer with the working pps_t's map */
+                if ( h->pps_table[ id ]->slice_group_id != NULL )
+                {
+                    free( h->pps_table[ id ]->slice_group_id );
+                }
+                memcpy( h->pps_table[ id ], h->pps, sizeof(pps_t) );
+                /* the slice group map is heap owned: deep-copy it so the
+                   table entry does not alias the working pps_t */
+                h->pps_table[ id ]->slice_group_id = NULL;
+                h->pps_table[ id ]->slice_group_id_size = 0;
+                if ( h->pps->slice_group_id != NULL && h->pps->slice_group_id_size > 0 )
+                {
+                    int* map = (int*)malloc( h->pps->slice_group_id_size * sizeof(int) );
+                    if ( map == NULL ) { bs_free(b); free(rbsp_buf); return -1; }
+                    memcpy( map, h->pps->slice_group_id, h->pps->slice_group_id_size * sizeof(int) );
+                    h->pps_table[ id ]->slice_group_id = map;
+                    h->pps_table[ id ]->slice_group_id_size = h->pps->slice_group_id_size;
+                }
+            }
+        }
+        else if ( nal->nal_unit_type == NAL_UNIT_TYPE_SUBSET_SPS )
+        {
+            int id = h->sps_subset->sps->seq_parameter_set_id;
+            if ( id >= 0 && id <= H264_MAX_SUBSET_SPS_ID )
+            {
+                if ( h->sps_subset_table[ id ] == NULL )
+                {
+                    h->sps_subset_table[ id ] = (sps_subset_t*)calloc( 1, sizeof(sps_subset_t) );
+                    if ( h->sps_subset_table[ id ] != NULL )
+                    {
+                        h->sps_subset_table[ id ]->sps = (sps_t*)malloc(sizeof(sps_t));
+                        h->sps_subset_table[ id ]->sps_svc_ext = (sps_svc_ext_t*)malloc(sizeof(sps_svc_ext_t));
+                    }
+                    if ( h->sps_subset_table[ id ] == NULL ||
+                         h->sps_subset_table[ id ]->sps == NULL ||
+                         h->sps_subset_table[ id ]->sps_svc_ext == NULL )
+                    {
+                        bs_free(b); free(rbsp_buf); return -1;
+                    }
+                }
+                memcpy( h->sps_subset_table[ id ]->sps, h->sps_subset->sps, sizeof(sps_t) );
+                memcpy( h->sps_subset_table[ id ]->sps_svc_ext, h->sps_subset->sps_svc_ext, sizeof(sps_svc_ext_t) );
+                h->sps_subset_table[ id ]->additional_extension2_flag = h->sps_subset->additional_extension2_flag;
+            }
+        }
     }
 
     bs_free(b);
@@ -1704,6 +2184,11 @@ void write_seq_parameter_set_rbsp(sps_t* sps, bs_t* b)
     /* reserved_zero_2bits */ bs_write_u(b, 2, 0);
     bs_write_u8(b, sps->level_idc);
     bs_write_ue(b, sps->seq_parameter_set_id);
+    if( 0 && !_ue_ok( sps->seq_parameter_set_id, H264_MAX_SPS_ID ) )
+    {
+        bs_set_error(b);
+        sps->seq_parameter_set_id = 0;
+    }
 
     if( sps->profile_idc == 100 || sps->profile_idc == 110 ||
         sps->profile_idc == 122 || sps->profile_idc == 244 ||
@@ -1714,17 +2199,33 @@ void write_seq_parameter_set_rbsp(sps_t* sps, bs_t* b)
        )
     {
         bs_write_ue(b, sps->chroma_format_idc);
+        if( 0 && !_ue_ok( sps->chroma_format_idc, H264_MAX_CHROMA_FORMAT_IDC ) )
+        {
+            bs_set_error(b);
+            sps->chroma_format_idc = 1;
+        }
         if( sps->chroma_format_idc == 3 )
         {
             bs_write_u1(b, sps->residual_colour_transform_flag);
         }
         bs_write_ue(b, sps->bit_depth_luma_minus8);
+        if( 0 && !_ue_ok( sps->bit_depth_luma_minus8, H264_MAX_BIT_DEPTH_MINUS8 ) )
+        {
+            bs_set_error(b);
+            sps->bit_depth_luma_minus8 = 0;
+        }
         bs_write_ue(b, sps->bit_depth_chroma_minus8);
+        if( 0 && !_ue_ok( sps->bit_depth_chroma_minus8, H264_MAX_BIT_DEPTH_MINUS8 ) )
+        {
+            bs_set_error(b);
+            sps->bit_depth_chroma_minus8 = 0;
+        }
         bs_write_u1(b, sps->qpprime_y_zero_transform_bypass_flag);
         bs_write_u1(b, sps->seq_scaling_matrix_present_flag);
         if( sps->seq_scaling_matrix_present_flag )
         {
-            for( i = 0; i < 8; i++ )
+            int num_lists = ((sps->chroma_format_idc != 3) ? 8 : 12);
+            for( i = 0; i < num_lists; i++ )
             {
                 bs_write_u1(b, sps->seq_scaling_list_present_flag[ i ]);
                 if( sps->seq_scaling_list_present_flag[ i ] )
@@ -1744,10 +2245,25 @@ void write_seq_parameter_set_rbsp(sps_t* sps, bs_t* b)
         }
     }
     bs_write_ue(b, sps->log2_max_frame_num_minus4);
+    if( 0 && !_ue_ok( sps->log2_max_frame_num_minus4, H264_MAX_LOG2_FRAME_NUM_MINUS4 ) )
+    {
+        bs_set_error(b);
+        sps->log2_max_frame_num_minus4 = 0;
+    }
     bs_write_ue(b, sps->pic_order_cnt_type);
+    if( 0 && !_ue_ok( sps->pic_order_cnt_type, 2 ) )
+    {
+        bs_set_error(b);
+        sps->pic_order_cnt_type = 0;
+    }
     if( sps->pic_order_cnt_type == 0 )
     {
         bs_write_ue(b, sps->log2_max_pic_order_cnt_lsb_minus4);
+        if( 0 && !_ue_ok( sps->log2_max_pic_order_cnt_lsb_minus4, H264_MAX_LOG2_POC_LSB_MINUS4 ) )
+        {
+            bs_set_error(b);
+            sps->log2_max_pic_order_cnt_lsb_minus4 = 0;
+        }
     }
     else if( sps->pic_order_cnt_type == 1 )
     {
@@ -1755,12 +2271,22 @@ void write_seq_parameter_set_rbsp(sps_t* sps, bs_t* b)
         bs_write_se(b, sps->offset_for_non_ref_pic);
         bs_write_se(b, sps->offset_for_top_to_bottom_field);
         bs_write_ue(b, sps->num_ref_frames_in_pic_order_cnt_cycle);
+        if( 0 && !_ue_ok( sps->num_ref_frames_in_pic_order_cnt_cycle, H264_MAX_POC_CYCLE ) )
+        {
+            bs_set_error(b);
+            sps->num_ref_frames_in_pic_order_cnt_cycle = 0;
+        }
         for( i = 0; i < sps->num_ref_frames_in_pic_order_cnt_cycle; i++ )
         {
             bs_write_se(b, sps->offset_for_ref_frame[ i ]);
         }
     }
     bs_write_ue(b, sps->num_ref_frames);
+    if( 0 && !_ue_ok( sps->num_ref_frames, H264_MAX_NUM_REF_FRAMES ) )
+    {
+        bs_set_error(b);
+        sps->num_ref_frames = 0;
+    }
     bs_write_u1(b, sps->gaps_in_frame_num_value_allowed_flag);
     bs_write_ue(b, sps->pic_width_in_mbs_minus1);
     bs_write_ue(b, sps->pic_height_in_map_units_minus1);
@@ -2000,6 +2526,11 @@ void write_vui_parameters(sps_t* sps, bs_t* b)
 void write_hrd_parameters(hrd_t* hrd, bs_t* b)
 {
     bs_write_ue(b, hrd->cpb_cnt_minus1);
+    if( 0 && !_ue_ok( hrd->cpb_cnt_minus1, H264_MAX_HRD_CPB_CNT - 1 ) )
+    {
+        bs_set_error(b);
+        hrd->cpb_cnt_minus1 = 0;
+    }
     bs_write_u(b, 4, hrd->bit_rate_scale);
     bs_write_u(b, 4, hrd->cpb_size_scale);
     for( int SchedSelIdx = 0; SchedSelIdx <= hrd->cpb_cnt_minus1; SchedSelIdx++ )
@@ -2038,18 +2569,43 @@ void write_pic_parameter_set_rbsp(h264_stream_t* h, bs_t* b)
     pps_t* pps = h->pps;
     if( 0 )
     {
+        /* keep the heap owned slice group map buffer (reused across parses),
+           but reset everything else */
+        int* old_map = pps->slice_group_id;
+        int old_map_size = pps->slice_group_id_size;
         memset(pps, 0, sizeof(pps_t));
+        pps->slice_group_id = old_map;
+        pps->slice_group_id_size = old_map_size;
     }
-
     bs_write_ue(b, pps->pic_parameter_set_id);
+    if( 0 && !_ue_ok( pps->pic_parameter_set_id, H264_MAX_PPS_ID ) )
+    {
+        bs_set_error(b);
+        pps->pic_parameter_set_id = 0;
+    }
     bs_write_ue(b, pps->seq_parameter_set_id);
+    if( 0 && !_ue_ok( pps->seq_parameter_set_id, H264_MAX_SPS_ID ) )
+    {
+        bs_set_error(b);
+        pps->seq_parameter_set_id = 0;
+    }
     bs_write_u1(b, pps->entropy_coding_mode_flag);
     bs_write_u1(b, pps->pic_order_present_flag);
     bs_write_ue(b, pps->num_slice_groups_minus1);
+    if( 0 && !_ue_ok( pps->num_slice_groups_minus1, H264_MAX_SLICE_GROUPS - 1 ) )
+    {
+        bs_set_error(b);
+        pps->num_slice_groups_minus1 = 0;
+    }
 
     if( pps->num_slice_groups_minus1 > 0 )
     {
         bs_write_ue(b, pps->slice_group_map_type);
+        if( 0 && !_ue_ok( pps->slice_group_map_type, H264_MAX_SLICE_GROUP_MAP_TYPE ) )
+        {
+            bs_set_error(b);
+            pps->slice_group_map_type = 0;
+        }
         if( pps->slice_group_map_type == 0 )
         {
             for( int i_group = 0; i_group <= pps->num_slice_groups_minus1; i_group++ )
@@ -2071,10 +2627,32 @@ void write_pic_parameter_set_rbsp(h264_stream_t* h, bs_t* b)
         {
             bs_write_u1(b, pps->slice_group_change_direction_flag);
             bs_write_ue(b, pps->slice_group_change_rate_minus1);
+            if( 0 && !_ue_ok( pps->slice_group_change_rate_minus1, H264_MAX_PIC_SIZE_IN_MAP_UNITS - 1 ) )
+            {
+                bs_set_error(b);
+                pps->slice_group_change_rate_minus1 = 0;
+            }
         }
         else if( pps->slice_group_map_type == 6 )
         {
             bs_write_ue(b, pps->pic_size_in_map_units_minus1);
+            if( 0 )
+            {
+                if( pps->pic_size_in_map_units_minus1 < 0 ||
+                    pps->pic_size_in_map_units_minus1 > H264_MAX_PIC_SIZE_IN_MAP_UNITS - 1 )
+                {
+                    bs_set_error(b);
+                    pps->pic_size_in_map_units_minus1 = 0;
+                }
+                int map_entries = pps->pic_size_in_map_units_minus1 + 1;
+                if ( pps->slice_group_id == NULL || pps->slice_group_id_size < map_entries )
+                {
+                    int* grown = (int*)realloc( pps->slice_group_id, map_entries * sizeof(int) );
+                    if ( grown == NULL ) { bs_set_error(b); return; }
+                    pps->slice_group_id = grown;
+                    pps->slice_group_id_size = map_entries;
+                }
+            }
             for( int i = 0; i <= pps->pic_size_in_map_units_minus1; i++ )
             {
                 int v = intlog2( pps->num_slice_groups_minus1 + 1 );
@@ -2083,7 +2661,17 @@ void write_pic_parameter_set_rbsp(h264_stream_t* h, bs_t* b)
         }
     }
     bs_write_ue(b, pps->num_ref_idx_l0_active_minus1);
+    if( 0 && !_ue_ok( pps->num_ref_idx_l0_active_minus1, H264_MAX_REF_IDX - 1 ) )
+    {
+        bs_set_error(b);
+        pps->num_ref_idx_l0_active_minus1 = 0;
+    }
     bs_write_ue(b, pps->num_ref_idx_l1_active_minus1);
+    if( 0 && !_ue_ok( pps->num_ref_idx_l1_active_minus1, H264_MAX_REF_IDX - 1 ) )
+    {
+        bs_set_error(b);
+        pps->num_ref_idx_l1_active_minus1 = 0;
+    }
     bs_write_u1(b, pps->weighted_pred_flag);
     bs_write_u(b, 2, pps->weighted_bipred_idc);
     bs_write_se(b, pps->pic_init_qp_minus26);
@@ -2125,11 +2713,6 @@ void write_pic_parameter_set_rbsp(h264_stream_t* h, bs_t* b)
             }
         }
         bs_write_se(b, pps->second_chroma_qp_index_offset);
-    }
-
-    if( 0 )
-    {
-        memcpy(h->pps_table[pps->pic_parameter_set_id], h->pps, sizeof(pps_t));
     }
 }
 
@@ -2219,14 +2802,22 @@ void write_slice_layer_rbsp(h264_stream_t* h,  bs_t* b)
 
     if ( slice_data != NULL )
     {
-        if ( slice_data->rbsp_buf != NULL ) free( slice_data->rbsp_buf ); 
+        if ( slice_data->rbsp_buf != NULL ) free( slice_data->rbsp_buf );
         uint8_t *sptr = b->p + (!!b->bits_left); // CABAC-specific: skip alignment bits, if there are any
         slice_data->rbsp_size = b->end - sptr;
-        
-        slice_data->rbsp_buf = (uint8_t*)malloc(slice_data->rbsp_size);
-        memcpy( slice_data->rbsp_buf, sptr, slice_data->rbsp_size );
-        // ugly hack: since next NALU starts at byte border, we are going to be padded by trailing_bits;
-        return;
+
+        if ( slice_data->rbsp_size > 0 )
+        {
+            slice_data->rbsp_buf = (uint8_t*)malloc(slice_data->rbsp_size);
+            memcpy( slice_data->rbsp_buf, sptr, slice_data->rbsp_size );
+            // ugly hack: since next NALU starts at byte border, we are going to be padded by trailing_bits;
+            return;
+        }
+        else
+        {
+            slice_data->rbsp_buf = NULL;
+            slice_data->rbsp_size = 0;
+        }
     }
 
     // FIXME should read or skip data
@@ -2302,11 +2893,59 @@ void write_slice_header(h264_stream_t* h, bs_t* b)
     bs_write_ue(b, sh->slice_type);
     bs_write_ue(b, sh->pic_parameter_set_id);
 
-    // TODO check existence, otherwise fail
+    if( 0 && !_ue_ok( sh->pic_parameter_set_id, H264_MAX_PPS_ID ) )
+    {
+        bs_set_error(b);
+        sh->pic_parameter_set_id = 0;
+    }
+
     pps_t* pps = h->pps;
     sps_t* sps = h->sps;
-    memcpy(h->pps, h->pps_table[sh->pic_parameter_set_id], sizeof(pps_t));
-    memcpy(h->sps, h->sps_table[pps->seq_parameter_set_id], sizeof(sps_t));
+
+    if( 0 )
+    {
+        /* A slice must reference a PPS that was received and accepted, and
+           that PPS must reference an accepted SPS.  Never fall back to a
+           stale/default copy. */
+        if ( h->pps_table[ sh->pic_parameter_set_id ] == NULL )
+        {
+            bs_set_error(b);
+        }
+        else
+        {
+            /* preserve the working PPS's own heap buffer; the shallow copy
+               below must not alias the table entry's owned slice group map */
+            int* keep_map = h->pps->slice_group_id;
+            int keep_map_size = h->pps->slice_group_id_size;
+            memcpy( h->pps, h->pps_table[ sh->pic_parameter_set_id ], sizeof(pps_t) );
+            h->pps->slice_group_id = keep_map;
+            h->pps->slice_group_id_size = keep_map_size;
+            if ( h->sps_table[ pps->seq_parameter_set_id ] == NULL )
+            {
+                bs_set_error(b);
+            }
+            else
+            {
+                memcpy( h->sps, h->sps_table[ pps->seq_parameter_set_id ], sizeof(sps_t) );
+            }
+        }
+    }
+    else
+    {
+        if ( h->pps_table[sh->pic_parameter_set_id] != NULL )
+        {
+            memcpy(h->pps, h->pps_table[sh->pic_parameter_set_id], sizeof(pps_t));
+        }
+        if ( h->sps_table[pps->seq_parameter_set_id] != NULL )
+        {
+            memcpy(h->sps, h->sps_table[pps->seq_parameter_set_id], sizeof(sps_t));
+        }
+    }
+
+    if( 0 && _bs_failed(b) )
+    {
+        return;
+    }
 
     if (sps->residual_colour_transform_flag)
     {
@@ -2356,9 +2995,19 @@ void write_slice_header(h264_stream_t* h, bs_t* b)
         if( sh->num_ref_idx_active_override_flag )
         {
             bs_write_ue(b, sh->num_ref_idx_l0_active_minus1); // FIXME does this modify the pps?
+            if( 0 && !_ue_ok( sh->num_ref_idx_l0_active_minus1, H264_MAX_REF_IDX - 1 ) )
+            {
+                bs_set_error(b);
+                sh->num_ref_idx_l0_active_minus1 = 0;
+            }
             if( is_slice_type( sh->slice_type, SH_SLICE_TYPE_B ) )
             {
                 bs_write_ue(b, sh->num_ref_idx_l1_active_minus1);
+                if( 0 && !_ue_ok( sh->num_ref_idx_l1_active_minus1, H264_MAX_REF_IDX - 1 ) )
+                {
+                    bs_set_error(b);
+                    sh->num_ref_idx_l1_active_minus1 = 0;
+                }
             }
         }
     }
@@ -2417,6 +3066,11 @@ void write_ref_pic_list_reordering(h264_stream_t* h, bs_t* b)
             do
             {
                 n++;
+                if( n >= H264_MAX_REORDER_ENTRIES )
+                {
+                    if( 0 ) bs_set_error(b);
+                    break;
+                }
                 bs_write_ue(b, sh->rplr.reorder_l0.reordering_of_pic_nums_idc[ n ]);
                 if( sh->rplr.reorder_l0.reordering_of_pic_nums_idc[ n ] == 0 ||
                     sh->rplr.reorder_l0.reordering_of_pic_nums_idc[ n ] == 1 )
@@ -2426,6 +3080,11 @@ void write_ref_pic_list_reordering(h264_stream_t* h, bs_t* b)
                 else if( sh->rplr.reorder_l0.reordering_of_pic_nums_idc[ n ] == 2 )
                 {
                     bs_write_ue(b, sh->rplr.reorder_l0.long_term_pic_num[ n ]);
+                }
+                else if( sh->rplr.reorder_l0.reordering_of_pic_nums_idc[ n ] != 3 )
+                {
+                    if( 0 ) bs_set_error(b);
+                    break;
                 }
             } while( sh->rplr.reorder_l0.reordering_of_pic_nums_idc[ n ] != 3 && ! bs_eof(b) );
         }
@@ -2439,6 +3098,11 @@ void write_ref_pic_list_reordering(h264_stream_t* h, bs_t* b)
             do
             {
                 n++;
+                if( n >= H264_MAX_REORDER_ENTRIES )
+                {
+                    if( 0 ) bs_set_error(b);
+                    break;
+                }
                 bs_write_ue(b, sh->rplr.reorder_l1.reordering_of_pic_nums_idc[ n ]);
                 if( sh->rplr.reorder_l1.reordering_of_pic_nums_idc[ n ] == 0 ||
                     sh->rplr.reorder_l1.reordering_of_pic_nums_idc[ n ] == 1 )
@@ -2448,6 +3112,11 @@ void write_ref_pic_list_reordering(h264_stream_t* h, bs_t* b)
                 else if( sh->rplr.reorder_l1.reordering_of_pic_nums_idc[ n ] == 2 )
                 {
                     bs_write_ue(b, sh->rplr.reorder_l1.long_term_pic_num[ n ]);
+                }
+                else if( sh->rplr.reorder_l1.reordering_of_pic_nums_idc[ n ] != 3 )
+                {
+                    if( 0 ) bs_set_error(b);
+                    break;
                 }
             } while( sh->rplr.reorder_l1.reordering_of_pic_nums_idc[ n ] != 3 && ! bs_eof(b) );
         }
@@ -2535,7 +3204,16 @@ void write_dec_ref_pic_marking(h264_stream_t* h, bs_t* b)
             do
             {
                 n++;
+                if( n >= H264_MAX_REORDER_ENTRIES )
+                {
+                    if( 0 ) bs_set_error(b);
+                    break;
+                }
                 bs_write_ue(b, sh->drpm.memory_management_control_operation[ n ]);
+                if( 0 && sh->drpm.memory_management_control_operation[ n ] > 6 )
+                {
+                    bs_set_error(b);
+                }
                 if( sh->drpm.memory_management_control_operation[ n ] == 1 ||
                     sh->drpm.memory_management_control_operation[ n ] == 3 )
                 {
@@ -2575,14 +3253,56 @@ void write_slice_header_in_scalable_extension(h264_stream_t* h, bs_t* b)
     bs_write_ue(b, sh->first_mb_in_slice);
     bs_write_ue(b, sh->slice_type);
     bs_write_ue(b, sh->pic_parameter_set_id);
-    
-    // TODO check existence, otherwise fail
+
+    if( 0 && !_ue_ok( sh->pic_parameter_set_id, H264_MAX_PPS_ID ) )
+    {
+        bs_set_error(b);
+        sh->pic_parameter_set_id = 0;
+    }
+
     pps_t* pps = h->pps;
     sps_subset_t* sps_subset = h->sps_subset;
-    memcpy(h->pps, h->pps_table[sh->pic_parameter_set_id], sizeof(pps_t));
-    memcpy(sps_subset, h->sps_subset_table[pps->seq_parameter_set_id], sizeof(sps_subset_t));
-    //memcpy(h->sps_subset->sps, h->sps_subset_table[pps->seq_parameter_set_id]->sps, sizeof(sps_t));
-    //memcpy(h->sps_subset->sps_svc_ext, h->sps_subset_table[pps->seq_parameter_set_id]->sps_svc_ext, sizeof(sps_svc_ext_t));
+
+    if( 0 )
+    {
+        if ( h->pps_table[ sh->pic_parameter_set_id ] == NULL )
+        {
+            bs_set_error(b);
+        }
+        else
+        {
+            int* keep_map = h->pps->slice_group_id;
+            int keep_map_size = h->pps->slice_group_id_size;
+            memcpy( h->pps, h->pps_table[ sh->pic_parameter_set_id ], sizeof(pps_t) );
+            h->pps->slice_group_id = keep_map;
+            h->pps->slice_group_id_size = keep_map_size;
+            if ( h->sps_subset_table[ pps->seq_parameter_set_id ] == NULL )
+            {
+                bs_set_error(b);
+            }
+            else
+            {
+                memcpy( sps_subset->sps, h->sps_subset_table[ pps->seq_parameter_set_id ]->sps, sizeof(sps_t) );
+                memcpy( sps_subset->sps_svc_ext, h->sps_subset_table[ pps->seq_parameter_set_id ]->sps_svc_ext, sizeof(sps_svc_ext_t) );
+            }
+        }
+    }
+    else
+    {
+        if ( h->pps_table[sh->pic_parameter_set_id] != NULL )
+        {
+            memcpy(h->pps, h->pps_table[sh->pic_parameter_set_id], sizeof(pps_t));
+        }
+        if ( h->sps_subset_table[pps->seq_parameter_set_id] != NULL )
+        {
+            memcpy(sps_subset, h->sps_subset_table[pps->seq_parameter_set_id], sizeof(sps_subset_t));
+        }
+    }
+
+    if( 0 && _bs_failed(b) )
+    {
+        return;
+    }
     
     if (sps_subset->sps->residual_colour_transform_flag)
     {
@@ -2635,9 +3355,19 @@ void write_slice_header_in_scalable_extension(h264_stream_t* h, bs_t* b)
             if( sh->num_ref_idx_active_override_flag )
             {
                 bs_write_ue(b, sh->num_ref_idx_l0_active_minus1); // FIXME does this modify the pps?
+                if( 0 && !_ue_ok( sh->num_ref_idx_l0_active_minus1, H264_MAX_REF_IDX - 1 ) )
+                {
+                    bs_set_error(b);
+                    sh->num_ref_idx_l0_active_minus1 = 0;
+                }
                 if( is_slice_type( sh->slice_type, SH_SLICE_TYPE_EB ) )
                 {
                     bs_write_ue(b, sh->num_ref_idx_l1_active_minus1);
+                    if( 0 && !_ue_ok( sh->num_ref_idx_l1_active_minus1, H264_MAX_REF_IDX - 1 ) )
+                    {
+                        bs_set_error(b);
+                        sh->num_ref_idx_l1_active_minus1 = 0;
+                    }
                 }
             }
         }
@@ -2874,18 +3604,12 @@ int read_debug_nal_unit(h264_stream_t* h, uint8_t* buf, int size)
             break;
 #endif
 
-        case NAL_UNIT_TYPE_SPS: 
+        case NAL_UNIT_TYPE_SPS:
             read_debug_seq_parameter_set_rbsp(h->sps, b);
             read_debug_rbsp_trailing_bits(b);
-            
-            if( 1 )
-            {
-                memcpy(h->sps_table[h->sps->seq_parameter_set_id], h->sps, sizeof(sps_t));
-            }
-
             break;
 
-        case NAL_UNIT_TYPE_PPS:   
+        case NAL_UNIT_TYPE_PPS:
             read_debug_pic_parameter_set_rbsp(h, b);
             read_debug_rbsp_trailing_bits(b);
             break;
@@ -2909,15 +3633,6 @@ int read_debug_nal_unit(h264_stream_t* h, uint8_t* buf, int size)
         case NAL_UNIT_TYPE_SUBSET_SPS:
             read_debug_subset_seq_parameter_set_rbsp(h->sps_subset, b);
             read_debug_rbsp_trailing_bits(b);
-            
-            if( 1 )
-            {
-                //memcpy(h->sps_subset_table[h->sps_subset->sps->seq_parameter_set_id], h->sps_subset, sizeof(sps_subset_t));
-                memcpy(h->sps_subset_table[h->sps_subset->sps->seq_parameter_set_id]->sps, h->sps_subset->sps, sizeof(sps_t));
-                memcpy(h->sps_subset_table[h->sps_subset->sps->seq_parameter_set_id]->sps_svc_ext, h->sps_subset->sps_svc_ext, sizeof(sps_svc_ext_t));
-                h->sps_subset_table[h->sps_subset->sps->seq_parameter_set_id]->additional_extension2_flag = h->sps_subset->additional_extension2_flag;
-            }
-
             break;
             
         //prefix NAL
@@ -2935,14 +3650,46 @@ int read_debug_nal_unit(h264_stream_t* h, uint8_t* buf, int size)
         case NAL_UNIT_TYPE_FILLER:
         case NAL_UNIT_TYPE_SPS_EXT:
         case NAL_UNIT_TYPE_UNSPECIFIED:
-        case NAL_UNIT_TYPE_CODED_SLICE_DATA_PARTITION_A:  
-        case NAL_UNIT_TYPE_CODED_SLICE_DATA_PARTITION_B: 
+        case NAL_UNIT_TYPE_CODED_SLICE_DATA_PARTITION_A:
+        case NAL_UNIT_TYPE_CODED_SLICE_DATA_PARTITION_B:
         case NAL_UNIT_TYPE_CODED_SLICE_DATA_PARTITION_C:
         default:
+            bs_free(b);
+            free(rbsp_buf);
             return -1;
     }
 
-    if (bs_overrun(b)) { bs_free(b); free(rbsp_buf); return -1; }
+    /* Any read past the end of the RBSP means the NAL unit was truncated.
+       Any syntax element outside the standard's value range flags the
+       bitstream as errored as it is read.  In both cases the NAL is
+       rejected, and parameter sets are not installed into the tables. */
+    if( 1 )
+    {
+        if ( bs_error(b) || bs_overrun(b) ) { bs_free(b); free(rbsp_buf); return -1; }
+
+        /* Slice headers must only reference parameter sets that were accepted
+           earlier in the stream.  A missing (never received or rejected) entry
+           is a hard error. */
+        if ( nal->nal_unit_type == NAL_UNIT_TYPE_CODED_SLICE_IDR ||
+             nal->nal_unit_type == NAL_UNIT_TYPE_CODED_SLICE_NON_IDR ||
+             nal->nal_unit_type == NAL_UNIT_TYPE_CODED_SLICE_AUX )
+        {
+            int pps_id = h->sh->pic_parameter_set_id;
+            if ( pps_id < 0 || pps_id > H264_MAX_PPS_ID || h->pps_table[ pps_id ] == NULL )
+            {
+                bs_free(b); free(rbsp_buf); return -1;
+            }
+        }
+        if ( nal->nal_unit_type == NAL_UNIT_TYPE_CODED_SLICE_SVC_EXTENSION )
+        {
+            int pps_id = h->sh->pic_parameter_set_id;
+            if ( pps_id < 0 || pps_id > H264_MAX_PPS_ID || h->pps_table[ pps_id ] == NULL ||
+                 h->sps_subset_table[ h->pps_table[ pps_id ]->seq_parameter_set_id ] == NULL )
+            {
+                bs_free(b); free(rbsp_buf); return -1;
+            }
+        }
+    }
 
     if( 0 )
     {
@@ -2951,6 +3698,81 @@ int read_debug_nal_unit(h264_stream_t* h, uint8_t* buf, int size)
 
         int rc = rbsp_to_nal(rbsp_buf, &rbsp_size, buf, &nal_size);
         if (rc < 0) { bs_free(b); free(rbsp_buf); return -1; }
+    }
+
+    /* Only a fully accepted parameter set replaces the previous one with the
+       same id; a rejected one leaves the stored copy untouched. */
+    if( 1 )
+    {
+        if ( nal->nal_unit_type == NAL_UNIT_TYPE_SPS )
+        {
+            int id = h->sps->seq_parameter_set_id;
+            if ( id >= 0 && id <= H264_MAX_SPS_ID )
+            {
+                if ( h->sps_table[ id ] == NULL )
+                {
+                    h->sps_table[ id ] = (sps_t*)malloc(sizeof(sps_t));
+                    if ( h->sps_table[ id ] == NULL ) { bs_free(b); free(rbsp_buf); return -1; }
+                }
+                memcpy( h->sps_table[ id ], h->sps, sizeof(sps_t) );
+            }
+        }
+        else if ( nal->nal_unit_type == NAL_UNIT_TYPE_PPS )
+        {
+            int id = h->pps->pic_parameter_set_id;
+            if ( id >= 0 && id <= H264_MAX_PPS_ID )
+            {
+                if ( h->pps_table[ id ] == NULL )
+                {
+                    h->pps_table[ id ] = (pps_t*)calloc( 1, sizeof(pps_t) );
+                    if ( h->pps_table[ id ] == NULL ) { bs_free(b); free(rbsp_buf); return -1; }
+                }
+                /* release the previous map before the shallow copy below
+                   overwrites the pointer with the working pps_t's map */
+                if ( h->pps_table[ id ]->slice_group_id != NULL )
+                {
+                    free( h->pps_table[ id ]->slice_group_id );
+                }
+                memcpy( h->pps_table[ id ], h->pps, sizeof(pps_t) );
+                /* the slice group map is heap owned: deep-copy it so the
+                   table entry does not alias the working pps_t */
+                h->pps_table[ id ]->slice_group_id = NULL;
+                h->pps_table[ id ]->slice_group_id_size = 0;
+                if ( h->pps->slice_group_id != NULL && h->pps->slice_group_id_size > 0 )
+                {
+                    int* map = (int*)malloc( h->pps->slice_group_id_size * sizeof(int) );
+                    if ( map == NULL ) { bs_free(b); free(rbsp_buf); return -1; }
+                    memcpy( map, h->pps->slice_group_id, h->pps->slice_group_id_size * sizeof(int) );
+                    h->pps_table[ id ]->slice_group_id = map;
+                    h->pps_table[ id ]->slice_group_id_size = h->pps->slice_group_id_size;
+                }
+            }
+        }
+        else if ( nal->nal_unit_type == NAL_UNIT_TYPE_SUBSET_SPS )
+        {
+            int id = h->sps_subset->sps->seq_parameter_set_id;
+            if ( id >= 0 && id <= H264_MAX_SUBSET_SPS_ID )
+            {
+                if ( h->sps_subset_table[ id ] == NULL )
+                {
+                    h->sps_subset_table[ id ] = (sps_subset_t*)calloc( 1, sizeof(sps_subset_t) );
+                    if ( h->sps_subset_table[ id ] != NULL )
+                    {
+                        h->sps_subset_table[ id ]->sps = (sps_t*)malloc(sizeof(sps_t));
+                        h->sps_subset_table[ id ]->sps_svc_ext = (sps_svc_ext_t*)malloc(sizeof(sps_svc_ext_t));
+                    }
+                    if ( h->sps_subset_table[ id ] == NULL ||
+                         h->sps_subset_table[ id ]->sps == NULL ||
+                         h->sps_subset_table[ id ]->sps_svc_ext == NULL )
+                    {
+                        bs_free(b); free(rbsp_buf); return -1;
+                    }
+                }
+                memcpy( h->sps_subset_table[ id ]->sps, h->sps_subset->sps, sizeof(sps_t) );
+                memcpy( h->sps_subset_table[ id ]->sps_svc_ext, h->sps_subset->sps_svc_ext, sizeof(sps_svc_ext_t) );
+                h->sps_subset_table[ id ]->additional_extension2_flag = h->sps_subset->additional_extension2_flag;
+            }
+        }
     }
 
     bs_free(b);
@@ -3033,6 +3855,11 @@ void read_debug_seq_parameter_set_rbsp(sps_t* sps, bs_t* b)
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); int reserved_zero_2bits = bs_read_u(b, 2); printf("reserved_zero_2bits: %d \n", reserved_zero_2bits); 
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sps->level_idc = bs_read_u8(b); printf("sps->level_idc: %d \n", sps->level_idc); 
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sps->seq_parameter_set_id = bs_read_ue(b); printf("sps->seq_parameter_set_id: %d \n", sps->seq_parameter_set_id); 
+    if( 1 && !_ue_ok( sps->seq_parameter_set_id, H264_MAX_SPS_ID ) )
+    {
+        bs_set_error(b);
+        sps->seq_parameter_set_id = 0;
+    }
 
     if( sps->profile_idc == 100 || sps->profile_idc == 110 ||
         sps->profile_idc == 122 || sps->profile_idc == 244 ||
@@ -3043,17 +3870,33 @@ void read_debug_seq_parameter_set_rbsp(sps_t* sps, bs_t* b)
        )
     {
         printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sps->chroma_format_idc = bs_read_ue(b); printf("sps->chroma_format_idc: %d \n", sps->chroma_format_idc); 
+        if( 1 && !_ue_ok( sps->chroma_format_idc, H264_MAX_CHROMA_FORMAT_IDC ) )
+        {
+            bs_set_error(b);
+            sps->chroma_format_idc = 1;
+        }
         if( sps->chroma_format_idc == 3 )
         {
             printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sps->residual_colour_transform_flag = bs_read_u1(b); printf("sps->residual_colour_transform_flag: %d \n", sps->residual_colour_transform_flag); 
         }
         printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sps->bit_depth_luma_minus8 = bs_read_ue(b); printf("sps->bit_depth_luma_minus8: %d \n", sps->bit_depth_luma_minus8); 
+        if( 1 && !_ue_ok( sps->bit_depth_luma_minus8, H264_MAX_BIT_DEPTH_MINUS8 ) )
+        {
+            bs_set_error(b);
+            sps->bit_depth_luma_minus8 = 0;
+        }
         printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sps->bit_depth_chroma_minus8 = bs_read_ue(b); printf("sps->bit_depth_chroma_minus8: %d \n", sps->bit_depth_chroma_minus8); 
+        if( 1 && !_ue_ok( sps->bit_depth_chroma_minus8, H264_MAX_BIT_DEPTH_MINUS8 ) )
+        {
+            bs_set_error(b);
+            sps->bit_depth_chroma_minus8 = 0;
+        }
         printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sps->qpprime_y_zero_transform_bypass_flag = bs_read_u1(b); printf("sps->qpprime_y_zero_transform_bypass_flag: %d \n", sps->qpprime_y_zero_transform_bypass_flag); 
         printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sps->seq_scaling_matrix_present_flag = bs_read_u1(b); printf("sps->seq_scaling_matrix_present_flag: %d \n", sps->seq_scaling_matrix_present_flag); 
         if( sps->seq_scaling_matrix_present_flag )
         {
-            for( i = 0; i < 8; i++ )
+            int num_lists = ((sps->chroma_format_idc != 3) ? 8 : 12);
+            for( i = 0; i < num_lists; i++ )
             {
                 printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sps->seq_scaling_list_present_flag[ i ] = bs_read_u1(b); printf("sps->seq_scaling_list_present_flag[ i ]: %d \n", sps->seq_scaling_list_present_flag[ i ]); 
                 if( sps->seq_scaling_list_present_flag[ i ] )
@@ -3073,10 +3916,25 @@ void read_debug_seq_parameter_set_rbsp(sps_t* sps, bs_t* b)
         }
     }
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sps->log2_max_frame_num_minus4 = bs_read_ue(b); printf("sps->log2_max_frame_num_minus4: %d \n", sps->log2_max_frame_num_minus4); 
+    if( 1 && !_ue_ok( sps->log2_max_frame_num_minus4, H264_MAX_LOG2_FRAME_NUM_MINUS4 ) )
+    {
+        bs_set_error(b);
+        sps->log2_max_frame_num_minus4 = 0;
+    }
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sps->pic_order_cnt_type = bs_read_ue(b); printf("sps->pic_order_cnt_type: %d \n", sps->pic_order_cnt_type); 
+    if( 1 && !_ue_ok( sps->pic_order_cnt_type, 2 ) )
+    {
+        bs_set_error(b);
+        sps->pic_order_cnt_type = 0;
+    }
     if( sps->pic_order_cnt_type == 0 )
     {
         printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sps->log2_max_pic_order_cnt_lsb_minus4 = bs_read_ue(b); printf("sps->log2_max_pic_order_cnt_lsb_minus4: %d \n", sps->log2_max_pic_order_cnt_lsb_minus4); 
+        if( 1 && !_ue_ok( sps->log2_max_pic_order_cnt_lsb_minus4, H264_MAX_LOG2_POC_LSB_MINUS4 ) )
+        {
+            bs_set_error(b);
+            sps->log2_max_pic_order_cnt_lsb_minus4 = 0;
+        }
     }
     else if( sps->pic_order_cnt_type == 1 )
     {
@@ -3084,12 +3942,22 @@ void read_debug_seq_parameter_set_rbsp(sps_t* sps, bs_t* b)
         printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sps->offset_for_non_ref_pic = bs_read_se(b); printf("sps->offset_for_non_ref_pic: %d \n", sps->offset_for_non_ref_pic); 
         printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sps->offset_for_top_to_bottom_field = bs_read_se(b); printf("sps->offset_for_top_to_bottom_field: %d \n", sps->offset_for_top_to_bottom_field); 
         printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sps->num_ref_frames_in_pic_order_cnt_cycle = bs_read_ue(b); printf("sps->num_ref_frames_in_pic_order_cnt_cycle: %d \n", sps->num_ref_frames_in_pic_order_cnt_cycle); 
+        if( 1 && !_ue_ok( sps->num_ref_frames_in_pic_order_cnt_cycle, H264_MAX_POC_CYCLE ) )
+        {
+            bs_set_error(b);
+            sps->num_ref_frames_in_pic_order_cnt_cycle = 0;
+        }
         for( i = 0; i < sps->num_ref_frames_in_pic_order_cnt_cycle; i++ )
         {
             printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sps->offset_for_ref_frame[ i ] = bs_read_se(b); printf("sps->offset_for_ref_frame[ i ]: %d \n", sps->offset_for_ref_frame[ i ]); 
         }
     }
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sps->num_ref_frames = bs_read_ue(b); printf("sps->num_ref_frames: %d \n", sps->num_ref_frames); 
+    if( 1 && !_ue_ok( sps->num_ref_frames, H264_MAX_NUM_REF_FRAMES ) )
+    {
+        bs_set_error(b);
+        sps->num_ref_frames = 0;
+    }
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sps->gaps_in_frame_num_value_allowed_flag = bs_read_u1(b); printf("sps->gaps_in_frame_num_value_allowed_flag: %d \n", sps->gaps_in_frame_num_value_allowed_flag); 
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sps->pic_width_in_mbs_minus1 = bs_read_ue(b); printf("sps->pic_width_in_mbs_minus1: %d \n", sps->pic_width_in_mbs_minus1); 
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sps->pic_height_in_map_units_minus1 = bs_read_ue(b); printf("sps->pic_height_in_map_units_minus1: %d \n", sps->pic_height_in_map_units_minus1); 
@@ -3329,6 +4197,11 @@ void read_debug_vui_parameters(sps_t* sps, bs_t* b)
 void read_debug_hrd_parameters(hrd_t* hrd, bs_t* b)
 {
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); hrd->cpb_cnt_minus1 = bs_read_ue(b); printf("hrd->cpb_cnt_minus1: %d \n", hrd->cpb_cnt_minus1); 
+    if( 1 && !_ue_ok( hrd->cpb_cnt_minus1, H264_MAX_HRD_CPB_CNT - 1 ) )
+    {
+        bs_set_error(b);
+        hrd->cpb_cnt_minus1 = 0;
+    }
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); hrd->bit_rate_scale = bs_read_u(b, 4); printf("hrd->bit_rate_scale: %d \n", hrd->bit_rate_scale); 
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); hrd->cpb_size_scale = bs_read_u(b, 4); printf("hrd->cpb_size_scale: %d \n", hrd->cpb_size_scale); 
     for( int SchedSelIdx = 0; SchedSelIdx <= hrd->cpb_cnt_minus1; SchedSelIdx++ )
@@ -3367,18 +4240,43 @@ void read_debug_pic_parameter_set_rbsp(h264_stream_t* h, bs_t* b)
     pps_t* pps = h->pps;
     if( 1 )
     {
+        /* keep the heap owned slice group map buffer (reused across parses),
+           but reset everything else */
+        int* old_map = pps->slice_group_id;
+        int old_map_size = pps->slice_group_id_size;
         memset(pps, 0, sizeof(pps_t));
+        pps->slice_group_id = old_map;
+        pps->slice_group_id_size = old_map_size;
     }
-
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); pps->pic_parameter_set_id = bs_read_ue(b); printf("pps->pic_parameter_set_id: %d \n", pps->pic_parameter_set_id); 
+    if( 1 && !_ue_ok( pps->pic_parameter_set_id, H264_MAX_PPS_ID ) )
+    {
+        bs_set_error(b);
+        pps->pic_parameter_set_id = 0;
+    }
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); pps->seq_parameter_set_id = bs_read_ue(b); printf("pps->seq_parameter_set_id: %d \n", pps->seq_parameter_set_id); 
+    if( 1 && !_ue_ok( pps->seq_parameter_set_id, H264_MAX_SPS_ID ) )
+    {
+        bs_set_error(b);
+        pps->seq_parameter_set_id = 0;
+    }
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); pps->entropy_coding_mode_flag = bs_read_u1(b); printf("pps->entropy_coding_mode_flag: %d \n", pps->entropy_coding_mode_flag); 
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); pps->pic_order_present_flag = bs_read_u1(b); printf("pps->pic_order_present_flag: %d \n", pps->pic_order_present_flag); 
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); pps->num_slice_groups_minus1 = bs_read_ue(b); printf("pps->num_slice_groups_minus1: %d \n", pps->num_slice_groups_minus1); 
+    if( 1 && !_ue_ok( pps->num_slice_groups_minus1, H264_MAX_SLICE_GROUPS - 1 ) )
+    {
+        bs_set_error(b);
+        pps->num_slice_groups_minus1 = 0;
+    }
 
     if( pps->num_slice_groups_minus1 > 0 )
     {
         printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); pps->slice_group_map_type = bs_read_ue(b); printf("pps->slice_group_map_type: %d \n", pps->slice_group_map_type); 
+        if( 1 && !_ue_ok( pps->slice_group_map_type, H264_MAX_SLICE_GROUP_MAP_TYPE ) )
+        {
+            bs_set_error(b);
+            pps->slice_group_map_type = 0;
+        }
         if( pps->slice_group_map_type == 0 )
         {
             for( int i_group = 0; i_group <= pps->num_slice_groups_minus1; i_group++ )
@@ -3400,10 +4298,32 @@ void read_debug_pic_parameter_set_rbsp(h264_stream_t* h, bs_t* b)
         {
             printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); pps->slice_group_change_direction_flag = bs_read_u1(b); printf("pps->slice_group_change_direction_flag: %d \n", pps->slice_group_change_direction_flag); 
             printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); pps->slice_group_change_rate_minus1 = bs_read_ue(b); printf("pps->slice_group_change_rate_minus1: %d \n", pps->slice_group_change_rate_minus1); 
+            if( 1 && !_ue_ok( pps->slice_group_change_rate_minus1, H264_MAX_PIC_SIZE_IN_MAP_UNITS - 1 ) )
+            {
+                bs_set_error(b);
+                pps->slice_group_change_rate_minus1 = 0;
+            }
         }
         else if( pps->slice_group_map_type == 6 )
         {
             printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); pps->pic_size_in_map_units_minus1 = bs_read_ue(b); printf("pps->pic_size_in_map_units_minus1: %d \n", pps->pic_size_in_map_units_minus1); 
+            if( 1 )
+            {
+                if( pps->pic_size_in_map_units_minus1 < 0 ||
+                    pps->pic_size_in_map_units_minus1 > H264_MAX_PIC_SIZE_IN_MAP_UNITS - 1 )
+                {
+                    bs_set_error(b);
+                    pps->pic_size_in_map_units_minus1 = 0;
+                }
+                int map_entries = pps->pic_size_in_map_units_minus1 + 1;
+                if ( pps->slice_group_id == NULL || pps->slice_group_id_size < map_entries )
+                {
+                    int* grown = (int*)realloc( pps->slice_group_id, map_entries * sizeof(int) );
+                    if ( grown == NULL ) { bs_set_error(b); return; }
+                    pps->slice_group_id = grown;
+                    pps->slice_group_id_size = map_entries;
+                }
+            }
             for( int i = 0; i <= pps->pic_size_in_map_units_minus1; i++ )
             {
                 int v = intlog2( pps->num_slice_groups_minus1 + 1 );
@@ -3412,7 +4332,17 @@ void read_debug_pic_parameter_set_rbsp(h264_stream_t* h, bs_t* b)
         }
     }
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); pps->num_ref_idx_l0_active_minus1 = bs_read_ue(b); printf("pps->num_ref_idx_l0_active_minus1: %d \n", pps->num_ref_idx_l0_active_minus1); 
+    if( 1 && !_ue_ok( pps->num_ref_idx_l0_active_minus1, H264_MAX_REF_IDX - 1 ) )
+    {
+        bs_set_error(b);
+        pps->num_ref_idx_l0_active_minus1 = 0;
+    }
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); pps->num_ref_idx_l1_active_minus1 = bs_read_ue(b); printf("pps->num_ref_idx_l1_active_minus1: %d \n", pps->num_ref_idx_l1_active_minus1); 
+    if( 1 && !_ue_ok( pps->num_ref_idx_l1_active_minus1, H264_MAX_REF_IDX - 1 ) )
+    {
+        bs_set_error(b);
+        pps->num_ref_idx_l1_active_minus1 = 0;
+    }
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); pps->weighted_pred_flag = bs_read_u1(b); printf("pps->weighted_pred_flag: %d \n", pps->weighted_pred_flag); 
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); pps->weighted_bipred_idc = bs_read_u(b, 2); printf("pps->weighted_bipred_idc: %d \n", pps->weighted_bipred_idc); 
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); pps->pic_init_qp_minus26 = bs_read_se(b); printf("pps->pic_init_qp_minus26: %d \n", pps->pic_init_qp_minus26); 
@@ -3454,11 +4384,6 @@ void read_debug_pic_parameter_set_rbsp(h264_stream_t* h, bs_t* b)
             }
         }
         printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); pps->second_chroma_qp_index_offset = bs_read_se(b); printf("pps->second_chroma_qp_index_offset: %d \n", pps->second_chroma_qp_index_offset); 
-    }
-
-    if( 1 )
-    {
-        memcpy(h->pps_table[pps->pic_parameter_set_id], h->pps, sizeof(pps_t));
     }
 }
 
@@ -3548,7 +4473,7 @@ void read_debug_slice_layer_rbsp(h264_stream_t* h,  bs_t* b)
 
     if ( slice_data != NULL )
     {
-        if ( slice_data->rbsp_buf != NULL ) free( slice_data->rbsp_buf ); 
+        if ( slice_data->rbsp_buf != NULL ) free( slice_data->rbsp_buf );
         uint8_t *sptr = b->p + (!!b->bits_left); // CABAC-specific: skip alignment bits, if there are any
         slice_data->rbsp_size = b->end - sptr;
 
@@ -3639,17 +4564,65 @@ void read_debug_slice_header(h264_stream_t* h, bs_t* b)
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->slice_type = bs_read_ue(b); printf("sh->slice_type: %d \n", sh->slice_type); 
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->pic_parameter_set_id = bs_read_ue(b); printf("sh->pic_parameter_set_id: %d \n", sh->pic_parameter_set_id); 
 
-    // TODO check existence, otherwise fail
+    if( 1 && !_ue_ok( sh->pic_parameter_set_id, H264_MAX_PPS_ID ) )
+    {
+        bs_set_error(b);
+        sh->pic_parameter_set_id = 0;
+    }
+
     pps_t* pps = h->pps;
     sps_t* sps = h->sps;
-    memcpy(h->pps, h->pps_table[sh->pic_parameter_set_id], sizeof(pps_t));
-    memcpy(h->sps, h->sps_table[pps->seq_parameter_set_id], sizeof(sps_t));
+
+    if( 1 )
+    {
+        /* A slice must reference a PPS that was received and accepted, and
+           that PPS must reference an accepted SPS.  Never fall back to a
+           stale/default copy. */
+        if ( h->pps_table[ sh->pic_parameter_set_id ] == NULL )
+        {
+            bs_set_error(b);
+        }
+        else
+        {
+            /* preserve the working PPS's own heap buffer; the shallow copy
+               below must not alias the table entry's owned slice group map */
+            int* keep_map = h->pps->slice_group_id;
+            int keep_map_size = h->pps->slice_group_id_size;
+            memcpy( h->pps, h->pps_table[ sh->pic_parameter_set_id ], sizeof(pps_t) );
+            h->pps->slice_group_id = keep_map;
+            h->pps->slice_group_id_size = keep_map_size;
+            if ( h->sps_table[ pps->seq_parameter_set_id ] == NULL )
+            {
+                bs_set_error(b);
+            }
+            else
+            {
+                memcpy( h->sps, h->sps_table[ pps->seq_parameter_set_id ], sizeof(sps_t) );
+            }
+        }
+    }
+    else
+    {
+        if ( h->pps_table[sh->pic_parameter_set_id] != NULL )
+        {
+            memcpy(h->pps, h->pps_table[sh->pic_parameter_set_id], sizeof(pps_t));
+        }
+        if ( h->sps_table[pps->seq_parameter_set_id] != NULL )
+        {
+            memcpy(h->sps, h->sps_table[pps->seq_parameter_set_id], sizeof(sps_t));
+        }
+    }
+
+    if( 1 && _bs_failed(b) )
+    {
+        return;
+    }
 
     if (sps->residual_colour_transform_flag)
     {
         printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->colour_plane_id = bs_read_u(b, 2); printf("sh->colour_plane_id: %d \n", sh->colour_plane_id); 
     }
-
+    
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->frame_num = bs_read_u(b, sps->log2_max_frame_num_minus4 + 4 ); printf("sh->frame_num: %d \n", sh->frame_num);  // was u(v)
     if( !sps->frame_mbs_only_flag )
     {
@@ -3693,9 +4666,19 @@ void read_debug_slice_header(h264_stream_t* h, bs_t* b)
         if( sh->num_ref_idx_active_override_flag )
         {
             printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->num_ref_idx_l0_active_minus1 = bs_read_ue(b); printf("sh->num_ref_idx_l0_active_minus1: %d \n", sh->num_ref_idx_l0_active_minus1);  // FIXME does this modify the pps?
+            if( 1 && !_ue_ok( sh->num_ref_idx_l0_active_minus1, H264_MAX_REF_IDX - 1 ) )
+            {
+                bs_set_error(b);
+                sh->num_ref_idx_l0_active_minus1 = 0;
+            }
             if( is_slice_type( sh->slice_type, SH_SLICE_TYPE_B ) )
             {
                 printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->num_ref_idx_l1_active_minus1 = bs_read_ue(b); printf("sh->num_ref_idx_l1_active_minus1: %d \n", sh->num_ref_idx_l1_active_minus1); 
+                if( 1 && !_ue_ok( sh->num_ref_idx_l1_active_minus1, H264_MAX_REF_IDX - 1 ) )
+                {
+                    bs_set_error(b);
+                    sh->num_ref_idx_l1_active_minus1 = 0;
+                }
             }
         }
     }
@@ -3754,6 +4737,11 @@ void read_debug_ref_pic_list_reordering(h264_stream_t* h, bs_t* b)
             do
             {
                 n++;
+                if( n >= H264_MAX_REORDER_ENTRIES )
+                {
+                    if( 1 ) bs_set_error(b);
+                    break;
+                }
                 printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->rplr.reorder_l0.reordering_of_pic_nums_idc[ n ] = bs_read_ue(b); printf("sh->rplr.reorder_l0.reordering_of_pic_nums_idc[ n ]: %d \n", sh->rplr.reorder_l0.reordering_of_pic_nums_idc[ n ]); 
                 if( sh->rplr.reorder_l0.reordering_of_pic_nums_idc[ n ] == 0 ||
                     sh->rplr.reorder_l0.reordering_of_pic_nums_idc[ n ] == 1 )
@@ -3763,6 +4751,11 @@ void read_debug_ref_pic_list_reordering(h264_stream_t* h, bs_t* b)
                 else if( sh->rplr.reorder_l0.reordering_of_pic_nums_idc[ n ] == 2 )
                 {
                     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->rplr.reorder_l0.long_term_pic_num[ n ] = bs_read_ue(b); printf("sh->rplr.reorder_l0.long_term_pic_num[ n ]: %d \n", sh->rplr.reorder_l0.long_term_pic_num[ n ]); 
+                }
+                else if( sh->rplr.reorder_l0.reordering_of_pic_nums_idc[ n ] != 3 )
+                {
+                    if( 1 ) bs_set_error(b);
+                    break;
                 }
             } while( sh->rplr.reorder_l0.reordering_of_pic_nums_idc[ n ] != 3 && ! bs_eof(b) );
         }
@@ -3776,6 +4769,11 @@ void read_debug_ref_pic_list_reordering(h264_stream_t* h, bs_t* b)
             do
             {
                 n++;
+                if( n >= H264_MAX_REORDER_ENTRIES )
+                {
+                    if( 1 ) bs_set_error(b);
+                    break;
+                }
                 printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->rplr.reorder_l1.reordering_of_pic_nums_idc[ n ] = bs_read_ue(b); printf("sh->rplr.reorder_l1.reordering_of_pic_nums_idc[ n ]: %d \n", sh->rplr.reorder_l1.reordering_of_pic_nums_idc[ n ]); 
                 if( sh->rplr.reorder_l1.reordering_of_pic_nums_idc[ n ] == 0 ||
                     sh->rplr.reorder_l1.reordering_of_pic_nums_idc[ n ] == 1 )
@@ -3785,6 +4783,11 @@ void read_debug_ref_pic_list_reordering(h264_stream_t* h, bs_t* b)
                 else if( sh->rplr.reorder_l1.reordering_of_pic_nums_idc[ n ] == 2 )
                 {
                     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->rplr.reorder_l1.long_term_pic_num[ n ] = bs_read_ue(b); printf("sh->rplr.reorder_l1.long_term_pic_num[ n ]: %d \n", sh->rplr.reorder_l1.long_term_pic_num[ n ]); 
+                }
+                else if( sh->rplr.reorder_l1.reordering_of_pic_nums_idc[ n ] != 3 )
+                {
+                    if( 1 ) bs_set_error(b);
+                    break;
                 }
             } while( sh->rplr.reorder_l1.reordering_of_pic_nums_idc[ n ] != 3 && ! bs_eof(b) );
         }
@@ -3801,7 +4804,7 @@ void read_debug_pred_weight_table(h264_stream_t* h, bs_t* b)
     int i, j;
 
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->pwt.luma_log2_weight_denom = bs_read_ue(b); printf("sh->pwt.luma_log2_weight_denom: %d \n", sh->pwt.luma_log2_weight_denom); 
-    if( sps->chroma_format_idc != 0 ) //FIXME ChromaArrayType may differ from chroma_format_idc
+    if( sps->chroma_format_idc != 0 )
     {
         printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->pwt.chroma_log2_weight_denom = bs_read_ue(b); printf("sh->pwt.chroma_log2_weight_denom: %d \n", sh->pwt.chroma_log2_weight_denom); 
     }
@@ -3813,7 +4816,7 @@ void read_debug_pred_weight_table(h264_stream_t* h, bs_t* b)
             printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->pwt.luma_weight_l0[ i ] = bs_read_se(b); printf("sh->pwt.luma_weight_l0[ i ]: %d \n", sh->pwt.luma_weight_l0[ i ]); 
             printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->pwt.luma_offset_l0[ i ] = bs_read_se(b); printf("sh->pwt.luma_offset_l0[ i ]: %d \n", sh->pwt.luma_offset_l0[ i ]); 
         }
-        if ( sps->chroma_format_idc != 0 ) //FIXME ChromaArrayType may differ from chroma_format_idc
+        if ( sps->chroma_format_idc != 0 )
         {
             printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->pwt.chroma_weight_l0_flag[i] = bs_read_u1(b); printf("sh->pwt.chroma_weight_l0_flag[i]: %d \n", sh->pwt.chroma_weight_l0_flag[i]); 
             if( sh->pwt.chroma_weight_l0_flag[i] )
@@ -3872,7 +4875,16 @@ void read_debug_dec_ref_pic_marking(h264_stream_t* h, bs_t* b)
             do
             {
                 n++;
+                if( n >= H264_MAX_REORDER_ENTRIES )
+                {
+                    if( 1 ) bs_set_error(b);
+                    break;
+                }
                 printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->drpm.memory_management_control_operation[ n ] = bs_read_ue(b); printf("sh->drpm.memory_management_control_operation[ n ]: %d \n", sh->drpm.memory_management_control_operation[ n ]); 
+                if( 1 && sh->drpm.memory_management_control_operation[ n ] > 6 )
+                {
+                    bs_set_error(b);
+                }
                 if( sh->drpm.memory_management_control_operation[ n ] == 1 ||
                     sh->drpm.memory_management_control_operation[ n ] == 3 )
                 {
@@ -3912,14 +4924,56 @@ void read_debug_slice_header_in_scalable_extension(h264_stream_t* h, bs_t* b)
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->first_mb_in_slice = bs_read_ue(b); printf("sh->first_mb_in_slice: %d \n", sh->first_mb_in_slice); 
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->slice_type = bs_read_ue(b); printf("sh->slice_type: %d \n", sh->slice_type); 
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->pic_parameter_set_id = bs_read_ue(b); printf("sh->pic_parameter_set_id: %d \n", sh->pic_parameter_set_id); 
-    
-    // TODO check existence, otherwise fail
+
+    if( 1 && !_ue_ok( sh->pic_parameter_set_id, H264_MAX_PPS_ID ) )
+    {
+        bs_set_error(b);
+        sh->pic_parameter_set_id = 0;
+    }
+
     pps_t* pps = h->pps;
     sps_subset_t* sps_subset = h->sps_subset;
-    memcpy(h->pps, h->pps_table[sh->pic_parameter_set_id], sizeof(pps_t));
-    //memcpy(sps_subset, h->sps_subset_table[pps->seq_parameter_set_id], sizeof(sps_subset_t));
-    memcpy(sps_subset->sps, h->sps_subset_table[pps->seq_parameter_set_id]->sps, sizeof(sps_t));
-    memcpy(sps_subset->sps_svc_ext, h->sps_subset_table[pps->seq_parameter_set_id]->sps_svc_ext, sizeof(sps_svc_ext_t));
+
+    if( 1 )
+    {
+        if ( h->pps_table[ sh->pic_parameter_set_id ] == NULL )
+        {
+            bs_set_error(b);
+        }
+        else
+        {
+            int* keep_map = h->pps->slice_group_id;
+            int keep_map_size = h->pps->slice_group_id_size;
+            memcpy( h->pps, h->pps_table[ sh->pic_parameter_set_id ], sizeof(pps_t) );
+            h->pps->slice_group_id = keep_map;
+            h->pps->slice_group_id_size = keep_map_size;
+            if ( h->sps_subset_table[ pps->seq_parameter_set_id ] == NULL )
+            {
+                bs_set_error(b);
+            }
+            else
+            {
+                memcpy( sps_subset->sps, h->sps_subset_table[ pps->seq_parameter_set_id ]->sps, sizeof(sps_t) );
+                memcpy( sps_subset->sps_svc_ext, h->sps_subset_table[ pps->seq_parameter_set_id ]->sps_svc_ext, sizeof(sps_svc_ext_t) );
+            }
+        }
+    }
+    else
+    {
+        if ( h->pps_table[sh->pic_parameter_set_id] != NULL )
+        {
+            memcpy(h->pps, h->pps_table[sh->pic_parameter_set_id], sizeof(pps_t));
+        }
+        if ( h->sps_subset_table[pps->seq_parameter_set_id] != NULL )
+        {
+            memcpy(sps_subset, h->sps_subset_table[pps->seq_parameter_set_id], sizeof(sps_subset_t));
+        }
+    }
+
+    if( 1 && _bs_failed(b) )
+    {
+        return;
+    }
     
     if (sps_subset->sps->residual_colour_transform_flag)
     {
@@ -3972,9 +5026,19 @@ void read_debug_slice_header_in_scalable_extension(h264_stream_t* h, bs_t* b)
             if( sh->num_ref_idx_active_override_flag )
             {
                 printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->num_ref_idx_l0_active_minus1 = bs_read_ue(b); printf("sh->num_ref_idx_l0_active_minus1: %d \n", sh->num_ref_idx_l0_active_minus1);  // FIXME does this modify the pps?
+                if( 1 && !_ue_ok( sh->num_ref_idx_l0_active_minus1, H264_MAX_REF_IDX - 1 ) )
+                {
+                    bs_set_error(b);
+                    sh->num_ref_idx_l0_active_minus1 = 0;
+                }
                 if( is_slice_type( sh->slice_type, SH_SLICE_TYPE_EB ) )
                 {
                     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sh->num_ref_idx_l1_active_minus1 = bs_read_ue(b); printf("sh->num_ref_idx_l1_active_minus1: %d \n", sh->num_ref_idx_l1_active_minus1); 
+                    if( 1 && !_ue_ok( sh->num_ref_idx_l1_active_minus1, H264_MAX_REF_IDX - 1 ) )
+                    {
+                        bs_set_error(b);
+                        sh->num_ref_idx_l1_active_minus1 = 0;
+                    }
                 }
             }
         }

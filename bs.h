@@ -37,6 +37,8 @@ typedef struct
 	uint8_t* p;
 	uint8_t* end;
 	int bits_left;
+	int error;     /* set when the reader runs past the end of the RBSP or
+	                  encounters a value that cannot be represented safely */
 } bs_t;
 
 #define _OPTIMIZE_BS_ 1
@@ -76,6 +78,8 @@ static int bs_read_bytes(bs_t* b, uint8_t* buf, int len);
 static int bs_write_bytes(bs_t* b, uint8_t* buf, int len);
 static int bs_skip_bytes(bs_t* b, int len);
 static uint32_t bs_next_bits(bs_t* b, int nbits);
+static int bs_error(bs_t* b);
+static void bs_set_error(bs_t* b);
 // IMPLEMENTATION
 
 static inline bs_t* bs_init(bs_t* b, uint8_t* buf, size_t size)
@@ -84,6 +88,7 @@ static inline bs_t* bs_init(bs_t* b, uint8_t* buf, size_t size)
     b->p = buf;
     b->end = buf + size;
     b->bits_left = 8;
+    b->error = 0;
     return b;
 }
 
@@ -105,6 +110,7 @@ static inline bs_t* bs_clone(bs_t* dest, const bs_t* src)
     dest->p = src->p;
     dest->end = src->end;
     dest->bits_left = src->bits_left;
+    dest->error = src->error;
     return dest;
 }
 
@@ -121,15 +127,25 @@ static inline int bs_pos(bs_t* b) { if (b->p > b->end) { return (b->end - b->sta
 
 static inline int bs_bytes_left(bs_t* b) { return (b->end - b->p); }
 
+static inline int bs_error(bs_t* b) { return b->error; }
+
+static inline void bs_set_error(bs_t* b) { b->error = 1; }
+
 static inline uint32_t bs_read_u1(bs_t* b)
 {
     uint32_t r = 0;
-    
+
     b->bits_left--;
 
-    if (! bs_eof(b))
+    if(! bs_eof(b))
     {
         r = ((*(b->p)) >> b->bits_left) & 0x01;
+    }
+    else
+    {
+        /* reading past the end of the RBSP is a truncation error; keep the
+           reader state consistent (as before) but flag it */
+        b->error = 1;
     }
 
     if (b->bits_left == 0) { b->p ++; b->bits_left = 8; }
@@ -138,7 +154,7 @@ static inline uint32_t bs_read_u1(bs_t* b)
 }
 
 static inline void bs_skip_u1(bs_t* b)
-{    
+{
     b->bits_left--;
     if (b->bits_left == 0) { b->p ++; b->bits_left = 8; }
 }
@@ -159,9 +175,11 @@ static inline uint32_t bs_read_u(bs_t* b, int n)
 {
     uint32_t r = 0;
     int i;
+    if (n <= 0) { return 0; }
+    if (n > 32) { b->error = 1; n = 32; }
     for (i = 0; i < n; i++)
     {
-        r |= ( bs_read_u1(b) << ( n - i - 1 ) );
+        r = (r << 1) | bs_read_u1(b);
     }
     return r;
 }
@@ -192,30 +210,47 @@ static inline uint32_t bs_read_u8(bs_t* b)
 
 static inline uint32_t bs_read_ue(bs_t* b)
 {
-    int32_t r = 0;
+    uint32_t r = 0;
     int i = 0;
 
     while( (bs_read_u1(b) == 0) && (i < 32) && (!bs_eof(b)) )
     {
         i++;
     }
+    if (i >= 32)
+    {
+        /* A 32-bit leading-zero prefix describes a codeword that does not
+           fit in 32 bits.  The historical expression (1 << 32) - 1 was
+           undefined behaviour; on the targets this library was built for
+           the shift count wrapped and the term collapsed to zero, so the
+           value read was just the 32-bit suffix.  Reproduce that value
+           explicitly instead of relying on the wrap. */
+        return bs_read_u(b, 32);
+    }
     r = bs_read_u(b, i);
-    r += (1 << i) - 1;
+    r += ((uint32_t)1 << i) - 1;
     return r;
 }
 
-static inline int32_t bs_read_se(bs_t* b) 
+static inline int32_t bs_read_se(bs_t* b)
 {
-    int32_t r = bs_read_ue(b);
-    if (r & 0x01)
+    uint32_t k = bs_read_ue(b);
+    int64_t r;
+
+    if (k & 0x01)
     {
-        r = (r+1)/2;
+        r = ((int64_t)k + 1) / 2;
     }
     else
     {
-        r = -(r/2);
+        r = -((int64_t)k / 2);
     }
-    return r;
+    if (r > 0x7FFFFFFF || r < -0x80000000LL)
+    {
+        bs_set_error(b);
+        return 0;
+    }
+    return (int32_t)r;
 }
 
 

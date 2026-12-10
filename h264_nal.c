@@ -39,16 +39,14 @@ h264_stream_t* h264_new()
     h->nal = (nal_t*)calloc(1, sizeof(nal_t));
     h->nal->nal_svc_ext = (nal_svc_ext_t*) calloc(1, sizeof(nal_svc_ext_t));
     h->nal->prefix_nal_svc = (prefix_nal_svc_t*) calloc(1, sizeof(prefix_nal_svc_t));
-    
-    // initialize tables
-    for ( int i = 0; i < 32; i++ ) { h->sps_table[i] = (sps_t*)calloc(1, sizeof(sps_t)); }
-    for ( int i = 0; i < 64; i++ )
-    {
-        h->sps_subset_table[i] = (sps_subset_t*)calloc(1, sizeof(sps_subset_t));
-        h->sps_subset_table[i]->sps = (sps_t*)calloc(1, sizeof(sps_t));
-        h->sps_subset_table[i]->sps_svc_ext = (sps_svc_ext_t*) calloc(1, sizeof(sps_svc_ext_t));
-    }
-    for ( int i = 0; i < 256; i++ ) { h->pps_table[i] = (pps_t*)calloc(1, sizeof(pps_t)); }
+
+    /* Parameter set tables start out empty and are populated lazily when a
+       valid SPS/PPS/subset SPS is accepted.  A NULL entry therefore means
+       "never received (or rejected)", which is exactly what slice headers
+       need to know in order to reject unknown references. */
+    for ( int i = 0; i < 32; i++ ) { h->sps_table[i] = NULL; }
+    for ( int i = 0; i < 64; i++ ) { h->sps_subset_table[i] = NULL; }
+    for ( int i = 0; i < 256; i++ ) { h->pps_table[i] = NULL; }
 
     h->sps = (sps_t*)calloc(1, sizeof(sps_t));
     h->sps_subset = (sps_subset_t*)calloc(1, sizeof(sps_subset_t));
@@ -80,15 +78,24 @@ void h264_free(h264_stream_t* h)
     for ( int i = 0; i < 32; i++ ) { free( h->sps_table[i] ); }
     for ( int i = 0; i < 64; i++ )
     {
-        if( h->sps_subset_table[i]->sps != NULL )
-            free( h->sps_subset_table[i]->sps );
-        if( h->sps_subset_table[i]->sps_svc_ext != NULL )
-            free( h->sps_subset_table[i]->sps_svc_ext );
-        free( h->sps_subset_table[i] );
+        if( h->sps_subset_table[i] != NULL )
+        {
+            if( h->sps_subset_table[i]->sps != NULL )
+                free( h->sps_subset_table[i]->sps );
+            if( h->sps_subset_table[i]->sps_svc_ext != NULL )
+                free( h->sps_subset_table[i]->sps_svc_ext );
+            free( h->sps_subset_table[i] );
+        }
     }
-    for ( int i = 0; i < 256; i++ ) { free( h->pps_table[i] ); }
+    for ( int i = 0; i < 256; i++ )
+    {
+        if( h->pps_table[i] != NULL )
+        {
+            if ( h->pps_table[i]->slice_group_id != NULL ) free( h->pps_table[i]->slice_group_id );
+            free( h->pps_table[i] );
+        }
+    }
 
-    free(h->pps);
     free(h->aud);
     if(h->seis != NULL)
     {
@@ -115,10 +122,17 @@ void h264_free(h264_stream_t* h)
 
     free(h->sps);
 
-    free(h->sps_subset->sps);
-    free(h->sps_subset->sps_svc_ext);
-    free(h->sps_subset);
-
+    if( h->pps != NULL )
+    {
+        if ( h->pps->slice_group_id != NULL ) free( h->pps->slice_group_id );
+        free(h->pps);
+    }
+    if( h->sps_subset != NULL )
+    {
+        if( h->sps_subset->sps != NULL ) free(h->sps_subset->sps);
+        if( h->sps_subset->sps_svc_ext != NULL ) free(h->sps_subset->sps_svc_ext);
+        free(h->sps_subset);
+    }
     free(h);
 }
 

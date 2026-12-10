@@ -82,7 +82,12 @@ void structure(sei_scalability_info)( h264_stream_t* h, bs_t* b )
     value( sei_svc->priority_layer_info_present_flag, u1 );
     value( sei_svc->priority_id_setting_flag, u1 );
     value( sei_svc->num_layers_minus1, ue );
-    
+    if( is_reading && sei_svc->num_layers_minus1 >= MAX_J )
+    {
+        bs_set_error(b);
+        return;
+    }
+
     for( int i = 0; i <= sei_svc->num_layers_minus1; i++ ) {
         value( sei_svc->layers[i].layer_id, ue );
         value( sei_svc->layers[i].priority_id, u(6) );
@@ -157,7 +162,12 @@ void structure(sei_scalability_info)( h264_stream_t* h, bs_t* b )
             else
             {
                 value( sei_svc->layers[i].num_rois_minus1, ue );
-                
+                if( is_reading && sei_svc->layers[i].num_rois_minus1 >= MAX_J )
+                {
+                    bs_set_error(b);
+                    return;
+                }
+
                 for( int j = 0; j <= sei_svc->layers[i].num_rois_minus1; j++ )
                 {
                     value( sei_svc->layers[i].roi[j].first_mb_in_roi, ue );
@@ -169,7 +179,12 @@ void structure(sei_scalability_info)( h264_stream_t* h, bs_t* b )
         if( sei_svc->layers[i].layer_dependency_info_present_flag )
         {
             value( sei_svc->layers[i].num_directly_dependent_layers, ue );
-            for( int j = 0; j < sei_svc->layers[i].num_directly_dependent_layers; j++ )
+            if( is_reading && sei_svc->layers[i].num_directly_dependent_layers > MAX_J )
+            {
+                bs_set_error(b);
+                return;
+            }
+            for( int j = 0; j < MAX_J && j < sei_svc->layers[i].num_directly_dependent_layers; j++ )
             {
                 value( sei_svc->layers[i].directly_dependent_layer_id_delta_minus1[j], ue );
             }
@@ -181,17 +196,32 @@ void structure(sei_scalability_info)( h264_stream_t* h, bs_t* b )
         if( sei_svc->layers[i].parameter_sets_info_present_flag )
         {
             value( sei_svc->layers[i].num_seq_parameter_sets, ue );
-            for( int j = 0; j < sei_svc->layers[i].num_seq_parameter_sets; j++ )
+            if( is_reading && sei_svc->layers[i].num_seq_parameter_sets > MAX_J )
+            {
+                bs_set_error(b);
+                return;
+            }
+            for( int j = 0; j < MAX_J && j < sei_svc->layers[i].num_seq_parameter_sets; j++ )
             {
                 value( sei_svc->layers[i].seq_parameter_set_id_delta[j], ue );
             }
             value( sei_svc->layers[i].num_subset_seq_parameter_sets, ue );
-            for( int j = 0; j < sei_svc->layers[i].num_subset_seq_parameter_sets; j++ )
+            if( is_reading && sei_svc->layers[i].num_subset_seq_parameter_sets > MAX_J )
+            {
+                bs_set_error(b);
+                return;
+            }
+            for( int j = 0; j < MAX_J && j < sei_svc->layers[i].num_subset_seq_parameter_sets; j++ )
             {
                 value( sei_svc->layers[i].subset_seq_parameter_set_id_delta[j], ue );
             }
             value( sei_svc->layers[i].num_pic_parameter_sets_minus1, ue );
-            for( int j = 0; j < sei_svc->layers[i].num_pic_parameter_sets_minus1; j++ )
+            if( is_reading && sei_svc->layers[i].num_pic_parameter_sets_minus1 > MAX_J )
+            {
+                bs_set_error(b);
+                return;
+            }
+            for( int j = 0; j < MAX_J && j < sei_svc->layers[i].num_pic_parameter_sets_minus1; j++ )
             {
                 value( sei_svc->layers[i].pic_parameter_set_id_delta[j], ue );
             }
@@ -229,10 +259,20 @@ void structure(sei_scalability_info)( h264_stream_t* h, bs_t* b )
     if( sei_svc->priority_layer_info_present_flag )
     {
         value( sei_svc->pr_num_dIds_minus1, ue );
-        
+        if( is_reading && sei_svc->pr_num_dIds_minus1 >= MAX_J )
+        {
+            bs_set_error(b);
+            return;
+        }
+
         for( int i = 0; i <= sei_svc->pr_num_dIds_minus1; i++ ) {
             value( sei_svc->pr[i].pr_dependency_id, u(3) );
             value( sei_svc->pr[i].pr_num_minus1, ue );
+            if( is_reading && sei_svc->pr[i].pr_num_minus1 >= MAX_J )
+            {
+                bs_set_error(b);
+                return;
+            }
             for( int j = 0; j <= sei_svc->pr[i].pr_num_minus1; j++ )
             {
                 value( sei_svc->pr[i].pr_info[j].pr_id, ue );
@@ -250,27 +290,41 @@ void structure(sei_scalability_info)( h264_stream_t* h, bs_t* b )
 void structure(sei_payload)( h264_stream_t* h, bs_t* b )
 {
     sei_t* s = h->sei;
-    
+
     int i;
     switch( s->payloadType )
     {
         case SEI_TYPE_SCALABILITY_INFO:
             if( is_reading )
             {
-                s->sei_svc = (uint8_t*)calloc( 1, sizeof(sei_scalability_info_t) );
+                s->sei_svc = (sei_scalability_info_t*)calloc( 1, sizeof(sei_scalability_info_t) );
+                if( s->sei_svc == NULL ) { bs_set_error(b); return; }
             }
             structure(sei_scalability_info)( h, b );
             break;
         default:
             if( is_reading )
             {
-                s->data = (uint8_t*)calloc(1, s->payloadSize);
+                /* payloadSize is attacker-controlled and unbounded in the
+                   syntax; never allocate or iterate beyond the bytes that
+                   actually remain in this RBSP (allowing one byte for a
+                   partially consumed leading byte). */
+                if( s->payloadSize < 0 || s->payloadSize > bs_bytes_left(b) + 1 )
+                {
+                    bs_set_error(b);
+                    s->payloadSize = 0;
+                    break;
+                }
+                s->data = (uint8_t*)calloc(1, s->payloadSize > 0 ? s->payloadSize : 1);
+                if( s->data == NULL ) { bs_set_error(b); break; }
             }
-            
+
             for ( i = 0; i < s->payloadSize; i++ )
+            {
                 value( s->data[i], u8 );
+            }
     }
-    
+
     //if( is_reading )
     //    read_sei_end_bits(h, b);
 }

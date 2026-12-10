@@ -84,7 +84,12 @@ void read_sei_scalability_info( h264_stream_t* h, bs_t* b )
     sei_svc->priority_layer_info_present_flag = bs_read_u1(b);
     sei_svc->priority_id_setting_flag = bs_read_u1(b);
     sei_svc->num_layers_minus1 = bs_read_ue(b);
-    
+    if( 1 && sei_svc->num_layers_minus1 >= MAX_J )
+    {
+        bs_set_error(b);
+        return;
+    }
+
     for( int i = 0; i <= sei_svc->num_layers_minus1; i++ ) {
         sei_svc->layers[i].layer_id = bs_read_ue(b);
         sei_svc->layers[i].priority_id = bs_read_u(b, 6);
@@ -159,7 +164,12 @@ void read_sei_scalability_info( h264_stream_t* h, bs_t* b )
             else
             {
                 sei_svc->layers[i].num_rois_minus1 = bs_read_ue(b);
-                
+                if( 1 && sei_svc->layers[i].num_rois_minus1 >= MAX_J )
+                {
+                    bs_set_error(b);
+                    return;
+                }
+
                 for( int j = 0; j <= sei_svc->layers[i].num_rois_minus1; j++ )
                 {
                     sei_svc->layers[i].roi[j].first_mb_in_roi = bs_read_ue(b);
@@ -171,7 +181,12 @@ void read_sei_scalability_info( h264_stream_t* h, bs_t* b )
         if( sei_svc->layers[i].layer_dependency_info_present_flag )
         {
             sei_svc->layers[i].num_directly_dependent_layers = bs_read_ue(b);
-            for( int j = 0; j < sei_svc->layers[i].num_directly_dependent_layers; j++ )
+            if( 1 && sei_svc->layers[i].num_directly_dependent_layers > MAX_J )
+            {
+                bs_set_error(b);
+                return;
+            }
+            for( int j = 0; j < MAX_J && j < sei_svc->layers[i].num_directly_dependent_layers; j++ )
             {
                 sei_svc->layers[i].directly_dependent_layer_id_delta_minus1[j] = bs_read_ue(b);
             }
@@ -183,17 +198,32 @@ void read_sei_scalability_info( h264_stream_t* h, bs_t* b )
         if( sei_svc->layers[i].parameter_sets_info_present_flag )
         {
             sei_svc->layers[i].num_seq_parameter_sets = bs_read_ue(b);
-            for( int j = 0; j < sei_svc->layers[i].num_seq_parameter_sets; j++ )
+            if( 1 && sei_svc->layers[i].num_seq_parameter_sets > MAX_J )
+            {
+                bs_set_error(b);
+                return;
+            }
+            for( int j = 0; j < MAX_J && j < sei_svc->layers[i].num_seq_parameter_sets; j++ )
             {
                 sei_svc->layers[i].seq_parameter_set_id_delta[j] = bs_read_ue(b);
             }
             sei_svc->layers[i].num_subset_seq_parameter_sets = bs_read_ue(b);
-            for( int j = 0; j < sei_svc->layers[i].num_subset_seq_parameter_sets; j++ )
+            if( 1 && sei_svc->layers[i].num_subset_seq_parameter_sets > MAX_J )
+            {
+                bs_set_error(b);
+                return;
+            }
+            for( int j = 0; j < MAX_J && j < sei_svc->layers[i].num_subset_seq_parameter_sets; j++ )
             {
                 sei_svc->layers[i].subset_seq_parameter_set_id_delta[j] = bs_read_ue(b);
             }
             sei_svc->layers[i].num_pic_parameter_sets_minus1 = bs_read_ue(b);
-            for( int j = 0; j < sei_svc->layers[i].num_pic_parameter_sets_minus1; j++ )
+            if( 1 && sei_svc->layers[i].num_pic_parameter_sets_minus1 > MAX_J )
+            {
+                bs_set_error(b);
+                return;
+            }
+            for( int j = 0; j < MAX_J && j < sei_svc->layers[i].num_pic_parameter_sets_minus1; j++ )
             {
                 sei_svc->layers[i].pic_parameter_set_id_delta[j] = bs_read_ue(b);
             }
@@ -231,10 +261,20 @@ void read_sei_scalability_info( h264_stream_t* h, bs_t* b )
     if( sei_svc->priority_layer_info_present_flag )
     {
         sei_svc->pr_num_dIds_minus1 = bs_read_ue(b);
-        
+        if( 1 && sei_svc->pr_num_dIds_minus1 >= MAX_J )
+        {
+            bs_set_error(b);
+            return;
+        }
+
         for( int i = 0; i <= sei_svc->pr_num_dIds_minus1; i++ ) {
             sei_svc->pr[i].pr_dependency_id = bs_read_u(b, 3);
             sei_svc->pr[i].pr_num_minus1 = bs_read_ue(b);
+            if( 1 && sei_svc->pr[i].pr_num_minus1 >= MAX_J )
+            {
+                bs_set_error(b);
+                return;
+            }
             for( int j = 0; j <= sei_svc->pr[i].pr_num_minus1; j++ )
             {
                 sei_svc->pr[i].pr_info[j].pr_id = bs_read_ue(b);
@@ -252,7 +292,7 @@ void read_sei_scalability_info( h264_stream_t* h, bs_t* b )
 void read_sei_payload( h264_stream_t* h, bs_t* b )
 {
     sei_t* s = h->sei;
-    
+
     int i;
     switch( s->payloadType )
     {
@@ -260,19 +300,33 @@ void read_sei_payload( h264_stream_t* h, bs_t* b )
             if( 1 )
             {
                 s->sei_svc = (sei_scalability_info_t*)calloc( 1, sizeof(sei_scalability_info_t) );
+                if( s->sei_svc == NULL ) { bs_set_error(b); return; }
             }
             read_sei_scalability_info( h, b );
             break;
         default:
             if( 1 )
             {
-                s->data = (uint8_t*)calloc(1, s->payloadSize);
+                /* payloadSize is attacker-controlled and unbounded in the
+                   syntax; never allocate or iterate beyond the bytes that
+                   actually remain in this RBSP (allowing one byte for a
+                   partially consumed leading byte). */
+                if( s->payloadSize < 0 || s->payloadSize > bs_bytes_left(b) + 1 )
+                {
+                    bs_set_error(b);
+                    s->payloadSize = 0;
+                    break;
+                }
+                s->data = (uint8_t*)calloc(1, s->payloadSize > 0 ? s->payloadSize : 1);
+                if( s->data == NULL ) { bs_set_error(b); break; }
             }
-            
+
             for ( i = 0; i < s->payloadSize; i++ )
+            {
                 s->data[i] = bs_read_u8(b);
+            }
     }
-    
+
     //if( 1 )
     //    read_sei_end_bits(h, b);
 }
@@ -291,7 +345,12 @@ void write_sei_scalability_info( h264_stream_t* h, bs_t* b )
     bs_write_u1(b, sei_svc->priority_layer_info_present_flag);
     bs_write_u1(b, sei_svc->priority_id_setting_flag);
     bs_write_ue(b, sei_svc->num_layers_minus1);
-    
+    if( 0 && sei_svc->num_layers_minus1 >= MAX_J )
+    {
+        bs_set_error(b);
+        return;
+    }
+
     for( int i = 0; i <= sei_svc->num_layers_minus1; i++ ) {
         bs_write_ue(b, sei_svc->layers[i].layer_id);
         bs_write_u(b, 6, sei_svc->layers[i].priority_id);
@@ -366,7 +425,12 @@ void write_sei_scalability_info( h264_stream_t* h, bs_t* b )
             else
             {
                 bs_write_ue(b, sei_svc->layers[i].num_rois_minus1);
-                
+                if( 0 && sei_svc->layers[i].num_rois_minus1 >= MAX_J )
+                {
+                    bs_set_error(b);
+                    return;
+                }
+
                 for( int j = 0; j <= sei_svc->layers[i].num_rois_minus1; j++ )
                 {
                     bs_write_ue(b, sei_svc->layers[i].roi[j].first_mb_in_roi);
@@ -378,7 +442,12 @@ void write_sei_scalability_info( h264_stream_t* h, bs_t* b )
         if( sei_svc->layers[i].layer_dependency_info_present_flag )
         {
             bs_write_ue(b, sei_svc->layers[i].num_directly_dependent_layers);
-            for( int j = 0; j < sei_svc->layers[i].num_directly_dependent_layers; j++ )
+            if( 0 && sei_svc->layers[i].num_directly_dependent_layers > MAX_J )
+            {
+                bs_set_error(b);
+                return;
+            }
+            for( int j = 0; j < MAX_J && j < sei_svc->layers[i].num_directly_dependent_layers; j++ )
             {
                 bs_write_ue(b, sei_svc->layers[i].directly_dependent_layer_id_delta_minus1[j]);
             }
@@ -390,17 +459,32 @@ void write_sei_scalability_info( h264_stream_t* h, bs_t* b )
         if( sei_svc->layers[i].parameter_sets_info_present_flag )
         {
             bs_write_ue(b, sei_svc->layers[i].num_seq_parameter_sets);
-            for( int j = 0; j < sei_svc->layers[i].num_seq_parameter_sets; j++ )
+            if( 0 && sei_svc->layers[i].num_seq_parameter_sets > MAX_J )
+            {
+                bs_set_error(b);
+                return;
+            }
+            for( int j = 0; j < MAX_J && j < sei_svc->layers[i].num_seq_parameter_sets; j++ )
             {
                 bs_write_ue(b, sei_svc->layers[i].seq_parameter_set_id_delta[j]);
             }
             bs_write_ue(b, sei_svc->layers[i].num_subset_seq_parameter_sets);
-            for( int j = 0; j < sei_svc->layers[i].num_subset_seq_parameter_sets; j++ )
+            if( 0 && sei_svc->layers[i].num_subset_seq_parameter_sets > MAX_J )
+            {
+                bs_set_error(b);
+                return;
+            }
+            for( int j = 0; j < MAX_J && j < sei_svc->layers[i].num_subset_seq_parameter_sets; j++ )
             {
                 bs_write_ue(b, sei_svc->layers[i].subset_seq_parameter_set_id_delta[j]);
             }
             bs_write_ue(b, sei_svc->layers[i].num_pic_parameter_sets_minus1);
-            for( int j = 0; j < sei_svc->layers[i].num_pic_parameter_sets_minus1; j++ )
+            if( 0 && sei_svc->layers[i].num_pic_parameter_sets_minus1 > MAX_J )
+            {
+                bs_set_error(b);
+                return;
+            }
+            for( int j = 0; j < MAX_J && j < sei_svc->layers[i].num_pic_parameter_sets_minus1; j++ )
             {
                 bs_write_ue(b, sei_svc->layers[i].pic_parameter_set_id_delta[j]);
             }
@@ -438,10 +522,20 @@ void write_sei_scalability_info( h264_stream_t* h, bs_t* b )
     if( sei_svc->priority_layer_info_present_flag )
     {
         bs_write_ue(b, sei_svc->pr_num_dIds_minus1);
-        
+        if( 0 && sei_svc->pr_num_dIds_minus1 >= MAX_J )
+        {
+            bs_set_error(b);
+            return;
+        }
+
         for( int i = 0; i <= sei_svc->pr_num_dIds_minus1; i++ ) {
             bs_write_u(b, 3, sei_svc->pr[i].pr_dependency_id);
             bs_write_ue(b, sei_svc->pr[i].pr_num_minus1);
+            if( 0 && sei_svc->pr[i].pr_num_minus1 >= MAX_J )
+            {
+                bs_set_error(b);
+                return;
+            }
             for( int j = 0; j <= sei_svc->pr[i].pr_num_minus1; j++ )
             {
                 bs_write_ue(b, sei_svc->pr[i].pr_info[j].pr_id);
@@ -459,7 +553,7 @@ void write_sei_scalability_info( h264_stream_t* h, bs_t* b )
 void write_sei_payload( h264_stream_t* h, bs_t* b )
 {
     sei_t* s = h->sei;
-    
+
     int i;
     switch( s->payloadType )
     {
@@ -467,19 +561,33 @@ void write_sei_payload( h264_stream_t* h, bs_t* b )
             if( 0 )
             {
                 s->sei_svc = (sei_scalability_info_t*)calloc( 1, sizeof(sei_scalability_info_t) );
+                if( s->sei_svc == NULL ) { bs_set_error(b); return; }
             }
             write_sei_scalability_info( h, b );
             break;
         default:
             if( 0 )
             {
-                s->data = (uint8_t*)calloc(1, s->payloadSize);
+                /* payloadSize is attacker-controlled and unbounded in the
+                   syntax; never allocate or iterate beyond the bytes that
+                   actually remain in this RBSP (allowing one byte for a
+                   partially consumed leading byte). */
+                if( s->payloadSize < 0 || s->payloadSize > bs_bytes_left(b) + 1 )
+                {
+                    bs_set_error(b);
+                    s->payloadSize = 0;
+                    break;
+                }
+                s->data = (uint8_t*)calloc(1, s->payloadSize > 0 ? s->payloadSize : 1);
+                if( s->data == NULL ) { bs_set_error(b); break; }
             }
-            
+
             for ( i = 0; i < s->payloadSize; i++ )
+            {
                 bs_write_u8(b, s->data[i]);
+            }
     }
-    
+
     //if( 0 )
     //    read_sei_end_bits(h, b);
 }
@@ -498,7 +606,12 @@ void read_debug_sei_scalability_info( h264_stream_t* h, bs_t* b )
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sei_svc->priority_layer_info_present_flag = bs_read_u1(b); printf("sei_svc->priority_layer_info_present_flag: %d \n", sei_svc->priority_layer_info_present_flag); 
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sei_svc->priority_id_setting_flag = bs_read_u1(b); printf("sei_svc->priority_id_setting_flag: %d \n", sei_svc->priority_id_setting_flag); 
     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sei_svc->num_layers_minus1 = bs_read_ue(b); printf("sei_svc->num_layers_minus1: %d \n", sei_svc->num_layers_minus1); 
-    
+    if( 1 && sei_svc->num_layers_minus1 >= MAX_J )
+    {
+        bs_set_error(b);
+        return;
+    }
+
     for( int i = 0; i <= sei_svc->num_layers_minus1; i++ ) {
         printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sei_svc->layers[i].layer_id = bs_read_ue(b); printf("sei_svc->layers[i].layer_id: %d \n", sei_svc->layers[i].layer_id); 
         printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sei_svc->layers[i].priority_id = bs_read_u(b, 6); printf("sei_svc->layers[i].priority_id: %d \n", sei_svc->layers[i].priority_id); 
@@ -573,7 +686,12 @@ void read_debug_sei_scalability_info( h264_stream_t* h, bs_t* b )
             else
             {
                 printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sei_svc->layers[i].num_rois_minus1 = bs_read_ue(b); printf("sei_svc->layers[i].num_rois_minus1: %d \n", sei_svc->layers[i].num_rois_minus1); 
-                
+                if( 1 && sei_svc->layers[i].num_rois_minus1 >= MAX_J )
+                {
+                    bs_set_error(b);
+                    return;
+                }
+
                 for( int j = 0; j <= sei_svc->layers[i].num_rois_minus1; j++ )
                 {
                     printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sei_svc->layers[i].roi[j].first_mb_in_roi = bs_read_ue(b); printf("sei_svc->layers[i].roi[j].first_mb_in_roi: %d \n", sei_svc->layers[i].roi[j].first_mb_in_roi); 
@@ -585,7 +703,12 @@ void read_debug_sei_scalability_info( h264_stream_t* h, bs_t* b )
         if( sei_svc->layers[i].layer_dependency_info_present_flag )
         {
             printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sei_svc->layers[i].num_directly_dependent_layers = bs_read_ue(b); printf("sei_svc->layers[i].num_directly_dependent_layers: %d \n", sei_svc->layers[i].num_directly_dependent_layers); 
-            for( int j = 0; j < sei_svc->layers[i].num_directly_dependent_layers; j++ )
+            if( 1 && sei_svc->layers[i].num_directly_dependent_layers > MAX_J )
+            {
+                bs_set_error(b);
+                return;
+            }
+            for( int j = 0; j < MAX_J && j < sei_svc->layers[i].num_directly_dependent_layers; j++ )
             {
                 printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sei_svc->layers[i].directly_dependent_layer_id_delta_minus1[j] = bs_read_ue(b); printf("sei_svc->layers[i].directly_dependent_layer_id_delta_minus1[j]: %d \n", sei_svc->layers[i].directly_dependent_layer_id_delta_minus1[j]); 
             }
@@ -597,17 +720,32 @@ void read_debug_sei_scalability_info( h264_stream_t* h, bs_t* b )
         if( sei_svc->layers[i].parameter_sets_info_present_flag )
         {
             printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sei_svc->layers[i].num_seq_parameter_sets = bs_read_ue(b); printf("sei_svc->layers[i].num_seq_parameter_sets: %d \n", sei_svc->layers[i].num_seq_parameter_sets); 
-            for( int j = 0; j < sei_svc->layers[i].num_seq_parameter_sets; j++ )
+            if( 1 && sei_svc->layers[i].num_seq_parameter_sets > MAX_J )
+            {
+                bs_set_error(b);
+                return;
+            }
+            for( int j = 0; j < MAX_J && j < sei_svc->layers[i].num_seq_parameter_sets; j++ )
             {
                 printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sei_svc->layers[i].seq_parameter_set_id_delta[j] = bs_read_ue(b); printf("sei_svc->layers[i].seq_parameter_set_id_delta[j]: %d \n", sei_svc->layers[i].seq_parameter_set_id_delta[j]); 
             }
             printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sei_svc->layers[i].num_subset_seq_parameter_sets = bs_read_ue(b); printf("sei_svc->layers[i].num_subset_seq_parameter_sets: %d \n", sei_svc->layers[i].num_subset_seq_parameter_sets); 
-            for( int j = 0; j < sei_svc->layers[i].num_subset_seq_parameter_sets; j++ )
+            if( 1 && sei_svc->layers[i].num_subset_seq_parameter_sets > MAX_J )
+            {
+                bs_set_error(b);
+                return;
+            }
+            for( int j = 0; j < MAX_J && j < sei_svc->layers[i].num_subset_seq_parameter_sets; j++ )
             {
                 printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sei_svc->layers[i].subset_seq_parameter_set_id_delta[j] = bs_read_ue(b); printf("sei_svc->layers[i].subset_seq_parameter_set_id_delta[j]: %d \n", sei_svc->layers[i].subset_seq_parameter_set_id_delta[j]); 
             }
             printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sei_svc->layers[i].num_pic_parameter_sets_minus1 = bs_read_ue(b); printf("sei_svc->layers[i].num_pic_parameter_sets_minus1: %d \n", sei_svc->layers[i].num_pic_parameter_sets_minus1); 
-            for( int j = 0; j < sei_svc->layers[i].num_pic_parameter_sets_minus1; j++ )
+            if( 1 && sei_svc->layers[i].num_pic_parameter_sets_minus1 > MAX_J )
+            {
+                bs_set_error(b);
+                return;
+            }
+            for( int j = 0; j < MAX_J && j < sei_svc->layers[i].num_pic_parameter_sets_minus1; j++ )
             {
                 printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sei_svc->layers[i].pic_parameter_set_id_delta[j] = bs_read_ue(b); printf("sei_svc->layers[i].pic_parameter_set_id_delta[j]: %d \n", sei_svc->layers[i].pic_parameter_set_id_delta[j]); 
             }
@@ -645,10 +783,20 @@ void read_debug_sei_scalability_info( h264_stream_t* h, bs_t* b )
     if( sei_svc->priority_layer_info_present_flag )
     {
         printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sei_svc->pr_num_dIds_minus1 = bs_read_ue(b); printf("sei_svc->pr_num_dIds_minus1: %d \n", sei_svc->pr_num_dIds_minus1); 
-        
+        if( 1 && sei_svc->pr_num_dIds_minus1 >= MAX_J )
+        {
+            bs_set_error(b);
+            return;
+        }
+
         for( int i = 0; i <= sei_svc->pr_num_dIds_minus1; i++ ) {
             printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sei_svc->pr[i].pr_dependency_id = bs_read_u(b, 3); printf("sei_svc->pr[i].pr_dependency_id: %d \n", sei_svc->pr[i].pr_dependency_id); 
             printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sei_svc->pr[i].pr_num_minus1 = bs_read_ue(b); printf("sei_svc->pr[i].pr_num_minus1: %d \n", sei_svc->pr[i].pr_num_minus1); 
+            if( 1 && sei_svc->pr[i].pr_num_minus1 >= MAX_J )
+            {
+                bs_set_error(b);
+                return;
+            }
             for( int j = 0; j <= sei_svc->pr[i].pr_num_minus1; j++ )
             {
                 printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); sei_svc->pr[i].pr_info[j].pr_id = bs_read_ue(b); printf("sei_svc->pr[i].pr_info[j].pr_id: %d \n", sei_svc->pr[i].pr_info[j].pr_id); 
@@ -666,7 +814,7 @@ void read_debug_sei_scalability_info( h264_stream_t* h, bs_t* b )
 void read_debug_sei_payload( h264_stream_t* h, bs_t* b )
 {
     sei_t* s = h->sei;
-    
+
     int i;
     switch( s->payloadType )
     {
@@ -674,23 +822,33 @@ void read_debug_sei_payload( h264_stream_t* h, bs_t* b )
             if( 1 )
             {
                 s->sei_svc = (sei_scalability_info_t*)calloc( 1, sizeof(sei_scalability_info_t) );
+                if( s->sei_svc == NULL ) { bs_set_error(b); return; }
             }
             read_debug_sei_scalability_info( h, b );
             break;
         default:
             if( 1 )
             {
-                s->data = (uint8_t*)calloc(1, s->payloadSize);
+                /* payloadSize is attacker-controlled and unbounded in the
+                   syntax; never allocate or iterate beyond the bytes that
+                   actually remain in this RBSP (allowing one byte for a
+                   partially consumed leading byte). */
+                if( s->payloadSize < 0 || s->payloadSize > bs_bytes_left(b) + 1 )
+                {
+                    bs_set_error(b);
+                    s->payloadSize = 0;
+                    break;
+                }
+                s->data = (uint8_t*)calloc(1, s->payloadSize > 0 ? s->payloadSize : 1);
+                if( s->data == NULL ) { bs_set_error(b); break; }
             }
-            
+
             for ( i = 0; i < s->payloadSize; i++ )
             {
-                printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left);
-                s->data[i] = bs_read_u8(b);
-                printf("s->data[i]: %d \n", s->data[i]); 
+                printf("%ld.%d: ", (long int)(b->p - b->start), b->bits_left); s->data[i] = bs_read_u8(b); printf("s->data[i]: %d \n", s->data[i]); 
             }
     }
-    
+
     //if( 1 )
     //    read_sei_end_bits(h, b);
 }

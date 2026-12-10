@@ -222,7 +222,8 @@ typedef struct
     int slice_group_change_direction_flag;
     int slice_group_change_rate_minus1;
     int pic_size_in_map_units_minus1;
-    int slice_group_id[256]; // FIXME what size?
+    int* slice_group_id;            // pic_size_in_map_units_minus1 + 1 entries; heap owned
+    int slice_group_id_size;        // number of entries currently allocated in slice_group_id
     int num_ref_idx_l0_active_minus1;
     int num_ref_idx_l1_active_minus1;
     int weighted_pred_flag;
