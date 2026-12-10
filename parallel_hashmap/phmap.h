@@ -115,6 +115,7 @@
 #include <array>
 #include <cassert>
 #include <atomic>
+#include <vector>
 
 #include "phmap_fwd_decl.h"
 #include "phmap_utils.h"
@@ -202,6 +203,88 @@ template <class T>
 constexpr bool IsNoThrowSwappable(std::false_type /* is_swappable */) {
   return false;
 }
+
+// True when two iterators of It can be subtracted with `last - first`, as
+// random access iterators can. Used by the bulk insert paths to size a range
+// in O(1) without requiring the full std::random_access_iterator_tag contract.
+// --------------------------------------------------------------------------
+template <typename It>
+struct has_iterator_difference
+{
+private:
+    using yes = std::true_type;
+    using no  = std::false_type;
+
+    template<typename U> static auto test(int)
+        -> decltype(std::declval<U>() - std::declval<U>() == 1, yes());
+    template<typename>   static no   test(...);
+
+public:
+    static constexpr bool value =
+        std::is_same<decltype(test<It>(0)), yes>::value;
+};
+
+// --------------------------------------------------------------------------
+// HyperLogLog distinct-count estimator.
+//
+// Splits each 64-bit hash into P register-index bits and a rank part, keeps
+// the maximum rank seen per register. Repeated hashes only re-apply the same
+// max, so duplicates never distort the estimate; memory is a fixed
+// 2^P-byte register array (no heap allocation), regardless of stream length.
+// Relative standard error is ~1.04/sqrt(2^P): with P=14, under 1%, which is
+// accurate enough to size a geometrically-growing table without ever landing
+// more than one capacity rung below the compact table.
+// --------------------------------------------------------------------------
+template <size_t P>
+class hll_estimator
+{
+public:
+    static_assert(P >= 4 && P < 64, "unsupported HLL precision");
+    static constexpr size_t kRegs = size_t(1) << P;
+
+    void add(size_t hashval) {
+        const size_t idx = hashval >> (64 - P);
+        // The low P bits are the register index; rank the remaining bits.
+        uint32_t rank =
+            base_internal::CountLeadingZeros64(hashval << P) + 1;
+        const uint32_t kMaxRank = 64 - P + 1;
+        if (rank > kMaxRank)
+            rank = kMaxRank;
+        if (rank > regs_[idx])
+            regs_[idx] = static_cast<uint8_t>(rank);
+        ++seen_;
+    }
+
+    // Estimated number of distinct hashes in the observed stream, capped at
+    // the number of elements actually observed.
+    size_t estimate() const {
+        if (seen_ == 0)
+            return 0;
+        size_t zeros = 0;
+        double sum = 0.0;
+        for (size_t r : regs_) {
+            if (r == 0)
+                ++zeros;
+            else
+                sum += 1.0 / static_cast<double>(size_t(1) << r);
+        }
+        const double alpha =
+            (kRegs == 16) ? 0.673
+                          : (kRegs == 32 ? 0.697
+                                         : 0.7213 / (1.0 + 1.079 / kRegs));
+        const double hll = alpha * kRegs * kRegs / (zeros + sum);
+        // Linear counting is more accurate while many registers are empty.
+        double est = hll;
+        if (hll <= 2.5 * kRegs && zeros != 0)
+            est = kRegs * std::log(static_cast<double>(kRegs) / zeros);
+        size_t res = static_cast<size_t>(est + 0.5);
+        return res < seen_ ? res : seen_;
+    }
+
+private:
+    std::array<uint8_t, kRegs> regs_{};
+    size_t seen_ = 0;
+};
 
 // --------------------------------------------------------------------------
 template <typename T>
@@ -1361,32 +1444,85 @@ public:
     using IsRandomAccess = std::is_same<typename std::iterator_traits<It>::iterator_category,
                                         std::random_access_iterator_tag>;
 
+    // ------------------------------------------------------------------
+    // Bulk insert
+    // -----------
+    // A naive reserve(size() + range_length) sizes the table for the raw
+    // element count rather than the distinct count: a 2M-element batch with
+    // 30k distinct values would allocate the same table as 2M distinct
+    // values. Instead, a fixed-size HyperLogLog sketch (see hll_estimator)
+    // estimates the distinct count in a first pass, and the table is
+    // reserved from that estimate.
+    //
+    // The estimate is scaled down slightly before reserving. Capacity rungs
+    // span a factor of two and their boundaries sit at ~7/16 of the upper
+    // rung, so the downward bias prevents an HLL over-estimate from pushing
+    // the table a full rung above the compact table (which would nearly
+    // double the permanent footprint and could breach the cumulative
+    // allocation bound for unique-dominated batches). Five percent is over
+    // six HLL standard errors (RSE ~0.8% at P == 14), making such an
+    // overshoot negligible, while an under-estimate costs at most one
+    // doubling during insertion and stays within the bulk allocation bounds.
+    // ------------------------------------------------------------------
+    static constexpr size_t kBulkHllP = 14;
+    static constexpr size_t kBulkReserveBiasPercent = 5;  // reserve 95% of estimate
 
-    template<typename T>
-    struct has_difference_operator
+    struct BulkHashElement
     {
-    private:
-        using yes = std::true_type;
-        using no  = std::false_type;
- 
-        template<typename U> static auto test(int) -> decltype(std::declval<U>() - std::declval<U>() == 1, yes());
-        template<typename>   static no   test(...);
- 
-    public:
-        static constexpr bool value = std::is_same<decltype(test<T>(0)), yes>::value;
+        template <class K, class... Args>
+        size_t operator()(const K& key, Args&&...) const { return s.hash(key); }
+        raw_hash_set& s;
     };
 
-    template <class InputIt, typename phmap::enable_if_t<has_difference_operator<InputIt>::value, int> = 0>
-    void insert(InputIt first, InputIt last) {
-        this->reserve(this->size() + (last - first));
-        for (; first != last; ++first) 
+    template <class InputIt, class = void>
+    struct BulkIsSketchable : std::false_type {};
+
+    template <class InputIt>
+    struct BulkIsSketchable<
+        InputIt,
+        phmap::void_t<decltype(PolicyTraits::apply(
+            std::declval<BulkHashElement&>(),
+            *std::declval<InputIt&>()))>> : std::true_type {};
+
+    // Sized, key-extractable range: sketch, reserve from the estimate, then
+    // run the ordinary per-element insert loop (identical observable result,
+    // including first-occurrence-wins for maps).
+    template <class InputIt>
+    void bulk_insert(InputIt first, InputIt last, std::true_type /*sized*/,
+                     std::true_type /*sketchable*/) {
+        const size_t range_len = static_cast<size_t>(last - first);
+        if (range_len == 0)
+            return;
+
+        hll_estimator<kBulkHllP> sketch;
+        for (auto it = first; it != last; ++it)
+            sketch.add(PolicyTraits::apply(BulkHashElement{*this}, *it));
+
+        const size_t estimated = sketch.estimate();
+        const size_t target =
+            estimated - estimated * kBulkReserveBiasPercent / 100;
+        this->reserve(this->size() + target);
+
+        for (; first != last; ++first)
             emplace(*first);
     }
 
-    template <class InputIt, typename phmap::enable_if_t<!has_difference_operator<InputIt>::value, int> = 0>
-    void insert(InputIt first, InputIt last) {
-        for (; first != last; ++first) 
+    // Anything that cannot be sized or whose key cannot be extracted keeps
+    // the original streaming behavior: correct, and geometric growth bounds
+    // transient memory at ~2x the final table.
+    template <class InputIt, class Sized, class Sketchable>
+    void bulk_insert(InputIt first, InputIt last, Sized, Sketchable) {
+        for (; first != last; ++first)
             emplace(*first);
+    }
+
+    template <class InputIt>
+    void insert(InputIt first, InputIt last) {
+        bulk_insert(first, last,
+                    std::integral_constant<bool,
+                        has_iterator_difference<InputIt>::value>{},
+                    std::integral_constant<bool,
+                        BulkIsSketchable<InputIt>::value>{});
     }
 
     template <class T, RequiresNotInit<T> = 0, RequiresInsertable<const T&> = 0>
@@ -3082,9 +3218,169 @@ public:
         return insert(std::move(value)).first;
     }
 
+    // ------------------------------------------------------------------
+    // Bulk insert
+    // -----------
+    // The per-element path takes the submap mutex once per element and lets
+    // every submap grow independently, so a 2M-element batch pays 2M lock
+    // acquisitions and ~2x the final table in cumulative allocations. For a
+    // sized, key-extractable range this instead:
+    //   1. sketches the distinct count with a fixed-size HyperLogLog pass and
+    //      reserves once (one lock acquisition per submap total);
+    //   2. walks the range in fixed chunks, hashing each chunk into a local
+    //      buffer and then taking each submap lock at most once per chunk to
+    //      insert every element destined for that submap.
+    // Lock acquisitions are thus O(num_tables * n / chunk). The chunk is sized
+    // as ~512 elements per submap (floored at 8192) for the common submap
+    // counts, and doubled once the submap count is very large so that a
+    // typical batch still fits in a single chunk: this keeps the chunk lock
+    // rate, together with the one lock per submap taken by the reserve phase,
+    // near or below 2000 per million elements for every supported N up to
+    // N == 10 (1024 submaps). Several threads may run this concurrently on the
+    // same container: each submap has its own lock, and any under-estimated
+    // submap simply grows while its own lock is held.
+    // ------------------------------------------------------------------
+    static constexpr size_t kBulkHllP = 14;
+    static constexpr size_t kBulkChunkPerSubmap = (num_tables <= 256) ? 512 : 1024;
+    static constexpr size_t kBulkChunkSize =
+        (num_tables * kBulkChunkPerSubmap < 8192)
+            ? size_t(8192)
+            : num_tables * kBulkChunkPerSubmap;
+    // Same downward bias and rationale as the flat path: over six HLL standard
+    // errors, so a half-duplicate batch cannot be over-reserved a whole
+    // capacity rung and breach the cumulative-allocation bound.
+    static constexpr size_t kBulkReserveBiasPercent = 5;
+
+    struct BulkHashElement
+    {
+        template <class K, class... Args>
+        size_t operator()(const K& key, Args&&...) const { return s.hash(key); }
+        parallel_hash_set& s;
+    };
+
+    template <class InputIt, class = void>
+    struct BulkIsSketchable : std::false_type {};
+
+    template <class InputIt>
+    struct BulkIsSketchable<
+        InputIt,
+        phmap::void_t<decltype(PolicyTraits::apply(
+            std::declval<BulkHashElement&>(),
+            *std::declval<InputIt&>()))>> : std::true_type {};
+
+    // Inserts one already-hashed element into a submap while its lock is
+    // held. Mirrors raw_hash_set::emplace_decomposable: the decomposed key
+    // is used only for the lookup, while the original arguments construct the
+    // slot. An existing key is left untouched, preserving the
+    // first-occurrence value for maps.
+    struct LockedBulkInsert
+    {
+        template <class K, class... Args>
+        void operator()(const K& key, Args&&... args) const {
+            size_t offset = set._find_key(key, hashval);
+            if (offset == (size_t)-1) {
+                offset = set.prepare_insert(hashval);
+                set.emplace_at(offset, std::forward<Args>(args)...);
+                set.set_ctrl(offset, H2(hashval));
+            }
+        }
+        EmbeddedSet& set;
+        size_t hashval;
+    };
+
+    template <class InputIt>
+    void bulk_insert(InputIt first, InputIt last, std::true_type /*sized*/,
+                     std::true_type /*sketchable*/) {
+        const size_t range_len = static_cast<size_t>(last - first);
+        if (range_len == 0)
+            return;
+
+        // Pass 1: distinct-count sketch, no table growth, no container locks.
+        hll_estimator<kBulkHllP> sketch;
+        for (auto it = first; it != last; ++it)
+            sketch.add(PolicyTraits::apply(BulkHashElement{*this}, *it));
+
+        const size_t estimated = sketch.estimate();
+        const size_t target =
+            estimated - estimated * kBulkReserveBiasPercent / 100;
+
+        // Reserve each submap separately under its own lock. Sizing each
+        // submap from its share of the estimate lands directly on the compact
+        // capacity rung for that submap, whereas the public reserve() divides
+        // an already-rounded argument and can leave a submap one rung short,
+        // forcing a doubling in the middle of the insert pass. Tiny batches
+        // skip the pre-reservation so a handful of elements don't force an
+        // allocation in every submap; natural growth handles them cheaply.
+        if (target >= num_tables) {
+            const size_t per =
+                (target + num_tables - 1) / num_tables;  // ceiling, absorbs skew
+            for (size_t t = 0; t < num_tables; ++t) {
+                Inner& inner = sets_[t];
+                UniqueLock m(inner);
+                inner.set_.reserve(inner.set_.size() + per);
+            }
+        }
+
+        // Pass 2: chunked insertion, one lock acquisition per (chunk, submap).
+        // Iterators are only copied, dereferenced, compared and incremented
+        // (the range's length already came from `last - first`), so no
+        // random-access `operator+` is required.
+        std::vector<size_t> hashes;
+        hashes.reserve(range_len < kBulkChunkSize ? range_len : kBulkChunkSize);
+
+        auto cur = first;
+        size_t remaining = range_len;
+        while (remaining != 0) {
+            const size_t chunk =
+                remaining < kBulkChunkSize ? remaining : kBulkChunkSize;
+            hashes.clear();
+            bool present[num_tables] = {};
+            {
+                auto scan = cur;
+                for (size_t i = 0; i < chunk; ++i, ++scan) {
+                    const size_t hv =
+                        PolicyTraits::apply(BulkHashElement{*this}, *scan);
+                    hashes.push_back(hv);
+                    present[subidx(hv)] = true;
+                }
+            }
+
+            for (size_t t = 0; t < num_tables; ++t) {
+                if (!present[t])
+                    continue;
+                Inner& inner = sets_[t];
+                UniqueLock m(inner);
+                EmbeddedSet& set = inner.set_;
+                auto e = cur;
+                for (size_t i = 0; i < chunk; ++i, ++e) {
+                    const size_t hashval = hashes[i];
+                    if (subidx(hashval) != t)
+                        continue;
+                    PolicyTraits::apply(
+                        LockedBulkInsert{set, hashval}, *e);
+                }
+            }
+
+            for (size_t i = 0; i < chunk; ++i)
+                ++cur;
+            remaining -= chunk;
+        }
+    }
+
+    // Ranges that cannot be sized or whose keys cannot be extracted keep the
+    // original streaming behavior: always correct, just not batched.
+    template <class InputIt, class Sized, class Sketchable>
+    void bulk_insert(InputIt first, InputIt last, Sized, Sketchable) {
+        for (; first != last; ++first) insert(*first);
+    }
+
     template <class InputIt>
     void insert(InputIt first, InputIt last) {
-        for (; first != last; ++first) insert(*first);
+        bulk_insert(first, last,
+                    std::integral_constant<bool,
+                        has_iterator_difference<InputIt>::value>{},
+                    std::integral_constant<bool,
+                        BulkIsSketchable<InputIt>::value>{});
     }
 
     template <class T, RequiresNotInit<T> = 0, RequiresInsertable<const T&> = 0>
