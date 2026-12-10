@@ -28,14 +28,18 @@ struct xzseek {
 
 	lzma_index *idx;
 
-	/// Integrity check type used by the Blocks
-	lzma_check check;
+	/// Integrity check type of the first Stream, used as a fallback if
+	/// a Block doesn't carry its own Stream Flags.
+	lzma_check first_check;
 
-	/// The most recently decoded Block is kept so that sequential
-	/// reads don't need to decode the same Block again.
-	uint8_t *cache;
-	uint64_t cache_start;
-	uint64_t cache_size;
+	/// Streaming decoder for the Block that contains the most recently
+	/// accessed offset. Sequential reads continue from here, so the
+	/// same Block doesn't need to be decoded again.
+	xzs_block_reader reader;
+	bool reader_open;
+
+	/// Block number (in the file) of the reader's Block.
+	uint64_t reader_block_number;
 };
 
 
@@ -54,9 +58,22 @@ decode_index(xzseek *z)
 
 	while (true) {
 		if (strm.avail_in == 0) {
+			if (pos > z->file_size) {
+				err = XZS_ERR_CORRUPT;
+				break;
+			}
+
+			uint64_t left = z->file_size - pos;
+			if (left == 0) {
+				// The decoder still wants input but there
+				// is nothing left in the file.
+				err = XZS_ERR_CORRUPT;
+				break;
+			}
+
 			size_t n = sizeof(inbuf);
-			if (z->file_size - pos < n)
-				n = (size_t)(z->file_size - pos);
+			if (left < n)
+				n = (size_t)left;
 
 			err = xzs_read_at(z->fd, inbuf, n, pos);
 			if (err != XZS_OK)
@@ -105,9 +122,17 @@ xzseek_open(xzseek **out, const char *path)
 	if (z == NULL)
 		return XZS_ERR_MEM;
 
+	z->fd = -1;
+
+	const int ierr = xzs_block_reader_init(&z->reader);
+	if (ierr != XZS_OK) {
+		xzseek_close(z);
+		return ierr;
+	}
+
 	z->fd = open(path, O_RDONLY);
 	if (z->fd == -1) {
-		free(z);
+		xzseek_close(z);
 		return XZS_ERR_IO;
 	}
 
@@ -122,6 +147,15 @@ xzseek_open(xzseek **out, const char *path)
 	const int err = decode_index(z);
 	if (err != XZS_OK) {
 		xzseek_close(z);
+
+		// A file whose Magic Bytes don't match isn't a .xz file
+		// at all. Anything else that makes the Index decoder fail
+		// means that the standard .xz tools would reject the file
+		// as corrupt, so report it as such rather than inventing
+		// a separate category.
+		if (err == XZS_ERR_FORMAT)
+			return XZS_ERR_CORRUPT;
+
 		return err;
 	}
 
@@ -132,7 +166,22 @@ xzseek_open(xzseek **out, const char *path)
 		return XZS_ERR_CORRUPT;
 	}
 
-	z->check = iter.stream.flags->check;
+	// Every Stream's Flags are stored in the Index. A missing check type
+	// cannot be handled.
+	if (iter.stream.flags == NULL) {
+		xzseek_close(z);
+		return XZS_ERR_CORRUPT;
+	}
+
+	z->first_check = iter.stream.flags->check;
+
+	// As in xzs_block_open(): this build supports every Check type
+	// defined by the .xz format, so an unsupported ID is invalid.
+	if (!lzma_check_is_supported(z->first_check)
+			|| (unsigned int)z->first_check > LZMA_CHECK_ID_MAX) {
+		xzseek_close(z);
+		return XZS_ERR_CORRUPT;
+	}
 
 	*out = z;
 	return XZS_OK;
@@ -146,28 +195,6 @@ xzseek_size(const xzseek *z)
 }
 
 
-/// Decode the whole Block described by iter into z->cache.
-static int
-decode_block(xzseek *z, const lzma_index_iter *iter)
-{
-	free(z->cache);
-	z->cache = NULL;
-	z->cache_size = 0;
-
-	uint8_t *out;
-	uint64_t out_size;
-	const int err = xzs_block_decode(z->fd, iter, z->check,
-			&out, &out_size);
-	if (err != XZS_OK)
-		return err;
-
-	z->cache = out;
-	z->cache_start = iter->block.uncompressed_file_offset;
-	z->cache_size = out_size;
-	return XZS_OK;
-}
-
-
 extern int
 xzseek_read(xzseek *z, uint64_t offset, uint8_t *buf, size_t len,
 		size_t *got)
@@ -178,30 +205,58 @@ xzseek_read(xzseek *z, uint64_t offset, uint8_t *buf, size_t len,
 	*got = 0;
 
 	while (*got < len) {
+		if (offset > UINT64_MAX - *got)
+			return XZS_ERR_ARG;
+
 		const uint64_t pos = offset + *got;
 
-		if (z->cache == NULL || pos < z->cache_start
-				|| pos - z->cache_start >= z->cache_size) {
-			lzma_index_iter iter;
-			lzma_index_iter_init(&iter, z->idx);
-			if (lzma_index_iter_locate(&iter, pos))
-				break; // End of the uncompressed data
+		lzma_index_iter iter;
+		lzma_index_iter_init(&iter, z->idx);
+		if (lzma_index_iter_locate(&iter, pos))
+			break; // End of the uncompressed data
 
-			const int err = decode_block(z, &iter);
+		const uint64_t block_end = iter.block.uncompressed_file_offset
+				+ iter.block.uncompressed_size;
+
+		// Locate() never returns an empty Block for a valid offset,
+		// but guard against a broken Index anyway.
+		if (iter.block.uncompressed_size == 0 || pos >= block_end)
+			return XZS_ERR_CORRUPT;
+
+		// Reuse the current Block decoder only when reading continues
+		// forward from where it stopped. A read that starts earlier
+		// in the same Block needs a fresh decode from its beginning.
+		if (!z->reader_open
+				|| z->reader_block_number
+					!= iter.block.number_in_file
+				|| pos < z->reader.next_uncomp) {
+			const int err = xzs_block_open(&z->reader, z->fd,
+					z->file_size, &iter, z->first_check);
 			if (err != XZS_OK)
 				return err;
 
-			if (z->cache_size == 0)
-				return XZS_ERR_CORRUPT;
+			z->reader_open = true;
+			z->reader_block_number = iter.block.number_in_file;
 		}
 
-		const uint64_t avail = z->cache_size - (pos - z->cache_start);
 		size_t n = len - *got;
-		if (n > avail)
-			n = (size_t)avail;
+		if (block_end - pos < n)
+			n = (size_t)(block_end - pos);
 
-		memcpy(buf + *got, z->cache + (pos - z->cache_start), n);
-		*got += n;
+		size_t produced = 0;
+		const int err = xzs_block_read(&z->reader, pos,
+				buf + *got, n, &produced);
+		if (err != XZS_OK)
+			return err;
+
+		*got += produced;
+
+		if (produced < n) {
+			// The Block ended before all requested bytes were
+			// produced. xzs_block_read() has already verified
+			// the Block's size, so stop here.
+			break;
+		}
 	}
 
 	return XZS_OK;
@@ -214,11 +269,12 @@ xzseek_close(xzseek *z)
 	if (z == NULL)
 		return;
 
+	xzs_block_reader_end(&z->reader);
+
 	if (z->fd != -1)
 		close(z->fd);
 
 	lzma_index_end(z->idx, NULL);
-	free(z->cache);
 	free(z);
 }
 
