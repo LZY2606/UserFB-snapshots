@@ -179,7 +179,9 @@ struct mpack_node_data_t {
 };
 
 typedef struct mpack_tree_page_t {
-    struct mpack_tree_page_t* next;
+    struct mpack_tree_page_t* next;      // next page in the tree's list of all pages
+    struct mpack_tree_page_t* next_free; // next page in the reusable page free-list
+    size_t node_capacity;                // number of node_data_t entries in nodes[]
     mpack_node_data_t nodes[1]; // variable size
 } mpack_tree_page_t;
 
@@ -225,11 +227,18 @@ typedef struct mpack_tree_parser_t {
 
     #ifdef MPACK_MALLOC
     // It's much faster to allocate the initial parsing stack inline within the
-    // parser. We replace it with a heap allocation if we need to grow it.
+    // parser. We replace it with a heap allocation if we need to grow it. The
+    // heap allocation is kept between messages so that parsing nested messages
+    // does not allocate on every message.
     mpack_level_t* stack;
     size_t stack_capacity;
     bool stack_owned;
     mpack_level_t stack_local[MPACK_NODE_INITIAL_DEPTH];
+
+    // Pages from the previous message that are available for reuse by the
+    // current message. They remain linked into the tree's page list so that
+    // they are freed when the tree is destroyed.
+    mpack_tree_page_t* free_pages;
     #else
     // Without malloc(), we have to reserve a parsing stack the maximum allowed
     // parsing depth.

@@ -75,6 +75,109 @@ MPACK_STATIC_INLINE int8_t mpack_node_exttype_unchecked(mpack_node_t node) {
 #define MPACK_PAGE_ALLOC_SIZE \
     (sizeof(mpack_tree_page_t) + sizeof(mpack_node_data_t) * (MPACK_NODES_PER_PAGE - 1))
 
+// Pages are retained between messages and reused so that parsing a stream of
+// small messages does not allocate on every message. We only retain ordinary
+// full-size pages, and we cap the total amount retained in bytes so that a
+// large message does not permanently raise the tree's memory usage. (A byte
+// budget rather than a page count keeps this working for any configured page
+// size.) At least one page is always retained since every message needs one.
+#define MPACK_TREE_MAX_RETAINED_BYTES (64 * 1024)
+
+#endif
+
+#ifdef MPACK_MALLOC
+static size_t mpack_tree_page_alloc_size(size_t node_capacity) {
+    // node_capacity is always at least 1
+    return sizeof(mpack_tree_page_t) + sizeof(mpack_node_data_t) * (node_capacity - 1);
+}
+
+// Takes the given page out of the parser's reusable page free-list.
+static mpack_tree_page_t* mpack_tree_take_page(mpack_tree_t* tree, size_t node_capacity) {
+    mpack_tree_parser_t* parser = &tree->parser;
+    mpack_tree_page_t** link = &parser->free_pages;
+    while (*link != NULL) {
+        mpack_tree_page_t* page = *link;
+        if (page->node_capacity >= node_capacity) {
+            *link = page->next_free;
+            page->next_free = NULL;
+            return page;
+        }
+        link = &page->next_free;
+    }
+    return NULL;
+}
+
+// Allocates a page and records it in the tree's list of all pages. The page is
+// not added to the free-list; it is in use for the current message.
+static mpack_tree_page_t* mpack_tree_alloc_page(mpack_tree_t* tree, size_t node_capacity) {
+    size_t page_size;
+    if (mpack_checked_mul_z(&page_size, sizeof(mpack_node_data_t), node_capacity - 1)
+            || mpack_checked_add_z(&page_size, page_size, sizeof(mpack_tree_page_t)))
+    {
+        mpack_tree_flag_error(tree, mpack_error_too_big);
+        return NULL;
+    }
+
+    mpack_tree_page_t* page = (mpack_tree_page_t*)MPACK_MALLOC(page_size);
+    if (page == NULL) {
+        mpack_tree_flag_error(tree, mpack_error_memory);
+        return NULL;
+    }
+
+    page->node_capacity = node_capacity;
+    page->next_free = NULL;
+    page->next = tree->next;
+    tree->next = page;
+    return page;
+}
+
+// Returns a full-size page for use as a general-purpose page, reusing a cached
+// page if possible.
+static mpack_tree_page_t* mpack_tree_take_general_page(mpack_tree_t* tree) {
+    mpack_tree_page_t* page = mpack_tree_take_page(tree, MPACK_NODES_PER_PAGE);
+    if (page != NULL)
+        return page;
+    return mpack_tree_alloc_page(tree, MPACK_NODES_PER_PAGE);
+}
+
+// Prepares the page cache for a new message. All pages become available for
+// reuse once the previous message has been parsed. Pages that were allocated
+// for a single large compound (and are therefore larger than a general-purpose
+// page) are freed, as are cached pages beyond our retention budget, so that a
+// large message does not keep the tree's memory usage high.
+static void mpack_tree_prepare_pages(mpack_tree_t* tree) {
+    mpack_tree_parser_t* parser = &tree->parser;
+    parser->free_pages = NULL;
+
+    size_t retained = 0;
+    size_t retained_bytes = 0;
+    mpack_tree_page_t** link = &tree->next;
+    while (*link != NULL) {
+        mpack_tree_page_t* page = *link;
+        size_t page_size = mpack_tree_page_alloc_size(page->node_capacity);
+
+        // Retain ordinary full-size pages for reuse, within a byte budget.
+        // Pages sized for a large compound, and any that don't fit in the
+        // budget, are released so that a large message doesn't keep the tree's
+        // memory usage high. We always retain at least one page since every
+        // message needs one.
+        bool retain = page->node_capacity == MPACK_NODES_PER_PAGE
+            && (retained == 0 || retained_bytes + page_size <= MPACK_TREE_MAX_RETAINED_BYTES);
+
+        if (!retain) {
+            mpack_log("freeing page %p of %i nodes\n", (void*)page, (int)page->node_capacity);
+            *link = page->next;
+            MPACK_FREE(page);
+            continue;
+        }
+
+        ++retained;
+        retained_bytes += page_size;
+        page->next_free = parser->free_pages;
+        parser->free_pages = page;
+        link = &page->next;
+    }
+}
 #endif
 
 #ifdef MPACK_MALLOC
@@ -89,10 +192,18 @@ static bool mpack_tree_reserve_fill(mpack_tree_t* tree) {
             "there are already enough bytes! call mpack_tree_ensure() instead.");
     mpack_log("filling to reserve %i bytes\n", (int)bytes);
 
-    // if the necessary bytes would put us over the maximum tree
-    // size, fail right away.
+    // The current node's reservation is relative to the bytes of the current
+    // message that have already been consumed (including reservations for
+    // children of open compound nodes.) This is data_length minus
+    // possible_nodes_left; note that it is unaffected by any bytes that have
+    // been buffered beyond the current message, which is what made this go
+    // wrong before.
+    //
+    // If completing the current node would put the message over the maximum
+    // size, fail right away. A message of exactly max_size is valid.
+    size_t consumed = tree->data_length - tree->parser.possible_nodes_left;
     size_t length;
-    if (mpack_checked_add_z(&length, tree->data_length, bytes) || length > tree->max_size) {
+    if (mpack_checked_add_z(&length, consumed, bytes) || length > tree->max_size) {
         mpack_tree_flag_error(tree, mpack_error_too_big);
         return false;
     }
@@ -106,10 +217,20 @@ static bool mpack_tree_reserve_fill(mpack_tree_t* tree) {
         return false;
     }
 
-    // expand the buffer if needed
-    if (length > tree->buffer_capacity) {
+    // expand the buffer if needed. We only need room for the bytes that are
+    // not already buffered (bytes beyond possible_nodes_left), not for the
+    // entire reservation, since some of it may already be in the buffer.
+    size_t needed_capacity;
+    if (mpack_checked_add_z(&needed_capacity, tree->data_length,
+                bytes - tree->parser.possible_nodes_left))
+    {
+        mpack_tree_flag_error(tree, mpack_error_too_big);
+        return false;
+    }
+
+    if (needed_capacity > tree->buffer_capacity) {
         size_t new_capacity = (tree->buffer_capacity == 0) ? MPACK_BUFFER_SIZE : tree->buffer_capacity;
-        while (new_capacity < tree->data_length + bytes) {
+        while (new_capacity < needed_capacity) {
             if (mpack_checked_mul_z(&new_capacity, new_capacity, 2)) {
                 mpack_tree_flag_error(tree, mpack_error_too_big);
                 return false;
@@ -118,6 +239,12 @@ static bool mpack_tree_reserve_fill(mpack_tree_t* tree) {
         if (new_capacity > tree->max_size) {
             new_capacity = tree->max_size;
         }
+
+        // The buffer is capped at max_size, but more than that may already be
+        // buffered if the read function returned more bytes than we asked for.
+        // Grow by whatever is needed in that case.
+        if (new_capacity < needed_capacity)
+            new_capacity = needed_capacity;
 
         mpack_log("expanding buffer from %i to %i\n", (int)tree->buffer_capacity, (int)new_capacity);
 
@@ -159,6 +286,13 @@ static bool mpack_tree_reserve_fill(mpack_tree_t* tree) {
             mpack_log("not enough data.\n");
             return false;
         }
+
+        // Guard against a read function that claims to have written more bytes
+        // than we gave it room for. Counting bytes that aren't in the buffer
+        // would corrupt parsing, so treat it as having filled the buffer.
+        size_t room = tree->buffer_capacity - tree->data_length;
+        if (read > room)
+            read = room;
 
         mpack_log("read %" PRIu32 " more bytes\n", (uint32_t)read);
         tree->data_length += read;
@@ -281,9 +415,14 @@ static bool mpack_tree_parse_children(mpack_tree_t* tree, mpack_node_data_t* nod
         total *= 2;
     }
 
-    // Make sure we are under our total node limit
-    if (mpack_checked_add_z(&tree->node_count, tree->node_count, total)
-            || tree->node_count > tree->max_nodes)
+    // Make sure we are under our total node limit. We check this before
+    // reserving, but we only commit the count once the bytes are actually
+    // available. If we're parsing a non-blocking stream and run out of data
+    // here, this node will be parsed again from the start when more data
+    // arrives, so committing here would count its children twice.
+    size_t new_node_count;
+    if (mpack_checked_add_z(&new_node_count, tree->node_count, total)
+            || new_node_count > tree->max_nodes)
     {
         mpack_tree_flag_error(tree, mpack_error_too_big);
         return false;
@@ -293,6 +432,8 @@ static bool mpack_tree_parse_children(mpack_tree_t* tree, mpack_node_data_t* nod
     // sure there is enough data left.
     if (!mpack_tree_reserve_bytes(tree, total))
         return false;
+
+    tree->node_count = new_node_count;
 
     // If there are enough nodes left in the current page, no need to grow
     if (total <= parser->nodes_left) {
@@ -311,50 +452,34 @@ static bool mpack_tree_parse_children(mpack_tree_t* tree, mpack_node_data_t* nod
         }
 
         // Otherwise we need to grow, and the node's children need to be contiguous.
-        // This is a heuristic to decide whether we should waste the remaining space
-        // in the current page and start a new one, or give the children their
-        // own page. With a fraction of 1/8, this causes at most 12% additional
-        // waste. Note that reducing this too much causes less cache coherence and
-        // more malloc() overhead due to smaller allocations, so there's a tradeoff
-        // here. This heuristic could use some improvement, especially with custom
-        // page sizes.
-
+        // If the children fit in a regular page, we take a full-size page (from
+        // the reusable cache if possible) and continue filling it. This leaves
+        // some of the previous page unused, but the page is reused for the next
+        // message so there is no repeated allocation cost. Only a compound with
+        // more children than fit in a regular page gets a page sized exactly
+        // for its children.
         mpack_tree_page_t* page;
-
-        if (total > MPACK_NODES_PER_PAGE || parser->nodes_left > MPACK_NODES_PER_PAGE / 8) {
-            size_t page_size;
-            if (mpack_checked_mul_z(&page_size, sizeof(mpack_node_data_t), (total - 1))
-                    || mpack_checked_add_z(&page_size, page_size, sizeof(mpack_tree_page_t)))
-            {
-                mpack_tree_flag_error(tree, mpack_error_too_big);
+        if (total <= MPACK_NODES_PER_PAGE) {
+            page = mpack_tree_take_general_page(tree);
+            if (page == NULL)
                 return false;
-            }
-            page = (mpack_tree_page_t*)MPACK_MALLOC(page_size);
-            if (page == NULL) {
-                mpack_tree_flag_error(tree, mpack_error_memory);
-                return false;
-            }
-            mpack_log("allocated seperate page %p for %i children, %i left in page of %i total\n",
-                    (void*)page, (int)total, (int)parser->nodes_left, (int)MPACK_NODES_PER_PAGE);
-
-            node->value.children = page->nodes;
-
-        } else {
-            page = (mpack_tree_page_t*)MPACK_MALLOC(MPACK_PAGE_ALLOC_SIZE);
-            if (page == NULL) {
-                mpack_tree_flag_error(tree, mpack_error_memory);
-                return false;
-            }
             mpack_log("allocated new page %p for %i children, wasting %i in page of %i total\n",
                     (void*)page, (int)total, (int)parser->nodes_left, (int)MPACK_NODES_PER_PAGE);
 
             node->value.children = page->nodes;
             parser->nodes = page->nodes + total;
             parser->nodes_left = MPACK_NODES_PER_PAGE - total;
-        }
 
-        page->next = tree->next;
-        tree->next = page;
+        } else {
+            mpack_log("allocating seperate page for %i children, %i left in page of %i total\n",
+                    (int)total, (int)parser->nodes_left, (int)MPACK_NODES_PER_PAGE);
+
+            page = mpack_tree_alloc_page(tree, total);
+            if (page == NULL)
+                return false;
+
+            node->value.children = page->nodes;
+        }
 
         #else
         // We can't grow if we don't have an allocator
@@ -838,6 +963,7 @@ static void mpack_tree_cleanup(mpack_tree_t* tree) {
         tree->parser.stack = NULL;
         tree->parser.stack_owned = false;
     }
+    tree->parser.free_pages = NULL;
 
     mpack_tree_page_t* page = tree->next;
     while (page != NULL) {
@@ -858,8 +984,14 @@ static bool mpack_tree_parse_start(mpack_tree_t* tree) {
     mpack_assert(parser->state != mpack_tree_parse_state_in_progress,
             "previous parsing was not finished!");
 
-    if (parser->state == mpack_tree_parse_state_parsed)
-        mpack_tree_cleanup(tree);
+    if (parser->state == mpack_tree_parse_state_parsed) {
+        // The previous message is done. Make its pages available for reuse so
+        // that the next message doesn't have to allocate, while releasing any
+        // pages that are too large or that we don't want to retain.
+        #ifdef MPACK_MALLOC
+        mpack_tree_prepare_pages(tree);
+        #endif
+    }
 
     mpack_log("starting parse\n");
     tree->parser.state = mpack_tree_parse_state_in_progress;
@@ -901,22 +1033,26 @@ static bool mpack_tree_parse_start(mpack_tree_t* tree) {
     tree->node_count = 1;
 
     #ifdef MPACK_MALLOC
-    parser->stack = parser->stack_local;
-    parser->stack_owned = false;
-    parser->stack_capacity = sizeof(parser->stack_local) / sizeof(*parser->stack_local);
+    // Keep a grown parsing stack between messages so that deeply nested
+    // messages don't allocate a new stack on every message. Only fall back to
+    // the inline stack if we don't have a heap one.
+    if (!parser->stack_owned) {
+        parser->stack = parser->stack_local;
+        parser->stack_capacity = sizeof(parser->stack_local) / sizeof(*parser->stack_local);
+    }
 
     if (tree->pool == NULL) {
 
-        // allocate first page
-        mpack_tree_page_t* page = (mpack_tree_page_t*)MPACK_MALLOC(MPACK_PAGE_ALLOC_SIZE);
+        // allocate (or reuse) the first page. The page is already linked into
+        // the tree's page list (whether newly allocated or reused.)
+        mpack_tree_page_t* page = mpack_tree_take_general_page(tree);
         mpack_log("allocated initial page %p of size %i count %i\n",
                 (void*)page, (int)MPACK_PAGE_ALLOC_SIZE, (int)MPACK_NODES_PER_PAGE);
         if (page == NULL) {
-            tree->error = mpack_error_memory;
+            if (mpack_tree_error(tree) == mpack_ok)
+                tree->error = mpack_error_memory;
             return false;
         }
-        page->next = NULL;
-        tree->next = page;
 
         parser->nodes = page->nodes;
         parser->nodes_left = MPACK_NODES_PER_PAGE;
@@ -1018,6 +1154,9 @@ static void mpack_tree_init_clear(mpack_tree_t* tree) {
     tree->missing_node.type = mpack_type_missing;
     tree->max_size = SIZE_MAX;
     tree->max_nodes = SIZE_MAX;
+    #ifdef MPACK_MALLOC
+    tree->parser.free_pages = NULL;
+    #endif
 }
 
 #ifdef MPACK_MALLOC
