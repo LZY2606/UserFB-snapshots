@@ -565,3 +565,172 @@ func TestConsistentConcurrentAccess(t *testing.T) {
 		t.Fatalf("Expected seed.olric, Got: %s", members[0].String())
 	}
 }
+
+// partitionTable returns the owner name of every partition, or "" when a
+// partition has none.
+func partitionTable(c *Consistent, partitionCount int) []string {
+	res := make([]string, partitionCount)
+	for partID := range res {
+		if owner := c.GetPartitionOwner(partID); owner != nil {
+			res[partID] = owner.String()
+		}
+	}
+	return res
+}
+
+// tableDiff reports how many partitions of a and b have different owners.
+func tableDiff(a, b []string) int {
+	diff := 0
+	for i := range a {
+		if a[i] != b[i] {
+			diff++
+		}
+	}
+	return diff
+}
+
+// The partition table must be a function of the member set only. Rings that saw
+// the same members join and leave in different orders must agree with each
+// other and with a ring built directly from those members.
+func TestConsistentTableIsIndependentOfMemberOrder(t *testing.T) {
+	cfg := Config{PartitionCount: 4099, ReplicationFactor: 20, Load: 1.25, Hasher: hasher{}}
+	const n = 60
+	all := make([]Member, n)
+	for i := range all {
+		all[i] = testMember(fmt.Sprintf("node%d.olric", i))
+	}
+
+	fresh := New(all, cfg)
+	want := partitionTable(fresh, cfg.PartitionCount)
+
+	// Forward and backward order of one-by-one joins.
+	for _, backward := range []bool{false, true} {
+		c := New(nil, cfg)
+		for k := 0; k < n; k++ {
+			i := k
+			if backward {
+				i = n - 1 - k
+			}
+			c.Add(all[i])
+		}
+		if d := tableDiff(want, partitionTable(c, cfg.PartitionCount)); d != 0 {
+			t.Fatalf("backward=%t: adds disagree with New on %d partitions", backward, d)
+		}
+	}
+
+	// A larger ring shrinks back to the same set.
+	c := New(all, cfg)
+	for i := 0; i < n; i++ {
+		c.Add(testMember(fmt.Sprintf("extra%d.olric", i)))
+	}
+	for i := 0; i < n; i++ {
+		c.Remove(fmt.Sprintf("extra%d.olric", i))
+	}
+	if d := tableDiff(want, partitionTable(c, cfg.PartitionCount)); d != 0 {
+		t.Fatalf("removes disagree with New on %d partitions", d)
+	}
+
+	// A rolling restart: every member leaves and comes back, one at a time.
+	c = New(all, cfg)
+	for round := 0; round < 2; round++ {
+		for i := 0; i < n; i++ {
+			c.Remove(all[i].String())
+			c.Add(all[i])
+		}
+	}
+	if d := tableDiff(want, partitionTable(c, cfg.PartitionCount)); d != 0 {
+		t.Fatalf("rolling restart disagrees with New on %d partitions", d)
+	}
+}
+
+// No change may push a member over the average load, no matter how many changes
+// came before it. LoadDistribution must agree with the table.
+func TestConsistentLoadBoundAfterChanges(t *testing.T) {
+	cfg := Config{PartitionCount: 4099, ReplicationFactor: 20, Load: 1.25, Hasher: hasher{}}
+	const n = 60
+	all := make([]Member, n)
+	for i := range all {
+		all[i] = testMember(fmt.Sprintf("node%d.olric", i))
+	}
+
+	c := New(all[:24], cfg)
+	check := func(what string) {
+		t.Helper()
+		avg := c.AverageLoad()
+		counts := make(map[string]float64)
+		for partID := 0; partID < cfg.PartitionCount; partID++ {
+			if owner := c.GetPartitionOwner(partID); owner != nil {
+				counts[owner.String()]++
+			}
+		}
+		loads := c.LoadDistribution()
+		if len(loads) != len(counts) {
+			t.Fatalf("%s: LoadDistribution lists %d members, the table has %d", what, len(loads), len(counts))
+		}
+		for member, load := range loads {
+			if counts[member] != load {
+				t.Fatalf("%s: %s load is %f, the table says %f", what, member, load, counts[member])
+			}
+			if load > avg {
+				t.Fatalf("%s: %s has %f partitions, above AverageLoad %f", what, member, load, avg)
+			}
+		}
+	}
+
+	check("start")
+	for _, member := range all[24:] {
+		c.Add(member)
+		check("scale out")
+	}
+	for round := 0; round < 2; round++ {
+		for _, member := range all {
+			c.Remove(member.String())
+			c.Add(member)
+			check("rolling restart")
+		}
+	}
+}
+
+// LocateKey must never return nil while at least one member exists, even when
+// members are added and removed concurrently.
+func TestConsistentLocateKeyNeverNilWithMembers(t *testing.T) {
+	cfg := newConfig()
+	c := New([]Member{testMember("seed.olric")}, cfg)
+
+	var writers, readers sync.WaitGroup
+	stop := make(chan struct{})
+
+	for w := 0; w < 4; w++ {
+		writers.Add(1)
+		go func(w int) {
+			defer writers.Done()
+			for i := 0; i < 100; i++ {
+				name := fmt.Sprintf("w%d-node%d.olric", w, i%5)
+				c.Add(testMember(name))
+				c.Remove(name)
+			}
+		}(w)
+	}
+	for r := 0; r < 4; r++ {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			key := []byte("Olric")
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if c.LocateKey(key) == nil {
+					t.Error("LocateKey returned nil while a member exists")
+					return
+				}
+			}
+		}()
+	}
+
+	writers.Wait()
+	close(stop)
+	readers.Wait()
+}

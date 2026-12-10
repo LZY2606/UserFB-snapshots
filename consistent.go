@@ -112,6 +112,15 @@ type Config struct {
 }
 
 // Consistent holds the information about the members of the consistent hash circle.
+//
+// The partition table is a function of the current member set alone, not of the
+// order in which members joined or left. Add and Remove rebuild the table with
+// the same bounded-load pass that New runs, so a ring that has seen churn ends
+// up with the table New would build for the same members.
+//
+// The fields below the maps are scratch state for that pass. They are allocated
+// once and reused, so a membership change does not build a new table in the
+// heap.
 type Consistent struct {
 	mu sync.RWMutex
 
@@ -119,10 +128,43 @@ type Consistent struct {
 	hasher         Hasher
 	sortedSet      []uint64
 	partitionCount uint64
-	loads          map[string]float64
 	members        map[string]Member
-	partitions     map[int]Member
 	ring           map[uint64]Member
+
+	// sortedOwner runs parallel to sortedSet and holds the index of the member
+	// that owns each ring position. Equal hashes are merged into one position;
+	// the member with the greater name owns it, which keeps the ring a function
+	// of the member set.
+	sortedOwner []int32
+	ringBufH    []uint64 // scratch space for ringInsert and ringRemove
+	ringBufO    []int32
+
+	// replicaHashes holds the ring hashes of every member, in member index
+	// order. Remove reads them instead of hashing the replica keys again. The
+	// index of a removed member is reused by the next Add, so the slice stays
+	// as long as the largest member set the ring ever held.
+	replicaHashes []uint64
+	replicaSlots  int     // replicaHashes[i*replicaSlots+j] is replica j of member i
+	freeIdx       []int32 // member indexes that a Remove freed
+
+	// partHashes is the hash of every partition key, computed once in New.
+	// partOrder sorts the partition ids by that hash, so the ring is walked
+	// once per pass instead of once per partition. partStart is the ring
+	// position a partition starts its search from, and partStartOwner the
+	// member that owns that position.
+	partHashes     []uint64
+	partOrder      []int32
+	partStart      []int32
+	partStartOwner []int32
+	partitions     []int32 // owner member index of every partition, -1 if none
+
+	memberIdx     map[string]int32 // member name to index in memberByIndex
+	memberByIndex []Member         // member index to member; nil after Remove
+	memberNames   []string
+	loadCounts    []int32 // partitions owned, per member index
+	posHead       []int32 // per member index: first ring position it owns
+	posNext       []int32 // per ring position: next position of the same member
+	dsu           []int32 // successor with deletes over ring positions
 }
 
 // New creates and returns a new Consistent object.
@@ -145,18 +187,55 @@ func New(members []Member, config Config) *Consistent {
 
 	c := &Consistent{
 		config:         config,
-		members:        make(map[string]Member),
+		members:        make(map[string]Member, len(members)),
+		memberIdx:      make(map[string]int32, len(members)),
+		ring:           make(map[uint64]Member, len(members)*config.ReplicationFactor),
 		partitionCount: uint64(config.PartitionCount),
-		ring:           make(map[uint64]Member),
 	}
 
 	c.hasher = config.Hasher
+
+	p := config.PartitionCount
+	c.partitions = make([]int32, p)
+	c.partHashes = make([]uint64, p)
+	c.partOrder = make([]int32, p)
+	c.partStart = make([]int32, p)
+	c.partStartOwner = make([]int32, p)
+	bs := make([]byte, 8)
+	for partID := 0; partID < p; partID++ {
+		binary.LittleEndian.PutUint64(bs, uint64(partID))
+		c.partHashes[partID] = c.hasher.Sum64(bs)
+		c.partOrder[partID] = int32(partID)
+		c.partitions[partID] = -1
+	}
+	// Partitions are assigned in ascending id order, like the original
+	// distribution loop. The sort only arranges their hashes so the ring is
+	// walked once instead of once per partition. Equal hashes fall back to id
+	// order to keep that assignment order.
+	sort.Slice(c.partOrder, func(i, j int) bool {
+		a, b := c.partOrder[i], c.partOrder[j]
+		if c.partHashes[a] == c.partHashes[b] {
+			return a < b
+		}
+		return c.partHashes[a] < c.partHashes[b]
+	})
+
+	ringLen := len(members) * config.ReplicationFactor
+	c.sortedSet = make([]uint64, 0, ringLen)
+	c.sortedOwner = make([]int32, 0, ringLen)
+	c.ringBufH = make([]uint64, 0, ringLen)
+	c.ringBufO = make([]int32, 0, ringLen)
+	c.replicaSlots = config.ReplicationFactor
+	c.replicaHashes = make([]uint64, 0, ringLen)
+	c.memberByIndex = make([]Member, 0, len(members))
+	c.memberNames = make([]string, 0, len(members))
+	c.loadCounts = make([]int32, 0, len(members))
+	c.posHead = make([]int32, 0, len(members))
+
 	for _, member := range members {
 		c.add(member)
 	}
-	if len(members) != 0 {
-		c.distributePartitions()
-	}
+	c.rebuildPartitions()
 	return c
 }
 
@@ -190,50 +269,151 @@ func (c *Consistent) averageLoad() float64 {
 	return math.Ceil(avgLoad)
 }
 
-func (c *Consistent) distributeWithLoad(partID, idx int, partitions map[int]Member, loads map[string]float64) {
+// dsuFind returns the first ring position at or after x that can take a
+// partition. n means that every position in that range belongs to a full
+// member.
+func (c *Consistent) dsuFind(x int32) int32 {
+	for c.dsu[x] != x {
+		c.dsu[x] = c.dsu[c.dsu[x]]
+		x = c.dsu[x]
+	}
+	return x
+}
+
+// retire drops every ring position of a member that reached the average load.
+// Those positions never become free again, so the partition search skips them
+// with a successor structure instead of walking them.
+func (c *Consistent) retire(mid int32) {
+	for idx := c.posHead[mid]; idx >= 0; idx = c.posNext[idx] {
+		c.dsu[idx] = idx + 1
+	}
+}
+
+// rebuildPartitions distributes every partition over the current members with
+// the bounded-load algorithm New uses. The table depends only on the member set
+// and on their virtual nodes, so it does not matter in which order members
+// joined or left.
+func (c *Consistent) rebuildPartitions() {
+	p := len(c.partitions)
+	n := len(c.sortedSet)
+
+	if len(c.members) == 0 || n == 0 {
+		c.emptyPartitions()
+		return
+	}
+
 	avgLoad := c.averageLoad()
-	var count int
-	for {
-		count++
-		if count > len(c.sortedSet) {
-			// We checked all positions on the ring. None of them has free space.
-			// User needs to decrease the partition count, increase the member count
-			// or increase the load factor.
-			panic("not enough room to distribute partitions")
+	if avgLoad < 1 {
+		// No member can take even one partition.
+		panic("not enough room to distribute partitions")
+	}
+	limit := int32(avgLoad) // avgLoad is the ceiling, so it is a whole number
+
+	// Reset the load counts.
+	c.loadCounts = c.loadCounts[:len(c.memberByIndex)]
+	for i := range c.loadCounts {
+		c.loadCounts[i] = 0
+	}
+
+	// Link the ring positions of every member, so a full member can retire all
+	// of its positions at once.
+	if cap(c.posHead) < len(c.memberByIndex) {
+		c.posHead = make([]int32, 2*len(c.memberByIndex))
+	}
+	c.posHead = c.posHead[:len(c.memberByIndex)]
+	for i := range c.posHead {
+		c.posHead[i] = -1
+	}
+	if cap(c.posNext) < n {
+		c.posNext = make([]int32, 2*n)
+	}
+	c.posNext = c.posNext[:0]
+	for i := 0; i < n; i++ {
+		mid := c.sortedOwner[i]
+		// Prepend this position to its member's list.
+		c.posNext = append(c.posNext, c.posHead[mid])
+		c.posHead[mid] = int32(i)
+	}
+
+	// Every position starts out free. n is the sentinel that means "no free
+	// position left".
+	if cap(c.dsu) < n+1 {
+		c.dsu = make([]int32, 2*n+2)
+	}
+	c.dsu = c.dsu[:n+1]
+	for i := 0; i <= n; i++ {
+		c.dsu[i] = int32(i)
+	}
+
+	// Find the ring position every partition starts its search from: the first
+	// position whose hash is greater than or equal to the partition's own, or
+	// the first position when there is none. Both lists are sorted by hash, so
+	// one merge finds them all.
+	j := 0
+	for i := 0; i < n && j < p; i++ {
+		h := c.sortedSet[i]
+		owner := c.sortedOwner[i]
+		for j < p && c.partHashes[c.partOrder[j]] <= h {
+			id := c.partOrder[j]
+			c.partStart[id] = int32(i)
+			c.partStartOwner[id] = owner
+			j++
 		}
-		i := c.sortedSet[idx]
-		member := c.ring[i]
-		load := loads[member.String()]
-		if load+1 <= avgLoad {
-			partitions[partID] = member
-			loads[member.String()]++
-			return
+	}
+	for ; j < p; j++ {
+		id := c.partOrder[j]
+		c.partStart[id] = 0
+		c.partStartOwner[id] = c.sortedOwner[0]
+	}
+
+	// Assign in ascending partition id order, like the original distribution
+	// loop. Which partition is pushed to another member when a member fills up
+	// depends on this order.
+	//
+	// While the member at a partition's starting position is below the limit,
+	// the position is free: a position is retired only when its member reaches
+	// the limit. Most partitions take this fast path.
+	parts, starts, counts := c.partitions, c.partStartOwner, c.loadCounts
+	for partID := 0; partID < p; partID++ {
+		mid := starts[partID]
+		if counts[mid] < limit {
+			parts[partID] = mid
+			counts[mid]++
+			if counts[mid] == limit {
+				c.retire(mid)
+			}
+			continue
 		}
-		idx++
-		if idx >= len(c.sortedSet) {
-			idx = 0
+		// The owner of the starting position is full. Take the first position
+		// after it that still has room, wrapping around once.
+		pos := c.dsuFind(c.partStart[partID])
+		if pos == int32(n) {
+			pos = c.dsuFind(0)
+			if pos == int32(n) {
+				// We checked all positions on the ring. None of them has free
+				// space. User needs to decrease the partition count, increase
+				// the member count or increase the load factor.
+				panic("not enough room to distribute partitions")
+			}
+		}
+		mid = c.sortedOwner[pos]
+		parts[partID] = mid
+		counts[mid]++
+		if counts[mid] == limit {
+			c.retire(mid)
 		}
 	}
 }
 
-func (c *Consistent) distributePartitions() {
-	loads := make(map[string]float64)
-	partitions := make(map[int]Member)
-
-	bs := make([]byte, 8)
-	for partID := uint64(0); partID < c.partitionCount; partID++ {
-		binary.LittleEndian.PutUint64(bs, partID)
-		key := c.hasher.Sum64(bs)
-		idx := sort.Search(len(c.sortedSet), func(i int) bool {
-			return c.sortedSet[i] >= key
-		})
-		if idx >= len(c.sortedSet) {
-			idx = 0
-		}
-		c.distributeWithLoad(int(partID), idx, partitions, loads)
+// emptyPartitions clears the table. It is used when no member can own a
+// partition.
+func (c *Consistent) emptyPartitions() {
+	for i := range c.partitions {
+		c.partitions[i] = -1
 	}
-	c.partitions = partitions
-	c.loads = loads
+	for i := range c.loadCounts {
+		c.loadCounts[i] = 0
+	}
 }
 
 // DefaultReplicaKey builds the ring key of a virtual node. The index comes first,
@@ -243,19 +423,142 @@ func DefaultReplicaKey(name string, idx int) []byte {
 	return []byte(fmt.Sprintf("%d:%s", idx, name))
 }
 
-func (c *Consistent) add(member Member) {
-	for i := 0; i < c.config.ReplicationFactor; i++ {
-		key := c.config.ReplicaKey(member.String(), i)
-		h := c.hasher.Sum64(key)
-		c.ring[h] = member
-		c.sortedSet = append(c.sortedSet, h)
+// ringRoom makes sure both ring scratch buffers hold need entries without
+// allocating.
+func (c *Consistent) ringRoom(need int) {
+	if cap(c.ringBufH) >= need {
+		return
 	}
-	// sort hashes ascendingly
-	sort.Slice(c.sortedSet, func(i int, j int) bool {
-		return c.sortedSet[i] < c.sortedSet[j]
-	})
+	// The buffer that becomes the ring next is the buffer the previous call
+	// left behind, and the call after this one needs one more entry. Allocate
+	// room for both, so a run of changes reuses its memory.
+	c.ringBufH = make([]uint64, 0, 2*need)
+	c.ringBufO = make([]int32, 0, 2*need)
+}
+
+// ringInsert merges the virtual nodes of a member into the sorted ring. hashes
+// is sorted and may contain equal values.
+func (c *Consistent) ringInsert(hashes []uint64, owner int32) {
+	n := len(c.sortedSet)
+	c.ringRoom(n + len(hashes))
+	hbuf := c.ringBufH[:0]
+	obuf := c.ringBufO[:0]
+
+	i, j := 0, 0
+	for i < n || j < len(hashes) {
+		switch {
+		case j == len(hashes) || (i < n && c.sortedSet[i] < hashes[j]):
+			// A position that only the existing ring has.
+			hbuf = append(hbuf, c.sortedSet[i])
+			obuf = append(obuf, c.sortedOwner[i])
+			i++
+		case i == n || hashes[j] < c.sortedSet[i]:
+			// A new position. Equal hashes of one member collapse into it.
+			h := hashes[j]
+			for j < len(hashes) && hashes[j] == h {
+				j++
+			}
+			hbuf = append(hbuf, h)
+			obuf = append(obuf, owner)
+			c.ring[h] = c.memberByIndex[owner]
+		default:
+			// The ring already has this hash. Keep as many positions as the ring
+			// and the new member had together, so no virtual node is lost. All
+			// of them belong to one member.
+			h := hashes[j]
+			win := c.sortedOwner[i]
+			var have, added int
+			for i < n && c.sortedSet[i] == h {
+				i++
+				have++
+			}
+			for j < len(hashes) && hashes[j] == h {
+				j++
+				added++
+			}
+			if win != owner {
+				// The greater name owns a shared position. This keeps the ring a
+				// function of the member set instead of of the call order.
+				if c.memberNames[win] < c.memberNames[owner] {
+					win = owner
+				}
+			}
+			for k := 0; k < have+added; k++ {
+				hbuf = append(hbuf, h)
+				obuf = append(obuf, win)
+			}
+			c.ring[h] = c.memberByIndex[win]
+		}
+	}
+	c.sortedSet, c.ringBufH = hbuf, c.sortedSet[:0]
+	c.sortedOwner, c.ringBufO = obuf, c.sortedOwner[:0]
+}
+
+// ringRemove drops the virtual nodes of a member. A position of the departing
+// member is dropped, or handed to the live member that shares it. Positions of
+// the other members keep their place, so the ring stays sorted.
+func (c *Consistent) ringRemove(owner int32) {
+	n := len(c.sortedSet)
+	c.ringRoom(n)
+	hbuf := c.ringBufH[:0]
+	obuf := c.ringBufO[:0]
+	for i := 0; i < n; i++ {
+		h := c.sortedSet[i]
+		o := c.sortedOwner[i]
+		if o == owner {
+			// This position belongs to the departing member. When the ring map
+			// still holds a live member for it, that member takes it over.
+			if winner, ok := c.ring[h]; ok {
+				if idx, ok := c.memberIdx[winner.String()]; ok {
+					hbuf = append(hbuf, h)
+					obuf = append(obuf, idx)
+				}
+			}
+			continue
+		}
+		hbuf = append(hbuf, h)
+		obuf = append(obuf, o)
+	}
+	c.sortedSet, c.ringBufH = hbuf, c.sortedSet[:0]
+	c.sortedOwner, c.ringBufO = obuf, c.sortedOwner[:0]
+}
+
+func (c *Consistent) add(member Member) {
+	name := member.String()
+	var idx int32
+	if n := len(c.freeIdx); n > 0 {
+		// Take the index a removed member left behind, so the member lists do
+		// not grow over a long run of changes.
+		idx = c.freeIdx[n-1]
+		c.freeIdx = c.freeIdx[:n-1]
+		c.memberByIndex[idx] = member
+		c.memberNames[idx] = name
+		c.loadCounts[idx] = 0
+		c.posHead[idx] = -1
+	} else {
+		idx = int32(len(c.memberByIndex))
+		c.memberByIndex = append(c.memberByIndex, member)
+		c.memberNames = append(c.memberNames, name)
+		c.loadCounts = append(c.loadCounts, 0)
+		c.posHead = append(c.posHead, -1)
+	}
+	c.memberIdx[name] = idx
 	// Storing member at this map is useful to find backup members of a partition.
-	c.members[member.String()] = member
+	c.members[name] = member
+
+	rep := int(c.replicaSlots)
+	off := int(idx) * rep
+	if off+rep > len(c.replicaHashes) {
+		c.replicaHashes = append(c.replicaHashes, make([]uint64, off+rep-len(c.replicaHashes))...)
+	}
+	hashes := c.replicaHashes[off : off+rep]
+	for i := range hashes {
+		hashes[i] = c.hasher.Sum64(c.config.ReplicaKey(name, i))
+	}
+	sort.Slice(hashes, func(i, j int) bool {
+		return hashes[i] < hashes[j]
+	})
+	c.ringInsert(hashes, idx)
 }
 
 // Add adds a new member to the consistent hash circle.
@@ -268,50 +571,7 @@ func (c *Consistent) Add(member Member) {
 		return
 	}
 	c.add(member)
-	if len(c.members) == 1 {
-		c.distributePartitions()
-		return
-	}
-	c.claimPartitions(member)
-}
-
-// claimPartitions moves to the new member the partitions that hash onto its
-// virtual nodes, as long as the member stays under the average load. Other
-// partitions keep their owners, so a join only relocates what it has to.
-func (c *Consistent) claimPartitions(member Member) {
-	avgLoad := c.averageLoad()
-	name := member.String()
-	bs := make([]byte, 8)
-	for partID := uint64(0); partID < c.partitionCount; partID++ {
-		if c.loads[name]+1 > avgLoad {
-			break
-		}
-		binary.LittleEndian.PutUint64(bs, partID)
-		key := c.hasher.Sum64(bs)
-		idx := sort.Search(len(c.sortedSet), func(i int) bool {
-			return c.sortedSet[i] >= key
-		})
-		if idx >= len(c.sortedSet) {
-			idx = 0
-		}
-		if c.ring[c.sortedSet[idx]].String() != name {
-			continue
-		}
-		if old, ok := c.partitions[int(partID)]; ok {
-			c.loads[old.String()]--
-		}
-		c.partitions[int(partID)] = member
-		c.loads[name]++
-	}
-}
-
-func (c *Consistent) delSlice(val uint64) {
-	for i := 0; i < len(c.sortedSet); i++ {
-		if c.sortedSet[i] == val {
-			c.sortedSet = append(c.sortedSet[:i], c.sortedSet[i+1:]...)
-			break
-		}
-	}
+	c.rebuildPartitions()
 }
 
 // Remove removes a member from the consistent hash circle.
@@ -319,57 +579,42 @@ func (c *Consistent) Remove(name string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if _, ok := c.members[name]; !ok {
+	idx, ok := c.memberIdx[name]
+	if !ok {
 		// There is no member with that name. Quit immediately.
 		return
 	}
 
-	for i := 0; i < c.config.ReplicationFactor; i++ {
-		key := c.config.ReplicaKey(name, i)
-		h := c.hasher.Sum64(key)
-		delete(c.ring, h)
-		c.delSlice(h)
+	rep := int32(c.replicaSlots)
+	off := idx * rep
+	for _, h := range c.replicaHashes[off : off+rep] {
+		if owner, ok := c.ring[h]; ok && owner.String() == name {
+			delete(c.ring, h)
+		}
 	}
+	c.ringRemove(idx)
 	delete(c.members, name)
-	if len(c.members) == 0 {
-		// consistent hash ring is empty now. Reset the partition table.
-		c.partitions = make(map[int]Member)
-		return
-	}
-	c.releasePartitions(name)
+	delete(c.memberIdx, name)
+	c.memberByIndex[idx] = nil
+	c.memberNames[idx] = ""
+	c.freeIdx = append(c.freeIdx, idx)
+
+	c.rebuildPartitions()
 }
 
-// releasePartitions hands the partitions of a departed member to the next
-// members on the ring. Partitions of the remaining members are not touched.
-func (c *Consistent) releasePartitions(name string) {
-	delete(c.loads, name)
-	bs := make([]byte, 8)
-	for partID := uint64(0); partID < c.partitionCount; partID++ {
-		owner, ok := c.partitions[int(partID)]
-		if ok && owner.String() != name {
-			continue
-		}
-		binary.LittleEndian.PutUint64(bs, partID)
-		key := c.hasher.Sum64(bs)
-		idx := sort.Search(len(c.sortedSet), func(i int) bool {
-			return c.sortedSet[i] >= key
-		})
-		if idx >= len(c.sortedSet) {
-			idx = 0
-		}
-		c.distributeWithLoad(int(partID), idx, c.partitions, c.loads)
-	}
-}
-
-// LoadDistribution exposes load distribution of members.
+// LoadDistribution exposes load distribution of members. The value of a member
+// is the number of partitions it owns.
 func (c *Consistent) LoadDistribution() map[string]float64 {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
 	// Create a thread-safe copy
 	res := make(map[string]float64)
-	for member, load := range c.loads {
-		res[member] = load
+	for idx, member := range c.memberByIndex {
+		if member == nil || c.loadCounts[idx] == 0 {
+			continue
+		}
+		res[member.String()] = float64(c.loadCounts[idx])
 	}
 	return res
 }
@@ -390,12 +635,15 @@ func (c *Consistent) GetPartitionOwner(partID int) Member {
 
 // getPartitionOwner returns the owner of the given partition. It's not thread-safe.
 func (c *Consistent) getPartitionOwner(partID int) Member {
-	member, ok := c.partitions[partID]
-	if !ok {
+	if partID < 0 || partID >= len(c.partitions) {
+		return nil
+	}
+	idx := c.partitions[partID]
+	if idx < 0 {
 		return nil
 	}
 	// Create a thread-safe copy of member and return it.
-	return member
+	return c.memberByIndex[idx]
 }
 
 // LocateKey finds a home for the given key.
