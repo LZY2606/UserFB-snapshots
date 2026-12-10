@@ -31,10 +31,9 @@ type internalStats struct {
 	inboundFirstSequenceNumber       int64
 	inboundHighestSequenceNumber     int64
 
-	inboundLastArrivalInitialized bool
-	inboundLastArrival            time.Time
-	inboundLastArrivalRTP         uint32
-	inboundLastTransit            int
+	// inboundJitter is the RFC 3550 arrival-interval jitter tracker for the
+	// inbound stream.
+	inboundJitter rtpJitter
 
 	remoteInboundFirstSequenceNumberInitialized bool
 	remoteInboundFirstSequenceNumber            int64
@@ -93,6 +92,10 @@ type recorder struct {
 	maxLastSenderReports          int
 	maxLastReceiverReferenceTimes int
 
+	// inboundHeader is a scratch RTP header reused while parsing incoming
+	// packets that carry no attributes. It is only touched while holding ms.
+	inboundHeader rtp.Header
+
 	latestStats *internalStats
 	ms          *sync.Mutex // Locks latestStats
 	state       uint32
@@ -126,11 +129,17 @@ func (r *recorder) GetStats() Stats {
 	}
 }
 
-func (r *recorder) recordIncomingRTP(latestStats internalStats, incoming *incomingRTP) internalStats {
-	if incoming.header.SSRC != r.ssrc {
+func (r *recorder) recordIncomingRTP(
+	latestStats internalStats,
+	ts time.Time,
+	header *rtp.Header,
+	payloadLen int,
+	paddingLen int,
+) internalStats {
+	if header.SSRC != r.ssrc {
 		return latestStats
 	}
-	sequenceNumber := latestStats.inboundSequencerNumber.Unwrap(incoming.header.SequenceNumber)
+	sequenceNumber := latestStats.inboundSequencerNumber.Unwrap(header.SequenceNumber)
 	if !latestStats.inboundSequenceNumberInitialized {
 		latestStats.inboundFirstSequenceNumber = sequenceNumber
 		latestStats.inboundSequenceNumberInitialized = true
@@ -145,28 +154,14 @@ func (r *recorder) recordIncomingRTP(latestStats internalStats, incoming *incomi
 	latestStats.InboundRTPStreamStats.PacketsLost = expectedPackets -
 		int64(latestStats.InboundRTPStreamStats.PacketsReceived)
 
-	if !latestStats.inboundLastArrivalInitialized {
-		latestStats.inboundLastArrival = incoming.ts
-		latestStats.inboundLastArrivalRTP = incoming.header.Timestamp
-		latestStats.inboundLastArrivalInitialized = true
-	} else {
-		rtpUnitsSinceLastArrival := incoming.ts.Sub(latestStats.inboundLastArrival).Seconds() * r.clockRate
-		arrival := latestStats.inboundLastArrivalRTP + uint32(rtpUnitsSinceLastArrival)
-		transit := int(arrival) - int(incoming.header.Timestamp)
-		d := transit - latestStats.inboundLastTransit
-		if d < 0 {
-			d = -d
-		}
-		dSec := float64(d) / r.clockRate
-		latestStats.inboundLastTransit = transit
-		latestStats.InboundRTPStreamStats.Jitter += (1.0 / 16.0) * (dSec - latestStats.InboundRTPStreamStats.Jitter)
-		latestStats.inboundLastArrival = incoming.ts
-		latestStats.inboundLastArrivalRTP = incoming.header.Timestamp
-	}
+	// RFC 3550 arrival-interval jitter over consecutively received packets.
+	latestStats.InboundRTPStreamStats.Jitter = latestStats.inboundJitter.observe(
+		ts, header.Timestamp, r.clockRate,
+	)
 
-	latestStats.LastPacketReceivedTimestamp = incoming.ts
-	latestStats.HeaderBytesReceived += uint64(incoming.header.MarshalSize() + incoming.paddingLen) //nolint:gosec // G115
-	latestStats.BytesReceived += uint64(incoming.payloadLen)                                       //nolint:gosec // G115
+	latestStats.LastPacketReceivedTimestamp = ts
+	latestStats.HeaderBytesReceived += uint64(header.MarshalSize() + paddingLen) //nolint:gosec // G115
+	latestStats.BytesReceived += uint64(payloadLen)                              //nolint:gosec // G115
 
 	return latestStats
 }
@@ -358,30 +353,44 @@ func (r *recorder) QueueIncomingRTP(ts time.Time, buf []byte, attr interceptor.A
 	if atomic.LoadUint32(&r.state) != recorderRunning {
 		return
 	}
-	if attr == nil {
-		attr = make(interceptor.Attributes)
-	}
-	header, err := attr.GetRTPHeader(buf)
-	if err != nil {
-		r.logger.Warnf("failed to get RTP Header, skipping incoming RTP packet in stats calculation: %v", err)
 
-		return
+	r.ms.Lock()
+	defer r.ms.Unlock()
+
+	var header *rtp.Header
+	if attr != nil {
+		parsed, err := attr.GetRTPHeader(buf)
+		if err != nil {
+			r.logger.Warnf("failed to get RTP Header, skipping incoming RTP packet in stats calculation: %v", err)
+
+			return
+		}
+		header = parsed
+	} else {
+		// Parse into the recorder's reusable scratch header. Header.Unmarshal
+		// reslices its CSRC/Extensions backing arrays, so a stream with a
+		// fixed header shape performs no per-packet heap allocation here.
+		if _, err := r.inboundHeader.Unmarshal(buf); err != nil {
+			r.logger.Warnf("failed to get RTP Header, skipping incoming RTP packet in stats calculation: %v", err)
+
+			return
+		}
+		header = &r.inboundHeader
 	}
-	hdr := header.Clone()
-	payloadLen := len(buf) - hdr.MarshalSize()
+
+	payloadLen := len(buf) - header.MarshalSize()
 	paddingLen := 0
-	if hdr.Padding && payloadLen > 0 {
+	if header.Padding && payloadLen > 0 {
 		paddingLen = min(int(buf[len(buf)-1]), payloadLen)
 	}
-	r.ms.Lock()
-	*r.latestStats = r.recordIncomingRTP(*r.latestStats, &incomingRTP{
-		ts:         ts,
-		header:     hdr,
-		payloadLen: payloadLen - paddingLen,
-		paddingLen: paddingLen,
-		attr:       attr,
-	})
-	r.ms.Unlock()
+
+	*r.latestStats = r.recordIncomingRTP(
+		*r.latestStats,
+		ts,
+		header,
+		payloadLen-paddingLen,
+		paddingLen,
+	)
 }
 
 func (r *recorder) QueueIncomingRTCP(ts time.Time, buf []byte, attr interceptor.Attributes) {
