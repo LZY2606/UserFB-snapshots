@@ -51,6 +51,9 @@
 #define ANN_FRAC    2
 #define ANN_CNT     4
 
+static void HTS_FORMAT(HTS_PRINTF_FMT, 1, 2) HTS_NORETURN
+error(const char *format, ...);
+
 typedef struct
 {
     uint32_t n,m;
@@ -78,8 +81,85 @@ typedef struct
     int grow_n;
     kstring_t line;     // one buffered line, a byproduct of reading the header
     htsFile *fp;
+    // Compact storage of indexed source records (src only).  Only the
+    // columns referenced by -m/-f are kept, one interned char* each in a
+    // fixed-size regidx payload; field strings live in a chunked arena and
+    // are deduplicated while loading.
+    int compact;
+    int nkeep;
+    int *keep_idx;          // source column indices retained, nkeep entries
+    int *match_slot;        // slot in keep_idx per -m column
+    int *transfer_slot;     // slot per -f column, -1 when using a header default
+    size_t payload_sz;      // regidx payload size per source record
+    khash_t(str2int) *intern;
+    struct arena_blk_t *arena;
+    cols_t ftmp_cols;       // reusable scratch for the compact src parser
 }
 dat_t;
+
+// Arena blocks never move once allocated, so interned string pointers stay
+// valid for the whole life of the index.
+typedef struct arena_blk_t
+{
+    struct arena_blk_t *next;
+    size_t used, cap;
+    char data[1];
+}
+arena_blk_t;
+#define ARENA_BLK_CAP (1u<<20)
+
+// Payload stored per indexed source region: the source line's column count
+// followed by nkeep interned field pointers.
+typedef struct
+{
+    int ncol;
+    char *val[1];
+}
+src_rec_t;
+
+static int keep_add(int *keep, int *nk, int col)
+{
+    int j;
+    for (j=0; j<*nk; j++) if ( keep[j]==col ) return j;
+    keep[(*nk)++] = col;
+    return *nk - 1;
+}
+
+static char *src_intern(dat_t *dat, const char *str)
+{
+    khint_t k = kh_get(str2int, dat->intern, str);
+    if ( k != kh_end(dat->intern) ) return (char*)kh_key(dat->intern, k);
+
+    size_t len = strlen(str) + 1;
+    arena_blk_t *blk = dat->arena;
+    if ( !blk || blk->used + len > blk->cap )
+    {
+        size_t cap = len > ARENA_BLK_CAP ? len : ARENA_BLK_CAP;
+        arena_blk_t *nb = malloc(sizeof(*nb) + cap - 1);
+        if ( !nb ) error("Out of memory, failed to allocate %zu bytes\n", sizeof(*nb)+cap-1);
+        nb->used = 0; nb->cap = cap; nb->next = dat->arena;
+        dat->arena = nb; blk = nb;
+    }
+    char *p = blk->data + blk->used;
+    memcpy(p, str, len);
+    blk->used += len;
+
+    int ret;
+    k = kh_put(str2int, dat->intern, p, &ret);
+    if ( ret < 0 ) error("Out of memory\n");
+    kh_val(dat->intern, k) = 0;
+    return p;
+}
+
+static void arena_destroy(arena_blk_t *blk)
+{
+    while ( blk )
+    {
+        arena_blk_t *next = blk->next;
+        free(blk);
+        blk = next;
+    }
+}
 
 // This is for the special -a annotations, keeps a list of
 // source regions that hit the destination region. The start
@@ -280,14 +360,48 @@ int parse_tab_with_payload(const char *line, char **chr_beg, char **chr_end, hts
 
     if ( line[0]=='#' )
     {
-        *((cols_t**)payload) = NULL;
+        if ( !((dat_t*)usr)->compact ) *((cols_t**)payload) = NULL;
         return -1;
     }
 
     dat_t *dat = (dat_t*) usr;
 
-    cols_t *cols = cols_split(line, NULL, dat->delim);
-    *((cols_t**)payload) = cols;
+    // The target path keeps the original per-line cols_t ownership model.
+    if ( !dat->compact )
+    {
+        cols_t *cols = cols_split(line, NULL, dat->delim);
+        *((cols_t**)payload) = cols;
+
+        if ( cols->n <= dat->core_idx[0] ) error("Expected at least %d columns, found %d: %s\n",dat->core_idx[0]+1,cols->n,line);
+        *chr_beg = cols->off[ dat->core_idx[0] ];
+        *chr_end = *chr_beg + strlen(*chr_beg) - 1;
+
+        if ( cols->n <= dat->core_idx[1] ) error("Expected at least %d columns, found %d: %s\n",dat->core_idx[1]+1,cols->n,line);
+        char *tmp, *ptr = cols->off[ dat->core_idx[1] ];
+        *beg = strtod(ptr, &tmp);
+        if ( tmp==ptr ) error("Expected numeric value, found \"%s\": %s\n",ptr,line);
+
+        if ( cols->n <= dat->core_idx[2] ) error("Expected at least %d columns, found %d: %s\n",dat->core_idx[2]+1,cols->n,line);
+        ptr = cols->off[ dat->core_idx[2] ];
+        *end = strtod(ptr, &tmp);
+        if ( tmp==ptr ) error("Expected numeric value, found \"%s\": %s\n",ptr,line);
+
+        (*beg) -= dat->coor_base[0] - 1;
+        (*end) -= dat->coor_base[1] - 1;
+
+        if ( *end < *beg )
+        {
+            if ( !beg_end_warned )
+                fprintf(stderr,"Warning: the start coordinate is bigger than the end coordinate:\n\t%s\nThis message is printed only once.\n",line);
+            beg_end_warned = 1;
+            hts_pos_t tmp = *beg; *beg = *end; *end = tmp;
+        }
+        return 0;
+    }
+
+    // Compact source path: split into a reusable scratch cols_t, then retain
+    // only the interned -m/-f fields in the fixed-size regidx payload.
+    cols_t *cols = cols_split(line, &dat->ftmp_cols, dat->delim);
 
     if ( cols->n <= dat->core_idx[0] ) error("Expected at least %d columns, found %d: %s\n",dat->core_idx[0]+1,cols->n,line);
     *chr_beg = cols->off[ dat->core_idx[0] ];
@@ -318,12 +432,24 @@ int parse_tab_with_payload(const char *line, char **chr_beg, char **chr_end, hts
         hts_pos_t tmp = *beg; *beg = *end; *end = tmp;
     }
 
+    // Fields absent from a short source line stay NULL so the same
+    // column-count error is raised downstream as before.
+    src_rec_t *rec = (src_rec_t*) payload;
+    rec->ncol = (int) cols->n;
+    int j;
+    for (j=0; j<dat->nkeep; j++)
+    {
+        int ci = dat->keep_idx[j];
+        rec->val[j] = ci < (int)cols->n ? src_intern(dat, cols->off[ci]) : NULL;
+    }
+
     return 0;
 }
 void free_payload(void *payload)
 {
-    cols_t *cols = *((cols_t**)payload);
-    cols_destroy(cols);
+    // Compact source records only point at arena memory, released wholesale
+    // on shutdown; there is nothing per-record to free.
+    (void) payload;
 }
 
 // Parse header if present, the parameter irow indicates the header row line number:
@@ -646,12 +772,48 @@ void init_data(args_t *args)
         cols_destroy(tmp);
     }
 
-    args->idx = regidx_init(NULL, parse_tab_with_payload,free_payload,sizeof(cols_t),&args->src);
+    // Prepare the compact payload layout for indexed source records.  Only
+    // the columns referenced by -m and -f are retained; negative transfer
+    // indices denote a header default and need no source storage.
+    dat_t *src = &args->src;
+    int nk = 0, cap = 0;
+    int *keep = NULL;
+    cap = (src->match ? src->match->n : 0) + src->transfer->n;
+    if ( cap ) keep = malloc(sizeof(*keep)*cap);
+    if ( cap && !keep ) error("Out of memory\n");
+    src->match_slot = NULL; src->transfer_slot = NULL;
+    if ( src->match )
+    {
+        src->match_slot = malloc(sizeof(*src->match_slot)*src->match->n);
+        if ( !src->match_slot ) error("Out of memory\n");
+    }
+    src->transfer_slot = malloc(sizeof(*src->transfer_slot)*src->transfer->n);
+    if ( !src->transfer_slot ) error("Out of memory\n");
+
+    if ( src->match )
+        for (i=0; i<src->match->n; i++)
+            src->match_slot[i] = keep_add(keep, &nk, src->match_idx[i]);
+    for (i=0; i<src->transfer->n; i++)
+        src->transfer_slot[i] = src->transfer_idx[i] >= 0
+            ? keep_add(keep, &nk, src->transfer_idx[i]) : -1;
+
+    src->nkeep = nk;
+    src->keep_idx = keep;
+    src->payload_sz = sizeof(src_rec_t) + (nk > 0 ? nk - 1 : 0)*sizeof(char*);
+    src->compact = 1;
+    src->intern = khash_str2int_init();
+    if ( !src->intern ) error("Out of memory\n");
+
+    args->idx = regidx_init(NULL, parse_tab_with_payload,free_payload,src->payload_sz,src);
     while ( read_next_line(&args->src) )
     {
         if ( regidx_insert(args->idx,args->src.line.s) !=0 ) error("Could not parse the region in %s: %s\n",args->src.fname,args->src.line.s);
         args->src.line.l = 0;
     }
+    // Deduplication is only needed while loading; the interned strings live
+    // in the arena and are still referenced by the compact records.
+    khash_str2int_destroy(src->intern);
+    src->intern = NULL;
     args->itr = regitr_init(args->idx);
     if ( hts_close(args->src.fp)!=0 ) error("Failed to close: %s\n", args->src.fname);
 
@@ -701,6 +863,14 @@ void destroy_data(args_t *args)
     if (args->itr) regitr_destroy(args->itr);
     if (args->idx) regidx_destroy(args->idx);
     free(args->tmp_kstr.s);
+    // Compact source storage: the intern hash only dedupes while loading and
+    // its keys live in the arena, so both are independent of the regidx data.
+    if (args->src.intern) khash_str2int_destroy(args->src.intern);
+    arena_destroy(args->src.arena);
+    cols_clear(&args->src.ftmp_cols);
+    free(args->src.keep_idx);
+    free(args->src.match_slot);
+    free(args->src.transfer_slot);
 }
 
 static inline void write_string(args_t *args, char *str, size_t len)
@@ -791,15 +961,15 @@ void process_line(args_t *args, char *line, size_t size)
                 if ( !pass_dst || !pass_src ) continue;
             }
         }
-        cols_t *src_cols = regitr_payload(args->itr,cols_t*);
+        src_rec_t *src_rec = (src_rec_t*) args->itr->payload;
         if ( args->dst.match && args->dst.match->n )
         {
             for (i=0; i<args->dst.match->n; i++)
             {
                 if ( args->dst.match_idx[i] >= dst_cols->n ) error("Expected at least %d columns, found %d: %s\n",args->dst.match_idx[i]+1,dst_cols->n,line);
-                if ( args->src.match_idx[i] >= src_cols->n ) error("Expected at least %d columns in %s, found %d\n",args->src.match_idx[i]+1,args->src.fname,src_cols->n);
+                if ( args->src.match_idx[i] >= src_rec->ncol ) error("Expected at least %d columns in %s, found %d\n",args->src.match_idx[i]+1,args->src.fname,src_rec->ncol);
                 char *dst = dst_cols->off[ args->dst.match_idx[i] ];
-                char *src = src_cols->off[ args->src.match_idx[i] ];
+                char *src = src_rec->val[ args->src.match_slot[i] ];
                 if ( strcmp(dst,src) ) break;
             }
             if ( i != args->dst.match->n ) continue;
@@ -815,8 +985,8 @@ void process_line(args_t *args, char *line, size_t size)
             char *str;
             if ( args->src.transfer_idx[i] >= 0 )
             {
-                if ( args->src.transfer_idx[i] >= src_cols->n ) error("Expected at least %d columns in %s, found %d\n",args->src.transfer_idx[i]+1,args->src.fname,src_cols->n);
-                str = src_cols->off[ args->src.transfer_idx[i] ];                   // transfer a value from the src file
+                if ( args->src.transfer_idx[i] >= src_rec->ncol ) error("Expected at least %d columns in %s, found %d\n",args->src.transfer_idx[i]+1,args->src.fname,src_rec->ncol);
+                str = src_rec->val[ args->src.transfer_slot[i] ];                 // transfer a value from the src file
             }
             else
                 str = args->src.hdr.cols->off[ -args->src.transfer_idx[i] - 1 ];    // non-existent field in src, use a default value

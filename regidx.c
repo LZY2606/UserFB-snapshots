@@ -36,7 +36,9 @@
 
 #define MAX_COOR_0 REGIDX_MAX   // CSI and hts_itr_query limit, 0-based
 
-#define iBIN(x) ((x)>>13)
+// The implicit median-split tree over up to UINT32_MAX regions is at most
+// 33 levels deep; the in-order DFS keeps at most two frames per level.
+#define REGIDX_ITR_STACK 72
 
 typedef struct
 {
@@ -44,34 +46,35 @@ typedef struct
 }
 reg_t;
 
-typedef struct
-{
-    hts_pos_t pos;  // position
-    uint32_t  ireg; // index to reglist.reg and reglist.dat
-}
-pos_t;
-
 typedef struct reglist_t reglist_t;
 
 typedef struct
 {
     hts_pos_t beg, end; // query region
-    uint32_t ireg;      // index of active region
     regidx_t *ridx;
     reglist_t *list;
-    int active;
+    int active;         // first regitr_overlap() call after a query
+    uint32_t ireg;      // full-scan cursor for regitr_loop()
+    // In-order DFS state over the implicit median-split interval tree.
+    // Each stack entry is a sorted-array subtree range [lo,hi); the traversal
+    // visits region indices in ascending order, exactly like a linear scan.
+    // At most two frames per tree level are live, and the median split of a
+    // uint32 range is no deeper than 33 levels, so 72 entries always suffice.
+    uint32_t stk_lo[REGIDX_ITR_STACK];
+    uint32_t stk_hi[REGIDX_ITR_STACK];
+    int sp;
 }
 itr_t_;
 
 // List of regions for one chromosome.
 struct reglist_t
 {
-    uint32_t *idx, nidx;    // index to list.reg+1
     uint32_t nreg, mreg;    // n:used, m:allocated
-    reg_t *reg;             // regions
+    reg_t *reg;             // regions, sorted by beg, then end (long first)
+    hts_pos_t *maxend;      // max end in the subtree rooted at this index
     uint8_t *dat;           // payload data
     char *seq;              // sequence name
-    int unsorted;
+    int unsorted, built;    // unsorted input pending; tree built lazily
 };
 
 // Container of all sequences
@@ -180,6 +183,9 @@ int regidx_push(regidx_t *idx, char *chr_beg, char *chr_end, hts_pos_t beg, hts_
 
     reglist_t *list = &idx->seq[rid];
     list->seq = idx->seq_names[rid];
+    // Any previously built interval tree is invalidated by new data and is
+    // rebuilt lazily on the next query.
+    if ( list->built ) { list->built = 0; free(list->maxend); list->maxend = NULL; }
     int mreg = list->mreg;
     if (hts_resize(reg_t, list->nreg + 1, &list->mreg, &list->reg, 0) < 0)
         return -1;
@@ -325,7 +331,7 @@ void regidx_destroy(regidx_t *idx)
         }
         free(list->dat);
         free(list->reg);
-        free(list->idx);
+        free(list->maxend);
     }
     free(idx->seq_names);
     free(idx->seq);
@@ -333,6 +339,26 @@ void regidx_destroy(regidx_t *idx)
     free(idx->payload);
     khash_str2int_destroy_free(idx->seq2regs);
     free(idx);
+}
+
+// Fill maxend[] for the implicit median-split tree spanning [lo,hi).
+// The median node of each range is the tree node; maxend[mid] is the
+// maximum end coordinate anywhere in its subtree.
+static void reglist_build_maxend(const reg_t *reg, hts_pos_t *maxend,
+                                 uint32_t lo, uint32_t hi)
+{
+    uint32_t mid = lo + (hi - lo)/2;
+    hts_pos_t mx = reg[mid].end;
+    if ( lo < mid ) {
+        reglist_build_maxend(reg, maxend, lo, mid);
+        if ( maxend[lo + (mid-lo)/2] > mx ) mx = maxend[lo + (mid-lo)/2];
+    }
+    if ( mid + 1 < hi ) {
+        uint32_t rlo = mid + 1;
+        reglist_build_maxend(reg, maxend, rlo, hi);
+        if ( maxend[rlo + (hi-rlo)/2] > mx ) mx = maxend[rlo + (hi-rlo)/2];
+    }
+    maxend[mid] = mx;
 }
 
 static int reglist_build_index_(regidx_t *regidx, reglist_t *list)
@@ -372,89 +398,109 @@ static int reglist_build_index_(regidx_t *regidx, reglist_t *list)
         list->unsorted = 0;
     }
 
-    list->nidx = 0;
-    uint32_t j,k, midx = 0;
-    // Find highest index bin.  It's possible that we could just look at
-    // the last region, but go through the list in case some entries overlap.
-    for (j=0; j<list->nreg; j++) {
-        int iend = iBIN(list->reg[j].end);
-        if (midx <= iend) midx = iend;
-    }
-    midx++;
-    uint32_t *new_idx = calloc(midx, sizeof(uint32_t));
-    if (!new_idx) return -1;
-    free(list->idx); // Should be NULL on entry, but just in case...
-    list->idx = new_idx;
-    list->nidx = midx;
-
-    for (j=0; j<list->nreg; j++) {
-        int ibeg = iBIN(list->reg[j].beg);
-        int iend = iBIN(list->reg[j].end);
-        if ( ibeg==iend ) {
-            if ( !list->idx[ibeg] ) list->idx[ibeg] = j + 1;
-        } else {
-            for (k=ibeg; k<=iend; k++)
-                if ( !list->idx[k] ) list->idx[k] = j + 1;
-        }
-    }
+    hts_pos_t *maxend = hts_realloc_p(list->maxend, sizeof(*maxend), list->nreg);
+    if (!maxend) return -1;
+    list->maxend = maxend;
+    reglist_build_maxend(list->reg, list->maxend, 0, list->nreg);
+    list->built = 1;
 
     return 0;
+}
+
+// DFS stack frame: a real frame is a subtree range [lo,hi) with hi>lo;
+// an emit frame (hi==0) asks for node lo itself to be tested/returned.
+#define TREE_EMIT 0u
+static inline uint32_t tree_mid(uint32_t lo, uint32_t hi)
+{
+    return lo + (hi - lo)/2;
+}
+
+// Push the in-order DFS work for subtree [lo,hi), pruning subtrees that
+// cannot overlap [beg,end].  Frames are pushed right-to-left so the left
+// subtree is processed first.
+static inline void tree_push(itr_t_ *itr, uint32_t lo, uint32_t hi,
+                             hts_pos_t beg, hts_pos_t end)
+{
+    reglist_t *list = itr->list;
+    uint32_t mid = tree_mid(lo, hi);
+    if ( list->maxend[mid] < beg ) return;          // nothing reaches beg
+    if ( list->reg[mid].beg > end ) {               // right side starts too late
+        if ( lo < mid ) {
+            itr->stk_lo[itr->sp] = lo; itr->stk_hi[itr->sp] = mid; itr->sp++;
+        }
+        return;
+    }
+    if ( mid + 1 < hi ) {
+        assert(itr->sp < REGIDX_ITR_STACK);
+        itr->stk_lo[itr->sp] = mid + 1; itr->stk_hi[itr->sp] = hi; itr->sp++;
+    }
+    assert(itr->sp < REGIDX_ITR_STACK);
+    itr->stk_lo[itr->sp] = mid; itr->stk_hi[itr->sp] = TREE_EMIT; itr->sp++;
+    if ( lo < mid ) {
+        assert(itr->sp < REGIDX_ITR_STACK);
+        itr->stk_lo[itr->sp] = lo; itr->stk_hi[itr->sp] = mid; itr->sp++;
+    }
+}
+
+// Resume the DFS and return the next overlapping region index, or nreg.
+static inline uint32_t tree_next(itr_t_ *itr, hts_pos_t beg, hts_pos_t end)
+{
+    reglist_t *list = itr->list;
+    while ( itr->sp )
+    {
+        itr->sp--;
+        uint32_t lo = itr->stk_lo[itr->sp];
+        uint32_t hi = itr->stk_hi[itr->sp];
+        if ( hi == TREE_EMIT )
+        {
+            if ( list->reg[lo].end >= beg ) return lo;
+            continue;
+        }
+        tree_push(itr, lo, hi, beg, end);
+    }
+    return list->nreg;
 }
 
 int regidx_overlap(regidx_t *regidx, const char *chr, hts_pos_t beg, hts_pos_t end, regitr_t *regitr)
 {
     if ( regitr ) regitr->seq = NULL;
 
-    int iseq, ireg;
+    int iseq;
     if ( khash_str2int_get(regidx->seq2regs, chr, &iseq)!=0 ) return 0;    // no such sequence
 
     reglist_t *list = &regidx->seq[iseq];
     if ( !list->nreg ) return 0;
 
+    if ( !list->built ) {
+        if (reglist_build_index_(regidx,list) < 0) return -1;
+    }
+
+    itr_t_ local;
+    itr_t_ *itr = regitr ? (itr_t_*)regitr->itr : &local;
+    uint32_t ireg;
     if ( list->nreg==1 )
     {
         if ( beg > list->reg[0].end ) return 0;
         if ( end < list->reg[0].beg ) return 0;
         ireg = 0;
+        itr->sp = 0;
     }
     else
     {
-        if ( !list->idx ) {
-            if (reglist_build_index_(regidx,list) < 0) return -1;
-        }
-
-        int ibeg = iBIN(beg);
-        if ( ibeg >= list->nidx ) return 0;     // beg is too big
-
-        // find a matching region
-        uint32_t i = list->idx[ibeg];
-        if ( !i )
-        {
-            int iend = iBIN(end);
-            if ( iend > list->nidx ) iend = list->nidx;
-            for (i=ibeg; i<=iend; i++)
-                if ( list->idx[i] ) break;
-            if ( i>iend ) return 0;
-            i = list->idx[i];
-        }
-        for (ireg=i-1; ireg<list->nreg; ireg++)
-        {
-            if ( list->reg[ireg].beg > end ) return 0;   // no match, past the query region
-            if ( list->reg[ireg].end >= beg && list->reg[ireg].beg <= end ) break; // found
-        }
-
+        itr->list = list;
+        itr->sp = 0;
+        tree_push(itr, 0, list->nreg, beg, end);
+        ireg = tree_next(itr, beg, end);
         if ( ireg >= list->nreg ) return 0;   // no match
     }
 
-    if ( !regitr ) return 1;    // match, but no more info to save
+    if ( !regitr ) return 1;    // existence check only
 
     // may need to iterate over the matching regions later
-    itr_t_ *itr = (itr_t_*)regitr->itr;
     itr->ridx = regidx;
     itr->list = list;
     itr->beg  = beg;
     itr->end  = end;
-    itr->ireg = ireg;
     itr->active = 0;
 
     regitr->seq = list->seq;
@@ -621,22 +667,13 @@ int regitr_overlap(regitr_t *regitr)
     {
         // is this the first call after regidx_overlap?
         itr->active = 1;
-        itr->ireg++;
         return 1;
     }
 
     reglist_t *list = itr->list;
-
-    int i;
-    for (i=itr->ireg; i<list->nreg; i++)
-    {
-        if ( list->reg[i].beg > itr->end ) return 0;   // no match, past the query region
-        if ( list->reg[i].end >= itr->beg && list->reg[i].beg <= itr->end ) break; // found
-    }
-
+    uint32_t i = tree_next(itr, itr->beg, itr->end);
     if ( i >= list->nreg ) return 0;   // no match
 
-    itr->ireg = i + 1;
     regitr->seq = list->seq;
     regitr->beg = list->reg[i].beg;
     regitr->end = list->reg[i].end;
