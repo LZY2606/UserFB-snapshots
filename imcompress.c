@@ -5953,6 +5953,7 @@ int imcomp_decompress_tile (fitsfile *infptr,
 /* This routine decompresses one tile of the image */
 {
     int *idata = 0;
+    int idirect = 0;   /* RICE decoded directly into the caller's buffer */
     int tiledatatype, pixlen = 0;          /* uncompressed integer data */
     size_t idatalen, tilebytesize;
     int ii, tnull;        /* value in the data which represents nulls */
@@ -6289,7 +6290,25 @@ int imcomp_decompress_tile (fitsfile *infptr,
     /* ************************************************************* */
     /* allocate memory for the uncompressed array of tile integers */
     /* The size depends on the datatype and the compression type. */
-    
+
+    /* Fast path: when the caller asks for the tile's native integer type,
+       with no null checking and no linear scaling, the RICE decoder can
+       write its output straight into the caller's tile buffer, avoiding
+       a per-tile allocation and the subsequent conversion copy.  The
+       resulting pixels are identical to the scale=1/zero=0 memmove that
+       the generic conversion path would perform. */
+    idirect = 0;
+    if ((infptr->Fptr)->compress_type == RICE_1 &&
+        nullcheck == 0 && bscale == 1.0 && bzero == 0.0) {
+        if ((infptr->Fptr)->rice_bytepix == 1) {
+            idirect = (datatype == TBYTE);
+        } else if ((infptr->Fptr)->rice_bytepix == 2) {
+            idirect = (datatype == TSHORT);
+        } else {
+            idirect = (datatype == TINT);
+        }
+    }
+
     if ((infptr->Fptr)->compress_type == HCOMPRESS_1 &&
           ((infptr->Fptr)->zbitpix != BYTE_IMG &&
 	   (infptr->Fptr)->zbitpix != SHORT_IMG) ) {
@@ -6326,24 +6345,40 @@ int imcomp_decompress_tile (fitsfile *infptr,
            idatalen = tilelen * sizeof(int);  /* all other cases have int pixels */
     }
 
-    idata = (int*) malloc (idatalen); 
-    if (idata == NULL) {
-	    ffpmsg("Memory allocation failure for idata. (imcomp_decompress_tile)");
-	    return (*status = MEMORY_ALLOCATION);
+    if (idirect) {
+        /* decode directly into the caller's buffer, which is always at
+           least maxtilelen pixels of the requested type wide */
+        idata = (int*) buffer;
+    } else {
+        idata = (int*) malloc (idatalen);
+        if (idata == NULL) {
+	        ffpmsg("Memory allocation failure for idata. (imcomp_decompress_tile)");
+	        return (*status = MEMORY_ALLOCATION);
+        }
     }
 
     /* ************************************************************* */
-    /* allocate memory for the compressed bytes */
+    /* get memory for the compressed bytes.  A per-file scratch buffer
+       is reused across tiles so a whole-image read does not pay for a
+       malloc/free on every tile; it grows on demand and is freed when
+       the file is closed. */
 
-    if ((infptr->Fptr)->compress_type == PLIO_1) {
-        cbuf = (unsigned char *) malloc ((long) nelemll * sizeof (short));
-    } else {
-        cbuf = (unsigned char *) malloc ((long) nelemll);
-    }
-    if (cbuf == NULL) {
-	ffpmsg("Out of memory for cbuf. (imcomp_decompress_tile)");
-        free(idata);
-	return (*status = MEMORY_ALLOCATION);
+    {
+        long cbufneed = ((infptr->Fptr)->compress_type == PLIO_1) ?
+              (long)nelemll * (long)sizeof(short) : (long)nelemll;
+        if (cbufneed > (infptr->Fptr)->tile_cbufsize) {
+            unsigned char *newbuf =
+                (unsigned char *) realloc((infptr->Fptr)->tile_cbuf,
+                                          (size_t)cbufneed);
+            if (newbuf == NULL) {
+                ffpmsg("Out of memory for cbuf. (imcomp_decompress_tile)");
+                if (!idirect) free(idata);
+                return (*status = MEMORY_ALLOCATION);
+            }
+            (infptr->Fptr)->tile_cbuf = newbuf;
+            (infptr->Fptr)->tile_cbufsize = cbufneed;
+        }
+        cbuf = (infptr->Fptr)->tile_cbuf;
     }
     
     /* ************************************************************* */
@@ -6359,8 +6394,8 @@ int imcomp_decompress_tile (fitsfile *infptr,
 
     if (*status > 0) {
         ffpmsg("error reading compressed byte stream from binary table");
-	free (cbuf);
-        free(idata);
+
+        if (!idirect) free(idata);
         return (*status);
     }
 
@@ -6371,14 +6406,10 @@ int imcomp_decompress_tile (fitsfile *infptr,
 
         blocksize = (infptr->Fptr)->rice_blocksize;
 
-        if (fits_rdecomp_scan (cbuf, (long) nelemll, tilelen, blocksize,
-                    (infptr->Fptr)->rice_bytepix)) {
-            ffpmsg("corrupted RICE_1 compressed tile (imcomp_decompress_tile)");
-            free(cbuf);
-            free(idata);
-            return (*status = DATA_DECOMPRESSION_ERR);
-        }
-
+        /* The RICE decompression routines validate every byte fetch
+           against the actual length of the compressed tile, so a
+           truncated or corrupted tile returns a non-zero status here
+           without ever reading past the end of cbuf. */
         if ((infptr->Fptr)->rice_bytepix == 1 ) {
             *status = fits_rdecomp_byte (cbuf, (long) nelemll, (unsigned char *)idata,
                         tilelen, blocksize);
@@ -6391,6 +6422,12 @@ int imcomp_decompress_tile (fitsfile *infptr,
             *status = fits_rdecomp (cbuf, (long) nelemll, (unsigned int *)idata,
                          tilelen, blocksize);
             tiledatatype = TINT;
+        }
+        if (*status) {
+            ffpmsg("corrupted RICE_1 compressed tile (imcomp_decompress_tile)");
+
+            if (!idirect) free(idata);
+            return (*status = DATA_DECOMPRESSION_ERR);
         }
 
     /* ************************************************************* */
@@ -6414,8 +6451,8 @@ int imcomp_decompress_tile (fitsfile *infptr,
         /* uncompress the data */
         if (pl_l2pi ((short *) cbuf, (size_t)nelemll, 1, idata, tilelen) < 0) {
            ffpmsg("error: out-of-bounds memory access attempt (imcomp_decompress_tile)");
-           free(idata);
-           free(cbuf);
+           if (!idirect) free(idata);
+
            return (*status = DATA_DECOMPRESSION_ERR);
         } 
         tiledatatype = TINT;
@@ -6468,7 +6505,7 @@ int imcomp_decompress_tile (fitsfile *infptr,
 
         } else {
             ffpmsg("error: uncompressed tile has wrong size");
-            free(idata);
+            if (!idirect) free(idata);
             return (*status = DATA_DECOMPRESSION_ERR);
         }
 
@@ -6482,8 +6519,8 @@ int imcomp_decompress_tile (fitsfile *infptr,
 */
         {
             ffpmsg("bzip2 decompression error");
-            free(idata);
-            free (cbuf);
+            if (!idirect) free(idata);
+
             return (*status = DATA_DECOMPRESSION_ERR);
         }
 
@@ -6504,14 +6541,20 @@ int imcomp_decompress_tile (fitsfile *infptr,
     /* ************************************************************* */
     } else {
         ffpmsg("unknown compression algorithm");
-        free(idata);
+        if (!idirect) free(idata);
         return (*status = DATA_DECOMPRESSION_ERR);
     }
 
-    free(cbuf);
+
     if (*status)  {  /* error uncompressing the tile */
-            free(idata);
+            if (!idirect) free(idata);
             return (*status);
+    }
+
+    if (idirect) {
+        /* conversion block is skipped below; set pixlen for the tile cache */
+        pixlen = (datatype == TBYTE) ? (int)sizeof(char) :
+                 (datatype == TSHORT) ? (int)sizeof(short) : (int)sizeof(int);
     }
 
     /* ************************************************************* */
@@ -6521,6 +6564,9 @@ int imcomp_decompress_tile (fitsfile *infptr,
     if (nulval == 0)
          nulval = &dummy;  /* set address to dummy value */
 
+    if (!idirect) {
+    /* On the direct RICE path the decoder already wrote the native pixels
+       into buffer, so no conversion/scaling copy is needed. */
     if (datatype == TSHORT)
     {
         pixlen = sizeof(short);
@@ -6876,8 +6922,9 @@ int imcomp_decompress_tile (fitsfile *infptr,
     }
     else
          *status = BAD_DATATYPE;
+    } /* end if (!idirect): generic conversion path */
 
-    free(idata);  /* don't need the uncompressed tile any more */
+    if (!idirect) free(idata);  /* don't need the uncompressed tile any more */
 
     /* **************************************************************** */
     /* cache the tile, in case the application wants it again  */

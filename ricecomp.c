@@ -4,13 +4,14 @@
   originally contained in 2 source files: rcomp.c and rdecomp.c,
   and the 'include' file now called ricecomp.h was originally called buffer.h.
   
-  Note that beginning with CFITSIO v3.08, EOB checking was removed to improve
-  speed, and so now the input compressed bytes buffers must have been
-  allocated big enough so that they will never be overflowed. A simple
-  rule of thumb that guarantees the buffer will be large enough is to make
-  it 1% larger than the size of the input array of pixels that are being
-  compressed.
-  
+  Note that beginning with CFITSIO v3.08, EOB checking was removed from the
+  decompression routines to improve speed, under the assumption that the
+  input compressed bytes buffers had been allocated big enough so that they
+  would never be overflowed.  The decompression routines now validate every
+  fetch against the actual buffer length instead, so truncated or corrupted
+  compressed tiles are reported via a non-zero return value rather than
+  reading past the end of the allocated buffer.
+
 */
 
 /*----------------------------------------------------------*/
@@ -195,7 +196,7 @@ unsigned int *diff;
 	for (j=0; j<thisblock; j++) {
 	    nextpix = a[i+j];
 	    pdiff = nextpix - lastpix;
-	    diff[j] = (unsigned int) ((pdiff<0) ? ~(pdiff<<1) : (pdiff<<1));
+	    diff[j] = ((pdiff<0) ? ~((unsigned int)pdiff << 1) : ((unsigned int)pdiff << 1));
 	    pixelsum += diff[j];
 	    lastpix = nextpix;
 	}
@@ -259,11 +260,11 @@ unsigned int *diff;
 		 * top is coded by top zeros + 1
 		 */
 		if (lbits_to_go >= top+1) {
-		    lbitbuffer <<= top+1;
+		    lbitbuffer = (int)((unsigned int)lbitbuffer << (top+1));
 		    lbitbuffer |= 1;
 		    lbits_to_go -= top+1;
 		} else {
-		    lbitbuffer <<= lbits_to_go;
+		    lbitbuffer = (int)((unsigned int)lbitbuffer << (lbits_to_go));
 		    putcbuf(lbitbuffer & 0xff,buffer);
 
 		    for (top -= lbits_to_go; top>=8; top -= 8) {
@@ -279,7 +280,7 @@ unsigned int *diff;
 		 * FS to 24 by choice of FSMAX above.
 		 */
 		if (fs > 0) {
-		    lbitbuffer <<= fs;
+		    lbitbuffer = (int)((unsigned int)lbitbuffer << (fs));
 		    lbitbuffer |= v & fsmask;
 		    lbits_to_go -= fs;
 		    while (lbits_to_go <= 0) {
@@ -423,7 +424,7 @@ unsigned int *diff;
 	for (j=0; j<thisblock; j++) {
 	    nextpix = a[i+j];
 	    pdiff = nextpix - lastpix;
-	    diff[j] = (unsigned int) ((pdiff<0) ? ~(pdiff<<1) : (pdiff<<1));
+	    diff[j] = ((pdiff<0) ? ~((unsigned int)pdiff << 1) : ((unsigned int)pdiff << 1));
 	    pixelsum += diff[j];
 	    lastpix = nextpix;
 	}
@@ -490,11 +491,11 @@ unsigned int *diff;
 		 * top is coded by top zeros + 1
 		 */
 		if (lbits_to_go >= top+1) {
-		    lbitbuffer <<= top+1;
+		    lbitbuffer = (int)((unsigned int)lbitbuffer << (top+1));
 		    lbitbuffer |= 1;
 		    lbits_to_go -= top+1;
 		} else {
-		    lbitbuffer <<= lbits_to_go;
+		    lbitbuffer = (int)((unsigned int)lbitbuffer << (lbits_to_go));
 		    putcbuf(lbitbuffer & 0xff,buffer);
 		    for (top -= lbits_to_go; top>=8; top -= 8) {
 			putcbuf(0, buffer);
@@ -509,7 +510,7 @@ unsigned int *diff;
 		 * FS to 24 by choice of FSMAX above.
 		 */
 		if (fs > 0) {
-		    lbitbuffer <<= fs;
+		    lbitbuffer = (int)((unsigned int)lbitbuffer << (fs));
 		    lbitbuffer |= v & fsmask;
 		    lbits_to_go -= fs;
 		    while (lbits_to_go <= 0) {
@@ -651,7 +652,7 @@ unsigned int *diff;
 	for (j=0; j<thisblock; j++) {
 	    nextpix = a[i+j];
 	    pdiff = nextpix - lastpix;
-	    diff[j] = (unsigned int) ((pdiff<0) ? ~(pdiff<<1) : (pdiff<<1));
+	    diff[j] = ((pdiff<0) ? ~((unsigned int)pdiff << 1) : ((unsigned int)pdiff << 1));
 	    pixelsum += diff[j];
 	    lastpix = nextpix;
 	}
@@ -715,11 +716,11 @@ unsigned int *diff;
 		 * top is coded by top zeros + 1
 		 */
 		if (lbits_to_go >= top+1) {
-		    lbitbuffer <<= top+1;
+		    lbitbuffer = (int)((unsigned int)lbitbuffer << (top+1));
 		    lbitbuffer |= 1;
 		    lbits_to_go -= top+1;
 		} else {
-		    lbitbuffer <<= lbits_to_go;
+		    lbitbuffer = (int)((unsigned int)lbitbuffer << (lbits_to_go));
 		    putcbuf(lbitbuffer & 0xff,buffer);
 		    for (top -= lbits_to_go; top>=8; top -= 8) {
 			putcbuf(0, buffer);
@@ -734,7 +735,7 @@ unsigned int *diff;
 		 * FS to 24 by choice of FSMAX above.
 		 */
 		if (fs > 0) {
-		    lbitbuffer <<= fs;
+		    lbitbuffer = (int)((unsigned int)lbitbuffer << (fs));
 		    lbitbuffer |= v & fsmask;
 		    lbits_to_go -= fs;
 		    while (lbits_to_go <= 0) {
@@ -806,14 +807,14 @@ int lbits_to_go;
 	 * special case for large n: put out the top lbits_to_go bits first
 	 * note that 0 < lbits_to_go <= 8
 	 */
-	lbitbuffer <<= lbits_to_go;
+	lbitbuffer = (int)((unsigned int)lbitbuffer << (lbits_to_go));
 /*	lbitbuffer |= (bits>>(n-lbits_to_go)) & ((1<<lbits_to_go)-1); */
 	lbitbuffer |= (bits>>(n-lbits_to_go)) & *(mask+lbits_to_go);
 	putcbuf(lbitbuffer & 0xff,buffer);
 	n -= lbits_to_go;
 	lbits_to_go = 8;
     }
-    lbitbuffer <<= n;
+    lbitbuffer = (int)((unsigned int)lbitbuffer << (n));
 /*    lbitbuffer |= ( bits & ((1<<n)-1) ); */
     lbitbuffer |= ( bits & *(mask+n) );
     lbits_to_go -= n;
@@ -834,7 +835,10 @@ int lbits_to_go;
 static int done_outputing_bits(Buffer *buffer)
 {
     if(buffer->bits_to_go < 8) {
-	putcbuf(buffer->bitbuffer<<buffer->bits_to_go,buffer);
+	/* use unsigned arithmetic: the signed left shift can overflow,
+	   but only the low 8 bits are stored, so the emitted byte is
+	   identical */
+	putcbuf((unsigned int)buffer->bitbuffer << buffer->bits_to_go,buffer);
 	
 /*	if (putcbuf(buffer->bitbuffer<<buffer->bits_to_go,buffer) == EOF)
 	    return(EOF);
@@ -863,6 +867,21 @@ static int done_outputing_bits(Buffer *buffer)
 */
 
 /*---------------------------------------------------------------------------*/
+/* Bounds-checked fetch of the next byte from the compressed stream.
+   The decompression routines used to rely on the input byte buffer being
+   allocated with enough padding that it could never be over-read; that
+   assumption does not hold for truncated or corrupted tiles, so every byte
+   fetch is validated against the buffer end.  This is deliberately a macro
+   rather than a function: the in-bounds fast path has to be a single
+   compare-and-load with no call overhead, while the out-of-bounds path is
+   cold and jumps to the 'rice_eos' label that every decoding routine below
+   provides. */
+
+#define RICE_GETC(p, end, bytevalue) \
+    do { if ((p) >= (end)) goto rice_eos; (bytevalue) = *(p); } while (0)
+
+
+/*---------------------------------------------------------------------------*/
 /* Walk a Rice-coded byte stream without storing any pixels, to make sure
    that nx pixels can be decoded from the clen bytes that are available.
    bsize is the number of bytes per pixel (1, 2 or 4).
@@ -870,9 +889,9 @@ static int done_outputing_bits(Buffer *buffer)
 
 int fits_rdecomp_scan (unsigned char *c, int clen, int nx, int nblock, int bsize)
 {
-int i, k, imax;
-int nbits, nzero, fs;
-unsigned char *cend;
+int i, imax;
+int nbits, nzero, fs, k;
+unsigned char *cend, bytevalue;
 unsigned int b;
 int fsmax, fsbits, bbits;
 extern const int nonzero_count[];
@@ -893,19 +912,23 @@ extern const int nonzero_count[];
     }
     bbits = 1<<fsbits;
 
-    if (clen < bsize + 1) {
+    if (clen < bsize + 1 || nblock <= 0) {
         ffpmsg("decompression error: compressed tile is too short");
         return 1;
     }
     cend = c + clen;
     c += bsize;
 
-    b = *c++;
+    RICE_GETC(c, cend, bytevalue);
+    b = bytevalue;
+    c++;
     nbits = 8;
     for (i = 0; i<nx; ) {
 	nbits -= fsbits;
 	while (nbits < 0) {
-	    b = (b<<8) | (*c++);
+	    RICE_GETC(c, cend, bytevalue);
+	    b = (b<<8) | bytevalue;
+	    c++;
 	    nbits += 8;
 	}
 	fs = (b >> nbits) - 1;
@@ -918,9 +941,14 @@ extern const int nonzero_count[];
 	} else if (fs==fsmax) {
 	    for ( ; i<imax; i++) {
 		k = bbits - nbits;
-		for (k -= 8; k >= 0; k -= 8) c++;
+		for (k -= 8; k >= 0; k -= 8) {
+		    RICE_GETC(c, cend, bytevalue);
+		    c++;
+		}
 		if (nbits>0) {
-		    b = *c++;
+		    RICE_GETC(c, cend, bytevalue);
+		    b = bytevalue;
+		    c++;
 		    b &= (1<<nbits)-1;
 		} else {
 		    b = 0;
@@ -930,14 +958,18 @@ extern const int nonzero_count[];
 	    for ( ; i<imax; i++) {
 		while (b == 0) {
 		    nbits += 8;
-		    b = *c++;
+		    RICE_GETC(c, cend, bytevalue);
+		    b = bytevalue;
+		    c++;
 		}
 		nzero = nbits - nonzero_count[b];
 		nbits -= nzero+1;
 		b ^= 1<<nbits;
 		nbits -= fs;
 		while (nbits < 0) {
-		    b = (b<<8) | (*c++);
+		    RICE_GETC(c, cend, bytevalue);
+		    b = (b<<8) | bytevalue;
+		    c++;
 		    nbits += 8;
 		}
 		b &= (1<<nbits)-1;
@@ -949,506 +981,212 @@ extern const int nonzero_count[];
 	}
     }
     return 0;
+rice_eos:
+    ffpmsg("decompression error: hit end of compressed byte stream");
+    return 1;
 }
 /*---------------------------------------------------------------------------*/
-/* this routine used to be called 'rdecomp'  (WDP)  */
-
-int fits_rdecomp (unsigned char *c,		/* input buffer			*/
-	     int clen,			/* length of input		*/
-	     unsigned int array[],	/* output array			*/
-	     int nx,			/* number of output pixels	*/
-	     int nblock)		/* coding block size		*/
-{
-/* int bsize;  */
-int i, k, imax;
-int nbits, nzero, fs;
-unsigned char *cend, bytevalue;
-unsigned int b, diff, lastpix;
-int fsmax, fsbits, bbits;
-extern const int nonzero_count[];
-
-   /*
-     * Original size of each pixel (bsize, bytes) and coding block
-     * size (nblock, pixels)
-     * Could make bsize a parameter to allow more efficient
-     * compression of short & byte images.
-     */
-/*    bsize = 4; */
-
-/*    nblock = 32; now an input parameter */
-    /*
-     * From bsize derive:
-     * FSBITS = # bits required to store FS
-     * FSMAX = maximum value for FS
-     * BBITS = bits/pixel for direct coding
-     */
-
-/*
-    switch (bsize) {
-    case 1:
-	fsbits = 3;
-	fsmax = 6;
-	break;
-    case 2:
-	fsbits = 4;
-	fsmax = 14;
-	break;
-    case 4:
-	fsbits = 5;
-	fsmax = 25;
-	break;
-    default:
-        ffpmsg("rdecomp: bsize must be 1, 2, or 4 bytes");
-	return 1;
-    }
-*/
-
-    /* move out of switch block, to tweak performance */
-    fsbits = 5;
-    fsmax = 25;
-
-    bbits = 1<<fsbits;
-
-    /*
-     * Decode in blocks of nblock pixels
-     */
-
-    /* first 4 bytes of input buffer contain the value of the first */
-    /* 4 byte integer value, without any encoding */
-    
-    if (clen < 4)
-    {
-       ffpmsg("decompression error: input buffer not properly allocated");
-       return 1;
-    }
-    lastpix = 0;
-    bytevalue = c[0];
-    lastpix = lastpix | (bytevalue<<24);
-    bytevalue = c[1];
-    lastpix = lastpix | (bytevalue<<16);
-    bytevalue = c[2];
-    lastpix = lastpix | (bytevalue<<8);
-    bytevalue = c[3];
-    lastpix = lastpix | bytevalue;
-
-    c += 4;  
-    cend = c + clen - 4;
-
-    b = *c++;		    /* bit buffer			*/
-    nbits = 8;		    /* number of bits remaining in b	*/
-    for (i = 0; i<nx; ) {
-	/* get the FS value from first fsbits */
-	nbits -= fsbits;
-	while (nbits < 0) {
-	    b = (b<<8) | (*c++);
-	    nbits += 8;
-	}
-	fs = (b >> nbits) - 1;
-
-	b &= (1<<nbits)-1;
-	/* loop over the next block */
-	imax = i + nblock;
-	if (imax > nx) imax = nx;
-	if (fs<0) {
-	    /* low-entropy case, all zero differences */
-	    for ( ; i<imax; i++) array[i] = lastpix;
-	} else if (fs==fsmax) {
-	    /* high-entropy case, directly coded pixel values */
-	    for ( ; i<imax; i++) {
-		k = bbits - nbits;
-		diff = b<<k;
-		for (k -= 8; k >= 0; k -= 8) {
-		    b = *c++;
-		    diff |= b<<k;
-		}
-		if (nbits>0) {
-		    b = *c++;
-		    diff |= b>>(-k);
-		    b &= (1<<nbits)-1;
-		} else {
-		    b = 0;
-		}
-		/*
-		 * undo mapping and differencing
-		 * Note that some of these operations will overflow the
-		 * unsigned int arithmetic -- that's OK, it all works
-		 * out to give the right answers in the output file.
-		 */
-		if ((diff & 1) == 0) {
-		    diff = diff>>1;
-		} else {
-		    diff = ~(diff>>1);
-		}
-		array[i] = diff+lastpix;
-		lastpix = array[i];
-	    }
-	} else {
-	    /* normal case, Rice coding */
-	    for ( ; i<imax; i++) {
-		/* count number of leading zeros */
-		while (b == 0) {
-		    nbits += 8;
-		    b = *c++;
-		}
-		nzero = nbits - nonzero_count[b];
-		nbits -= nzero+1;
-		/* flip the leading one-bit */
-		b ^= 1<<nbits;
-		/* get the FS trailing bits */
-		nbits -= fs;
-		while (nbits < 0) {
-		    b = (b<<8) | (*c++);
-		    nbits += 8;
-		}
-		diff = (nzero<<fs) | (b>>nbits);
-		b &= (1<<nbits)-1;
-
-		/* undo mapping and differencing */
-		if ((diff & 1) == 0) {
-		    diff = diff>>1;
-		} else {
-		    diff = ~(diff>>1);
-		}
-		array[i] = diff+lastpix;
-		lastpix = array[i];
-	    }
-	}
-	if (c > cend) {
-            ffpmsg("decompression error: hit end of compressed byte stream");
-	    return 1;
-	}
-    }
-    if (c < cend) {
-        ffpmsg("decompression warning: unused bytes at end of compressed buffer");
-    }
-    return 0;
-}
 /*---------------------------------------------------------------------------*/
-/* this routine used to be called 'rdecomp'  (WDP)  */
+/* Fast, bounds-checked RICE decompression.
+ *
+ * The original routines walked the compressed byte stream one byte at a
+ * time, reloading a small bit accumulator (and branching) on almost every
+ * pixel.  These versions keep the pending bits MSB-aligned in a 64-bit
+ * accumulator:
+ *
+ *   - the next bit to consume is always the most significant bit of 'buf',
+ *     so a count-leading-zeros instruction yields each unary run length
+ *     directly, without a byte-at-a-time loop;
+ *   - a refill is only needed when fewer than the required bits are
+ *     buffered, and each refill is validated against the end of the input
+ *     buffer first.  A truncated or corrupted tile therefore returns a
+ *     non-zero status and never reads past the allocated buffer;
+ *   - all shifts are bounded (the long unary count is accumulated in a
+ *     counter rather than shifted as one field), so there is no signed or
+ *     oversized-shift undefined behaviour.
+ *
+ * The bit layout, block structure and pixel arithmetic are unchanged, so
+ * decoded pixels are bit-for-bit identical to the byte-at-a-time code.
+ *
+ * 'buf' holds 'avail' valid bits in its most significant positions. */
 
-int fits_rdecomp_short (unsigned char *c,		/* input buffer			*/
-	     int clen,			/* length of input		*/
-	     unsigned short array[],  	/* output array			*/
-	     int nx,			/* number of output pixels	*/
-	     int nblock)		/* coding block size		*/
+#include <stdint.h>
+
+#if defined(_MSC_VER)
+#include <intrin.h>
+static inline int
+rice_clz64(uint64_t x)   /* x must be non-zero */
 {
-int i, imax;
-/* int bsize; */
-int k;
-int nbits, nzero, fs;
-unsigned char *cend, bytevalue;
-unsigned int b, diff, lastpix;
-int fsmax, fsbits, bbits;
-extern const int nonzero_count[];
-
-   /*
-     * Original size of each pixel (bsize, bytes) and coding block
-     * size (nblock, pixels)
-     * Could make bsize a parameter to allow more efficient
-     * compression of short & byte images.
-     */
-
-/*    bsize = 2; */
-    
-/*    nblock = 32; now an input parameter */
-    /*
-     * From bsize derive:
-     * FSBITS = # bits required to store FS
-     * FSMAX = maximum value for FS
-     * BBITS = bits/pixel for direct coding
-     */
-
-/*
-    switch (bsize) {
-    case 1:
-	fsbits = 3;
-	fsmax = 6;
-	break;
-    case 2:
-	fsbits = 4;
-	fsmax = 14;
-	break;
-    case 4:
-	fsbits = 5;
-	fsmax = 25;
-	break;
-    default:
-        ffpmsg("rdecomp: bsize must be 1, 2, or 4 bytes");
-	return 1;
-    }
-*/
-
-    /* move out of switch block, to tweak performance */
-    fsbits = 4;
-    fsmax = 14;
-
-    bbits = 1<<fsbits;
-
-    /*
-     * Decode in blocks of nblock pixels
-     */
-
-    /* first 2 bytes of input buffer contain the value of the first */
-    /* 2 byte integer value, without any encoding */
-    
-    lastpix = 0;
-    bytevalue = c[0];
-    lastpix = lastpix | (bytevalue<<8);
-    bytevalue = c[1];
-    lastpix = lastpix | bytevalue;
-
-    c += 2;  
-    cend = c + clen - 2;
-
-    b = *c++;		    /* bit buffer			*/
-    nbits = 8;		    /* number of bits remaining in b	*/
-    for (i = 0; i<nx; ) {
-	/* get the FS value from first fsbits */
-	nbits -= fsbits;
-	while (nbits < 0) {
-	    b = (b<<8) | (*c++);
-	    nbits += 8;
-	}
-	fs = (b >> nbits) - 1;
-
-	b &= (1<<nbits)-1;
-	/* loop over the next block */
-	imax = i + nblock;
-	if (imax > nx) imax = nx;
-	if (fs<0) {
-	    /* low-entropy case, all zero differences */
-	    for ( ; i<imax; i++) array[i] = lastpix;
-	} else if (fs==fsmax) {
-	    /* high-entropy case, directly coded pixel values */
-	    for ( ; i<imax; i++) {
-		k = bbits - nbits;
-		diff = b<<k;
-		for (k -= 8; k >= 0; k -= 8) {
-		    b = *c++;
-		    diff |= b<<k;
-		}
-		if (nbits>0) {
-		    b = *c++;
-		    diff |= b>>(-k);
-		    b &= (1<<nbits)-1;
-		} else {
-		    b = 0;
-		}
-   
-		/*
-		 * undo mapping and differencing
-		 * Note that some of these operations will overflow the
-		 * unsigned int arithmetic -- that's OK, it all works
-		 * out to give the right answers in the output file.
-		 */
-		if ((diff & 1) == 0) {
-		    diff = diff>>1;
-		} else {
-		    diff = ~(diff>>1);
-		}
-		array[i] = diff+lastpix;
-		lastpix = array[i];
-	    }
-	} else {
-	    /* normal case, Rice coding */
-	    for ( ; i<imax; i++) {
-		/* count number of leading zeros */
-		while (b == 0) {
-		    nbits += 8;
-		    b = *c++;
-		}
-		nzero = nbits - nonzero_count[b];
-		nbits -= nzero+1;
-		/* flip the leading one-bit */
-		b ^= 1<<nbits;
-		/* get the FS trailing bits */
-		nbits -= fs;
-		while (nbits < 0) {
-		    b = (b<<8) | (*c++);
-		    nbits += 8;
-		}
-		diff = (nzero<<fs) | (b>>nbits);
-		b &= (1<<nbits)-1;
-
-		/* undo mapping and differencing */
-		if ((diff & 1) == 0) {
-		    diff = diff>>1;
-		} else {
-		    diff = ~(diff>>1);
-		}
-		array[i] = diff+lastpix;
-		lastpix = array[i];
-	    }
-	}
-	if (c > cend) {
-            ffpmsg("decompression error: hit end of compressed byte stream");
-	    return 1;
-	}
-    }
-    if (c < cend) {
-        ffpmsg("decompression warning: unused bytes at end of compressed buffer");
-    }
-    return 0;
+    unsigned long idx;
+    _BitScanReverse64(&idx, x);
+    return 63 - (int)idx;
 }
-/*---------------------------------------------------------------------------*/
-/* this routine used to be called 'rdecomp'  (WDP)  */
-
-int fits_rdecomp_byte (unsigned char *c,		/* input buffer			*/
-	     int clen,			/* length of input		*/
-	     unsigned char array[],  	/* output array			*/
-	     int nx,			/* number of output pixels	*/
-	     int nblock)		/* coding block size		*/
+#define RICE_BSWAP64(x) _byteswap_uint64(x)
+#else
+static inline int
+rice_clz64(uint64_t x)   /* x must be non-zero */
 {
-int i, imax;
-/* int bsize; */
-int k;
-int nbits, nzero, fs;
-unsigned char *cend;
-unsigned int b, diff, lastpix;
-int fsmax, fsbits, bbits;
-extern const int nonzero_count[];
-
-   /*
-     * Original size of each pixel (bsize, bytes) and coding block
-     * size (nblock, pixels)
-     * Could make bsize a parameter to allow more efficient
-     * compression of short & byte images.
-     */
-
-/*    bsize = 1; */
-    
-/*    nblock = 32; now an input parameter */
-    /*
-     * From bsize derive:
-     * FSBITS = # bits required to store FS
-     * FSMAX = maximum value for FS
-     * BBITS = bits/pixel for direct coding
-     */
-
-/*
-    switch (bsize) {
-    case 1:
-	fsbits = 3;
-	fsmax = 6;
-	break;
-    case 2:
-	fsbits = 4;
-	fsmax = 14;
-	break;
-    case 4:
-	fsbits = 5;
-	fsmax = 25;
-	break;
-    default:
-        ffpmsg("rdecomp: bsize must be 1, 2, or 4 bytes");
-	return 1;
-    }
-*/
-
-    /* move out of switch block, to tweak performance */
-    fsbits = 3;
-    fsmax = 6;
-
-    bbits = 1<<fsbits;
-
-    /*
-     * Decode in blocks of nblock pixels
-     */
-
-    /* first byte of input buffer contain the value of the first */
-    /* byte integer value, without any encoding */
-    
-    lastpix = c[0];
-    c += 1;  
-    cend = c + clen - 1;
-
-    b = *c++;		    /* bit buffer			*/
-    nbits = 8;		    /* number of bits remaining in b	*/
-    for (i = 0; i<nx; ) {
-	/* get the FS value from first fsbits */
-	nbits -= fsbits;
-	while (nbits < 0) {
-	    b = (b<<8) | (*c++);
-	    nbits += 8;
-	}
-	fs = (b >> nbits) - 1;
-
-	b &= (1<<nbits)-1;
-	/* loop over the next block */
-	imax = i + nblock;
-	if (imax > nx) imax = nx;
-	if (fs<0) {
-	    /* low-entropy case, all zero differences */
-	    for ( ; i<imax; i++) array[i] = lastpix;
-	} else if (fs==fsmax) {
-	    /* high-entropy case, directly coded pixel values */
-	    for ( ; i<imax; i++) {
-		k = bbits - nbits;
-		diff = b<<k;
-		for (k -= 8; k >= 0; k -= 8) {
-		    b = *c++;
-		    diff |= b<<k;
-		}
-		if (nbits>0) {
-		    b = *c++;
-		    diff |= b>>(-k);
-		    b &= (1<<nbits)-1;
-		} else {
-		    b = 0;
-		}
-   
-		/*
-		 * undo mapping and differencing
-		 * Note that some of these operations will overflow the
-		 * unsigned int arithmetic -- that's OK, it all works
-		 * out to give the right answers in the output file.
-		 */
-		if ((diff & 1) == 0) {
-		    diff = diff>>1;
-		} else {
-		    diff = ~(diff>>1);
-		}
-		array[i] = diff+lastpix;
-		lastpix = array[i];
-	    }
-	} else {
-	    /* normal case, Rice coding */
-	    for ( ; i<imax; i++) {
-		/* count number of leading zeros */
-		while (b == 0) {
-		    nbits += 8;
-		    b = *c++;
-		}
-		nzero = nbits - nonzero_count[b];
-		nbits -= nzero+1;
-		/* flip the leading one-bit */
-		b ^= 1<<nbits;
-		/* get the FS trailing bits */
-		nbits -= fs;
-		while (nbits < 0) {
-		    b = (b<<8) | (*c++);
-		    nbits += 8;
-		}
-		diff = (nzero<<fs) | (b>>nbits);
-		b &= (1<<nbits)-1;
-
-		/* undo mapping and differencing */
-		if ((diff & 1) == 0) {
-		    diff = diff>>1;
-		} else {
-		    diff = ~(diff>>1);
-		}
-		array[i] = diff+lastpix;
-		lastpix = array[i];
-	    }
-	}
-	if (c > cend) {
-            ffpmsg("decompression error: hit end of compressed byte stream");
-	    return 1;
-	}
-    }
-    if (c < cend) {
-        ffpmsg("decompression warning: unused bytes at end of compressed buffer");
-    }
-    return 0;
+    return __builtin_clzll((unsigned long long)x);
 }
+#define RICE_BSWAP64(x) __builtin_bswap64((unsigned long long)(x))
+#endif
+
+/* Refill until at least 'need' bits are buffered; jump to the per-routine
+   end-of-stream label if the input buffer is exhausted.  No field ever
+   needs more than four bytes (the widest raw pixel is BBITS = 32 bits),
+   so an unrolled four-level cascade keeps the overwhelmingly common
+   one-byte case to a single compare-and-load while the compiler can lay
+   the rare extra reloads out as straight-line code instead of a loop. */
+#define RICE_REFILL4(buf, avail, p, pend, need)                          \
+    do {                                                                 \
+        if ((avail) < (need)) {                                          \
+            if ((p) >= (pend)) goto rice_eos;                            \
+            (buf) |= (uint64_t)(*(p)++) << (56 - (avail));               \
+            (avail) += 8;                                                \
+            if ((avail) < (need)) {                                      \
+                if ((p) >= (pend)) goto rice_eos;                        \
+                (buf) |= (uint64_t)(*(p)++) << (56 - (avail));           \
+                (avail) += 8;                                            \
+                if ((avail) < (need)) {                                  \
+                    if ((p) >= (pend)) goto rice_eos;                    \
+                    (buf) |= (uint64_t)(*(p)++) << (56 - (avail));       \
+                    (avail) += 8;                                        \
+                    if ((avail) < (need)) {                              \
+                        if ((p) >= (pend)) goto rice_eos;                \
+                        (buf) |= (uint64_t)(*(p)++) << (56 - (avail));   \
+                        (avail) += 8;                                    \
+                    }                                                    \
+                }                                                        \
+            }                                                            \
+        }                                                                \
+    } while (0)
+
+#define RICE_REFILL(buf, avail, p, pend, need) \
+    RICE_REFILL4(buf, avail, p, pend, need)
+
+/* Same refill without the bounds test; only legal after a whole-block
+   range check has already guaranteed the required bytes are present. */
+#define RICE_REFILL_FAST(buf, avail, p, need)                            \
+    do {                                                                 \
+        while ((avail) < (need)) {                                       \
+            (buf) |= (uint64_t)(*(p)++) << (56 - (avail));              \
+            (avail) += 8;                                                \
+        }                                                                \
+    } while (0)
+
+#define DEFINE_FITS_RICE_DECOMP(FUNC, CTYPE, FSBITS, FSMAX, BBITS,      \
+                                HDRBYTES, STOREMASK)                     \
+int FUNC(unsigned char *c, int clen, CTYPE array[], int nx,             \
+         int nblock)                                                    \
+{                                                                       \
+    int i, imax, j, fs;                                                 \
+    const unsigned char *p, *pend;                                     \
+    uint64_t buf = 0, last = 0, diff, rem;                              \
+    int avail = 0;                                                     \
+                                                                       \
+    if (nblock <= 0) {                                                 \
+        ffpmsg("decompression error: invalid RICE coding block size");  \
+        return 1;                                                      \
+    }                                                                  \
+    /* HDRBYTES bytes hold the first, unencoded pixel; a valid coded */ \
+    /* stream always has at least one further byte for the block code */ \
+    if (clen < HDRBYTES + 1) {                                         \
+        ffpmsg("decompression error: input buffer not properly allocated"); \
+        return 1;                                                      \
+    }                                                                  \
+    for (j = 0; j < HDRBYTES; j++)                                     \
+        last = (last << 8) | (unsigned int)c[j];                       \
+    last &= (STOREMASK);                                               \
+                                                                       \
+    p = c + HDRBYTES;                                                  \
+    pend = c + clen;                                                   \
+                                                                       \
+    for (i = 0; i < nx; ) {                                            \
+        RICE_REFILL(buf, avail, p, pend, FSBITS);                      \
+        fs = (int)(buf >> (64 - FSBITS)) - 1;                          \
+        buf <<= FSBITS;                                                \
+        avail -= FSBITS;                                               \
+                                                                       \
+        imax = i + nblock;                                             \
+        if (imax > nx) imax = nx;                                      \
+        if (fs < 0) {                                                  \
+            /* low-entropy case, all zero differences */               \
+            for ( ; i < imax; i++)                                     \
+                array[i] = (CTYPE)last;                                \
+        } else if (fs == FSMAX) {                                      \
+            /* high-entropy case: each pixel is BBITS raw bits.  Work
+               out the exact number of still-unbuffered bytes the whole
+               block needs, validate that once, and keep the inner loop
+               free of bounds tests. */                                \
+            {                                                          \
+                long rice_bits = (long)(imax - i) * BBITS - avail;     \
+                long rice_need = rice_bits > 0 ?                       \
+                    (rice_bits + 7) / 8 : 0;                           \
+                if ((pend - (p)) < rice_need)                          \
+                    goto rice_eos;                                      \
+            }                                                          \
+            for ( ; i < imax; i++) {                                   \
+                RICE_REFILL_FAST(buf, avail, p, BBITS);                \
+                diff = buf >> (64 - BBITS);                            \
+                buf <<= BBITS;                                         \
+                avail -= BBITS;                                        \
+                if ((diff & 1) == 0)                                   \
+                    diff = diff >> 1;                                  \
+                else                                                   \
+                    diff = ~(diff >> 1);                               \
+                last = (diff + last) & (STOREMASK);                    \
+                array[i] = (CTYPE)last;                                \
+            }                                                          \
+        } else {                                                       \
+            /* normal Rice coding */                                   \
+            uint64_t fsmask = fs ? ((1ULL << fs) - 1) : 0;             \
+            for ( ; i < imax; i++) {                                   \
+                int nzero = 0, term;                                   \
+                /* count the leading-zero run up to its terminator */  \
+                for ( ; ; ) {                                          \
+                    if (avail == 0) {                                  \
+                        if (p >= pend) goto rice_eos;                   \
+                        buf = (uint64_t)(*p++) << 56;                   \
+                        avail = 8;                                     \
+                    }                                                  \
+                    {                                                  \
+                        int lz = buf ? rice_clz64(buf) : 64;            \
+                        if (lz < avail) {                              \
+                            nzero += lz;                               \
+                            term = lz + 1;                             \
+                            break;                                     \
+                        }                                              \
+                        nzero += avail;                                \
+                        buf = 0;                                       \
+                        avail = 0;                                     \
+                    }                                                  \
+                }                                                      \
+                /* discard the terminating 1 bit (term <= avail) */    \
+                if (term >= 64) { buf = 0; avail = 0; }               \
+                else { buf <<= term; avail -= term; }                  \
+                /* consume the FS trailing bits */                     \
+                RICE_REFILL(buf, avail, p, pend, fs);                  \
+                rem = fs ? (buf >> (64 - fs)) : 0;                     \
+                if (fs) { buf <<= fs; avail -= fs; }                   \
+                diff = ((uint64_t)nzero << fs) | (rem & fsmask);       \
+                if ((diff & 1) == 0)                                   \
+                    diff = diff >> 1;                                  \
+                else                                                   \
+                    diff = ~(diff >> 1);                               \
+                last = (diff + last) & (STOREMASK);                    \
+                array[i] = (CTYPE)last;                                \
+            }                                                          \
+        }                                                              \
+    }                                                                  \
+    return 0;                                                          \
+rice_eos:                                                              \
+    ffpmsg("decompression error: hit end of compressed byte stream");  \
+    return 1;                                                          \
+}
+
+DEFINE_FITS_RICE_DECOMP(fits_rdecomp, unsigned int, 5, 25, 32, 4,
+                        0xFFFFFFFFULL)
+DEFINE_FITS_RICE_DECOMP(fits_rdecomp_short, unsigned short, 4, 14, 16, 2,
+                        0xFFFFULL)
+DEFINE_FITS_RICE_DECOMP(fits_rdecomp_byte, unsigned char, 3, 6, 8, 1,
+                        0xFFULL)

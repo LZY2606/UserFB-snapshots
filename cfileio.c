@@ -7778,6 +7778,7 @@ int ffclos(fitsfile *fptr,      /* I - FITS file pointer */
 
         fits_clear_Fptr( fptr->Fptr, status);  /* clear Fptr address */
         free((fptr->Fptr)->iobuffer);    /* free memory for I/O buffers */
+        free((fptr->Fptr)->tile_cbuf);   /* free reusable tile scratch buffer */
         free((fptr->Fptr)->headstart);    /* free memory for headstart array */
         free((fptr->Fptr)->filename);     /* free memory for the filename */
         (fptr->Fptr)->filename = 0;
@@ -7861,6 +7862,7 @@ int ffdelt(fitsfile *fptr,      /* I - FITS file pointer */
 
     fits_clear_Fptr( fptr->Fptr, status);  /* clear Fptr address */
     free((fptr->Fptr)->iobuffer);    /* free memory for I/O buffers */
+    free((fptr->Fptr)->tile_cbuf);   /* free reusable tile scratch buffer */
     free((fptr->Fptr)->headstart);    /* free memory for headstart array */
     free((fptr->Fptr)->filename);     /* free memory for the filename */
     (fptr->Fptr)->filename = 0;

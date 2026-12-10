@@ -446,6 +446,12 @@ typedef struct      /* structure used to store basic FITS file information */
     void **tilenullarray;   /* array of optional array of null value flags */
     int *tileanynull;       /* anynulls in the array of tile? */
 
+    /* Reusable scratch space for reading one compressed tile; grown on
+       demand and freed when the file is closed.  Holds the compressed
+       bytes so a full-image read does not malloc/free per tile. */
+    unsigned char *tile_cbuf;
+    long tile_cbufsize;
+
     char *iobuffer;         /* pointer to FITS file I/O buffers */
     long bufrecnum[NIOBUF]; /* file record number of each of the buffers */
     int dirty[NIOBUF];     /* has the corresponding buffer been modified? */
