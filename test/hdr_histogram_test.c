@@ -1865,6 +1865,165 @@ static char* test_percentile_p100_around_2pow53(void)
     return 0;
 }
 
+/* Corrected recording must be a function of the bucket, so that a grouped
+   (value,count) stream and a post-hoc pass over a bucketised histogram produce
+   exactly the same distribution as one corrected record per response.  These
+   checks compare every bucket, plus total/min/max and the percentiles. */
+static char* assert_bucket_identical(
+    struct hdr_histogram* expected, struct hdr_histogram* actual, const char* what)
+{
+    int i;
+    mu_assert(what, compare_int64(expected->total_count, actual->total_count));
+    mu_assert(what, compare_int64(expected->min_value, actual->min_value));
+    mu_assert(what, compare_int64(expected->max_value, actual->max_value));
+    for (i = 0; i < expected->counts_len; i++)
+    {
+        mu_assert(what, compare_int64(expected->counts[i], actual->counts[i]));
+    }
+    mu_assert(what, compare_int64(
+        hdr_value_at_percentile(expected, 50.0), hdr_value_at_percentile(actual, 50.0)));
+    mu_assert(what, compare_int64(
+        hdr_value_at_percentile(expected, 99.0), hdr_value_at_percentile(actual, 99.0)));
+    mu_assert(what, compare_int64(hdr_max(expected), hdr_max(actual)));
+    mu_assert(what, compare_int64(hdr_min(expected), hdr_min(actual)));
+    return 0;
+}
+
+static char* corrected_equivalence_case(
+    int64_t lowest, int64_t highest, int significant_figures,
+    int64_t interval, const int64_t* values, const int64_t* counts, size_t length)
+{
+    struct hdr_histogram *per = NULL, *grouped = NULL, *post = NULL, *raw = NULL;
+    char* err = NULL;
+    size_t i;
+
+    mu_assert("allocate", hdr_init(lowest, highest, significant_figures, &per) == 0);
+    mu_assert("allocate", hdr_init(lowest, highest, significant_figures, &grouped) == 0);
+    mu_assert("allocate", hdr_init(lowest, highest, significant_figures, &post) == 0);
+    mu_assert("allocate", hdr_init(lowest, highest, significant_figures, &raw) == 0);
+
+    for (i = 0; i < length; i++)
+    {
+        int64_t n;
+
+        for (n = 0; n < counts[i]; n++)
+        {
+            mu_assert("per-response record",
+                hdr_record_corrected_value(per, values[i], interval));
+        }
+        mu_assert("grouped record",
+            hdr_record_corrected_values(grouped, values[i], counts[i], interval));
+        mu_assert("raw record", hdr_record_values(raw, values[i], counts[i]));
+    }
+
+    mu_assert("post-hoc", hdr_add_while_correcting_for_coordinated_omission(post, raw, interval) == 0);
+
+    err = assert_bucket_identical(per, grouped, "grouped differs from per-response");
+    if (err) goto done;
+    err = assert_bucket_identical(per, post, "post-hoc differs from per-response");
+
+done:
+    hdr_close(per);
+    hdr_close(grouped);
+    hdr_close(post);
+    hdr_close(raw);
+    return err;
+}
+
+static char* test_corrected_grouped_and_posthoc_match_per_response(void)
+{
+    /* interval does not divide the bucket width, the minimum discernible value
+       is above 1, values are exact interval multiples, and counts are > 1. */
+    const int64_t values[] = {
+        1000, 1999, 2000, 3001, 149999, 150000, 150001,
+        999936, 1000000, 1000447, 5000000, 123456789, 3599999999LL
+    };
+    const int64_t counts[] = { 3, 2, 5, 1, 7, 4, 2, 1, 6, 2, 3, 1, 1 };
+    const size_t length = sizeof(values) / sizeof(values[0]);
+    const int64_t intervals[] = { 7, 1000, 1023, 1025, 9999, 65537 };
+    const int64_t lowest_values[] = { 1, 3, 1000 };
+    const int sig_figs[] = { 1, 3, 5 };
+    size_t iv, lv, sf;
+
+    for (iv = 0; iv < sizeof(intervals) / sizeof(intervals[0]); iv++)
+    {
+        for (lv = 0; lv < sizeof(lowest_values) / sizeof(lowest_values[0]); lv++)
+        {
+            for (sf = 0; sf < sizeof(sig_figs) / sizeof(sig_figs[0]); sf++)
+            {
+                char* err = corrected_equivalence_case(
+                    lowest_values[lv], INT64_C(3600) * 1000 * 1000, sig_figs[sf],
+                    intervals[iv], values, counts, length);
+                if (err)
+                {
+                    return err;
+                }
+            }
+        }
+    }
+
+    return 0;
+}
+
+static char* test_corrected_rejects_out_of_range(void)
+{
+    /* Rejected values stay rejected and unrecorded, and no backfill is added
+       for them. */
+    struct hdr_histogram* h = NULL;
+    struct hdr_histogram* expect = NULL;
+    mu_assert("allocate", hdr_init(1, 1000, 4, &h) == 0);
+    mu_assert("allocate", hdr_init(1, 1000, 4, &expect) == 0);
+
+    mu_assert("in range accepted", hdr_record_corrected_value(h, 1000, 10));
+    mu_assert("out of range rejected", !hdr_record_corrected_value(h, 1001, 10));
+    mu_assert("out of range rejected (values)", !hdr_record_corrected_values(h, 1001, 4, 10));
+
+    /* value 1000 with interval 10: 99 backfilled values plus the value */
+    mu_assert("only the accepted value counts", compare_int64(100, h->total_count));
+    mu_assert("min", compare_int64(10, hdr_min(h)));
+    mu_assert("max", compare_int64(1000, hdr_max(h)));
+
+    mu_assert("reference record", hdr_record_corrected_value(expect, 1000, 10));
+
+    {
+        int32_t i;
+        for (i = 0; i < h->counts_len; i++)
+        {
+            mu_assert("rejected values leave no trace",
+                compare_int64(h->counts[i], expect->counts[i]));
+        }
+    }
+
+    hdr_close(h);
+    hdr_close(expect);
+    return 0;
+}
+
+static char* test_corrected_backfill_count_weighting(void)
+{
+    /* A corrected group of 'count' identical responses owes 'count' copies of
+       every backfilled value, not one.  With the old implicit count of 1 a
+       grouped stream collapsed multi-second stalls to a single response. */
+    struct hdr_histogram* h = NULL;
+    int64_t i;
+    int64_t expected_total;
+
+    mu_assert("allocate", hdr_init(1, INT64_C(1000000000), 3, &h) == 0);
+    mu_assert("record", hdr_record_corrected_values(h, 500000, 100, 1000));
+
+    /* value 500000, interval 1000: backfill 499000 down to 1000 in steps of
+       1000 -> 499 values, plus the value itself. */
+    expected_total = 500 * 100;
+    mu_assert("count weighting", compare_int64(expected_total, h->total_count));
+    for (i = 0; i < h->counts_len; i++)
+    {
+        mu_assert("every populated bucket holds a multiple of 100", h->counts[i] % 100 == 0);
+    }
+
+    hdr_close(h);
+    return 0;
+}
+
 static struct mu_result all_tests(void)
 {
     mu_run_test(test_percentile_widened_scan);
@@ -1912,6 +2071,9 @@ static struct mu_result all_tests(void)
     mu_run_test(test_linear_iter_set_value_units_per_bucket);
     mu_run_test(test_iter_set_value_units_per_bucket_ignores_non_linear);
     mu_run_test(test_interval_recording);
+    mu_run_test(test_corrected_grouped_and_posthoc_match_per_response);
+    mu_run_test(test_corrected_rejects_out_of_range);
+    mu_run_test(test_corrected_backfill_count_weighting);
     mu_run_test(reset_histogram_on_sample_and_recycle);
     mu_run_test(test_mean_does_not_overflow);
     mu_run_test(test_empty_mean_stddev_is_zero);

@@ -530,6 +530,56 @@ cleanup:
     return result;
 }
 
+/* The atomic variants must agree bucket-for-bucket with per-response
+   corrected recording, including when a whole (value,count) group is
+   recorded in one call. */
+static char* test_corrected_atomic_matches_per_response(void)
+{
+    const int64_t values[] = {
+        1000, 1999, 2000, 3001, 149999, 150000, 150001,
+        999936, 1000000, 1000447, 5000000, 123456789, 3599999999LL
+    };
+    const int64_t counts[] = { 3, 2, 5, 1, 7, 4, 2, 1, 6, 2, 3, 1, 1 };
+    const size_t length = sizeof(values) / sizeof(values[0]);
+    const int64_t interval = 1023;
+    struct hdr_histogram *per = NULL, *atomic = NULL, *grouped = NULL;
+    char* err = NULL;
+    size_t i;
+
+    mu_assert("allocate", hdr_init(3, INT64_C(3600) * 1000 * 1000, 5, &per) == 0);
+    mu_assert("allocate", hdr_init(3, INT64_C(3600) * 1000 * 1000, 5, &atomic) == 0);
+    mu_assert("allocate", hdr_init(3, INT64_C(3600) * 1000 * 1000, 5, &grouped) == 0);
+
+    for (i = 0; i < length; i++)
+    {
+        int64_t n;
+        for (n = 0; n < counts[i]; n++)
+        {
+            mu_assert("per-response", hdr_record_corrected_value(per, values[i], interval));
+            mu_assert("per-response atomic", hdr_record_corrected_value_atomic(atomic, values[i], interval));
+        }
+        mu_assert("grouped atomic",
+            hdr_record_corrected_values_atomic(grouped, values[i], counts[i], interval));
+    }
+
+    for (i = 0; i < per->counts_len; i++)
+    {
+        mu_assert("atomic bucket mismatch", per->counts[i] == atomic->counts[i]);
+        mu_assert("grouped atomic bucket mismatch", per->counts[i] == grouped->counts[i]);
+    }
+    mu_assert("atomic total", per->total_count == atomic->total_count);
+    mu_assert("grouped atomic total", per->total_count == grouped->total_count);
+    mu_assert("atomic min", per->min_value == atomic->min_value);
+    mu_assert("grouped atomic min", per->min_value == grouped->min_value);
+    mu_assert("atomic max", per->max_value == atomic->max_value);
+    mu_assert("grouped atomic max", per->max_value == grouped->max_value);
+
+    hdr_close(per);
+    hdr_close(atomic);
+    hdr_close(grouped);
+    return err;
+}
+
 static struct mu_result all_tests(void)
 {
     mu_run_test(test_create);
@@ -548,6 +598,7 @@ static struct mu_result all_tests(void)
     mu_run_test(test_out_of_range_values);
     mu_run_test(test_linear_iter_buckets_correctly);
     mu_run_test(test_interval_recording);
+    mu_run_test(test_corrected_atomic_matches_per_response);
 
     mu_ok;
 }

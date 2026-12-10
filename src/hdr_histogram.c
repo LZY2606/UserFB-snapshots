@@ -658,27 +658,131 @@ bool hdr_record_corrected_value_atomic(struct hdr_histogram* h, int64_t value, i
     return hdr_record_corrected_values_atomic(h, value, 1, expected_interval);
 }
 
+/* Corrected recording treats the histogram bucket, not the exact value, as the
+   unit of correction.  All the paths that must agree - per-response, grouped
+   (value,count), atomic, and post-hoc over a bucketised histogram - therefore
+   have to compute the same thing from the same bucket.  The bucket's identity
+   is its highest equivalent value (the same for every value the recorder can
+   put in it), clamped to the trackable range. */
+static int64_t corrected_bucket_anchor(const struct hdr_histogram* h, int64_t value, int64_t expected_interval)
+{
+    int64_t hi = highest_equivalent_value(h, value);
+    int64_t anchor = hi - (hi % expected_interval);
+
+    /* The top bucket's representative can exceed the highest trackable value. */
+    if (anchor > h->highest_trackable_value)
+    {
+        anchor = h->highest_trackable_value;
+    }
+
+    return anchor;
+}
+
+/* Record the counts a corrected record of 'count' responses owes for the
+   bucket whose anchor is 'base': the values base - k * interval for
+   k in [1, K], each 'count' times, exactly as K separate per-value corrected
+   records of those values would have recorded them.  Only buckets that
+   actually receive counts are touched, so a multi-second stall costs a walk
+   over the buckets it spans rather than one iteration per interval.
+
+   Returns the smallest backfilled value (0 when nothing was backfilled). */
+#define DEFINE_CORRECTED_BACKFILL(name, inc_counts, update_bound)                \
+static int64_t name(                                                             \
+    struct hdr_histogram* h, int64_t base, int64_t count, int64_t interval)      \
+{                                                                                \
+    int64_t K, last, k;                                                          \
+                                                                                 \
+    if (base <= interval)                                                        \
+    {                                                                            \
+        return 0;                                                                \
+    }                                                                            \
+                                                                                 \
+    K = (base - interval) / interval;                                            \
+    last = base - K * interval;                                                  \
+                                                                                 \
+    /* If the intervals are dense compared with the bucket width, walking the   \
+       grid visits about as many elements as walking the buckets; use the grid  \
+       loop there so ordinary latency recording keeps its original shape. */     \
+    if (K <= ((int64_t)(counts_index_for(h, base - interval) -                   \
+                        counts_index_for(h, last)) * 2 + 16))                    \
+    {                                                                            \
+        for (k = 1; k <= K; k++)                                                 \
+        {                                                                        \
+            inc_counts(h, counts_index_for(h, base - k * interval), count);      \
+        }                                                                        \
+    }                                                                            \
+    else                                                                         \
+    {                                                                            \
+        k = 1;                                                                   \
+        while (k <= K)                                                           \
+        {                                                                        \
+            int64_t value = base - k * interval;                                 \
+            int64_t low = lowest_equivalent_value(h, value);                     \
+            int64_t k_end = (base - low) / interval;                             \
+            int64_t in_bucket;                                                   \
+                                                                                 \
+            if (k_end > K)                                                       \
+            {                                                                    \
+                k_end = K;                                                       \
+            }                                                                    \
+            if (k_end < k)                                                       \
+            {                                                                    \
+                k_end = k;                                                       \
+            }                                                                    \
+                                                                                 \
+            in_bucket = (k_end - k + 1);                                         \
+            in_bucket *= count;                                                  \
+            inc_counts(h, counts_index_for(h, value), in_bucket);                \
+            k = k_end + 1;                                                       \
+        }                                                                        \
+    }                                                                            \
+                                                                                 \
+    update_bound(h, lowest_equivalent_value(h, last));                           \
+    return last;                                                                 \
+}
+
+DEFINE_CORRECTED_BACKFILL(
+    corrected_backfill, counts_inc_normalised, update_min_max)
+DEFINE_CORRECTED_BACKFILL(
+    corrected_backfill_atomic, counts_inc_normalised_atomic, update_min_max_atomic)
+
+#undef DEFINE_CORRECTED_BACKFILL
+
 bool hdr_record_corrected_values(struct hdr_histogram* h, int64_t value, int64_t count, int64_t expected_interval)
 {
-    int64_t missing_value;
+    int32_t counts_index;
 
-    if (!hdr_record_values(h, value, count))
+    if (count < 0 || value < 0 || h->highest_trackable_value < value)
     {
         return false;
     }
 
-    if (expected_interval <= 0 || value <= expected_interval)
+    counts_index = counts_index_for(h, value);
+    if ((uint32_t)counts_index >= (uint32_t)h->counts_len)
     {
-        return true;
+        return false;
     }
 
-    missing_value = value - expected_interval;
-    for (; missing_value >= expected_interval; missing_value -= expected_interval)
+    counts_inc_normalised(h, counts_index, count);
+
+    if (expected_interval > 0)
     {
-        if (!hdr_record_value(h, missing_value))
+        int64_t anchor = corrected_bucket_anchor(h, value, expected_interval);
+
+        /* Bounds are the bucket's range rather than the raw value: the
+           post-hoc path only ever sees each bucket's lowest equivalent value,
+           and both must end up with the same min/max. */
+        update_min_max(h, lowest_equivalent_value(h, value));
+        update_min_max(h, highest_equivalent_value(h, value));
+        if (count != 0 && anchor > expected_interval)
         {
-            return false;
+            (void) corrected_backfill(h, anchor, count, expected_interval);
         }
+    }
+    else
+    {
+        /* Invalid interval: a corrected record degenerates to a plain record. */
+        update_min_max(h, value);
     }
 
     return true;
@@ -686,25 +790,35 @@ bool hdr_record_corrected_values(struct hdr_histogram* h, int64_t value, int64_t
 
 bool hdr_record_corrected_values_atomic(struct hdr_histogram* h, int64_t value, int64_t count, int64_t expected_interval)
 {
-    int64_t missing_value;
+    int32_t counts_index;
 
-    if (!hdr_record_values_atomic(h, value, count))
+    if (count < 0 || value < 0 || h->highest_trackable_value < value)
     {
         return false;
     }
 
-    if (expected_interval <= 0 || value <= expected_interval)
+    counts_index = counts_index_for(h, value);
+    if ((uint32_t)counts_index >= (uint32_t)h->counts_len)
     {
-        return true;
+        return false;
     }
 
-    missing_value = value - expected_interval;
-    for (; missing_value >= expected_interval; missing_value -= expected_interval)
+    counts_inc_normalised_atomic(h, counts_index, count);
+
+    if (expected_interval > 0)
     {
-        if (!hdr_record_value_atomic(h, missing_value))
+        int64_t anchor = corrected_bucket_anchor(h, value, expected_interval);
+
+        update_min_max_atomic(h, lowest_equivalent_value(h, value));
+        update_min_max_atomic(h, highest_equivalent_value(h, value));
+        if (count != 0 && anchor > expected_interval)
         {
-            return false;
+            (void) corrected_backfill_atomic(h, anchor, count, expected_interval);
         }
+    }
+    else
+    {
+        update_min_max_atomic(h, value);
     }
 
     return true;
