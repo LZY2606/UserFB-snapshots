@@ -1,0 +1,13 @@
+CXX      ?= c++
+BOOST    ?= $(shell brew --prefix boost 2>/dev/null || echo /usr)
+CXXFLAGS ?= -O2 -DNDEBUG
+# Exercise the header-only library without Boost.PropertyTree.
+CXXFLAGS += -std=c++17 -DAMGCL_NO_BOOST -I.. -I$(BOOST)/include
+
+noboost: pde_solve.cpp fv2d.hpp
+	$(CXX) $(CXXFLAGS) pde_solve.cpp -o pde_solve_noboost
+
+clean:
+	rm -f pde_solve_noboost
+
+.PHONY: clean

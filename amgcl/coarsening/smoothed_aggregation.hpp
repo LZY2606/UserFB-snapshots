@@ -101,7 +101,22 @@ struct smoothed_aggregation {
         // estimation. Use Gershgorin disk theorem when power_iters = 0.
         int power_iters;
 
-        params() : relax(1.0f), estimate_spectral_radius(false), power_iters(0) { }
+        /// Enable the adaptive directional strength filter.
+        /**
+         * When enabled (the default), the aggregation is allowed to use the
+         * row-local directional strength filter. The filter itself is guarded
+         * inside the aggregation so that it only acts on coefficient-
+         * homogeneous, directionally coupled levels; isotropic and
+         * high-contrast scalar-coefficient problems are therefore left with
+         * their original aggregation. Set to false to always use the original
+         * absolute strength test.
+         */
+        bool adaptive_strength;
+
+        params()
+            : relax(1.0f), estimate_spectral_radius(false), power_iters(0),
+              adaptive_strength(true)
+        { }
 
 #ifndef AMGCL_NO_BOOST
         params(const boost::property_tree::ptree &p)
@@ -109,9 +124,12 @@ struct smoothed_aggregation {
               AMGCL_PARAMS_IMPORT_CHILD(p, nullspace),
               AMGCL_PARAMS_IMPORT_VALUE(p, relax),
               AMGCL_PARAMS_IMPORT_VALUE(p, estimate_spectral_radius),
-              AMGCL_PARAMS_IMPORT_VALUE(p, power_iters)
+              AMGCL_PARAMS_IMPORT_VALUE(p, power_iters),
+              AMGCL_PARAMS_IMPORT_VALUE(p, adaptive_strength)
         {
-            check_params(p, {"aggr", "nullspace", "relax", "estimate_spectral_radius", "power_iters"});
+            check_params(p, {"aggr", "nullspace", "relax",
+                    "estimate_spectral_radius", "power_iters",
+                    "adaptive_strength"});
         }
 
         void get(boost::property_tree::ptree &p, const std::string &path) const {
@@ -120,11 +138,13 @@ struct smoothed_aggregation {
             AMGCL_PARAMS_EXPORT_VALUE(p, path, relax);
             AMGCL_PARAMS_EXPORT_VALUE(p, path, estimate_spectral_radius);
             AMGCL_PARAMS_EXPORT_VALUE(p, path, power_iters);
+            AMGCL_PARAMS_EXPORT_VALUE(p, path, adaptive_strength);
         }
 #endif
     } prm;
 
-    smoothed_aggregation(const params &prm = params()) : prm(prm) {}
+    smoothed_aggregation(const params &prm = params())
+        : prm(prm), finest_level_tested(false) {}
 
     /// \copydoc amgcl::coarsening::aggregation::transfer_operators
     template <class Matrix>
@@ -134,6 +154,17 @@ struct smoothed_aggregation {
         typedef typename math::scalar_of<value_type>::type scalar_type;
 
         const size_t n = rows(A);
+
+        // Enable the directional strength filter. The aggregation itself
+        // decides per hierarchy (once, on the finest level, from the diagonal
+        // it extracts anyway) whether the coefficient field is homogeneous
+        // enough for the filter to act; high-contrast scalar-coefficient
+        // problems and isotropic rows are then left with their original
+        // aggregation.
+        if (prm.adaptive_strength && !finest_level_tested) {
+            finest_level_tested = true;
+            prm.aggr.relative_strength = true;
+        }
 
         AMGCL_TIC("aggregates");
         Aggregates aggr(A, prm.aggr, prm.nullspace.cols);
@@ -240,6 +271,10 @@ struct smoothed_aggregation {
     coarse_operator(const Matrix &A, const Matrix &P, const Matrix &R) const {
         return detail::galerkin(A, P, R);
     }
+
+private:
+    // Whether the finest level has already been tested for anisotropy.
+    bool finest_level_tested;
 };
 
 } // namespace coarsening

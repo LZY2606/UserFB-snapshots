@@ -72,17 +72,77 @@ struct plain_aggregates {
          */
         float eps_strong;
 
-        params() : eps_strong(0.08f) {}
+        /// Enable the adaptive directional strength filter.
+        /**
+         * When enabled, weak-direction connections of directionally split
+         * rows are demoted before aggregation, which keeps the aggregates
+         * aligned with the dominant coupling on grid-aligned anisotropic
+         * problems. Two purely algebraic, scale-invariant guards make the
+         * change inactive outside that regime:
+         *
+         *  1. Matrix-level guard. The filter is applied at a level only when
+         *     the diagonal entries there are comparable (their max/min ratio
+         *     below diag_contrast_limit). High-contrast scalar-coefficient
+         *     operators have diagonals spanning the full coefficient range
+         *     and are therefore left with the original strength test.
+         *
+         *  2. Row-level guard. Within an eligible level, an off-diagonal entry
+         *     is demoted only when it is smaller than eps_relative times the
+         *     largest off-diagonal entry in its own row. Isotropic rows, whose
+         *     entries have comparable magnitudes, never satisfy this and keep
+         *     every connection.
+         *
+         * The filter only ever demotes connections the absolute test accepted,
+         * so it cannot introduce new strong connections. It is off by default;
+         * smoothed aggregation switches it on automatically.
+         */
+        bool  relative_strength;
+
+        /// Relative strength threshold \f$\varepsilon_{rel}\f$.
+        float eps_relative;
+
+        /// Maximum diagonal max/min ratio for a level to be treated as
+        /// coefficient-homogeneous.
+        /**
+         * Coefficient-homogeneous operators only vary in their diagonal
+         * through boundary conditions (ratio about two here), while even a
+         * mild scalar-coefficient contrast produces a much larger ratio. The
+         * default of four leaves a wide margin on the homogeneous side.
+         */
+        float diag_contrast_limit;
+
+        // Per-hierarchy cache of the coefficient-homogeneity decision. The
+        // surrounding smoothed aggregation keeps the same params object across
+        // levels, so the diagonal spread is evaluated once (from the diagonal
+        // extracted during the finest-level aggregation) and reused below.
+        // These are internal and intentionally not part of the ptree interface.
+        mutable bool contrast_known;
+        mutable bool homogeneous;
+
+        params()
+            : eps_strong(0.08f), relative_strength(false),
+              eps_relative(0.25f), diag_contrast_limit(4.0f),
+              contrast_known(false), homogeneous(true)
+        {}
 
 #ifndef AMGCL_NO_BOOST
         params(const boost::property_tree::ptree &p)
-            : AMGCL_PARAMS_IMPORT_VALUE(p, eps_strong)
+            : AMGCL_PARAMS_IMPORT_VALUE(p, eps_strong),
+              AMGCL_PARAMS_IMPORT_VALUE(p, relative_strength),
+              AMGCL_PARAMS_IMPORT_VALUE(p, eps_relative),
+              AMGCL_PARAMS_IMPORT_VALUE(p, diag_contrast_limit),
+              contrast_known(false), homogeneous(true)
         {
-            check_params(p, {"eps_strong", "block_size"});
+            check_params(p, {"eps_strong", "block_size",
+                    "relative_strength", "eps_relative",
+                    "diag_contrast_limit"});
         }
 
         void get(boost::property_tree::ptree &p, const std::string &path) const {
             AMGCL_PARAMS_EXPORT_VALUE(p, path, eps_strong);
+            AMGCL_PARAMS_EXPORT_VALUE(p, path, relative_strength);
+            AMGCL_PARAMS_EXPORT_VALUE(p, path, eps_relative);
+            AMGCL_PARAMS_EXPORT_VALUE(p, path, diag_contrast_limit);
         }
 #endif
     };
@@ -125,15 +185,64 @@ struct plain_aggregates {
 
         /* 1. Get strong connections */
         auto dia = diagonal(A);
+
+        // Coefficient-homogeneity guard, evaluated once per hierarchy from the
+        // diagonal extracted above and then reused on every coarser level.
+        // High-contrast scalar-coefficient operators have diagonals spanning
+        // the full coefficient range and keep the original strength test. This
+        // is a single, finest-level O(n) reduction over an already materialised
+        // (and therefore cache-resident) diagonal array.
+        if (prm.relative_strength && !prm.contrast_known) {
+            scalar_type dmin = math::identity<scalar_type>();
+            scalar_type dmax = math::zero<scalar_type>();
+            for(size_t i = 0; i < n; ++i) {
+                scalar_type d = math::norm((*dia)[i]);
+                if (d == math::zero<scalar_type>()) continue;
+                if (dmax == math::zero<scalar_type>() || d < dmin) dmin = d;
+                if (d > dmax) dmax = d;
+            }
+            prm.homogeneous = (dmax != math::zero<scalar_type>()) &&
+                (dmax / dmin <= prm.diag_contrast_limit);
+            prm.contrast_known = true;
+        }
+        const bool use_relative = prm.relative_strength && prm.homogeneous;
+
 #pragma omp parallel for
         for(ptrdiff_t i = 0; i < static_cast<ptrdiff_t>(n); ++i) {
             value_type eps_dia_i = eps_squared * (*dia)[i];
+
+            // Row-local dominant coupling, kept in a register and only computed
+            // on coefficient-homogeneous levels. Demoting entries below
+            // eps_relative * rmax is self-gating: a row whose couplings are all
+            // comparable (e.g. an isotropic stencil) has no entry that small
+            // and is therefore left unchanged.
+            scalar_type rel_thresh = math::zero<scalar_type>();
+            if (use_relative) {
+                scalar_type rmax = math::zero<scalar_type>();
+                for(ptrdiff_t j = A.ptr[i], e = A.ptr[i+1]; j < e; ++j) {
+                    if (A.col[j] != i) {
+                        scalar_type nv = math::norm(A.val[j]);
+                        if (nv > rmax) rmax = nv;
+                    }
+                }
+                rel_thresh = prm.eps_relative * rmax;
+            }
 
             for(ptrdiff_t j = A.ptr[i], e = A.ptr[i+1]; j < e; ++j) {
                 ptrdiff_t c = A.col[j];
                 value_type v = A.val[j];
 
-                strong_connection[j] = (c != i) && (eps_dia_i * (*dia)[c] < v * v);
+                // Original symmetric absolute strength test.
+                bool strong = (c != i) && (eps_dia_i * (*dia)[c] < v * v);
+
+                // Demote weak-direction entries of directionally split rows.
+                if (strong && use_relative && c != i &&
+                        math::norm(v) < rel_thresh)
+                {
+                    strong = false;
+                }
+
+                strong_connection[j] = strong;
             }
         }
 

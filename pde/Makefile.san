@@ -1,0 +1,12 @@
+CXX      ?= c++
+BOOST    ?= $(shell brew --prefix boost 2>/dev/null || echo /usr)
+SANFLAGS ?= -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer
+CXXFLAGS += -std=c++17 -I.. -I$(BOOST)/include $(SANFLAGS)
+
+pde_solve_san: pde_solve.cpp fv2d.hpp
+	$(CXX) $(CXXFLAGS) pde_solve.cpp -o $@
+
+clean:
+	rm -f pde_solve_san
+
+.PHONY: clean

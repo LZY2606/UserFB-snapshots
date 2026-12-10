@@ -1,0 +1,12 @@
+CXX      ?= c++
+BOOST    ?= $(shell brew --prefix boost 2>/dev/null || echo /usr)
+CXXFLAGS ?= -O2 -DNDEBUG
+CXXFLAGS += -std=c++17 -I.. -I$(BOOST)/include
+
+ptree_test: ptree_test.cpp
+	$(CXX) $(CXXFLAGS) ptree_test.cpp -o $@
+
+clean:
+	rm -f ptree_test
+
+.PHONY: clean

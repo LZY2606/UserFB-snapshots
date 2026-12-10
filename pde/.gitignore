@@ -1,0 +1,10 @@
+# Build artifacts and local A/B comparison trees.
+pde_solve
+pde_solve_baseline
+pde_solve_san
+pde_solve_noboost
+exp
+exp_baseline
+ptree_test
+*.dSYM/
+baseline_root/

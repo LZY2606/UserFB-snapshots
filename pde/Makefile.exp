@@ -1,0 +1,12 @@
+CXX      ?= c++
+BOOST    ?= $(shell brew --prefix boost 2>/dev/null || echo /usr)
+CXXFLAGS ?= -O2 -DNDEBUG
+CXXFLAGS += -std=c++17 -I.. -I$(BOOST)/include
+
+exp: exp.cpp fv2d.hpp
+	$(CXX) $(CXXFLAGS) exp.cpp -o $@
+
+clean:
+	rm -f exp
+
+.PHONY: clean

@@ -1,0 +1,14 @@
+CXX      ?= c++
+BOOST    ?= $(shell brew --prefix boost 2>/dev/null || echo /usr)
+CXXFLAGS ?= -O2 -DNDEBUG
+CXXFLAGS += -std=c++17 -Ibaseline_root -I$(BOOST)/include
+
+# A/B experiment binary built against the pristine (HEAD) amgcl headers.
+exp_baseline: exp.cpp fv2d.hpp
+	@test -d baseline_root/amgcl || (mkdir -p baseline_root && git -C .. archive HEAD amgcl | tar -x -C baseline_root)
+	$(CXX) $(CXXFLAGS) exp.cpp -o $@
+
+clean:
+	rm -f exp_baseline
+
+.PHONY: clean

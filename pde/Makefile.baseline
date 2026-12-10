@@ -1,0 +1,15 @@
+CXX      ?= c++
+BOOST    ?= $(shell brew --prefix boost 2>/dev/null || echo /usr)
+CXXFLAGS ?= -O2 -DNDEBUG
+CXXFLAGS += -std=c++17 -Ibaseline_root -I$(BOOST)/include
+
+# Materializes the pristine (HEAD) amgcl headers for an A/B comparison.
+# The local fv2d.hpp is picked up from the current directory as usual.
+pde_solve_baseline: pde_solve.cpp fv2d.hpp
+	@test -d baseline_root/amgcl || (mkdir -p baseline_root && git -C .. archive HEAD amgcl | tar -x -C baseline_root)
+	$(CXX) $(CXXFLAGS) pde_solve.cpp -o $@
+
+clean:
+	rm -f pde_solve_baseline
+
+.PHONY: clean
