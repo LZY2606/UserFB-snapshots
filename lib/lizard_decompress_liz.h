@@ -1,223 +1,203 @@
 /*
-  [0_MMMM_LLL] - 16-bit offset, 4-bit match length (4-15+), 3-bit literal length (0-7+)
-  [1_MMMM_LLL] -   last offset, 4-bit match length (0-15+), 3-bit literal length (0-7+)
-  flag 31      - 24-bit offset,        match length (47+),    no literal length
-  flag 0-30    - 24-bit offset,  31 match lengths (16-46),    no literal length
+   Safe LIZv1-codeword block decoder for Lizard.
+
+   Token grammar (see doc/lizard_Block_format.md):
+     [0_MMMM_LLL] (>= 32, bit7=0) : literals then a match using a new
+                                    16-bit offset (MMMM 4..15+)
+     [1_MMMM_LLL] (>= 32, bit7=1) : literals then a repeat match using the
+                                    last offset (MMMM 0..15+); MMMM == 0 marks
+                                    the placeholder of a following 24-bit
+                                    offset token and produces no match itself
+     0..30                         : 24-bit offset, match length 16..46,
+                                    no literals
+     31                            : 24-bit offset, match length 47+,
+                                    no literals
+
+   Every access is validated against the exact stream and output bounds, so
+   arbitrary (malformed) input can never read or write out of range, take an
+   unbounded amount of work, or leave stale destination bytes in the result.
 */
 
-/*! Lizard_decompress_LIZv1() :
- *  This generic decompression function cover all use cases.
- *  It shall be instantiated several times, using different sets of directives
- *  Note that it is important this generic function is really inlined,
- *  in order to remove useless branches during compilation optimization.
+/*! Lizard_decompress_LIZv1_safe() :
+ *  Bounds-checked decoder for the LIZv1 codewords (levels 20-29, 40-49).
+ *  Returns the number of output bytes produced, or a negative error code.
  */
-FORCE_INLINE int Lizard_decompress_LIZv1(
+FORCE_INLINE int Lizard_decompress_LIZv1_safe(
                  Lizard_dstream_t* ctx,
                  BYTE* const dest,
-                 int outputSize,         /* this value is the max size of Output Buffer. */
+                 int outputSize,         /* exact remaining capacity of dest */
 
                  int partialDecoding,    /* full, partial */
                  int targetOutputSize,   /* only used if partialDecoding==partial */
                  int dict,               /* noDict, withPrefix64k, usingExtDict */
-                 const BYTE* const lowPrefix,  /* == dest if dict == noDict */
-                 const BYTE* const dictStart,  /* only if dict==usingExtDict */
-                 const size_t dictSize,         /* note : = 0 if noDict */
-                 int compressionLevel
-                 )
+                 const BYTE* const lowPrefix,
+                 const BYTE* const dictStart,
+                 const size_t dictSize)
 {
-    /* Local Variables */
-    int inputSize = (int)(ctx->flagsEnd - ctx->flagsPtr);
-    const BYTE* const blockBase = ctx->flagsPtr;
-    const BYTE* const iend = ctx->literalsEnd;
+    const BYTE* flagsPtr = ctx->flagsPtr;
+    const BYTE* const flagsEnd = ctx->flagsEnd;
+    const BYTE* litPtr = ctx->literalsPtr;
+    const BYTE* const litEnd = ctx->literalsEnd;
+    const BYTE* off16Ptr = ctx->offset16Ptr;
+    const BYTE* const off16End = ctx->offset16End;
+    const BYTE* off24Ptr = ctx->offset24Ptr;
+    const BYTE* const off24End = ctx->offset24End;
 
     BYTE* op = dest;
     BYTE* const oend = op + outputSize;
-    BYTE* cpy = NULL;
-    BYTE* oexit = op + targetOutputSize;
+    BYTE* const oexit = op + targetOutputSize;
     const BYTE* const lowLimit = lowPrefix - dictSize;
-    const BYTE* const dictEnd = (const BYTE*)dictStart + dictSize;
-
+    const BYTE* const dictEnd = dictStart ? (const BYTE*)dictStart + dictSize : NULL;
     const int checkOffset = (dictSize < (int)(LIZARD_DICT_SIZE));
 
     intptr_t last_off = ctx->last_off;
-    intptr_t length = 0;
-    (void)compressionLevel;
+    int haveLastOff = (last_off != 0);
 
-    /* Special cases */
-    if (unlikely(outputSize==0)) return ((inputSize==1) && (*ctx->flagsPtr==0)) ? 0 : -1;  /* Empty output buffer */
+    /* Empty output buffer: only a single zero token with no pending data is valid */
+    if (outputSize == 0) {
+        if ((flagsEnd - flagsPtr == 1) && (*flagsPtr == 0) && (litPtr == litEnd))
+            return 0;
+        return -1;
+    }
 
-    /* Main Loop : decode sequences */
-    while (ctx->flagsPtr < ctx->flagsEnd) {
-        unsigned token;
+    while (flagsPtr < flagsEnd) {
+        unsigned const token = *flagsPtr++;
+        size_t litLen = 0;
+        size_t matchLen = 0;
         const BYTE* match;
-    //    intptr_t litLength;
 
-        if ((partialDecoding) && (op >= oexit)) return (int) (op-dest); 
+        if (token >= 32) {
+            /* ---- literals + 16-bit/new or repeat offset ---- */
+            litLen = token & MAX_SHORT_LITLEN;
+            if (litLen == MAX_SHORT_LITLEN) {
+                U32 extra;
+                if (unlikely(!Lizard_safeReadExt(&litPtr, litEnd, &extra))) goto _output_error;
+                litLen += (size_t)extra;
+            }
+            if (unlikely(litLen > (size_t)(litEnd - litPtr) ||
+                         litLen > (size_t)(oend - op))) goto _output_error;
+            Lizard_copyLiterals(op, litPtr, litLen, oend, litEnd);
+            op += litLen;
+            litPtr += litLen;
 
-        /* get literal length */
-        token = *ctx->flagsPtr++;
+            if ((partialDecoding) && (op >= oexit)) goto _partial_ok;
 
-        if (token >= 32)
-        {
-            if ((length=(token & MAX_SHORT_LITLEN)) == MAX_SHORT_LITLEN) {
-                if (unlikely(ctx->literalsPtr > iend - 1)) { LIZARD_LOG_DECOMPRESS_LIZv1("1A"); goto _output_error; }
-                length = *ctx->literalsPtr;
-                ctx->literalsPtr++;
-                if unlikely(length >= 254) {
-                    if (length == 254) {
-                        if (unlikely(ctx->literalsPtr > iend - 2)) { LIZARD_LOG_DECOMPRESS_LIZv1("1B"); goto _output_error; }  /* overflow detection */
-                        length = MEM_readLE16(ctx->literalsPtr);
-                        ctx->literalsPtr += 2;
-                    } else {
-                        if (unlikely(ctx->literalsPtr > iend - 3)) { LIZARD_LOG_DECOMPRESS_LIZv1("1C"); goto _output_error; }  /* overflow detection */
-                        length = MEM_readLE24(ctx->literalsPtr);
-                        ctx->literalsPtr += 3;
-                    }
+            if ((token >> ML_RUN_BITS) == 0) {
+                /* bit7 = 0: new 16-bit offset */
+                if (unlikely((size_t)(off16End - off16Ptr) < 2)) goto _output_error;
+                {
+                    U32 const off = MEM_readLE16(off16Ptr);
+                    if (unlikely(off == 0)) goto _output_error;
+                    last_off = -(intptr_t)off;
                 }
-                length += MAX_SHORT_LITLEN;
-                if (unlikely((size_t)(op+length)<(size_t)(op))) { LIZARD_LOG_DECOMPRESS_LIZv1("2"); goto _output_error; }  /* overflow detection */
-                if (unlikely((size_t)(ctx->literalsPtr+length)<(size_t)(ctx->literalsPtr))) { LIZARD_LOG_DECOMPRESS_LIZv1("3"); goto _output_error; }   /* overflow detection */
+                off16Ptr += 2;
+                haveLastOff = 1;
+            } else if (unlikely(!haveLastOff)) {
+                /* bit7 = 1: repeat offset, but none has been established yet */
+                goto _output_error;
+            }
+            /* bit7 = 1 with a valid offset: keep last_off */
+
+            matchLen = (token >> RUN_BITS_LIZv1) & MAX_SHORT_MATCHLEN;
+            if (matchLen == MAX_SHORT_MATCHLEN) {
+                U32 extra;
+                if (unlikely(!Lizard_safeReadExt(&litPtr, litEnd, &extra))) goto _output_error;
+                matchLen += (size_t)extra;
             }
 
-            /* copy literals */
-            cpy = op + length;
-            if (unlikely(cpy > oend - WILDCOPYLENGTH || ctx->literalsPtr > iend - WILDCOPYLENGTH)) { LIZARD_LOG_DECOMPRESS_LIZv1("offset outside buffers\n"); goto _output_error; }   /* Error : offset outside buffers */
-    #if 1
-            Lizard_wildCopy16(op, ctx->literalsPtr, cpy);
-            op = cpy;
-            ctx->literalsPtr += length; 
-    #else
-            Lizard_copy8(op, ctx->literalsPtr);
-            Lizard_copy8(op+8, ctx->literalsPtr+8);
-            if (length > 16)
-                Lizard_wildCopy16(op + 16, ctx->literalsPtr + 16, cpy);
-            op = cpy;
-            ctx->literalsPtr += length; 
-    #endif
-
-            /* get offset */
-#if 1
-            if (likely(ctx->offset16End - ctx->offset16Ptr >= 2)) {
-                /* branchless */
-                intptr_t new_off = MEM_readLE16(ctx->offset16Ptr);
-                uintptr_t not_repCode = (uintptr_t)(token >> ML_RUN_BITS) - 1;
-                last_off ^= not_repCode & (last_off ^ -new_off);
-                ctx->offset16Ptr = (BYTE*)((uintptr_t)ctx->offset16Ptr + (not_repCode & 2));
+            if (matchLen == 0) {
+                /* placeholder token of a 24-bit-offset pair: no match here,
+                 * the following token performs the actual copy */
+                continue;
             }
-#else
-            int has_offset = ((token >> ML_RUN_BITS) == 0) && (ctx->offset16End - ctx->offset16Ptr >= 2);
-
-            if (likely(has_offset)) {
-                last_off = -(intptr_t)MEM_readLE16(ctx->offset16Ptr); 
-                ctx->offset16Ptr += 2;
-            }
-#endif
-
-            /* get matchlength */
-            length = (token >> RUN_BITS_LIZv1) & MAX_SHORT_MATCHLEN;
-            if (length == MAX_SHORT_MATCHLEN) {
-                if (unlikely(ctx->literalsPtr > iend - 1)) { LIZARD_LOG_DECOMPRESS_LIZv1("6"); goto _output_error; } 
-                length = *ctx->literalsPtr;
-                if unlikely(length >= 254) {
-                    if (length == 254) {
-                        length = MEM_readLE16(ctx->literalsPtr+1);
-                        ctx->literalsPtr += 2;
-                    } else {
-                        length = MEM_readLE24(ctx->literalsPtr+1);
-                        ctx->literalsPtr += 3;
-                    }
-                }
-                length += MAX_SHORT_MATCHLEN;
-                ctx->literalsPtr++;
-                if (unlikely((size_t)(op+length)<(size_t)(op))) { LIZARD_LOG_DECOMPRESS_LIZv1("7"); goto _output_error; }  /* overflow detection */
-            }
-
-            DECOMPLOG_CODEWORDS_LIZv1("T32+ literal=%u match=%u offset=%d ipos=%d opos=%d\n", (U32)litLength, (U32)length, (int)-last_off, (U32)(ctx->flagsPtr-blockBase), (U32)(op-dest));
         }
-        else
-        if (token < LIZARD_LAST_LONG_OFF)
-        {
-            if (unlikely(ctx->offset24Ptr > ctx->offset24End - 3)) { LIZARD_LOG_DECOMPRESS_LIZv1("8"); goto _output_error; } 
-            length = token + MM_LONGOFF;
-            last_off = -(intptr_t)MEM_readLE24(ctx->offset24Ptr); 
-            ctx->offset24Ptr += 3;
-            DECOMPLOG_CODEWORDS_LIZv1("T0-30 literal=%u match=%u offset=%d\n", 0, (U32)length, (int)-last_off);
+        else if (token < LIZARD_LAST_LONG_OFF) {
+            /* ---- 24-bit offset, fixed match length 16..46 ---- */
+            U32 off;
+            if (unlikely((size_t)(off24End - off24Ptr) < 3)) goto _output_error;
+            off = MEM_readLE24(off24Ptr);
+            if (unlikely(off == 0)) goto _output_error;
+            off24Ptr += 3;
+            last_off = -(intptr_t)off;
+            haveLastOff = 1;
+            matchLen = (size_t)token + MM_LONGOFF;
         }
-        else 
-        { 
-            if (unlikely(ctx->literalsPtr > iend - 1)) { LIZARD_LOG_DECOMPRESS_LIZv1("9"); goto _output_error; } 
-            length = *ctx->literalsPtr;
-            if unlikely(length >= 254) {
-                if (length == 254) {
-                    length = MEM_readLE16(ctx->literalsPtr+1);
-                    ctx->literalsPtr += 2;
-                } else {
-                    length = MEM_readLE24(ctx->literalsPtr+1);
-                    ctx->literalsPtr += 3;
-                }
-            }
-            ctx->literalsPtr++;
-            length += LIZARD_LAST_LONG_OFF + MM_LONGOFF;
-
-            if (unlikely(ctx->offset24Ptr > ctx->offset24End - 3)) { LIZARD_LOG_DECOMPRESS_LIZv1("10"); goto _output_error; } 
-            last_off = -(intptr_t)MEM_readLE24(ctx->offset24Ptr); 
-            ctx->offset24Ptr += 3;
+        else {
+            /* ---- token 31: 24-bit offset, match length 47+ ---- */
+            U32 extra, off;
+            if (unlikely(!Lizard_safeReadExt(&litPtr, litEnd, &extra))) goto _output_error;
+            matchLen = (size_t)extra + LIZARD_LAST_LONG_OFF + MM_LONGOFF;
+            if (unlikely((size_t)(off24End - off24Ptr) < 3)) goto _output_error;
+            off = MEM_readLE24(off24Ptr);
+            if (unlikely(off == 0)) goto _output_error;
+            off24Ptr += 3;
+            last_off = -(intptr_t)off;
+            haveLastOff = 1;
         }
 
+        if (unlikely(matchLen > (size_t)(oend - op))) goto _output_error;
 
         match = op + last_off;
-        if ((checkOffset) && ((unlikely((uintptr_t)(-last_off) > (uintptr_t)op) || (match < lowLimit)))) { LIZARD_LOG_DECOMPRESS_LIZv1("lowPrefix[%p]-dictSize[%d]=lowLimit[%p] match[%p]=op[%p]-last_off[%d]\n", lowPrefix, (int)dictSize, lowLimit, match, op, (int)last_off); goto _output_error; }  /* Error : offset outside buffers */
+        if ((checkOffset) &&
+            (unlikely(((uintptr_t)(-(intptr_t)last_off) > (uintptr_t)(op - lowLimit)) ||
+             (match < lowLimit)))) goto _output_error;
 
-        /* check external dictionary */
+        /* external dictionary path */
         if ((dict==usingExtDict) && (match < lowPrefix)) {
-            if (unlikely(op + length > oend - WILDCOPYLENGTH)) { LIZARD_LOG_DECOMPRESS_LIZv1("12"); goto _output_error; }  /* doesn't respect parsing restriction */
-
-            if (length <= (intptr_t)(lowPrefix - match)) {
-                /* match can be copied as a single segment from external dictionary */
-                memmove(op, dictEnd - (lowPrefix-match), length);
-                op += length;
+            size_t const copySize = (size_t)(lowPrefix - match);
+            if (matchLen <= copySize) {
+                memmove(op, dictEnd - copySize, matchLen);
+                op += matchLen;
             } else {
-                /* match encompass external dictionary and current block */
-                size_t const copySize = (size_t)(lowPrefix-match);
-                size_t const restSize = length - copySize;
+                size_t restSize = matchLen - copySize;
                 memcpy(op, dictEnd - copySize, copySize);
                 op += copySize;
-                if (restSize > (size_t)(op-lowPrefix)) {  /* overlap copy */
+                if (restSize > (size_t)(op-lowPrefix)) {  /* overlapping part */
                     BYTE* const endOfMatch = op + restSize;
                     const BYTE* copyFrom = lowPrefix;
                     while (op < endOfMatch) *op++ = *copyFrom++;
                 } else {
                     memcpy(op, lowPrefix, restSize);
                     op += restSize;
-            }   }
+                }
+            }
+            if ((partialDecoding) && (op >= oexit)) goto _partial_ok;
             continue;
         }
 
-        /* copy match within block */
-        cpy = op + length;
-        if (unlikely(cpy > oend - WILDCOPYLENGTH)) { LIZARD_LOG_DECOMPRESS_LIZv1("13match=%p lowLimit=%p\n", match, lowLimit); goto _output_error; }   /* Error : offset outside buffers */
-        Lizard_copy8(op, match);
-        Lizard_copy8(op+8, match+8);
-        if (length > 16)
-            Lizard_wildCopy16(op + 16, match + 16, cpy);
-        op = cpy;
+        /* match referencing already produced output.  With noDict, lowLimit
+         * equals dest, so any match at or before the output start is rejected
+         * above.  Contiguous-prefix callers legitimately provide the memory
+         * region before dest as a dictionary. */
+        Lizard_copyMatch(op, match, matchLen, oend);
+        op += matchLen;
+        if ((partialDecoding) && (op >= oexit)) goto _partial_ok;
     }
 
-    /* last literals */
-    length = ctx->literalsEnd - ctx->literalsPtr;
-    cpy = op + length;
-    if ((length < 0) || (ctx->literalsPtr+length != iend) || (cpy > oend)) { LIZARD_LOG_DECOMPRESS_LIZv1("14"); goto _output_error; }   /* Error : input must be consumed */
-    memcpy(op, ctx->literalsPtr, length);
-    ctx->literalsPtr += length;
-    op += length;
+    /* last literals: must consume the literals stream exactly */
+    {
+        size_t const lastLen = (size_t)(litEnd - litPtr);
+        if (unlikely(lastLen > (size_t)(oend - op))) goto _output_error;
+        Lizard_safeCopy(op, litPtr, lastLen);
+        op += lastLen;
+        litPtr = litEnd;
+    }
 
-    /* end of decoding */
+    ctx->flagsPtr = flagsPtr;
+    ctx->literalsPtr = litPtr;
+    ctx->offset16Ptr = off16Ptr;
+    ctx->offset24Ptr = off24Ptr;
     ctx->last_off = last_off;
-    return (int) (op-dest);     /* Nb of output bytes decoded */
+    return (int)(op - dest);
 
-    /* Overflow error detected */
+_partial_ok:
+    ctx->flagsPtr = flagsPtr;
+    ctx->literalsPtr = litPtr;
+    ctx->offset16Ptr = off16Ptr;
+    ctx->offset24Ptr = off24Ptr;
+    ctx->last_off = last_off;
+    return (int)(op - dest);
+
 _output_error:
-    LIZARD_LOG_DECOMPRESS_LIZv1("_output_error=%d ctx->flagsPtr=%p blockBase=%p\n", (int) (-(ctx->flagsPtr-blockBase))-1, ctx->flagsPtr, blockBase);
-    LIZARD_LOG_DECOMPRESS_LIZv1("cpy=%p oend=%p ctx->literalsPtr+length[%d]=%p iend=%p\n", cpy, oend, (int)length, ctx->literalsPtr+length, iend);
-    return (int) (-(ctx->flagsPtr-blockBase))-1;
+    return -1;
 }

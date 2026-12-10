@@ -64,53 +64,101 @@ typedef enum { full = 0, partial = 1 } earlyEnd_directive;
 #endif
 #include "entropy/huf.h"
 
+/* Streams larger than this (only possible for Huffman-coded streams, which
+ * the compressor never produces for sub-1KB blocks) are served from the heap.
+ * The buffer is small on purpose: it is a per-call stack buffer, not a static
+ * or thread-local one, and typical small records need no heap allocation. */
+#define LIZARD_SMALL_SCRATCH_SIZE 1024
+
+/* A per-block stream is at most one block worth of data. */
+#define LIZARD_MAX_STREAM_LEN LIZARD_BLOCK_SIZE
+
 
 /*-*****************************
-*  Decompression functions
+*  Stream parsing
 *******************************/
 
-FORCE_INLINE size_t Lizard_readStream(int flag, const BYTE** ip, const BYTE* const iend, BYTE* op, BYTE* const oend, const BYTE** streamPtr, const BYTE** streamEnd, int streamFlag)
+/* Read a 24-bit little-endian length with 'nbBytes' (3 or 6) readable bytes. */
+FORCE_INLINE int Lizard_readLE24Checked(const BYTE* p, const BYTE* iend, U32* value)
 {
-    if (!flag) {
-        if (*ip > iend - 3) return 0;
-        *streamPtr = *ip + 3;
-        *streamEnd = *streamPtr + MEM_readLE24(*ip);
-        if (*streamEnd < *streamPtr) return 0;
-        *ip = *streamEnd;
+    if ((size_t)(iend - p) < 3) return 0;
+    *value = MEM_readLE24(p);
+    return 1;
+}
+
+/*
+ * Lizard_prepareStream():
+ * Parses one of the four offset/token/literal streams at *ipp.
+ * Raw streams are referenced directly inside the input buffer (no copy).
+ * Huffman streams are decoded into the scratch arena.
+ * Returns 1 on success, 0 on any malformed/truncated input.
+ */
+FORCE_INLINE int Lizard_prepareStream(int huffman,
+                                      const BYTE** ipp, const BYTE* const iend,
+                                      const BYTE** streamPtr, const BYTE** streamEnd,
+                                      BYTE** scratchPos, BYTE* scratchEnd,
+                                      int streamFlag)
+{
+    const BYTE* ip = *ipp;
+    U32 streamLen;
+
+    if (!huffman) {
+        if (!Lizard_readLE24Checked(ip, iend, &streamLen)) return 0;
+        ip += 3;
+        if (streamLen > LIZARD_MAX_STREAM_LEN) return 0;
+        if ((size_t)(iend - ip) < streamLen) return 0;
+        *streamPtr = ip;
+        *streamEnd = ip + streamLen;
+        *ipp = ip + streamLen;
 #ifdef LIZARD_STATS
-        uncompr_stream[streamFlag] += *streamEnd-*streamPtr;
+        uncompr_stream[streamFlag] += streamLen + 3;
 #else
         (void)streamFlag;
 #endif
         return 1;
-    } else {
+    }
+
 #ifndef LIZARD_NO_HUFFMAN
-        size_t res, streamLen, comprStreamLen;
+    {
+        U32 comprStreamLen;
+        size_t res;
+        BYTE* dst;
 
-        if (*ip > iend - 6) return 0;
-        streamLen = MEM_readLE24(*ip);
-        comprStreamLen = MEM_readLE24(*ip + 3);
+        if ((size_t)(iend - ip) < 6) return 0;
+        streamLen = MEM_readLE24(ip);
+        comprStreamLen = MEM_readLE24(ip + 3);
+        if (streamLen == 0 || streamLen > LIZARD_MAX_STREAM_LEN) return 0;
+        if (comprStreamLen == 0 || comprStreamLen > streamLen) return 0;
+        ip += 6;
+        if ((size_t)(iend - ip) < comprStreamLen) return 0;
 
-        if ((op > oend - streamLen) || (*ip + comprStreamLen > iend - 6)) return 0;
-        res = HUF_decompress(op, streamLen, *ip + 6, comprStreamLen);
+        dst = *scratchPos;
+        if ((size_t)(scratchEnd - dst) < streamLen) return 0;  /* arena exhausted */
+        res = HUF_decompress(dst, streamLen, ip, comprStreamLen);
         if (HUF_isError(res) || (res != streamLen)) return 0;
-        
-        *ip += comprStreamLen + 6;
-        *streamPtr = op;
-        *streamEnd = *streamPtr + streamLen;
+
+        *streamPtr = dst;
+        *streamEnd = dst + streamLen;
+        *scratchPos = dst + streamLen;
+        *ipp = ip + comprStreamLen;
 #ifdef LIZARD_STATS
         compr_stream[streamFlag] += comprStreamLen + 6;
-        decompr_stream[streamFlag] += *streamEnd-*streamPtr;
+        decompr_stream[streamFlag] += streamLen;
 #endif
         return 1;
-#else
-        fprintf(stderr, "compiled with LIZARD_NO_HUFFMAN\n");
-        (void)op; (void)oend;
-        return 0;
-#endif
     }
+#else
+    (void)streamPtr; (void)streamEnd; (void)scratchPos; (void)scratchEnd;
+    (void)streamFlag;
+    fprintf(stderr, "compiled with LIZARD_NO_HUFFMAN\n");
+    return 0;
+#endif
 }
 
+
+/*-*****************************
+*  Decompression functions
+*******************************/
 
 FORCE_INLINE int Lizard_decompress_generic(
                  const char* source,
@@ -126,17 +174,26 @@ FORCE_INLINE int Lizard_decompress_generic(
                  )
 {
     /* Local Variables */
-    const BYTE* ip = (const BYTE*) source, *istart = (const BYTE*) source;
+    const BYTE* ip = (const BYTE*) source;
     const BYTE* const iend = ip + inputSize;
     BYTE* op = (BYTE*) dest;
     BYTE* const oend = op + outputSize;
-    BYTE* oexit = op + targetOutputSize;
+    BYTE* const oexit = op + targetOutputSize;
     Lizard_parameters params;
     Lizard_dstream_t ctx;
-    BYTE* decompFlagsBase, *decompOff24Base, *decompOff16Base, *decompLiteralsBase = NULL;
     int res, compressionLevel;
+    BYTE smallScratch[LIZARD_SMALL_SCRATCH_SIZE];
+    BYTE* scratchBase = smallScratch;
+    BYTE* scratchPos = smallScratch;
+    BYTE* scratchEnd = smallScratch + LIZARD_SMALL_SCRATCH_SIZE;
+    size_t scratchCap = LIZARD_SMALL_SCRATCH_SIZE;
 
-    if (inputSize < 1) { LIZARD_LOG_DECOMPRESS("inputSize=%d outputSize=%d targetOutputSize=%d partialDecoding=%d\n", inputSize, outputSize, targetOutputSize, partialDecoding); return 0; }
+    if (inputSize <= 0) {
+        LIZARD_LOG_DECOMPRESS("inputSize=%d outputSize=%d targetOutputSize=%d partialDecoding=%d\n", inputSize, outputSize, targetOutputSize, partialDecoding);
+        return -1;   /* a valid block always starts with a level byte */
+    }
+    if ((source == NULL) || (dest == NULL) || (outputSize < 0) ||
+        (dictSize != 0 && (dictStart == NULL || lowPrefix == NULL))) return -1;
 
     compressionLevel = *ip++;
 
@@ -147,28 +204,21 @@ FORCE_INLINE int Lizard_decompress_generic(
 
     LIZARD_LOG_DECOMPRESS("Lizard_decompress_generic ip=%p inputSize=%d targetOutputSize=%d dest=%p outputSize=%d cLevel=%d dict=%d dictSize=%d dictStart=%p partialDecoding=%d\n", ip, inputSize, targetOutputSize, dest, outputSize, compressionLevel, dict, (int)dictSize, dictStart, partialDecoding);
 
-    decompLiteralsBase = (BYTE*)malloc(4*LIZARD_HUF_BLOCK_SIZE);
-    if (!decompLiteralsBase) return -1;
-    decompFlagsBase = decompLiteralsBase + LIZARD_HUF_BLOCK_SIZE;
-    decompOff24Base = decompFlagsBase + LIZARD_HUF_BLOCK_SIZE;
-    decompOff16Base = decompOff24Base + LIZARD_HUF_BLOCK_SIZE;
-
 #ifdef LIZARD_STATS
     init_stats();
 #endif
-    (void)istart;
 
     while (ip < iend)
     {
-        res = *ip++;
-        if (res == LIZARD_FLAG_UNCOMPRESSED) /* uncompressed */
+        int const hdr = *ip++;
+        if (hdr == LIZARD_FLAG_UNCOMPRESSED) /* uncompressed block */
         {
-            uint32_t length;
-            if (ip > iend - 3) { LIZARD_LOG_DECOMPRESS("UNCOMPRESSED  ip[%p] > iend[%p] - 3\n", ip, iend); goto _output_error; }
-            length = MEM_readLE24(ip);
+            U32 length;
+            if (!Lizard_readLE24Checked(ip, iend, &length)) goto _output_error;
             ip += 3;
-         //   printf("%d: total=%d block=%d UNCOMPRESSED op=%p oexit=%p oend=%p\n", (int)(op-(BYTE*)dest) ,(int)(ip-istart), length, op, oexit, oend);
-            if (ip + length > iend || op + length > oend) { LIZARD_LOG_DECOMPRESS("UNCOMPRESSED  ip[%p]+length[%d] > iend[%p]\n", ip, length, iend); goto _output_error; }
+            if (length == 0) goto _output_error;   /* never present in a valid block */
+            if (length > (U32)(iend - ip)) goto _output_error;
+            if (length > (U32)(oend - op)) goto _output_error;
             memcpy(op, ip, length);
             op += length;
             ip += length;
@@ -178,88 +228,174 @@ FORCE_INLINE int Lizard_decompress_generic(
 #endif
             continue;
         }
-        
-        if (res&LIZARD_FLAG_LEN) {
-            LIZARD_LOG_DECOMPRESS("res=%d\n", res); goto _output_error;
+
+        if (hdr & LIZARD_FLAG_LEN) {   /* Lengths stream is never Huffman coded */
+            LIZARD_LOG_DECOMPRESS("hdr=%d\n", hdr);
+            goto _output_error;
         }
 
-        if (ip > iend - 5*3) goto _output_error;
-        ctx.lenPtr = (const BYTE*)ip + 3;
-        ctx.lenEnd = ctx.lenPtr + MEM_readLE24(ip);
-        if (ctx.lenEnd < ctx.lenPtr || (ctx.lenEnd > iend - 3)) goto _output_error;
+        {
+            U32 lenLen;
+            const BYTE* lenPtr;
+            int const huffmanHeader = hdr & (LIZARD_FLAG_OFFSET16 | LIZARD_FLAG_OFFSET24 |
+                                             LIZARD_FLAG_FLAGS | LIZARD_FLAG_LITERALS);
+            static const int huffBits[4] = { LIZARD_FLAG_OFFSET16, LIZARD_FLAG_OFFSET24,
+                                             LIZARD_FLAG_FLAGS, LIZARD_FLAG_LITERALS };
+
+            /* ---- Lengths_Stream (always stored raw) ---- */
+            if (!Lizard_readLE24Checked(ip, iend, &lenLen)) goto _output_error;
+            lenPtr = ip + 3;
+            if (lenLen > LIZARD_MAX_STREAM_LEN) goto _output_error;
+            if ((size_t)(iend - lenPtr) < lenLen) goto _output_error;
+            ctx.lenPtr = lenPtr;
+            ctx.lenEnd = lenPtr + lenLen;
 #ifdef LIZARD_STATS
-        uncompr_stream[LIZARD_STREAM_LEN] += ctx.lenEnd-ctx.lenPtr + 3;
+            uncompr_stream[LIZARD_STREAM_LEN] += lenLen + 3;
 #endif
-        ip = ctx.lenEnd;
+            ip = lenPtr + lenLen;
 
-        {   size_t streamLen;
-#ifdef LIZARD_USE_LOGS
-            const BYTE* ipos;
-            size_t comprFlagsLen, comprLiteralsLen, total;
-#endif
-            streamLen = Lizard_readStream(res&LIZARD_FLAG_OFFSET16, &ip, iend, decompOff16Base, decompOff16Base + LIZARD_HUF_BLOCK_SIZE, &ctx.offset16Ptr, &ctx.offset16End, LIZARD_STREAM_OFFSET16);
-            if (streamLen == 0) goto _output_error;
+            if (!huffmanHeader) {
+                /* fast path: every stream is stored raw, so they reference the
+                 * input directly - no copy, no scratch, no heap allocation */
+                if (!Lizard_prepareStream(0, &ip, iend,
+                                          &ctx.offset16Ptr, &ctx.offset16End,
+                                          &scratchPos, scratchEnd, LIZARD_STREAM_OFFSET16))
+                    goto _output_error;
+                if (!Lizard_prepareStream(0, &ip, iend,
+                                          &ctx.offset24Ptr, &ctx.offset24End,
+                                          &scratchPos, scratchEnd, LIZARD_STREAM_OFFSET24))
+                    goto _output_error;
+                if (!Lizard_prepareStream(0, &ip, iend,
+                                          &ctx.flagsPtr, &ctx.flagsEnd,
+                                          &scratchPos, scratchEnd, LIZARD_STREAM_FLAGS))
+                    goto _output_error;
+                if (!Lizard_prepareStream(0, &ip, iend,
+                                          &ctx.literalsPtr, &ctx.literalsEnd,
+                                          &scratchPos, scratchEnd, LIZARD_STREAM_LITERALS))
+                    goto _output_error;
+            } else {
+                size_t huffTotal = 0;
+                const BYTE* probe = ip;
+                int k;
 
-            streamLen = Lizard_readStream(res&LIZARD_FLAG_OFFSET24, &ip, iend, decompOff24Base, decompOff24Base + LIZARD_HUF_BLOCK_SIZE, &ctx.offset24Ptr, &ctx.offset24End, LIZARD_STREAM_OFFSET24);
-            if (streamLen == 0) goto _output_error;
+                /* ---- first pass: validate headers and size the scratch arena ---- */
+                for (k = 0; k < 4; k++) {
+                    if (hdr & huffBits[k]) {
+                        U32 streamLen, comprStreamLen;
+                        if ((size_t)(iend - probe) < 6) goto _output_error;
+                        streamLen = MEM_readLE24(probe);
+                        comprStreamLen = MEM_readLE24(probe + 3);
+                        if (streamLen == 0 || streamLen > LIZARD_MAX_STREAM_LEN) goto _output_error;
+                        if (comprStreamLen == 0 || comprStreamLen > streamLen) goto _output_error;
+                        if ((size_t)(iend - probe - 6) < comprStreamLen) goto _output_error;
+                        probe += 6 + comprStreamLen;
+                        huffTotal += streamLen;
+                    } else {
+                        U32 streamLen;
+                        if (!Lizard_readLE24Checked(probe, iend, &streamLen)) goto _output_error;
+                        probe += 3;
+                        if (streamLen > LIZARD_MAX_STREAM_LEN) goto _output_error;
+                        if ((size_t)(iend - probe) < streamLen) goto _output_error;
+                        probe += streamLen;
+                    }
+                }
 
-#ifdef LIZARD_USE_LOGS
-            ipos = ip;
-            streamLen = Lizard_readStream(res&LIZARD_FLAG_FLAGS, &ip, iend, decompFlagsBase, decompFlagsBase + LIZARD_HUF_BLOCK_SIZE, &ctx.flagsPtr, &ctx.flagsEnd, LIZARD_STREAM_FLAGS);
-            if (streamLen == 0) goto _output_error;
-            streamLen = (size_t)(ctx.flagsEnd-ctx.flagsPtr);
-            comprFlagsLen = ((size_t)(ip - ipos) + 3 >= streamLen) ? 0 : (size_t)(ip - ipos);
-            ipos = ip;
-#else
-            streamLen = Lizard_readStream(res&LIZARD_FLAG_FLAGS, &ip, iend, decompFlagsBase, decompFlagsBase + LIZARD_HUF_BLOCK_SIZE, &ctx.flagsPtr, &ctx.flagsEnd, LIZARD_STREAM_FLAGS);
-            if (streamLen == 0) goto _output_error;
-#endif
+                /* ---- (re)allocate the scratch arena for Huffman streams ---- */
+                if (huffTotal > scratchCap) {
+                    BYTE* bigger = (BYTE*)malloc(huffTotal);
+                    if (!bigger) goto _output_error;
+                    if (scratchBase != smallScratch) free(scratchBase);
+                    scratchBase = bigger;
+                    scratchCap = huffTotal;
+                }
+                scratchPos = scratchBase;
+                scratchEnd = scratchBase + scratchCap;
 
-            streamLen = Lizard_readStream(res&LIZARD_FLAG_LITERALS, &ip, iend, decompLiteralsBase, decompLiteralsBase + LIZARD_HUF_BLOCK_SIZE, &ctx.literalsPtr, &ctx.literalsEnd, LIZARD_STREAM_LITERALS);
-            if (streamLen == 0) goto _output_error;
-#ifdef LIZARD_USE_LOGS
-            streamLen = (size_t)(ctx.literalsEnd-ctx.literalsPtr);
-            comprLiteralsLen = ((size_t)(ip - ipos) + 3 >= streamLen) ? 0 : (size_t)(ip - ipos);
-            total = (size_t)(ip-(ctx.lenEnd-1));
-#endif
+                /* ---- second pass: materialize the four streams ---- */
+                if (!Lizard_prepareStream(hdr & LIZARD_FLAG_OFFSET16, &ip, iend,
+                                          &ctx.offset16Ptr, &ctx.offset16End,
+                                          &scratchPos, scratchEnd, LIZARD_STREAM_OFFSET16))
+                    goto _output_error;
+                if (!Lizard_prepareStream(hdr & LIZARD_FLAG_OFFSET24, &ip, iend,
+                                          &ctx.offset24Ptr, &ctx.offset24End,
+                                          &scratchPos, scratchEnd, LIZARD_STREAM_OFFSET24))
+                    goto _output_error;
+                if (!Lizard_prepareStream(hdr & LIZARD_FLAG_FLAGS, &ip, iend,
+                                          &ctx.flagsPtr, &ctx.flagsEnd,
+                                          &scratchPos, scratchEnd, LIZARD_STREAM_FLAGS))
+                    goto _output_error;
+                if (!Lizard_prepareStream(hdr & LIZARD_FLAG_LITERALS, &ip, iend,
+                                          &ctx.literalsPtr, &ctx.literalsEnd,
+                                          &scratchPos, scratchEnd, LIZARD_STREAM_LITERALS))
+                    goto _output_error;
+
+                if (ip != probe) goto _output_error;
+            }
 
             if (ip > iend) goto _output_error;
-
-            LIZARD_LOG_DECOMPRESS("%d: total=%d block=%d flagsLen=%d(HUF=%d) literalsLen=%d(HUF=%d) offset16Len=%d offset24Len=%d lengthsLen=%d \n", (int)(op-(BYTE*)dest) ,(int)(ip-istart), (int)total, 
-                        (int)(ctx.flagsEnd-ctx.flagsPtr), (int)comprFlagsLen, (int)(ctx.literalsEnd-ctx.literalsPtr), (int)comprLiteralsLen, 
-                        (int)(ctx.offset16End-ctx.offset16Ptr), (int)(ctx.offset24End-ctx.offset24Ptr), (int)(ctx.lenEnd-ctx.lenPtr));
         }
 
         ctx.last_off = -LIZARD_INIT_LAST_OFFSET;
         params = Lizard_defaultParameters[compressionLevel - LIZARD_MIN_CLEVEL];
-        if (params.decompressType == Lizard_coderwords_LZ4)
-            res = Lizard_decompress_LZ4(&ctx, op, outputSize, partialDecoding, targetOutputSize, dict, lowPrefix, dictStart, dictSize, compressionLevel);
-        else 
+        {
+            /* inner target is relative to the current block's output start */
+            int const innerTarget = partialDecoding ? (int)(oexit - op) : 0;
+            if (params.decompressType == Lizard_coderwords_LZ4)
+                res = Lizard_decompress_LZ4_safe(&ctx, op, (int)(oend - op), partialDecoding, innerTarget,
+                                                 dict, lowPrefix, dictStart, dictSize);
+            else
 #ifdef USE_LZ4_ONLY
-            res = Lizard_decompress_LZ4(&ctx, op, outputSize, partialDecoding, targetOutputSize, dict, lowPrefix, dictStart, dictSize, compressionLevel);
+                res = Lizard_decompress_LZ4_safe(&ctx, op, (int)(oend - op), partialDecoding, innerTarget,
+                                                 dict, lowPrefix, dictStart, dictSize);
 #else
-            res = Lizard_decompress_LIZv1(&ctx, op, outputSize, partialDecoding, targetOutputSize, dict, lowPrefix, dictStart, dictSize, compressionLevel);
-#endif        
-        LIZARD_LOG_DECOMPRESS("Lizard_decompress_generic res=%d inputSize=%d\n", res, (int)(ctx.literalsEnd-ctx.lenEnd));
+                res = Lizard_decompress_LIZv1_safe(&ctx, op, (int)(oend - op), partialDecoding, innerTarget,
+                                                   dict, lowPrefix, dictStart, dictSize);
+#endif
+        }
+        LIZARD_LOG_DECOMPRESS("Lizard_decompress_generic res=%d\n", res);
 
-        if (res <= 0) { free(decompLiteralsBase); return res; }
-        
+        if (res < 0) goto _output_error;
+        if (res == 0) {
+            /* partial decoding may legitimately stop before producing a byte
+             * only when the target has already been reached; otherwise a
+             * block that emits nothing cannot make progress and is invalid */
+            if (partialDecoding && (op >= oexit)) break;
+            goto _output_error;
+        }
+
+        /* full decoding must consume every stream exactly */
+        if (!partialDecoding) {
+            if (ctx.flagsPtr != ctx.flagsEnd) goto _output_error;
+            if (ctx.literalsPtr != ctx.literalsEnd) goto _output_error;
+            if (ctx.offset16Ptr != ctx.offset16End) goto _output_error;
+            if (ctx.offset24Ptr != ctx.offset24End) goto _output_error;
+        }
+
         op += res;
-        outputSize -= res;
         if ((partialDecoding) && (op >= oexit)) break;
     }
+
+    /* partial decoding stops as soon as the requested target is reached,
+     * which may leave input unconsumed by design */
+    if (partialDecoding && (op >= oexit)) {
+        if (scratchBase != smallScratch) free(scratchBase);
+        return (int)(op-(BYTE*)dest);
+    }
+
+    /* full decoding: all input must be consumed */
+    if (ip != iend) goto _output_error;
 
 #ifdef LIZARD_STATS
     print_stats();
 #endif
 
     LIZARD_LOG_DECOMPRESS("Lizard_decompress_generic total=%d\n", (int)(op-(BYTE*)dest));
-    free(decompLiteralsBase);
+    if (scratchBase != smallScratch) free(scratchBase);
     return (int)(op-(BYTE*)dest);
 
 _output_error:
     LIZARD_LOG_DECOMPRESS("Lizard_decompress_generic ERROR ip=%p iend=%p\n", ip, iend);
-    free(decompLiteralsBase);
+    if (scratchBase != smallScratch) free(scratchBase);
     return -1;
 }
 
@@ -369,4 +505,3 @@ int Lizard_decompress_safe_forceExtDict(const char* source, char* dest, int comp
 {
     return Lizard_decompress_generic(source, dest, compressedSize, maxOutputSize, full, 0, usingExtDict, (BYTE*)dest, (const BYTE*)dictStart, dictSize);
 }
-

@@ -120,6 +120,24 @@ blockcheck: $(LIBDIR)/lizard_compress.c $(LIBDIR)/lizard_decompress.c $(LIBDIR)/
 test-blockcheck: blockcheck
 	@for f in corrupt/*.liz; do ./blockcheck$(EXT) $$f 2>&1 | grep -E '^corrupt/|^SUMMARY' ; done
 
+# decoder hardening checks: round-trips, garbage/mutation fuzz, heap budget
+deccheck: $(LIBDIR)/lizard_compress.c $(LIBDIR)/lizard_decompress.c $(LIBDIR)/xxhash/xxhash.c deccheck.c $(ENTROPY_FILES)
+	$(CC) $(CPPFLAGS) $(SANFLAGS) $^ -o $@$(EXT)
+
+test-deccheck: deccheck
+	./deccheck$(EXT)
+
+# bounded-work (no-hang) and concurrency checks
+fuzzhang: $(LIBDIR)/lizard_compress.c $(LIBDIR)/lizard_decompress.c $(LIBDIR)/xxhash/xxhash.c fuzzhang.c $(ENTROPY_FILES)
+	$(CC) $(CPPFLAGS) $(SANFLAGS) $^ -o $@$(EXT) -lpthread
+
+test-fuzzhang: fuzzhang
+	./fuzzhang$(EXT)
+
+# decode throughput reference
+decbench: $(LIBDIR)/lizard_compress.c $(LIBDIR)/lizard_decompress.c $(LIBDIR)/xxhash/xxhash.c decbench.c $(ENTROPY_FILES)
+	$(CC) $(CPPFLAGS) $(FLAGS) $^ -o $@$(EXT)
+
 clean:
 	@$(MAKE) -C $(LIBDIR) $@ > $(VOID)
 	@$(RM) core *.o *.test tmp* \
@@ -127,7 +145,8 @@ clean:
         fullbench$(EXT) fullbench32$(EXT) \
         fuzzer$(EXT) fuzzer32$(EXT) \
         frametest$(EXT) frametest32$(EXT) \
-        datagen$(EXT) blockcheck$(EXT)
+        datagen$(EXT) blockcheck$(EXT) \
+        deccheck$(EXT) fuzzhang$(EXT) decbench$(EXT)
 	@rm -fR $(TESTDIR)
 	@echo Cleaning completed
 
