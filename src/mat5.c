@@ -508,6 +508,89 @@ SetFieldNames(matvar_t *matvar, const char *buf, size_t nfields, mat_uint32_t fi
     matvar->internal->num_fields = nfields;
 }
 
+#if HAVE_ZLIB
+/* Allocations at or below this size are made directly; larger compressed
+ * payloads are probed first to prove the stream really contains the declared
+ * number of decompressed bytes, keeping a crafted length from driving a large
+ * allocation from a tiny file. Kept small enough that even several live
+ * index/value arrays stay within the read-time heap budget. */
+#define MAT_SPARSE_PROBE_THRESHOLD ((size_t)1 << 18)
+
+/* Probes how many decompressed bytes remain in the zlib stream before the
+ * next element. A throwaway inflate copy is used so the caller's stream state
+ * is untouched; the file position is restored on return. Counting stops as
+ * soon as @c cap bytes have been produced.
+ * @retval MATIO_E_NO_ERROR on success, with @c available set to the number of
+ *         bytes produced (capped at @c cap); an error code if the stream is
+ *         corrupted. A stream that ends before @c cap is reported as success
+ *         with the smaller count so the caller can flag truncation.
+ */
+static int
+InflateCountRemaining(mat_t *mat, z_streamp z, size_t cap, size_t *available)
+{
+    z_stream probe;
+    mat_uint8_t in_buf[READ_BLOCK_SIZE], out_buf[READ_BLOCK_SIZE];
+    mat_off_t fpos;
+    int zerr;
+    size_t total = 0;
+
+    *available = 0;
+    fpos = MatTell(mat);
+    if ( fpos == -1L )
+        return MATIO_E_GENERIC_READ_ERROR;
+
+    if ( inflateCopy(&probe, z) != Z_OK )
+        return MATIO_E_OUT_OF_MEMORY;
+    probe.avail_in = 0;
+
+    do {
+        size_t got;
+        if ( probe.avail_in == 0 ) {
+            got = MatRead(mat, in_buf, 1, sizeof(in_buf));
+            if ( got == 0 )
+                break; /* source exhausted: truncated stream */
+            probe.avail_in = (uInt)got;
+            probe.next_in = in_buf;
+        }
+        probe.avail_out = (uInt)sizeof(out_buf);
+        probe.next_out = out_buf;
+        zerr = inflate(&probe, Z_NO_FLUSH);
+        total += sizeof(out_buf) - probe.avail_out;
+        if ( zerr == Z_STREAM_END )
+            break;
+        if ( zerr != Z_OK ) {
+            inflateEnd(&probe);
+            (void)MatSeek(mat, fpos, SEEK_SET);
+            return MATIO_E_FILE_FORMAT_VIOLATION;
+        }
+    } while ( total < cap );
+
+    inflateEnd(&probe);
+    (void)MatSeek(mat, fpos, SEEK_SET);
+    *available = total;
+    return MATIO_E_NO_ERROR;
+}
+
+/* Verifies that at least @c need decompressed bytes remain in the stream.
+ * Small requests are trusted to the bounded allocation plus the strict
+ * Inflate error handling. */
+static int
+InflateVerifyAvailable(mat_t *mat, const matvar_t *matvar, size_t need)
+{
+    size_t available;
+    int err;
+
+    if ( need <= MAT_SPARSE_PROBE_THRESHOLD )
+        return MATIO_E_NO_ERROR;
+    err = InflateCountRemaining(mat, matvar->internal->z, need, &available);
+    if ( err )
+        return err;
+    if ( available < need )
+        return MATIO_E_FILE_FORMAT_VIOLATION;
+    return MATIO_E_NO_ERROR;
+}
+#endif
+
 static int
 ReadSparse(mat_t *mat, const matvar_t *matvar, mat_uint32_t *n, mat_uint32_t **v)
 {
@@ -515,6 +598,8 @@ ReadSparse(mat_t *mat, const matvar_t *matvar, mat_uint32_t *n, mat_uint32_t **v
     int data_in_tag = 0;
     enum matio_types packed_type;
     mat_uint32_t N = 0;
+    size_t elem_size, count, nBytes;
+    mat_off_t bytes_left;
 
     if ( matvar->compression == MAT_COMPRESSION_ZLIB ) {
 #if HAVE_ZLIB
@@ -560,19 +645,56 @@ ReadSparse(mat_t *mat, const matvar_t *matvar, mat_uint32_t *n, mat_uint32_t **v
     }
     if ( 0 == N )
         return MATIO_E_NO_ERROR;
-    *n = N / 4;
-    *v = (mat_uint32_t *)calloc(N, 1);
+
+    elem_size = Mat_SizeOf(packed_type);
+    if ( elem_size == 0 || N % elem_size != 0 )
+        return MATIO_E_FILE_FORMAT_VIOLATION;
+    /* Number of index elements actually declared by the tag */
+    count = (size_t)N / elem_size;
+    if ( count > UINT32_MAX )
+        return MATIO_E_FILE_FORMAT_VIOLATION;
+
+    if ( matvar->compression == MAT_COMPRESSION_NONE ) {
+        /* The declared payload must fit in the bytes still present in the
+         * file, so a crafted length can never drive an allocation beyond the
+         * source data. The decompressed size of a zlib stream is not known
+         * ahead of time, so the compressed path probes the stream instead. */
+        size_t payload_bytes = 0;
+        if ( Mul(&payload_bytes, count, elem_size) != MATIO_E_NO_ERROR )
+            return MATIO_E_INDEX_TOO_BIG;
+        bytes_left = Mat_BytesRemaining(mat);
+        if ( bytes_left < 0 || (mat_off_t)payload_bytes > bytes_left )
+            return MATIO_E_FILE_FORMAT_VIOLATION;
+#if HAVE_ZLIB
+    } else {
+        size_t payload_bytes = 0;
+        if ( Mul(&payload_bytes, count, elem_size) != MATIO_E_NO_ERROR )
+            return MATIO_E_INDEX_TOO_BIG;
+        err = InflateVerifyAvailable(mat, matvar, payload_bytes);
+        if ( err )
+            return err;
+#endif
+    }
+
+    *n = (mat_uint32_t)count;
+    *v = (mat_uint32_t *)calloc(count, sizeof(mat_uint32_t));
     if ( NULL == *v ) {
+        *n = 0;
         return MATIO_E_OUT_OF_MEMORY;
     }
     if ( matvar->compression == MAT_COMPRESSION_NONE ) {
-        size_t nBytes;
-        err = ReadUInt32Data(mat, *v, packed_type, *n);
+        err = ReadUInt32Data(mat, *v, packed_type, count);
         if ( err ) {
+            free(*v);
+            *v = NULL;
+            *n = 0;
             return err;
         }
-        err = Mul(&nBytes, (size_t)*n, Mat_SizeOf(packed_type));
+        err = Mul(&nBytes, count, elem_size);
         if ( err ) {
+            free(*v);
+            *v = NULL;
+            *n = 0;
             return err;
         }
         /*
@@ -585,13 +707,18 @@ ReadSparse(mat_t *mat, const matvar_t *matvar, mat_uint32_t *n, mat_uint32_t **v
             (void)MatSeek(mat, 8 - (nBytes % 8), SEEK_CUR);
 #if HAVE_ZLIB
     } else if ( matvar->compression == MAT_COMPRESSION_ZLIB ) {
-        size_t nBytes;
-        err = ReadCompressedUInt32Data(mat, matvar->internal->z, *v, packed_type, *n);
+        err = ReadCompressedUInt32Data(mat, matvar->internal->z, *v, packed_type, count);
         if ( err ) {
+            free(*v);
+            *v = NULL;
+            *n = 0;
             return err;
         }
-        err = Mul(&nBytes, (size_t)*n, Mat_SizeOf(packed_type));
+        err = Mul(&nBytes, count, elem_size);
         if ( err ) {
+            free(*v);
+            *v = NULL;
+            *n = 0;
             return err;
         }
         /*
@@ -602,6 +729,12 @@ ReadSparse(mat_t *mat, const matvar_t *matvar, mat_uint32_t *n, mat_uint32_t **v
             nBytes += 4;
         if ( (nBytes % 8) != 0 )
             err = InflateSkip(mat, matvar->internal->z, 8 - (nBytes % 8), NULL);
+        if ( err ) {
+            free(*v);
+            *v = NULL;
+            *n = 0;
+            return err;
+        }
 #endif
     }
 
@@ -1336,7 +1469,14 @@ ReadNextCell(mat_t *mat, matvar_t *matvar)
                             else if ( nBytes <= (1 << MAX_WBITS) ) {
                                 /* Memory optimization: Read data if less in size
                                    than the zlib inflate state (approximately) */
-                                err = Mat_VarRead5(mat, cells[i]);
+                                int read_err = Mat_VarRead5(mat, cells[i]);
+                                if ( read_err ) {
+                                    /* The inflate state is released below, so a
+                                     * later re-read cannot rediscover this.
+                                     * Record it to make the whole variable fail. */
+                                    cells[i]->internal->read_error = 1;
+                                    err = read_err;
+                                }
                                 cells[i]->internal->data = cells[i]->data;
                                 cells[i]->data = NULL;
                             }
@@ -1860,7 +2000,11 @@ ReadNextStructField(mat_t *mat, matvar_t *matvar)
                             else if ( nBytes <= (1 << MAX_WBITS) ) {
                                 /* Memory optimization: Read data if less in size
                                    than the zlib inflate state (approximately) */
-                                /* err = */ Mat_VarRead5(mat, fields[i]);
+                                int read_err = Mat_VarRead5(mat, fields[i]);
+                                if ( read_err ) {
+                                    fields[i]->internal->read_error = 1;
+                                    err = read_err;
+                                }
                                 fields[i]->internal->data = fields[i]->data;
                                 fields[i]->data = NULL;
                             }
@@ -3603,6 +3747,14 @@ Mat_VarRead5(mat_t *mat, matvar_t *matvar)
 
     if ( matvar == NULL )
         return MATIO_E_BAD_ARGUMENT;
+    /* A nested variable may already have been read once while parsing its
+     * parent cell/struct (memory optimization). If that attempt failed and the
+     * inflate state was released, re-entering here would otherwise look like
+     * an already-consumed empty element and silently succeed. Replay the
+     * recorded failure instead. Empty cells legitimately carry a NULL
+     * internal and are handled by the rank==0 path below. */
+    if ( matvar->internal != NULL && matvar->internal->read_error )
+        return MATIO_E_FILE_FORMAT_VIOLATION;
     if ( matvar->rank == 0 && matvar->class_type != MAT_C_OPAQUE ) { /* An empty data set */
         /* No data was read for this variable, so it must not claim a
          * data-bearing class.  Discard any empty data container allocated
@@ -3625,8 +3777,10 @@ Mat_VarRead5(mat_t *mat, matvar_t *matvar)
     if ( matvar->compression == MAT_COMPRESSION_ZLIB && NULL == matvar->internal->z &&
          matvar->class_type != MAT_C_STRUCT && matvar->class_type != MAT_C_CELL &&
          matvar->class_type != MAT_C_OPAQUE ) {
-        /* Element was already consumed while reading the parent (empty data)
-         * and its inflate state was released: there is no data to read */
+        /* A compressed element whose inflate state was released while reading
+         * the parent has no data left to read. Restrict this to compressed
+         * variables: for an uncompressed variable a NULL z stream is the
+         * normal state and must not mask a failure from an earlier read. */
         matvar->nbytes = 0;
         return MATIO_E_NO_ERROR;
     }
@@ -3939,6 +4093,38 @@ Mat_VarRead5(mat_t *mat, matvar_t *matvar)
                 matvar->data = NULL;
                 break;
             }
+            /* Bound the work before touching the data element: jc must have
+             * exactly ncols+1 entries, start at 0 and be non-decreasing, and
+             * the referenced entries must fit in ir. The remaining checks
+             * (row bounds, ndata) run after the data is read. */
+            if ( matvar->rank != 2 || matvar->dims[1] > UINT32_MAX - 1u ||
+                 sparse->jc == NULL ||
+                 sparse->njc != (mat_uint32_t)(matvar->dims[1] + 1) ||
+                 sparse->jc[0] != 0 ) {
+                err = MATIO_E_FILE_FORMAT_VIOLATION;
+                free(sparse->jc);
+                free(sparse->ir);
+                free(matvar->data);
+                matvar->data = NULL;
+                break;
+            }
+            {
+                mat_uint32_t c;
+                for ( c = 1; c < sparse->njc; c++ ) {
+                    if ( sparse->jc[c] < sparse->jc[c - 1] ) {
+                        err = MATIO_E_FILE_FORMAT_VIOLATION;
+                        break;
+                    }
+                }
+                if ( err || sparse->jc[sparse->njc - 1] > sparse->nir ) {
+                    err = MATIO_E_FILE_FORMAT_VIOLATION;
+                    free(sparse->jc);
+                    free(sparse->ir);
+                    free(matvar->data);
+                    matvar->data = NULL;
+                    break;
+                }
+            }
             /*  Read data  */
             if ( matvar->compression == MAT_COMPRESSION_ZLIB ) {
 #if HAVE_ZLIB
@@ -4004,11 +4190,41 @@ Mat_VarRead5(mat_t *mat, matvar_t *matvar)
 #endif
             {
                 size_t s_type = Mat_SizeOf(packed_type);
-                if ( s_type == 0 ) {
+                size_t data_payload = 0;
+                mat_off_t bytes_left;
+                if ( s_type == 0 || N % s_type != 0 ) {
                     err = MATIO_E_FILE_FORMAT_VIOLATION;
                     break;
                 }
                 sparse->ndata = N / s_type;
+                /* The CSC contract requires the last jc entry not to exceed
+                 * the number of values actually present. */
+                if ( sparse->ndata < sparse->jc[sparse->njc - 1] ) {
+                    err = MATIO_E_FILE_FORMAT_VIOLATION;
+                    break;
+                }
+                err = Mul(&data_payload, (size_t)sparse->ndata, s_type);
+                if ( err )
+                    break;
+                if ( matvar->isComplex ) {
+                    err = Mul(&data_payload, data_payload, 2);
+                    if ( err )
+                        break;
+                }
+                if ( matvar->compression == MAT_COMPRESSION_NONE ) {
+                    bytes_left = Mat_BytesRemaining(mat);
+                    if ( bytes_left < 0 || (mat_off_t)data_payload > bytes_left ) {
+                        err = MATIO_E_FILE_FORMAT_VIOLATION;
+                        break;
+                    }
+                }
+#if HAVE_ZLIB
+                else if ( matvar->compression == MAT_COMPRESSION_ZLIB ) {
+                    err = InflateVerifyAvailable(mat, matvar, data_payload);
+                    if ( err )
+                        break;
+                }
+#endif
             }
             if ( matvar->isComplex ) {
                 mat_complex_split_t *complex_data;
@@ -4555,6 +4771,25 @@ Mat_VarRead5(mat_t *mat, matvar_t *matvar)
 #endif /* HAVE_ZLIB */
                 }
             }
+            /* Full CSC validation, including row bounds against the declared
+             * number of rows and ndata against jc. Failing here makes the
+             * whole variable read fail rather than returning sparse data a
+             * downstream CSC consumer cannot walk safely. Earlier error paths
+             * already freed everything, so only run the cleanup when the
+             * validation itself rejects an otherwise fully read variable. */
+            if ( !err ) {
+                err = Mat_ValidateSparseCSC(matvar);
+                if ( err ) {
+                    free(sparse->jc);
+                    free(sparse->ir);
+                    if ( matvar->isComplex && sparse->data != NULL )
+                        ComplexFree((mat_complex_split_t *)sparse->data);
+                    else
+                        free(sparse->data);
+                    free(matvar->data);
+                    matvar->data = NULL;
+                }
+            }
             break;
         }
         case MAT_C_FUNCTION: {
@@ -4588,6 +4823,25 @@ Mat_VarRead5(mat_t *mat, matvar_t *matvar)
             err = MATIO_E_OPERATION_NOT_SUPPORTED;
             Mat_Critical("Mat_VarRead5: %d is not a supported class", matvar->class_type);
             break;
+    }
+    if ( !err && matvar->compression == MAT_COMPRESSION_NONE &&
+         (matvar->class_type == MAT_C_DOUBLE || matvar->class_type == MAT_C_SINGLE ||
+          matvar->class_type == MAT_C_INT64 || matvar->class_type == MAT_C_UINT64 ||
+          matvar->class_type == MAT_C_INT32 || matvar->class_type == MAT_C_UINT32 ||
+          matvar->class_type == MAT_C_INT16 || matvar->class_type == MAT_C_UINT16 ||
+          matvar->class_type == MAT_C_INT8 || matvar->class_type == MAT_C_UINT8) &&
+         matvar->data_size > 0 && nelems > 0 ) {
+        /* Bound the numeric allocation by what the uncompressed source can
+         * still provide, so hostile dimensions cannot drive a huge calloc from
+         * a small file. The compressed path relies on strict Inflate error
+         * handling instead. */
+        size_t numeric_need = 0;
+        mat_off_t bytes_left = Mat_BytesRemaining(mat);
+        err = Mul(&numeric_need, nelems, (size_t)matvar->data_size);
+        if ( !err && matvar->isComplex )
+            err = Mul(&numeric_need, numeric_need, 2);
+        if ( !err && (bytes_left < 0 || (mat_off_t)numeric_need > bytes_left) )
+            err = MATIO_E_FILE_FORMAT_VIOLATION;
     }
     switch ( matvar->class_type ) {
         case MAT_C_DOUBLE:

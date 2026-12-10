@@ -24,6 +24,13 @@
 #define strdup _strdup
 #endif
 
+/* Largest row/column dimension accepted for a v4 sparse matrix. Unlike v5,
+ * the v4 column-pointer array is synthesized by matio rather than read from
+ * the file, so a hostile dimension can drive a large allocation (and an
+ * O(ncols) synthesis loop) from a tiny file. At 131072 columns the synthesized
+ * jc stays at 512 KiB, keeping read-time heap well under the 1 MiB budget. */
+#define MAT_V4_SPARSE_MAX_DIM ((size_t)(1u << 17))
+
 /** @if mat_devman
  * @brief Creates a new Matlab MAT version 4 file
  *
@@ -286,6 +293,30 @@ Mat_VarRead4(mat_t *mat, matvar_t *matvar)
 
     (void)MatSeek(mat, matvar->internal->datapos, SEEK_SET);
 
+    if ( matvar->class_type != MAT_C_SPARSE && nelems > 0 ) {
+        /* Reject before allocating when the header claims more elements than
+         * the file can contain. A crafted v4 header otherwise drives a huge
+         * allocation from a tiny (truncated) file; the element readers would
+         * only notice the short read afterwards. Sparse data is bounded
+         * separately in its own case. */
+        size_t elem_size = Mat_SizeOf(matvar->data_type);
+        size_t need = 0;
+        mat_off_t bytes_left;
+        if ( elem_size == 0 )
+            return MATIO_E_FILE_FORMAT_VIOLATION;
+        err = Mul(&need, nelems, elem_size);
+        if ( err )
+            return err;
+        if ( matvar->isComplex ) {
+            err = Mul(&need, need, 2);
+            if ( err )
+                return err;
+        }
+        bytes_left = Mat_BytesRemaining(mat);
+        if ( bytes_left < 0 || (mat_off_t)need > bytes_left )
+            return MATIO_E_FILE_FORMAT_VIOLATION;
+    }
+
     switch ( matvar->class_type ) {
         case MAT_C_DOUBLE:
             matvar->data_size = sizeof(double);
@@ -368,10 +399,24 @@ Mat_VarRead4(mat_t *mat, matvar_t *matvar)
                 sparse->nir = (mat_uint32_t)(matvar->dims[0] - 1);
                 sparse->nzmax = sparse->nir;
                 if ( sparse->nir > 0 ) {
+                    mat_off_t bytes_left;
                     err = Mul(&nBytes, sparse->nir, sizeof(mat_uint32_t));
                     if ( err ) {
                         Mat_Critical("Integer multiplication overflow");
+                        free(matvar->data);
+                        matvar->data = NULL;
                         return err;
+                    }
+                    /* Row indices are stored one double per entry in the file.
+                     * Reject before allocating if the section cannot possibly
+                     * be present, so a crafted header cannot drive a large
+                     * allocation from a truncated file. */
+                    bytes_left = Mat_BytesRemaining(mat);
+                    if ( bytes_left < 0 ||
+                         (mat_off_t)(sparse->nir * Mat_SizeOf(data_type)) > bytes_left ) {
+                        free(matvar->data);
+                        matvar->data = NULL;
+                        return MATIO_E_FILE_FORMAT_VIOLATION;
                     }
                     sparse->ir = (mat_uint32_t *)malloc(nBytes);
                     if ( sparse->ir != NULL ) {
@@ -431,7 +476,12 @@ Mat_VarRead4(mat_t *mat, matvar_t *matvar)
                 }
                 matvar->dims[1] = (size_t)tmp;
                 (void)MatSeek(mat, fpos, SEEK_SET);
-                if ( matvar->dims[1] > UINT_MAX - 1 ) {
+                /* The v4 column-pointer array is synthesized by matio and has
+                 * no counterpart in the file, so a hostile column dimension can
+                 * drive both a huge allocation and an O(ncols) loop from a
+                 * tiny file. Cap it so the synthesized jc stays well under the
+                 * read-time heap budget. */
+                if ( matvar->dims[1] > MAT_V4_SPARSE_MAX_DIM ) {
                     free(sparse->ir);
                     free(matvar->data);
                     matvar->data = NULL;
@@ -442,6 +492,9 @@ Mat_VarRead4(mat_t *mat, matvar_t *matvar)
                 err = Mul(&nBytes, sparse->njc, sizeof(mat_uint32_t));
                 if ( err ) {
                     Mat_Critical("Integer multiplication overflow");
+                    free(sparse->ir);
+                    free(matvar->data);
+                    matvar->data = NULL;
                     return err;
                 }
                 if ( sparse->nir > 0 ) {
@@ -771,6 +824,21 @@ Mat_VarRead4(mat_t *mat, matvar_t *matvar)
                         return MATIO_E_FILE_FORMAT_VIOLATION;
                     }
                 }
+                /* Validate the synthesized CSC arrays (row bounds in
+                 * particular) so a successful read always hands back sparse
+                 * data a downstream CSC consumer can walk safely. */
+                err = Mat_ValidateSparseCSC(matvar);
+                if ( err ) {
+                    if ( matvar->isComplex && sparse->data != NULL )
+                        ComplexFree((mat_complex_split_t *)sparse->data);
+                    else
+                        free(sparse->data);
+                    free(sparse->jc);
+                    free(sparse->ir);
+                    free(matvar->data);
+                    matvar->data = NULL;
+                    return err;
+                }
                 break;
             } else {
                 Mat_Critical("Couldn't allocate memory for the data");
@@ -1041,15 +1109,25 @@ Mat_VarReadNextInfo4(mat_t *mat)
     }
     if ( mat->byteswap )
         Mat_int32Swap(&tmp);
-    matvar->dims[0] = tmp;
-
-    if ( 0 != Read(&tmp, sizeof(int), 1, mat, NULL) ) {
-        Mat_VarFree(matvar);
-        return NULL;
+    {
+        int nrows4 = tmp;
+        if ( 0 != Read(&tmp, sizeof(int), 1, mat, NULL) ) {
+            Mat_VarFree(matvar);
+            return NULL;
+        }
+        if ( mat->byteswap )
+            Mat_int32Swap(&tmp);
+        /* A v4 sparse matrix is stored as 3 (real) or 4 (complex) column
+         * vectors and needs at least one row index slot; reject anything else
+         * before any allocation can be driven by these header values. */
+        if ( MAT_C_SPARSE == matvar->class_type &&
+             (nrows4 < 1 || (tmp != 3 && tmp != 4)) ) {
+            Mat_VarFree(matvar);
+            return NULL;
+        }
+        matvar->dims[0] = (mat_int32_t)nrows4;
+        matvar->dims[1] = tmp;
     }
-    if ( mat->byteswap )
-        Mat_int32Swap(&tmp);
-    matvar->dims[1] = tmp;
 
     if ( 0 != Read(&(matvar->isComplex), sizeof(int), 1, mat, NULL) ) {
         Mat_VarFree(matvar);

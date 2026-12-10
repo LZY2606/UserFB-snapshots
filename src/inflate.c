@@ -257,7 +257,7 @@ Inflate(mat_t *mat, z_streamp z, void *buf, unsigned int nBytes, size_t *bytesre
             Mat_Warning("Inflate: Unexpected end-of-file: Processed 0 bytes, expected %u bytes",
                         nBytes);
             memset(buf, 0, nBytes);
-            return err;
+            return MATIO_E_GENERIC_READ_ERROR;
         }
         if ( NULL != bytesread ) {
             *bytesread += nbytes;
@@ -304,10 +304,15 @@ Inflate(mat_t *mat, z_streamp z, void *buf, unsigned int nBytes, size_t *bytesre
         z->avail_in = 0;
     }
 
-    if ( z->avail_out && MatEOF(mat) ) {
+    if ( z->avail_out ) {
+        /* The stream ended (or the file did) before all requested bytes were
+         * produced: the element's declared length exceeds what the compressed
+         * stream contains. Report it instead of handing back a zero-filled
+         * buffer, which would look like a successful read of valid data. */
         Mat_Warning("Inflate: Unexpected end-of-file: Processed %u bytes, expected %u bytes",
                     nBytes - z->avail_out, nBytes);
         memset(buf, 0, nBytes);
+        return MATIO_E_GENERIC_READ_ERROR;
     }
 
     return err;
@@ -345,7 +350,7 @@ InflateData(mat_t *mat, z_streamp z, void *buf, unsigned int nBytes)
             Mat_Warning("InflateData: Unexpected end-of-file: Processed 0 bytes, expected %u bytes",
                         nBytes);
             memset(buf, 0, nBytes);
-            return err;
+            return MATIO_E_GENERIC_READ_ERROR;
         }
         bytesread += nbytes;
         z->avail_in = (uInt)nbytes;
@@ -355,7 +360,12 @@ InflateData(mat_t *mat, z_streamp z, void *buf, unsigned int nBytes)
     z->next_out = ZLIB_BYTE_PTR(buf);
     err = inflate(z, Z_NO_FLUSH);
     if ( err == Z_STREAM_END ) {
-        return MATIO_E_NO_ERROR;
+        if ( z->avail_out == 0 )
+            return MATIO_E_NO_ERROR;
+        Mat_Warning("InflateData: Unexpected end-of-stream: Processed %u bytes, expected %u bytes",
+                    nBytes - z->avail_out, nBytes);
+        memset(buf, 0, nBytes);
+        return MATIO_E_GENERIC_READ_ERROR;
     } else if ( err != Z_OK ) {
         Mat_Critical("InflateData: inflate returned %s",
                      zError(err == Z_NEED_DICT ? Z_DATA_ERROR : err));
@@ -380,7 +390,7 @@ InflateData(mat_t *mat, z_streamp z, void *buf, unsigned int nBytes)
         z->next_in = comp_buf;
         err = inflate(z, Z_NO_FLUSH);
         if ( err == Z_STREAM_END ) {
-            err = MATIO_E_NO_ERROR;
+            err = (z->avail_out == 0) ? MATIO_E_NO_ERROR : MATIO_E_GENERIC_READ_ERROR;
             break;
         } else if ( err != Z_OK ) {
             const char *errMsg = zError(err == Z_NEED_DICT ? Z_DATA_ERROR : err);
@@ -399,10 +409,13 @@ InflateData(mat_t *mat, z_streamp z, void *buf, unsigned int nBytes)
         z->avail_in = 0;
     }
 
-    if ( z->avail_out && MatEOF(mat) ) {
+    if ( z->avail_out ) {
+        /* Truncated stream or source: fewer than nBytes bytes were produced.
+         * Never report success with a zero-filled buffer for missing data. */
         Mat_Warning("InflateData: Read beyond EOF error: Processed %u bytes, expected %u bytes",
                     nBytes - z->avail_out, nBytes);
         memset(buf, 0, nBytes);
+        return MATIO_E_GENERIC_READ_ERROR;
     }
 
     return err;

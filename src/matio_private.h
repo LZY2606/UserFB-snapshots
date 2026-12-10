@@ -163,6 +163,7 @@ struct matvar_internal
     mat_off_t datapos;   /**< Offset from the beginning of the MAT file to the data */
     unsigned num_fields; /**< Number of fields */
     char **fieldnames;   /**< Pointer to fieldnames */
+    int read_error;      /**< Non-zero if an earlier (e.g. nested pre-read) attempt failed */
 #if defined(MCOS) && MCOS
     char *type_name;          /**< Type system name for opaque types (e.g. "MCOS") */
     char *class_name;         /**< Class name for opaque types (e.g. "table") */
@@ -300,6 +301,8 @@ EXTERN size_t MatRead(const mat_t *mat, void *buf, size_t size, size_t count);
 EXTERN int MatSeek(const mat_t *mat, mat_off_t offset, int whence);
 EXTERN mat_off_t MatTell(const mat_t *mat);
 EXTERN int MatEOF(const mat_t *mat);
+EXTERN mat_off_t Mat_BytesRemaining(const mat_t *mat);
+EXTERN int Mat_ValidateSparseCSC(const matvar_t *matvar);
 EXTERN int Read(void *buf, size_t size, size_t count, mat_t *mat, size_t *bytesread);
 EXTERN int IsEndOfFile(mat_t *mat, mat_off_t *fpos);
 EXTERN int CheckSeekFile(mat_t *mat, mat_off_t offset);

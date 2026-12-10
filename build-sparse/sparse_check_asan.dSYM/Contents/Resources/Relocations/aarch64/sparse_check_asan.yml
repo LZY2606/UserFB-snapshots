@@ -1,0 +1,5 @@
+---
+triple:          'arm64-apple-darwin'
+binary-path:     '/Users/lzy/pro/UserFB/workspace/C01095/attempts/20261209T233013974750Z/repo/build-sparse/sparse_check_asan'
+relocations:     []
+...

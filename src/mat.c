@@ -766,6 +766,95 @@ IsEndOfFile(mat_t *mat, mat_off_t *fpos)
     return isEOF;
 }
 
+/** @brief Number of bytes from the current source position to its end
+ *
+ * Works for both FILE-backed and in-memory sources. The source position is
+ * restored before returning.
+ * @ingroup MAT
+ * @param mat MAT file pointer
+ * @return Number of remaining bytes, or -1 if it cannot be determined
+ */
+mat_off_t
+Mat_BytesRemaining(const mat_t *mat)
+{
+    mat_off_t pos, end;
+
+    if ( mat == NULL )
+        return -1;
+
+    if ( mat->memfile != NULL ) {
+        pos = (mat_off_t)mat->memfile->pos;
+        end = (mat_off_t)mat->memfile->size;
+    } else {
+        if ( mat->fp == NULL )
+            return -1;
+        pos = ftello((FILE *)mat->fp);
+        if ( pos == -1 )
+            return -1;
+        if ( fseeko((FILE *)mat->fp, 0, SEEK_END) != 0 )
+            return -1;
+        end = ftello((FILE *)mat->fp);
+        if ( fseeko((FILE *)mat->fp, pos, SEEK_SET) != 0 )
+            return -1;
+    }
+
+    return end - pos;
+}
+
+/** @brief Validates the CSC arrays of a fully read sparse variable
+ *
+ * Verifies the contract downstream consumers rely on: @c jc has exactly
+ * ncols+1 entries, starts at 0 and is non-decreasing; its last entry does not
+ * exceed the number of row indices (@c nir) or values (@c ndata); and every
+ * referenced row index is smaller than the number of rows. Trailing slots of
+ * @c ir that are not referenced by @c jc are deliberately not examined, as
+ * MATLAB keeps unused capacity in @c ir (nzmax can exceed the nnz).
+ * @ingroup MAT
+ * @param matvar sparse variable with its data already populated
+ * @retval MATIO_E_NO_ERROR if the arrays are self-consistent,
+ *         MATIO_E_FILE_FORMAT_VIOLATION otherwise
+ */
+int
+Mat_ValidateSparseCSC(const matvar_t *matvar)
+{
+    mat_sparse_t *sparse;
+    size_t nrows, ncols, i, nnz;
+
+    if ( matvar == NULL || matvar->class_type != MAT_C_SPARSE || matvar->rank != 2 ||
+         matvar->dims == NULL || matvar->data == NULL )
+        return MATIO_E_FILE_FORMAT_VIOLATION;
+
+    sparse = (mat_sparse_t *)matvar->data;
+    nrows = matvar->dims[0];
+    ncols = matvar->dims[1];
+
+    /* njc must be exactly ncols+1 (also covers the ncols == 0 empty matrix) */
+    if ( ncols > UINT32_MAX - 1u || sparse->jc == NULL ||
+         sparse->njc != (mat_uint32_t)(ncols + 1) )
+        return MATIO_E_FILE_FORMAT_VIOLATION;
+
+    if ( sparse->jc[0] != 0 )
+        return MATIO_E_FILE_FORMAT_VIOLATION;
+
+    for ( i = 1; i < (size_t)sparse->njc; i++ ) {
+        if ( sparse->jc[i] < sparse->jc[i - 1] )
+            return MATIO_E_FILE_FORMAT_VIOLATION;
+    }
+
+    nnz = sparse->jc[sparse->njc - 1];
+    if ( nnz > sparse->nir || nnz > sparse->ndata )
+        return MATIO_E_FILE_FORMAT_VIOLATION;
+    if ( nnz > 0 && sparse->ir == NULL )
+        return MATIO_E_FILE_FORMAT_VIOLATION;
+
+    for ( i = 0; i < nnz; i++ ) {
+        if ( sparse->ir[i] >= nrows )
+            return MATIO_E_FILE_FORMAT_VIOLATION;
+    }
+
+    return MATIO_E_NO_ERROR;
+}
+
 /** @brief Check for End of file
  *
  * @param mat MAT file pointer
@@ -1389,6 +1478,7 @@ Mat_VarCalloc(void)
             matvar->internal->datapos = 0;
             matvar->internal->num_fields = 0;
             matvar->internal->fieldnames = NULL;
+            matvar->internal->read_error = 0;
 #if defined(MCOS) && MCOS
             matvar->internal->type_name = NULL;
             matvar->internal->class_name = NULL;
