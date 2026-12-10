@@ -181,49 +181,49 @@ def histogramdd(sample, bins, range, weights=None):
     """
 
     if isinstance(sample, np.ndarray):
-        _sample = tuple(np.atleast_2d(sample.T))
+        if sample.ndim == 2:
+            # Hot reader path: a (N, D) array is passed straight to the C
+            # core, which reads its columns with their strides.
+            if sample.dtype.kind not in NUMERICAL_TYPES:
+                raise TypeError(
+                    "input is not or cannot be converted to a numerical array"
+                )
+            _sample = sample
+        elif sample.ndim == 1:
+            # A flat 1-D array is the single dimension.
+            if sample.dtype.kind not in NUMERICAL_TYPES:
+                raise TypeError(
+                    "input is not or cannot be converted to a numerical array"
+                )
+            _sample = (sample,)
+        else:
+            _sample = tuple(np.atleast_2d(sample.T))
+            for x in _sample:
+                if x.dtype.kind not in NUMERICAL_TYPES:
+                    raise TypeError(
+                        "input is not or cannot be converted to a numerical array"
+                    )
     else:
         # handle special case in 1D
         if isinstance(sample[0], numbers.Real):
             _sample = (np.atleast_1d(sample),)
         else:
             _sample = tuple([np.atleast_1d(x) for x in sample])
+        for x in _sample:
+            if x.dtype.kind not in NUMERICAL_TYPES:
+                raise TypeError(
+                    "input is not or cannot be converted to a numerical array"
+                )
 
-    for x in _sample:
-        if x.dtype.kind not in NUMERICAL_TYPES:
-            raise TypeError("input is not or cannot be converted to a numerical array")
-
-    ndim = len(_sample)
-
-    if isinstance(bins, numbers.Integral):
-        _bins = bins * np.ones(ndim, dtype=np.intp)
-    else:
-        _bins = np.array(bins, dtype=np.intp)
-    if len(_bins) != ndim:
-        raise ValueError("number of bin counts does not match number of dimensions")
-    if np.any(_bins <= 0):
-        raise ValueError("all bin numbers should be strictly positive")
-
-    _range = np.zeros((ndim, 2), dtype=np.double)
-
-    if not len(range) == ndim:
-        raise ValueError("number of ranges does not equal number of dimensions")
-    for i, r in enumerate(range):
-        if not len(r) == 2:
-            raise ValueError(
-                "should pass a minimum and maximum value for each dimension"
-            )
-        if r[0] >= r[1]:
-            raise ValueError("each range should be strictly increasing")
-        _range[i][0] = r[0]
-        _range[i][1] = r[1]
-
+    # bins and range are parsed and validated in the C core; passing the
+    # original objects avoids per-call numpy array construction on the hot
+    # event path.
     if weights is None:
-        return _histogramdd(_sample, _bins, _range)
+        return _histogramdd(_sample, bins, range)
     else:
         weights = np.atleast_1d(weights)
         if weights.dtype.kind not in NUMERICAL_TYPES:
             raise TypeError(
                 "weights is not or cannot be converted to a numerical array"
             )
-        return _histogramdd_weighted(_sample, _bins, _range, weights)
+        return _histogramdd_weighted(_sample, bins, range, weights)
