@@ -6,7 +6,6 @@ import (
 	"math"
 	"os"
 	"strings"
-	"sync"
 
 	"gonum.org/v1/gonum/floats"
 	"gonum.org/v1/gonum/optimize"
@@ -235,7 +234,7 @@ func checkValid(data statmodel.Dataset) error {
 	for k, na := range data.Names() {
 		if len(strings.TrimSpace(na)) == 0 {
 			msg := fmt.Sprintf("The variable in position %d has an invalid name.", k)
-			return fmt.Errorf(msg)
+			return fmt.Errorf("%s", msg)
 		}
 	}
 
@@ -262,7 +261,7 @@ func NewGLM(data statmodel.Dataset, outcome string, predictors []string, config 
 	ypos, ok := pos[outcome]
 	if !ok {
 		msg := fmt.Sprintf("Outcome variable '%s' not found in dataset\n", outcome)
-		return nil, fmt.Errorf(msg)
+		return nil, fmt.Errorf("%s", msg)
 	}
 
 	var xpos []int
@@ -270,7 +269,7 @@ func NewGLM(data statmodel.Dataset, outcome string, predictors []string, config 
 		xp, ok := pos[xna]
 		if !ok {
 			msg := fmt.Sprintf("Predictor '%s' not found in dataset\n", xna)
-			return nil, fmt.Errorf(msg)
+			return nil, fmt.Errorf("%s", msg)
 		}
 		xpos = append(xpos, xp)
 	}
@@ -281,7 +280,7 @@ func NewGLM(data statmodel.Dataset, outcome string, predictors []string, config 
 		weightpos, ok = pos[config.WeightVar]
 		if !ok {
 			msg := fmt.Sprintf("Weight variable '%s' not found in dataset\n", config.WeightVar)
-			return nil, fmt.Errorf(msg)
+			return nil, fmt.Errorf("%s", msg)
 		}
 	}
 
@@ -291,7 +290,7 @@ func NewGLM(data statmodel.Dataset, outcome string, predictors []string, config 
 		offsetpos, ok = pos[config.OffsetVar]
 		if !ok {
 			msg := fmt.Sprintf("Offset variable '%s' not found in dataset\n", config.OffsetVar)
-			return nil, fmt.Errorf(msg)
+			return nil, fmt.Errorf("%s", msg)
 		}
 	}
 
@@ -726,31 +725,27 @@ func (model *GLM) Hessian(param statmodel.Parameter, ht statmodel.HessType, hess
 func (model *GLM) hessXprod(xdat [][]statmodel.Dtype, fac []float64, wgts []statmodel.Dtype, hess []float64) {
 
 	nvar := len(xdat)
+	nobs := len(fac)
 
-	var wg sync.WaitGroup
-
-	for j1 := range model.xpos {
-		for j2 := 0; j2 <= j1; j2++ {
-
-			wg.Add(1)
-			go func(j1, j2 int) {
-				x1 := xdat[j1]
-				x2 := xdat[j2]
-				if wgts == nil {
-					for i := range x1 {
-						hess[j1*nvar+j2] -= fac[i] * float64(x1[i]*x2[i])
-					}
-				} else {
-					for i := range x1 {
-						hess[j1*nvar+j2] -= fac[i] * float64(x1[i]*x2[i]*wgts[i])
-					}
-				}
-				wg.Done()
-			}(j1, j2)
+	// Accumulate the lower triangle of the expected/observed Hessian
+	// cross-product in a single row-wise pass.  Each Hessian entry is
+	// summed in ascending observation order, so the result is independent
+	// of GOMAXPROCS and there is no per-entry goroutine or allocation.
+	for i := 0; i < nobs; i++ {
+		fi := fac[i]
+		wi := 1.0
+		if wgts != nil {
+			wi = float64(wgts[i])
+		}
+		for j1 := 0; j1 < nvar; j1++ {
+			x1i := float64(xdat[j1][i])
+			base := j1 * nvar
+			for j2 := 0; j2 <= j1; j2++ {
+				x2i := float64(xdat[j2][i])
+				hess[base+j2] -= fi * wi * x1i * x2i
+			}
 		}
 	}
-
-	wg.Wait()
 }
 
 // Focus returns a new GLM instance with a single variable, which is variable j in the
@@ -875,7 +870,9 @@ func (model *GLM) Fit() *GLMResults {
 	}
 
 	nvar := model.NumParams()
-	maxiter := 20
+	// IRLS converges quadratically once on a consistent start; the cap is
+	// a safety bound for poorly conditioned or near-separated problems.
+	maxiter := 50
 
 	var start []float64
 	if model.start != nil {

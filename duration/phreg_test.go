@@ -544,7 +544,12 @@ func TestWeights(t *testing.T) {
 func TestBaselineHaz(t *testing.T) {
 
 	n := 10000
-	rand.Seed(3909)
+	// Use a local generator with a fixed seed.  The package-level
+	// rand.Seed has been a no-op since Go 1.24, leaving the global source
+	// randomly seeded per process and making this Monte Carlo check flaky.
+	// rand.New(rand.NewSource(3909)) reproduces the deterministic sequence
+	// that rand.Seed(3909) provided on older toolchains.
+	rng := rand.New(rand.NewSource(3909))
 
 	time := make([]statmodel.Dtype, n)
 	status := make([]statmodel.Dtype, n)
@@ -556,12 +561,12 @@ func TestBaselineHaz(t *testing.T) {
 
 		// Create a covariate, but there is no covariate effect in this test.
 		for i := range x {
-			x[i] = statmodel.Dtype(0.2 * rand.NormFloat64())
+			x[i] = statmodel.Dtype(0.2 * rng.NormFloat64())
 		}
 
 		for i := range time {
-			time[i] = statmodel.Dtype(math.Pow(-math.Log(rand.Float64()), 1/kw))
-			t := statmodel.Dtype(math.Pow(-math.Log(rand.Float64()), 1/kw))
+			time[i] = statmodel.Dtype(math.Pow(-math.Log(rng.Float64()), 1/kw))
+			t := statmodel.Dtype(math.Pow(-math.Log(rng.Float64()), 1/kw))
 			if time[i] > t {
 				time[i] = t
 				status[i] = 0

@@ -203,13 +203,13 @@ func NewPHReg(data statmodel.Dataset, time, status string, predictors []string, 
 	timepos, ok := pos[time]
 	if !ok {
 		msg := fmt.Sprintf("Time variable '%s' not found in dataset\n", time)
-		return nil, fmt.Errorf(msg)
+		return nil, fmt.Errorf("%s", msg)
 	}
 
 	statuspos, ok := pos[status]
 	if !ok {
 		msg := fmt.Sprintf("Status variable '%s' not found in dataset\n", status)
-		return nil, fmt.Errorf(msg)
+		return nil, fmt.Errorf("%s", msg)
 	}
 
 	var xpos []int
@@ -217,7 +217,7 @@ func NewPHReg(data statmodel.Dataset, time, status string, predictors []string, 
 		xp, ok := pos[xna]
 		if !ok {
 			msg := fmt.Sprintf("Predictor '%s' not found in dataset\n", xna)
-			return nil, fmt.Errorf(msg)
+			return nil, fmt.Errorf("%s", msg)
 		}
 		xpos = append(xpos, xp)
 	}

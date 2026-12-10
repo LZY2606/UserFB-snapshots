@@ -68,13 +68,13 @@ func NewSurvfuncRight(data statmodel.Dataset, time, status string, config *Survf
 	timepos, ok := pos[time]
 	if !ok {
 		msg := fmt.Sprintf("Time variable '%s' not found in dataset\n", time)
-		return nil, fmt.Errorf(msg)
+		return nil, fmt.Errorf("%s", msg)
 	}
 
 	statuspos, ok := pos[status]
 	if !ok {
 		msg := fmt.Sprintf("Status variable '%s' not found in dataset\n", status)
-		return nil, fmt.Errorf(msg)
+		return nil, fmt.Errorf("%s", msg)
 	}
 
 	getpos := func(cfg *SurvfuncRightConfig, field string) int {

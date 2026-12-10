@@ -3,144 +3,180 @@ package glm
 import (
 	"fmt"
 	"math"
-	"runtime"
-	"strings"
-	"sync"
 
 	"github.com/kshedden/statmodel/statmodel"
 	"gonum.org/v1/gonum/mat"
 )
 
+// irlsRelTol is the relative parameter-change tolerance used to decide
+// that IRLS has reached the maximum likelihood solution.  IRLS for the
+// canonical links is a Newton (Fisher-scoring) iteration, so once the
+// last step is this small the returned coefficients are at floating
+// point precision relative to the exact MLE.  The criterion is scale
+// invariant: multiplying all weights by a constant does not change when
+// convergence is declared.
+const irlsRelTol = 1e-12
+
+// fitIRLS fits the GLM by iteratively reweighted least squares.  The
+// moment matrices X'WX and X'Wz are accumulated in a single deterministic
+// row-wise pass over the column-store data, so the result is independent
+// of GOMAXPROCS and allocates no per-observation slices.
 func (glm *GLM) fitIRLS(start []float64, maxiter int) []float64 {
 
-	// TODO make this configurable
-	dtol := 1e-8
+	nobs := glm.NumObs()
+	nvar := glm.NumParams()
 
+	// Work slices reused across iterations from the model's slice pool.
 	linpred := glm.getNslice()
 	mn := glm.getNslice()
-	va := glm.getNslice()
 	lderiv := glm.getNslice()
-	irlsw := glm.getNslice()
-	adjy := glm.getNslice()
+	va := glm.getNslice()
 
-	var nparam mat.VecDense
+	defer func() {
+		glm.putNslice(linpred)
+		glm.putNslice(mn)
+		glm.putNslice(lderiv)
+		glm.putNslice(va)
+	}()
 
-	nvar := glm.NumParams()
+	// Owned copy of the starting values so the caller's slice (and the
+	// model's reusable start vector) is never aliased or mutated.
+	beta := make([]float64, nvar)
+	if start != nil {
+		copy(beta, start)
+	}
+
+	prev := make([]float64, nvar)
+	xrow := make([]float64, nvar)
 
 	xty := make([]float64, nvar)
 	xtx := make([]float64, nvar*nvar)
 
-	var params []float64
-	if start == nil {
-		params = make([]float64, nvar)
-	} else {
-		params = start
-	}
+	// Wrappers around the moment arrays; they alias xtx/xty, which are
+	// zeroed and refilled in place on every iteration.
+	xtxm := mat.NewDense(nvar, nvar, xtx)
+	xtyv := mat.NewVecDense(nvar, xty)
+	var sol mat.VecDense
 
-	var dev []float64
-
-	xdat := make([][]statmodel.Dtype, len(glm.xpos))
+	xdat := make([][]statmodel.Dtype, nvar)
 	for j, k := range glm.xpos {
 		xdat[j] = glm.data[k]
 	}
 
-	// IRLS iterations
+	yda := glm.data[glm.ypos]
+
+	var wgt, off []statmodel.Dtype
+	if glm.weightpos != -1 {
+		wgt = glm.data[glm.weightpos]
+	}
+	if glm.offsetpos != -1 {
+		off = glm.data[glm.offsetpos]
+	}
+
 	for iter := 0; iter < maxiter; iter++ {
 
 		zero(xtx)
 		zero(xty)
-		var devi float64
 
-		// Loop over data chunks
-		var wgt, off []statmodel.Dtype
-
-		yda := glm.data[glm.ypos]
-
-		if glm.weightpos != -1 {
-			wgt = glm.data[glm.weightpos]
-		}
-		if glm.offsetpos != -1 {
-			off = glm.data[glm.offsetpos]
-		}
-
+		// Linear predictor eta = X beta (+ offset).
 		zero(linpred)
-		for j := range glm.xpos {
+		for j := 0; j < nvar; j++ {
+			xj := xdat[j]
+			bj := beta[j]
 			for i := range linpred {
-				linpred[i] += float64(xdat[j][i]) * params[j]
+				linpred[i] += float64(xj[i]) * bj
 			}
 		}
-
 		if off != nil {
 			for i := range linpred {
 				linpred[i] += float64(off[i])
 			}
 		}
 
-		if iter == 0 {
-			glm.startingMu(yda, mn)
-		} else {
-			glm.link.InvLink(linpred, mn)
-		}
-
+		// Current mean, link derivative g'(mu) and variance V(mu).
+		glm.link.InvLink(linpred, mn)
 		glm.link.Deriv(mn, lderiv)
 		glm.vari.Var(mn, va)
 
-		devi += glm.fam.Deviance(yda, mn, wgt, 1)
+		// Deviance at the current parameters, used for the log line.
+		devi := glm.fam.Deviance(yda, mn, wgt, 1)
 
-		// Create weights for WLS
-		if wgt != nil {
-			for i := range yda {
-				irlsw[i] = float64(wgt[i]) / (lderiv[i] * lderiv[i] * va[i])
+		// Accumulate the weighted moment matrices and the adjusted
+		// response right here, observation by observation.  For each
+		// row the IRLS weight is
+		//     w_i / (g'(mu_i)^2 * V(mu_i))
+		// and the WLS response regressed on X (offset removed) is
+		//     z_i = eta_i + g'(mu_i)(y_i - mu_i) - offset_i.
+		// The lower triangle of X'WX is filled; the upper triangle
+		// is copied afterwards for the symmetric solver.
+		for i := 0; i < nobs; i++ {
+
+			wi := 1.0
+			if wgt != nil {
+				wi = float64(wgt[i])
 			}
-		} else {
-			for i := range yda {
-				irlsw[i] = 1 / (lderiv[i] * lderiv[i] * va[i])
+
+			d := lderiv[i]
+			v := va[i]
+			ww := wi / (d * d * v)
+
+			var offi float64
+			if off != nil {
+				offi = float64(off[i])
+			}
+			z := linpred[i] + d*(float64(yda[i])-mn[i]) - offi
+
+			for j := 0; j < nvar; j++ {
+				xrow[j] = float64(xdat[j][i])
+			}
+
+			wz := ww * z
+			for j1 := 0; j1 < nvar; j1++ {
+				xty[j1] += wz * xrow[j1]
+				wx := ww * xrow[j1]
+				base := j1 * nvar
+				for j2 := 0; j2 <= j1; j2++ {
+					xtx[base+j2] += wx * xrow[j2]
+				}
 			}
 		}
 
-		// Create an adjusted response for WLS
-		if off == nil {
-			for i := range yda {
-				adjy[i] = linpred[i] + lderiv[i]*(float64(yda[i])-mn[i])
-			}
-		} else {
-			for i := range yda {
-				adjy[i] = linpred[i] + lderiv[i]*(float64(yda[i])-mn[i]) - float64(off[i])
-			}
-		}
-
-		// Update the weighted moment matrices.  For large data sets, this is by far the
-		// most expensive step.
-		glm.irlsXprod(xdat, adjy, irlsw, xty, xtx)
-
-		// Fill in the unfilled triangle of xtx
-		for j1 := range glm.xpos {
+		// Fill in the unfilled triangle of xtx.
+		for j1 := 0; j1 < nvar; j1++ {
 			for j2 := j1 + 1; j2 < nvar; j2++ {
 				xtx[j1*nvar+j2] = xtx[j2*nvar+j1]
 			}
 		}
 
-		// Update the parameters
-		xtxm := mat.NewDense(nvar, nvar, xtx)
-		xtyv := mat.NewVecDense(nvar, xty)
-		err := nparam.SolveVec(xtxm, xtyv)
+		// Solve (X'WX) beta_new = X'Wz.
+		err := sol.SolveVec(xtxm, xtyv)
 		if err != nil {
 			for j := 0; j < nvar; j++ {
 				fmt.Printf("%8d %12.4f %12.4f\n", j, xty[j], xtx[j*nvar+j])
 			}
 			panic(err)
 		}
-		params = nparam.RawVector().Data
 
-		// Check convergence
-		dev = append(dev, devi)
-		if len(dev) > 3 && math.Abs(dev[len(dev)-1]-dev[len(dev)-2]) < dtol {
-			break
+		// Measure the relative step and adopt the new parameters.
+		newBeta := sol.RawVector().Data
+		copy(prev, beta)
+		maxStep := 0.0
+		for j := 0; j < nvar; j++ {
+			beta[j] = newBeta[j]
+			denom := math.Max(1, math.Abs(prev[j]))
+			step := math.Abs(beta[j]-prev[j]) / denom
+			if step > maxStep {
+				maxStep = step
+			}
 		}
 
 		if glm.log != nil {
 			msg := fmt.Sprintf("Iteration %d: deviance=%.10f\n", iter+1, devi)
 			glm.log.Print(msg)
+		}
+
+		if maxStep <= irlsRelTol {
+			break
 		}
 	}
 
@@ -148,110 +184,5 @@ func (glm *GLM) fitIRLS(start []float64, maxiter int) []float64 {
 		glm.log.Print("IRLS converged\n")
 	}
 
-	glm.putNslice(linpred)
-	glm.putNslice(mn)
-	glm.putNslice(va)
-	glm.putNslice(lderiv)
-	glm.putNslice(irlsw)
-	glm.putNslice(adjy)
-
-	return params
-}
-
-func (glm *GLM) irlsXprod(xdat [][]statmodel.Dtype, adjy, irlsw, xty, xtx []float64) {
-
-	cols := make([]int, len(xdat))
-	for j := range cols {
-		cols[j] = j
-	}
-	rows := statmodel.Rows(xdat, cols)
-
-	if len(adjy) >= glm.concurrentIRLS {
-		glm.irlsXprodConcurrent(rows, adjy, irlsw, xty, xtx)
-		return
-	}
-
-	rowXprod(rows, adjy, irlsw, xty, xtx)
-}
-
-// rowXprod adds the contributions of the given observation rows to the
-// weighted moment matrices x' w z and x' w x (lower triangle).
-func rowXprod(rows [][]float64, adjy, irlsw, xty, xtx []float64) {
-
-	nvar := len(xty)
-
-	for i, r := range rows {
-		w := irlsw[i]
-		wz := w * adjy[i]
-		for j1 := 0; j1 < nvar; j1++ {
-			xty[j1] += wz * r[j1]
-			wx := w * r[j1]
-			for j2 := 0; j2 <= j1; j2++ {
-				xtx[j1*nvar+j2] += wx * r[j2]
-			}
-		}
-	}
-}
-
-// irlsXprodConcurrent is a concurrent version of irlsXprod.  The
-// observations are split into contiguous blocks, one block per worker,
-// and the per-block moment matrices are summed once all workers are done.
-func (glm *GLM) irlsXprodConcurrent(rows [][]float64, adjy, irlsw, xty, xtx []float64) {
-
-	nvar := len(xty)
-	nobs := len(adjy)
-
-	nworker := runtime.GOMAXPROCS(0)
-	if nworker > nobs {
-		nworker = nobs
-	}
-	bsize := nobs / nworker
-
-	pxty := make([][]float64, nworker)
-	pxtx := make([][]float64, nworker)
-
-	var wg sync.WaitGroup
-	for w := 0; w < nworker; w++ {
-		wg.Add(1)
-		go func(w int) {
-			defer wg.Done()
-			lo := w * bsize
-			hi := lo + bsize
-			ty := make([]float64, nvar)
-			tx := make([]float64, nvar*nvar)
-			rowXprod(rows[lo:hi], adjy[lo:hi], irlsw[lo:hi], ty, tx)
-			pxty[w] = ty
-			pxtx[w] = tx
-		}(w)
-	}
-	wg.Wait()
-
-	for w := 0; w < nworker; w++ {
-		for j := range xty {
-			xty[j] += pxty[w][j]
-		}
-		for j := range xtx {
-			xtx[j] += pxtx[w][j]
-		}
-	}
-}
-
-func (glm *GLM) startingMu(y []statmodel.Dtype, mn []float64) {
-
-	var q float64
-	name := strings.ToLower(glm.fam.Name)
-	if name == "binomial" {
-		q = 0.5
-	} else {
-		for i := range y {
-			q += float64(y[i])
-		}
-		q /= float64(len(y))
-	}
-	for i := range mn {
-		mn[i] = (float64(y[i]) + q) / 2
-		if mn[i] < 0.1 {
-			mn[i] = 0.1
-		}
-	}
+	return beta
 }
