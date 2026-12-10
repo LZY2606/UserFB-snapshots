@@ -4,6 +4,8 @@
 package stats
 
 import (
+	"encoding/binary"
+	"errors"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -33,8 +35,9 @@ type internalStats struct {
 
 	inboundLastArrivalInitialized bool
 	inboundLastArrival            time.Time
-	inboundLastArrivalRTP         uint32
-	inboundLastTransit            int
+	// inboundLastRTPTimestamp is the RTP timestamp of the previous packet,
+	// unwrapped across the 32-bit RTP timestamp wrap-around.
+	inboundLastRTPTimestamp int64
 
 	remoteInboundFirstSequenceNumberInitialized bool
 	remoteInboundFirstSequenceNumber            int64
@@ -48,14 +51,6 @@ type internalStats struct {
 
 	RemoteInboundRTPStreamStats
 	RemoteOutboundRTPStreamStats
-}
-
-type incomingRTP struct {
-	ts         time.Time
-	header     rtp.Header
-	payloadLen int
-	paddingLen int
-	attr       interceptor.Attributes
 }
 
 type incomingRTCP struct {
@@ -83,6 +78,17 @@ const (
 	recorderRunning
 	recorderStopped
 )
+
+const (
+	rtpHeaderLength          = 12
+	rtpExtensionHeaderLength = 4
+	csrcLength               = 4
+	rtpPaddingBit            = 1 << 5
+	rtpExtensionBit          = 1 << 4
+	rtpCSRCMask              = 0x0F
+)
+
+var errShortRTPHeader = errors.New("RTP header too short")
 
 type recorder struct {
 	logger logging.LeveledLogger
@@ -126,11 +132,69 @@ func (r *recorder) GetStats() Stats {
 	}
 }
 
-func (r *recorder) recordIncomingRTP(latestStats internalStats, incoming *incomingRTP) internalStats {
-	if incoming.header.SSRC != r.ssrc {
+// parsedRTPHeader holds the scalar RTP header fields the recorder needs. It
+// contains no slices so parsing a packet never allocates on the heap.
+type parsedRTPHeader struct {
+	ssrc         uint32
+	sequenceNum  uint16
+	timestamp    uint32
+	headerLength int
+	padding      bool
+}
+
+// parseIncomingRTPHeader extracts only the fields required for stats directly
+// from the wire format. It is allocation-free and accepts exactly the packets
+// that rtp.Header.Unmarshal would accept.
+func parseIncomingRTPHeader(buf []byte) (parsedRTPHeader, error) {
+	if len(buf) < rtpHeaderLength {
+		return parsedRTPHeader{}, errShortRTPHeader
+	}
+	header := parsedRTPHeader{
+		padding:      buf[0]&rtpPaddingBit != 0,
+		sequenceNum:  binary.BigEndian.Uint16(buf[2:4]),
+		timestamp:    binary.BigEndian.Uint32(buf[4:8]),
+		ssrc:         binary.BigEndian.Uint32(buf[8:12]),
+		headerLength: rtpHeaderLength,
+	}
+	csrcCount := int(buf[0] & rtpCSRCMask)
+	header.headerLength += csrcCount * csrcLength
+	if len(buf) < header.headerLength {
+		return parsedRTPHeader{}, errShortRTPHeader
+	}
+	if buf[0]&rtpExtensionBit != 0 {
+		extStart := header.headerLength
+		if len(buf) < extStart+rtpExtensionHeaderLength {
+			return parsedRTPHeader{}, errShortRTPHeader
+		}
+		// The extension data length is expressed in 32-bit words on the wire.
+		extWords := int(binary.BigEndian.Uint16(buf[extStart+2:]))
+		header.headerLength += rtpExtensionHeaderLength + extWords*4
+		if len(buf) < header.headerLength {
+			return parsedRTPHeader{}, errShortRTPHeader
+		}
+	}
+
+	return header, nil
+}
+
+// unwrapRTPTimestamp returns the signed 32-bit modular difference between the
+// current RTP timestamp and the previous (already unwrapped) one, correctly
+// handling the 32-bit wrap-around as long as consecutive packets are less than
+// 2^31 ticks apart.
+func unwrapRTPTimestamp(lastUnwrapped int64, current uint32) int64 {
+	return int64(int32(current - uint32(lastUnwrapped))) //nolint:gosec // G115
+}
+
+func (r *recorder) recordIncomingRTP(
+	latestStats internalStats,
+	ts time.Time,
+	header parsedRTPHeader,
+	payloadLen, paddingLen int,
+) internalStats {
+	if header.ssrc != r.ssrc {
 		return latestStats
 	}
-	sequenceNumber := latestStats.inboundSequencerNumber.Unwrap(incoming.header.SequenceNumber)
+	sequenceNumber := latestStats.inboundSequencerNumber.Unwrap(header.sequenceNum)
 	if !latestStats.inboundSequenceNumberInitialized {
 		latestStats.inboundFirstSequenceNumber = sequenceNumber
 		latestStats.inboundSequenceNumberInitialized = true
@@ -146,27 +210,28 @@ func (r *recorder) recordIncomingRTP(latestStats internalStats, incoming *incomi
 		int64(latestStats.InboundRTPStreamStats.PacketsReceived)
 
 	if !latestStats.inboundLastArrivalInitialized {
-		latestStats.inboundLastArrival = incoming.ts
-		latestStats.inboundLastArrivalRTP = incoming.header.Timestamp
+		latestStats.inboundLastArrival = ts
+		latestStats.inboundLastRTPTimestamp = int64(header.timestamp)
 		latestStats.inboundLastArrivalInitialized = true
 	} else {
-		rtpUnitsSinceLastArrival := incoming.ts.Sub(latestStats.inboundLastArrival).Seconds() * r.clockRate
-		arrival := latestStats.inboundLastArrivalRTP + uint32(rtpUnitsSinceLastArrival)
-		transit := int(arrival) - int(incoming.header.Timestamp)
-		d := transit - latestStats.inboundLastTransit
+		// RFC 3550 section A.8: D(i) = (R(i)-R(i-1)) - (S(i)-S(i-1)), with
+		// both deltas expressed in seconds. The RTP delta is unwrapped across
+		// the 32-bit timestamp wrap and kept exact, while the arrival delta is
+		// measured from the receive clock, so clock skew, reordering and
+		// wrap-arounds are all handled without truncation.
+		rtpDelta := unwrapRTPTimestamp(latestStats.inboundLastRTPTimestamp, header.timestamp)
+		latestStats.inboundLastRTPTimestamp += rtpDelta
+		d := ts.Sub(latestStats.inboundLastArrival).Seconds() - float64(rtpDelta)/r.clockRate
 		if d < 0 {
 			d = -d
 		}
-		dSec := float64(d) / r.clockRate
-		latestStats.inboundLastTransit = transit
-		latestStats.InboundRTPStreamStats.Jitter += (1.0 / 16.0) * (dSec - latestStats.InboundRTPStreamStats.Jitter)
-		latestStats.inboundLastArrival = incoming.ts
-		latestStats.inboundLastArrivalRTP = incoming.header.Timestamp
+		latestStats.InboundRTPStreamStats.Jitter += (d - latestStats.InboundRTPStreamStats.Jitter) / 16.0
+		latestStats.inboundLastArrival = ts
 	}
 
-	latestStats.LastPacketReceivedTimestamp = incoming.ts
-	latestStats.HeaderBytesReceived += uint64(incoming.header.MarshalSize() + incoming.paddingLen) //nolint:gosec // G115
-	latestStats.BytesReceived += uint64(incoming.payloadLen)                                       //nolint:gosec // G115
+	latestStats.LastPacketReceivedTimestamp = ts
+	latestStats.HeaderBytesReceived += uint64(header.headerLength + paddingLen) //nolint:gosec // G115
+	latestStats.BytesReceived += uint64(payloadLen)                             //nolint:gosec // G115
 
 	return latestStats
 }
@@ -354,33 +419,29 @@ func (r *recorder) Start() {
 	atomic.CompareAndSwapUint32(&r.state, recorderIdle, recorderRunning)
 }
 
-func (r *recorder) QueueIncomingRTP(ts time.Time, buf []byte, attr interceptor.Attributes) {
+func (r *recorder) QueueIncomingRTP(ts time.Time, buf []byte, _ interceptor.Attributes) {
 	if atomic.LoadUint32(&r.state) != recorderRunning {
 		return
 	}
-	if attr == nil {
-		attr = make(interceptor.Attributes)
-	}
-	header, err := attr.GetRTPHeader(buf)
+	header, err := parseIncomingRTPHeader(buf)
 	if err != nil {
 		r.logger.Warnf("failed to get RTP Header, skipping incoming RTP packet in stats calculation: %v", err)
 
 		return
 	}
-	hdr := header.Clone()
-	payloadLen := len(buf) - hdr.MarshalSize()
+	payloadLen := len(buf) - header.headerLength
 	paddingLen := 0
-	if hdr.Padding && payloadLen > 0 {
+	if header.padding && payloadLen > 0 {
 		paddingLen = min(int(buf[len(buf)-1]), payloadLen)
 	}
 	r.ms.Lock()
-	*r.latestStats = r.recordIncomingRTP(*r.latestStats, &incomingRTP{
-		ts:         ts,
-		header:     hdr,
-		payloadLen: payloadLen - paddingLen,
-		paddingLen: paddingLen,
-		attr:       attr,
-	})
+	*r.latestStats = r.recordIncomingRTP(
+		*r.latestStats,
+		ts,
+		header,
+		payloadLen-paddingLen,
+		paddingLen,
+	)
 	r.ms.Unlock()
 }
 

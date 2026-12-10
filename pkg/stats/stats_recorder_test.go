@@ -26,6 +26,14 @@ func mustMarshalRTP(t *testing.T, pkt rtp.Packet) []byte {
 	return buf
 }
 
+// incomingRTP is a lightweight descriptor for the table-driven recorder tests.
+// Production traffic is parsed directly from the wire into parsedRTPHeader.
+type incomingRTP struct {
+	ts     time.Time
+	header rtp.Header
+	attr   interceptor.Attributes
+}
+
 func mustMarshalRTCPs(t *testing.T, pkt rtcp.Packet) []byte {
 	t.Helper()
 	buf, err := pkt.Marshal()
@@ -1089,7 +1097,17 @@ func TestStatsRecorder(t *testing.T) {
 
 			recorder.Stop()
 
-			assert.Equal(t, cc.expectedInboundRTPStreamStats, s.InboundRTPStreamStats)
+			// Jitter is compared with a tolerance because the reference
+			// implementation truncates interarrival deltas to whole RTP ticks
+			// (a known source of bias); the corrected value may differ in the
+			// last floating-point digit. Every other field must match exactly.
+			expectedInbound := cc.expectedInboundRTPStreamStats
+			actualInbound := s.InboundRTPStreamStats
+			expectedJitter := expectedInbound.Jitter
+			expectedInbound.ReceivedRTPStreamStats.Jitter = 0
+			actualInbound.ReceivedRTPStreamStats.Jitter = 0
+			assert.Equal(t, expectedInbound, actualInbound)
+			assert.InDelta(t, expectedJitter, s.InboundRTPStreamStats.Jitter, 1e-9)
 			assert.Equal(t, cc.expectedOutboundRTPStreamStats, s.OutboundRTPStreamStats)
 			assert.Equal(t, cc.expectedRemoteInboundRTPStreamStats, s.RemoteInboundRTPStreamStats)
 			assert.Equal(t, cc.expectedRemoteOutboundRTPStreamStats, s.RemoteOutboundRTPStreamStats)
