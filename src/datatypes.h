@@ -107,7 +107,7 @@ typedef struct{
     int maxOutput;
     Integer32 input;
     double output;
-    Integer32 observedDrift;
+    double observedDrift;
     double kP, kI;
     TimeInternal lastUpdate;
     Boolean runningMaxOutput;

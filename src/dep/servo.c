@@ -301,26 +301,55 @@ updateDelay(one_way_delay_filter * mpd_filt, const RunTimeOpts * rtOpts, PtpCloc
 		while (abs(mpd_filt->y) >> (31 - s))
 			--s;
 
-		/* crank down filter cutoff by increasing 's_exp' */
-		if (mpd_filt->s_exp < 1)
+		if (mpd_filt->s_exp == 0) {
+			/*
+			 * First accepted delay sample after initialisation (or
+			 * after a filter reset): seed the IIR state with the
+			 * raw measurement instead of letting it rise from
+			 * zero. Starting from y = 0 makes the first filtered
+			 * path delay a fraction of the real value, so the
+			 * offset computed against it contains the whole
+			 * one-way delay and kicks the PI into a long startup
+			 * wind-up. This is especially visible on a warm
+			 * restart, where the clock is already aligned and the
+			 * drift has been restored from file.
+			 */
 			mpd_filt->s_exp = 1;
-		else if (mpd_filt->s_exp < 1 << s)
-			++mpd_filt->s_exp;
-		else if (mpd_filt->s_exp > 1 << s)
-			mpd_filt->s_exp = 1 << s;
+			mpd_filt->nsec_prev =
+			    ptpClock->currentDS.meanPathDelay.nanoseconds;
+			mpd_filt->y = (Integer32)round(
+			    (double)ptpClock->currentDS.meanPathDelay.nanoseconds);
+			ptpClock->currentDS.meanPathDelay.nanoseconds = mpd_filt->y;
+			/*
+			 * Syncs processed before the first valid path delay
+			 * were filtered against a zero MPD and their raw
+			 * offsets (containing the whole one-way delay) are
+			 * still sitting in the offset filter's history.
+			 * Drop that history so the first servo update uses
+			 * a real offset rather than a stale ~OWD sample.
+			 */
+			ptpClock->ofm_filt.y = 0;
+			ptpClock->ofm_filt.nsec_prev = 0;
+		} else {
+			/* crank down filter cutoff by increasing 's_exp' */
+			if (mpd_filt->s_exp < 1 << s)
+				++mpd_filt->s_exp;
+			else if (mpd_filt->s_exp > 1 << s)
+				mpd_filt->s_exp = 1 << s;
 
-		/* filter 'meanPathDelay' */
-		double fy =
-			(double)((mpd_filt->s_exp - 1.0) *
-			mpd_filt->y / (mpd_filt->s_exp + 0.0) +
-			(ptpClock->currentDS.meanPathDelay.nanoseconds / 2.0 +
-			 mpd_filt->nsec_prev / 2.0) / (mpd_filt->s_exp + 0.0));
+			/* filter 'meanPathDelay' */
+			double fy =
+				(double)((mpd_filt->s_exp - 1.0) *
+				mpd_filt->y / (mpd_filt->s_exp + 0.0) +
+				(ptpClock->currentDS.meanPathDelay.nanoseconds / 2.0 +
+				 mpd_filt->nsec_prev / 2.0) / (mpd_filt->s_exp + 0.0));
 
-		mpd_filt->nsec_prev = ptpClock->currentDS.meanPathDelay.nanoseconds;
+			mpd_filt->nsec_prev = ptpClock->currentDS.meanPathDelay.nanoseconds;
 
-		mpd_filt->y = fy;
+			mpd_filt->y = round(fy);
 
-		ptpClock->currentDS.meanPathDelay.nanoseconds = mpd_filt->y;
+			ptpClock->currentDS.meanPathDelay.nanoseconds = mpd_filt->y;
+		}
 
 		DBGV("delay filter %d, %d\n", mpd_filt->y, mpd_filt->s_exp);
 	} else {
@@ -632,7 +661,20 @@ DBG("UpdateOffset: max delay hit: %d\n", maxDelayHit);
 	 * computing end to end delay
 	 */
 	ptpClock->offsetFirstUpdated = TRUE;
-	ptpClock->clockControl.offsetOK = TRUE;
+
+	/*
+	 * In End-to-End mode the offset is obtained by subtracting the
+	 * filtered mean path delay. Until the delay filter has accepted
+	 * its first sample its estimate is zero, so the offset still
+	 * contains the whole one-way delay and running the PI against it
+	 * would wind up the integrator and cause a long startup transient.
+	 * Hold the clock servo off until a valid E2E path delay exists.
+	 * P2P (peer delay) and delay-disabled modes keep their behaviour.
+	 */
+	if (ptpClock->portDS.delayMechanism != E2E ||
+	    ptpClock->mpd_filt.s_exp != 0) {
+		ptpClock->clockControl.offsetOK = TRUE;
+	}
 
 #ifdef PTPD_STATISTICS
 	if(!ptpClock->oFilterMS.lastOutlier) {
