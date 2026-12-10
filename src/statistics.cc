@@ -17,6 +17,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <limits>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -60,24 +62,116 @@ double StatisticsMedian(const std::vector<double>& v) {
   return (*center + *center2) / 2.0;
 }
 
-// Return the sum of the squares of this sample set
-const auto SumSquares = [](const std::vector<double>& v) {
-  return std::inner_product(v.begin(), v.end(), v.begin(), 0.0);
+namespace {
+
+// Number of independent accumulation lanes.  Without lanes, each floating
+// point addition depends on the previous one, so a multi-million element loop
+// runs at floating-point add latency rather than throughput.  The lanes break
+// that serial dependency chain; they only affect the order of summation, not
+// the mathematical result.
+constexpr std::size_t kAccumulatorLanes = 8;
+// Lanes for the corrected-two-pass deviation sum; four independent chains are
+// enough to hide the add latency while keeping register pressure in the
+// second pass lower.
+constexpr std::size_t kDeviationLanes = 4;
+
+struct SampleMoments {
+  double mean;
+  // Sum of (sample - mean)^2, unscaled (the n-1 divisor is applied by the
+  // callers).
+  double squared_deviations;
 };
 
-const auto Sqr = [](const double dat) { return dat * dat; };
-const auto Sqrt = [](const double dat) {
-  // Avoid NaN due to imprecision in the calculations
-  if (dat < 0.0) {
-    return 0.0;
+// Two-pass computation of the mean and the sum of squared deviations.
+//
+// The first sample is subtracted as a "shift" before anything is accumulated,
+// so every operand stays at the scale of the sample-to-sample variation even
+// when all samples share a huge common base (positive or negative).  This
+// avoids the catastrophic cancellation of the old E[X^2] - E[X]^2 formula,
+// which produced bogus non-zero standard deviations for identical readings
+// and zero for readings that differed only by a few nanoseconds around a
+// multi-second base.  For a set of identical samples every deviation is
+// exactly zero at every step, so the result is an exact zero as well.
+SampleMoments ComputeSampleMoments(const std::vector<double>& v) {
+  const std::size_t n = v.size();
+  const double* data = v.data();
+  const double shift = data[0];
+
+  // First pass: sum the shifted samples.
+  double shifted_sums[kAccumulatorLanes] = {};
+  std::size_t i = 0;
+  for (; i + kAccumulatorLanes <= n; i += kAccumulatorLanes) {
+    for (std::size_t k = 0; k < kAccumulatorLanes; ++k) {
+      shifted_sums[k] += data[i + k] - shift;
+    }
   }
-  return std::sqrt(dat);
-};
+  double shifted_total = 0.0;
+  for (double part : shifted_sums) {
+    shifted_total += part;
+  }
+  for (; i < n; ++i) {
+    shifted_total += data[i] - shift;
+  }
+
+  const double inv_n = 1.0 / static_cast<double>(n);
+  const double shifted_mean = shifted_total * inv_n;
+
+  // Second pass: sum the squared deviations from the shifted mean, and
+  // separately sum the (rounded) deviations themselves.  The latter drives
+  // the corrected two-pass refinement below.  Both arrays use independent
+  // lanes to avoid a serial floating-point dependency chain; the deviation
+  // sum tolerates half as many lanes without a latency bottleneck.
+  double deviations[kAccumulatorLanes] = {};
+  double deviation_sums[kDeviationLanes] = {};
+  i = 0;
+  for (; i + kAccumulatorLanes <= n; i += kAccumulatorLanes) {
+    for (std::size_t k = 0; k < kAccumulatorLanes; ++k) {
+      const double deviation = (data[i + k] - shift) - shifted_mean;
+      deviations[k] += deviation * deviation;
+      deviation_sums[k % kDeviationLanes] += deviation;
+    }
+  }
+  double squared_deviations = 0.0;
+  double deviation_total = 0.0;
+  for (double part : deviations) {
+    squared_deviations += part;
+  }
+  for (double part : deviation_sums) {
+    deviation_total += part;
+  }
+  for (; i < n; ++i) {
+    const double deviation = (data[i] - shift) - shifted_mean;
+    squared_deviations += deviation * deviation;
+    deviation_total += deviation;
+  }
+
+  // Corrected two-pass formula (Chan): in exact arithmetic the sum of
+  // deviations is zero, so subtracting its squared average cancels the linear
+  // error 2*delta*sum(deviation) caused by the rounded mean.  This keeps the
+  // result at machine precision even for near-constant samples such as a cold
+  // first repetition followed by a very tight cluster.  Identical samples
+  // have all-zero deviations at every step, so the result stays an exact
+  // zero.
+  if (std::isfinite(squared_deviations)) {
+    squared_deviations -= deviation_total * deviation_total * inv_n;
+    if (squared_deviations < 0.0) {
+      squared_deviations = 0.0;
+    }
+  } else {
+    // The shifted arithmetic overflowed, i.e. the true variance lies outside
+    // the double range.  Report +inf rather than letting inf-inf or inf-NaN
+    // propagate as a NaN.
+    squared_deviations = std::numeric_limits<double>::infinity();
+  }
+
+  return {shift + shifted_mean, squared_deviations};
+}
+
+}  // namespace
 
 double StatisticsStdDev(const std::vector<double>& v) {
-  const auto mean = StatisticsMean(v);
   if (v.empty()) {
-    return mean;
+    return 0.0;
   }
 
   // Sample standard deviation is undefined for n = 1
@@ -85,11 +179,10 @@ double StatisticsStdDev(const std::vector<double>& v) {
     return 0.0;
   }
 
-  const double avg_squares =
-      SumSquares(v) * (1.0 / static_cast<double>(v.size()));
-  return Sqrt(static_cast<double>(v.size()) /
-              (static_cast<double>(v.size()) - 1.0) *
-              (avg_squares - Sqr(mean)));
+  const SampleMoments moments = ComputeSampleMoments(v);
+  const double sample_variance =
+      moments.squared_deviations / static_cast<double>(v.size() - 1);
+  return std::sqrt(sample_variance);
 }
 
 double StatisticsCV(const std::vector<double>& v) {
@@ -97,13 +190,26 @@ double StatisticsCV(const std::vector<double>& v) {
     return 0.0;
   }
 
-  const auto stddev = StatisticsStdDev(v);
-  const auto mean = StatisticsMean(v);
+  const SampleMoments moments = ComputeSampleMoments(v);
 
+  // The moments use a reordered, lane-based summation.  Two cases need the
+  // original strict-order mean instead: when the shifted path overflowed
+  // (e.g. samples of opposite sign whose pairwise difference exceeds
+  // DBL_MAX, such as {+DBL_MAX, -DBL_MAX}, where the strict sum is exactly
+  // zero), and when the reordered mean rounds to zero.  Recomputing only in
+  // those cases keeps the zero-mean return value bit-for-bit identical to
+  // before while ordinary data never pays for an extra pass.
+  double mean = moments.mean;
+  if (!std::isfinite(mean) || std::fpclassify(mean) == FP_ZERO) {
+    mean = StatisticsMean(v);
+  }
   if (std::fpclassify(mean) == FP_ZERO) {
     return 0.0;
   }
 
+  const double stddev =
+      std::sqrt(moments.squared_deviations /
+                static_cast<double>(v.size() - 1));
   return stddev / mean;
 }
 
