@@ -1,9 +1,3 @@
-/**
- * This module implements the Cormode-Muthukrishnan algorithm
- * for computation of biased quantiles over data streams from
- * "Effective Computation of Biased Quantiles over Data Streams"
- *
- */
 #ifndef CM_QUANTILE_H
 #define CM_QUANTILE_H
 #include <stdint.h>
@@ -41,6 +35,12 @@ typedef struct {
 
     struct cm_insert_cursor insert;     // Insertion cursor
     struct cm_compress_cursor compress; // Compression cursor
+
+    /* Bulk node pool used by cm_quantile.c to avoid one heap allocation
+     * per incoming sample.  node_free is the recycle list (threaded
+     * through cm_sample.next); node_chunks owns the bulk chunk arrays. */
+    cm_sample *node_free;
+    void *node_chunks;
 } cm_quantile;
 
 
@@ -52,14 +52,14 @@ typedef struct {
  * @arg cm_quantile The cm_quantile struct to initialize
  * @return 0 on success.
  */
-int init_cm_quantile(double eps, double *quantiles, uint32_t num_quants, cm_quantile *cm);
+int init_cm_quantile(double eps, double *quantiles, uint32_t num_quants, cm_quantile *cm_quantile);
 
 /**
  * Destroy the CM quantile struct.
  * @arg cm_quantile The cm_quantile to destroy
  * @return 0 on success.
  */
-int destroy_cm_quantile(cm_quantile *cm);
+int destroy_cm_quantile(cm_quantile *cm_quantile);
 
 /**
  * Adds a new sample to the struct
@@ -67,7 +67,7 @@ int destroy_cm_quantile(cm_quantile *cm);
  * @arg sample The new sample value
  * @return 0 on success.
  */
-int cm_add_sample(cm_quantile *cm, double sample);
+int cm_add_sample(cm_quantile *cm_quantile, double sample);
 
 /**
  * Queries for a quantile value
@@ -75,7 +75,7 @@ int cm_add_sample(cm_quantile *cm, double sample);
  * @arg quantile The quantile to query
  * @return The value on success or 0.
  */
-double cm_query(cm_quantile *cm, double quantile);
+double cm_query(cm_quantile *cm_quantile, double quantile);
 
 /**
  * Forces the internal buffers to be flushed,
@@ -83,6 +83,6 @@ double cm_query(cm_quantile *cm, double quantile);
  * @arg cm_quantile The cm_quantile to add to
  * @return 0 on success.
  */
-int cm_flush(cm_quantile *cm);
+int cm_flush(cm_quantile *cm_quantile);
 
 #endif

@@ -5,9 +5,12 @@
 
 typedef struct {
     uint64_t actual_count; // Actual items recieved
-    uint64_t count;     // Count of items (1 / sample rate)
+    uint64_t count;     // Rounded count of items (round(sum(1 / sample_rate)))
+    double count_weight; // Exact accumulated sum of 1 / sample_rate
     double sum;         // Sum of the values
     double squared_sum; // Sum of the squared values
+    double min_val;     // Exact minimum sample value
+    double max_val;     // Exact maximum sample value
     int finalized;      // Is the cm_quantile finalized
     cm_quantile cm;     // Quantile we use
 } timer;

@@ -40,6 +40,63 @@ static int compare_double_keys(register void* key1, register void* key2) {
         return 1;
 }
 
+/*
+ * Bulk node pool.
+ *
+ * The reference algorithm used to calloc one cm_sample per incoming
+ * sample and free merged nodes individually, which is both the CPU and the
+ * allocation-count hotspot at 100k samples per timer.  Nodes are carved
+ * from fixed-size chunks (one heap allocation per chunk) and merged nodes
+ * are recycled through a free list, so the number of heap allocations per
+ * timer is O(live_nodes / CM_NODE_CHUNK) instead of O(n).  All pool
+ * memory is reclaimed through the chunk list at destroy.
+ */
+#define CM_NODE_CHUNK 128u
+
+typedef struct cm_node_chunk {
+    cm_sample *nodes;
+    struct cm_node_chunk *next;
+} cm_node_chunk;
+
+static cm_sample *cm_node_alloc(cm_quantile *cm) {
+    if (cm->node_free) {
+        cm_sample *s = cm->node_free;
+        cm->node_free = s->next;
+        memset(s, 0, sizeof(cm_sample));
+        return s;
+    }
+
+    cm_node_chunk *ch = malloc(sizeof(cm_node_chunk));
+    if (!ch) return NULL;
+    cm_sample *arr = calloc(CM_NODE_CHUNK, sizeof(cm_sample));
+    if (!arr) {
+        free(ch);
+        return NULL;
+    }
+    ch->nodes = arr;
+    ch->next = (cm_node_chunk *)cm->node_chunks;
+    cm->node_chunks = ch;
+
+    /* Carve the whole chunk onto the recycle list; pop one for the caller. */
+    for (unsigned k = 0; k < CM_NODE_CHUNK; k++) {
+        arr[k].next = cm->node_free;
+        cm->node_free = &arr[k];
+    }
+
+    cm_sample *s = cm->node_free;
+    cm->node_free = s->next;
+    memset(s, 0, sizeof(cm_sample));
+    return s;
+}
+
+static void cm_node_release(cm_quantile *cm, cm_sample *s) {
+    if (!s) return;
+    /* The node is already unlinked from every list/heap; reuse its next
+     * pointer for the pool free list. */
+    s->next = cm->node_free;
+    cm->node_free = s;
+}
+
 /**
  * Initializes the CM quantile struct
  * @arg eps The maximum error for the quantiles
@@ -85,15 +142,11 @@ int init_cm_quantile(double eps, double *quantiles, uint32_t num_quants, cm_quan
     cm->insert.curs = NULL;
     cm->compress.curs = NULL;
 
-    return 0;
-}
+    // Setup the node pool
+    cm->node_free = NULL;
+    cm->node_chunks = NULL;
 
-/*
- * Callback function to delete the sample inside the
- * heap buffer.
- */
-static void free_buffer_sample(void *key, void *val) {
-    free(val);
+    return 0;
 }
 
 /**
@@ -105,23 +158,28 @@ int destroy_cm_quantile(cm_quantile *cm) {
     // Free the quantiles
     free(cm->quantiles);
 
-    // Destroy everything in the buffer
-    heap_foreach(cm->bufLess, free_buffer_sample);
+    // Destroy the buffer heaps (their tables only; sample nodes belong to
+    // the pool chunks below and are reclaimed in bulk).
     heap_destroy(cm->bufLess);
-    heap_foreach(cm->bufMore, free_buffer_sample);
     heap_destroy(cm->bufMore);
 
     // Free the lower address, since they are allocated to be adjacent
     free((cm->bufLess < cm->bufMore) ? cm->bufLess : cm->bufMore);
 
-    // Iterate through the linked list, free all
-    cm_sample *next;
-    cm_sample *current = cm->samples;
-    while (current) {
-        next = current->next;
-        free(current);
-        current = next;
+    // Reclaim every pooled cm_sample node in bulk, including nodes still
+    // reachable from the linked list, the heap buffers or the free list.
+    cm_node_chunk *ch = (cm_node_chunk *)cm->node_chunks;
+    while (ch) {
+        cm_node_chunk *next = ch->next;
+        free(ch->nodes);
+        free(ch);
+        ch = next;
     }
+    cm->node_chunks = NULL;
+    cm->node_free = NULL;
+
+    cm->samples = NULL;
+    cm->end = NULL;
 
     return 0;
 }
@@ -184,8 +242,9 @@ double cm_query(cm_quantile *cm, double quantile) {
  * Adds a new sample to the buffer
  */
 static void cm_add_to_buffer(cm_quantile *cm, double value) {
-    // Allocate a new sample
-    cm_sample *s = calloc(1, sizeof(cm_sample));
+    // Allocate a pooled sample node (recycled or carved from a chunk)
+    cm_sample *s = cm_node_alloc(cm);
+    if (!s) return;
     s->value = value;
 
     /*
@@ -276,6 +335,11 @@ static void cm_insert(cm_quantile *cm) {
             cm_insert_sample(cm, cm->insert.curs, samp);
             cm->num_values++;
             cm->num_samples++;
+
+            // Check if we need to update the compress cursor
+            if (cm->compress.curs && cm->compress.curs->value >= samp->value) {
+                cm->compress.min_rank++;
+            }
         }
         // Increment the cursor
         cm->insert.curs = cm->insert.curs->next;
@@ -329,11 +393,11 @@ static void cm_compress(cm_quantile *cm) {
             // Combine the widths
             next->width += cm->compress.curs->width;
 
-            // Remove the tuple
+            // Remove the tuple and return its node to the pool
             prev = cm->compress.curs->prev;
             prev->next = next;
             next->prev = prev;
-            free(cm->compress.curs);
+            cm_node_release(cm, cm->compress.curs);
             cm->compress.curs = prev;
 
             // Reduce the sample count

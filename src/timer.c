@@ -15,8 +15,11 @@ static void finalize_timer(timer *timer);
 int init_timer(double eps, double *quantiles, uint32_t num_quants, timer *timer) {
     timer->actual_count = 0;
     timer->count = 0;
+    timer->count_weight = 0.0;
     timer->sum = 0;
     timer->squared_sum = 0;
+    timer->min_val = 0.0;
+    timer->max_val = 0.0;
     timer->finalized = 1;
     int res = init_cm_quantile(eps, quantiles, num_quants, &timer->cm);
     return res;
@@ -40,9 +43,31 @@ int destroy_timer(timer *timer) {
  */
 int timer_add_sample(timer *timer, double sample, double sample_rate) {
     timer->actual_count += 1;
-    timer->count += (1 / sample_rate);
+    /*
+     * Accumulate the sampling weight in floating point and round only when
+     * reporting: truncating each 1/sample_rate addition into the uint64
+     * count (e.g. 1/0.3 == 3.333...) silently loses the fractional weight
+     * and under-counts sampled timers.  The unsampled fast path (the
+     * common case for the aggregation benchmark) needs no division or
+     * rounding per sample.
+     */
+    if (sample_rate == 1.0) {
+        timer->count_weight += 1.0;
+        timer->count = timer->actual_count;
+    } else {
+        double weight = (sample_rate > 0.0) ? (1.0 / sample_rate) : 1.0;
+        timer->count_weight += weight;
+        timer->count = (uint64_t)llround(timer->count_weight);
+    }
     timer->sum += sample;
-    timer->squared_sum += pow(sample, 2);
+    timer->squared_sum += sample * sample;
+    if (timer->actual_count == 1) {
+        timer->min_val = sample;
+        timer->max_val = sample;
+    } else {
+        if (sample < timer->min_val) timer->min_val = sample;
+        if (sample > timer->max_val) timer->max_val = sample;
+    }
     timer->finalized = 0;
     return cm_add_sample(&timer->cm, sample);
 }
@@ -73,9 +98,8 @@ uint64_t timer_count(timer *timer) {
  * @return The number of samples
  */
 double timer_min(timer *timer) {
-    finalize_timer(timer);
-    if (!timer->cm.samples) return 0;
-    return timer->cm.samples->value;
+    if (!timer->actual_count) return 0;
+    return timer->min_val;
 }
 
 /**
@@ -93,7 +117,7 @@ double timer_mean(timer *timer) {
  * @return The sample standard deviation
  */
 double timer_stddev(timer *timer) {
-    double num = (timer->actual_count * timer->squared_sum) - pow(timer->sum, 2);
+    double num = (timer->actual_count * timer->squared_sum) - (timer->sum * timer->sum);
     double div = timer->actual_count * (timer->actual_count - 1);
     if (div == 0) return 0;
     return sqrt(num / div);
@@ -123,9 +147,8 @@ double timer_squared_sum(timer *timer) {
  * @return The maximum value
  */
 double timer_max(timer *timer) {
-    finalize_timer(timer);
-    if (!timer->cm.end) return 0;
-    return timer->cm.end->value;
+    if (!timer->actual_count) return 0;
+    return timer->max_val;
 }
 
 // Finalizes the timer for queries

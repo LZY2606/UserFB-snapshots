@@ -33,16 +33,22 @@
 
 /**
  * Stores the number of heap_entry structures
- * we can fit into a single page of memory.
+ * we can fit into a single logical page of memory.
  *
- * This is determined by the page size, so we
- * need to determine this at run time.
+ * The original code sized this from the OS page size (16 KiB on Apple
+ * Silicon), which reserved two large tables per CM quantile even though
+ * the buffer heaps hold only a handful of entries at a time.  The heap
+ * only uses the "page" as a geometric growth unit, so a fixed compact
+ * 256-entry (4 KiB) block keeps the same growth/shrink behaviour with a
+ * much smaller resident footprint.
  */
+#define HEAP_PAGE_ENTRIES 256
+
 static int ENTRIES_PER_PAGE = 0;
 
 /**
  * Stores the number of bytes in a single
- * page of memory.
+ * logical page of memory.
  */
 static int MEM_PAGE_SIZE = 0;
 
@@ -99,11 +105,9 @@ int compare_int_keys(register void* key1, register void* key2) {
 void heap_create(heap* h, int initial_size, int (*comp_func)(void*,void*)) {
     // Check if we need to setup our globals
     if (MEM_PAGE_SIZE == 0) {
-        // Get the page size
-        MEM_PAGE_SIZE = getpagesize();
-
-        // Calculate the max entries
-        ENTRIES_PER_PAGE = MEM_PAGE_SIZE / sizeof(heap_entry);
+        // Use the fixed compact growth unit
+        ENTRIES_PER_PAGE = HEAP_PAGE_ENTRIES;
+        MEM_PAGE_SIZE = ENTRIES_PER_PAGE * (int)sizeof(heap_entry);
     }
 
     // Check that initial size is greater than 0, else set it to ENTRIES_PER_PAGE
