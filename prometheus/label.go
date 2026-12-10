@@ -1,6 +1,7 @@
 package prometheus
 
 import (
+	"slices"
 	"strconv"
 
 	"github.com/segmentio/fasthash/jody"
@@ -93,9 +94,48 @@ func (l labels) less(other labels) bool {
 	return n1 < n2
 }
 
+// appendTags converts stats tags into labels.
+//
+// Callers may hand the handler measures whose tags are not sorted — a component
+// that bypasses the engine and calls HandleMeasures directly has no engine to
+// sort them. The series key is the label set, not its ordering, so two reports
+// of the same set in different orders must land on one state; sorting here makes
+// labels.hash and labels.equal order-independent. Duplicate names collapse to
+// their last value, matching what the engine produces after SortTags.
 func (l labels) appendTags(tags ...stats.Tag) labels {
 	for _, t := range tags {
+		if t.Name == "" {
+			// Unnamed tags are dropped by stats.SortTags too; keeping them would
+			// make the hash depend on a series the text exposition cannot render.
+			continue
+		}
 		l = append(l, label{name: t.Name, value: t.Value})
 	}
-	return l
+	slices.SortStableFunc(l, func(a, b label) int {
+		switch {
+		case a.less(b):
+			return -1
+		case b.less(a):
+			return 1
+		default:
+			return 0
+		}
+	})
+	return dedupeLabels(l)
+}
+
+// dedupeLabels collapses same-named labels in place, keeping the last value.
+// The input must be sorted by label.less.
+func dedupeLabels(l labels) labels {
+	out := l[:0]
+	var prev string
+	for _, lab := range l {
+		if lab.name != prev {
+			out = append(out, lab)
+			prev = lab.name
+			continue
+		}
+		out[len(out)-1] = lab
+	}
+	return out
 }

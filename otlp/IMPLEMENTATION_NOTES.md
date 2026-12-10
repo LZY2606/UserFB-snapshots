@@ -88,18 +88,26 @@ The double-check pattern prevents duplicate instrument creation when multiple go
 
 ### 4. Attribute Handling
 
-**Implementation**: Direct conversion from `stats.Tag` to `attribute.KeyValue`
+**Implementation**: Tags are normalized into a cached OTel `attribute.Set`.
+
+`attributeCache.get` sorts the tags by key and de-duplicates duplicate names
+(last value wins, the same semantics as `stats.SortTags` and
+`attribute.NewSet`), so the series key is the tag *set* rather than its
+ordering — reports that bypass the engine and pass tags in arbitrary order
+collapse onto one series. The resulting set is memoized per normalized
+fingerprint together with pre-spread option slices:
+
 ```go
-func (h *SDKHandler) tagsToAttributes(tags []stats.Tag) []attribute.KeyValue {
-    attrs := make([]attribute.KeyValue, 0, len(tags))
-    for _, tag := range tags {
-        attrs = append(attrs, attribute.String(tag.Name, tag.Value))
-    }
-    return attrs
-}
+set := attribute.NewSet(normalizedKVs...)
+opt := otelmetric.WithAttributeSet(set) // cached once per distinct set
 ```
 
-**Why**: Simple 1:1 mapping preserves all user-provided metadata without transformation.
+**Why the caching matters**: building the `attribute.Set` and the measurement
+option on every report allocated on the hot path. After the first sighting of
+a tag combination the only per-call work is a pooled hasher and a map lookup,
+and the prebuilt option slices are spread into the variadic instrument calls
+(`opts...`) without allocating. A measure with no tags uses shared empty-set
+option slices.
 
 ### 5. Resource Detection
 
@@ -199,9 +207,18 @@ provider := sdkmetric.NewMeterProvider(
 - Current implementation doesn't support exemplars
 - Could be added in future versions
 
-### 2. No Custom Views for Explicit Bucket Histograms
-- Uses default aggregation and bucket boundaries for explicit bucket histograms
-- Advanced users may want custom histogram buckets when not using exponential histograms
+### 2. Explicit Bucket Histogram Boundaries
+
+Explicit-bucket boundaries are not configured through a provider-level view.
+They are supplied per histogram instrument as advisory boundaries via
+`metric.WithExplicitBucketBoundaries`, resolved from the shared
+`stats.Buckets` registry at instrument creation. A histogram with no
+registered entry falls back to `defaultHistogramBounds`, the OTLP counterpart
+of `prometheus.DefaultBuckets`, so both exporters bucket an unconfigured
+histogram identically. A trailing `+Inf` registration is dropped because the
+OTLP overflow bucket is implicit. When `ExponentialHistogram` is enabled the
+base-2 view wins and the SDK ignores the advisory boundaries, which is the
+documented exponential behavior.
 
 ## Histogram Aggregation
 

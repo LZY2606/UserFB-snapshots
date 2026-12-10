@@ -132,8 +132,13 @@ func TestSDKHandler_ExportsOverGRPC(t *testing.T) {
 	if len(points) != 1 {
 		t.Fatalf("expected 1 data point, got %d", len(points))
 	}
-	if got := points[0].GetAsInt(); got != 7 {
-		t.Errorf("expected counter value 7, got %d", got)
+	// Counters are float instruments so fractional increments are preserved, so
+	// the data point is encoded as a double rather than a varint.
+	if _, ok := points[0].Value.(*metricspb.NumberDataPoint_AsDouble); !ok {
+		t.Errorf("expected counter encoded as AsDouble, got %T", points[0].Value)
+	}
+	if got := points[0].GetAsDouble(); got != 7 {
+		t.Errorf("expected counter value 7, got %v", got)
 	}
 
 	// Assert the tag survived as an attribute.
