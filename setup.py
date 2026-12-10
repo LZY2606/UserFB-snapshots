@@ -138,10 +138,12 @@ ext_bshuf = Extension(
         "src/bitshuffle.c",
         "src/bitshuffle_core.c",
         "src/iochain.c",
+        "src/framepack.c",
         "lz4/lz4.c",
     ],
     include_dirs=["src/", "lz4/"],
-    depends=["src/bitshuffle.h", "src/bitshuffle_core.h", "src/iochain.h", "lz4/lz4.h"],
+    depends=["src/bitshuffle.h", "src/bitshuffle_core.h", "src/iochain.h",
+             "src/framepack.h", "lz4/lz4.h"],
     libraries=[],
     define_macros=MACROS,
 )

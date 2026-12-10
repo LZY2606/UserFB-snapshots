@@ -9,6 +9,7 @@ import numpy as np
 
 cimport numpy as np
 cimport cython
+from libc.stdint cimport int64_t, uint64_t
 
 
 np.import_array()
@@ -84,6 +85,23 @@ cdef extern int bshuf_untrans_bit_elem_AVX512(void *A, void *B, int size, int el
 cdef extern int bshuf_untrans_bit_elem_scal(void *A, void *B, int size, int elem_size)
 cdef extern int bshuf_trans_bit_elem(void *A, void *B, int size, int elem_size)
 cdef extern int bshuf_untrans_bit_elem(void *A, void *B, int size, int elem_size)
+
+
+# Batched frame pack routines from src/framepack.c
+cdef extern from "framepack.h":
+    size_t fp_compress_frames_bound(size_t nframes, size_t frame_size,
+                                    size_t elem_size, size_t block_size)
+    int64_t fp_compress_frames(const void *in_buf, void *out_buf,
+                               size_t nframes, size_t frame_size,
+                               size_t elem_size, size_t block_size,
+                               uint64_t *offsets) nogil
+    int64_t fp_decompress_frames(const void *in_buf, size_t total_in,
+                                 void *out_buf, size_t nframes,
+                                 size_t frame_size, size_t elem_size,
+                                 size_t block_size) nogil
+    int64_t fp_decompress_one_api(const void *in_buf, size_t in_len,
+                                  void *out_buf, size_t frame_size,
+                                  size_t elem_size, size_t block_size) nogil
 
 
 ctypedef int (*Cfptr) (void *A, void *B, int size, int elem_size)
@@ -612,3 +630,121 @@ IF ZSTD_SUPPORT:
             msg += "Input buffer %d, decompressed %d." % (arr.size, count)
             raise RuntimeError(msg, count)
         return out
+
+
+# ---------------------------------------------------------------------------
+# Batched frame pack routines
+# ---------------------------------------------------------------------------
+
+cdef extern from "bitshuffle_core.h":
+    size_t bshuf_default_block_size(size_t elem_size)
+
+
+cdef _fp_raise(int64_t count):
+    if count == -92 or count == -93 or count == -94 or count == -91:
+        raise ValueError("Frame pack data is corrupt or truncated "
+                         "(error code %d)." % count)
+    raise RuntimeError("Frame pack processing failed. Error code %d." % count)
+
+
+@cython.boundscheck(False)
+@cython.wraparound(False)
+def pack_frames_batch(np.ndarray frames not None, int block_size):
+    """Compress a C-contiguous stack of frames in one C call.
+
+    The Python layer is responsible for making non-contiguous inputs
+    contiguous first.  Returns ``(chunks, offsets, nbytes)`` where ``chunks``
+    is a trimmed uint8 ndarray, ``offsets`` a native uint64 ndarray of length
+    nframes + 1 and ``nbytes`` the number of valid bytes in ``chunks``.
+    """
+    cdef size_t nframes = <size_t>frames.shape[0]
+    cdef size_t frame_size = 1
+    cdef size_t ii
+    cdef int elem_size = frames.dtype.itemsize
+    for ii in range(1, frames.ndim):
+        frame_size *= <size_t>frames.shape[ii]
+    if block_size == 0:
+        block_size = <int>bshuf_default_block_size(<size_t>elem_size)
+
+    if nframes == 0:
+        return (np.empty(0, dtype=np.uint8),
+                np.zeros(1, dtype=np.uint64), 0)
+
+    cdef size_t bound = fp_compress_frames_bound(nframes, frame_size,
+                                                 <size_t>elem_size,
+                                                 <size_t>block_size)
+    if bound == <size_t>-1:
+        raise ValueError("block_size must be a multiple of %d." % 8)
+
+    cdef np.ndarray[np.uint8_t, ndim=1, mode="c"] in_flat = \
+        frames.view(np.uint8).ravel()
+    cdef np.ndarray[np.uint8_t, ndim=1, mode="c"] chunk_buf = \
+        np.empty(bound, dtype=np.uint8)
+    cdef np.ndarray[np.uint64_t, ndim=1, mode="c"] offsets = \
+        np.empty(nframes + 1, dtype=np.uint64)
+    cdef int64_t count
+    with nogil:
+        count = fp_compress_frames(<const void*> &in_flat[0],
+                                   <void*> &chunk_buf[0],
+                                   nframes, frame_size, <size_t>elem_size,
+                                   <size_t>block_size,
+                                   <uint64_t*> &offsets[0])
+    if count < 0:
+        _fp_raise(count)
+    # A view is enough: the Python layer calls .tobytes() once when building
+    # the final pack, so no second full-size copy is made here.
+    return chunk_buf[:<Py_ssize_t>count], offsets, <Py_ssize_t>count
+
+
+@cython.boundscheck(False)
+@cython.wraparound(False)
+def unpack_frames_batch(np.ndarray[np.uint8_t, ndim=1, mode="c"] data,
+                        np.ndarray out not None, int block_size):
+    """Decompress every chunk in one C call into the preallocated ``out``.
+
+    ``out`` has shape ``(nframes,) + frame_shape`` and the target dtype.
+    """
+    cdef size_t nframes = <size_t>out.shape[0]
+    cdef size_t frame_size = 1
+    cdef size_t ii
+    cdef int elem_size = out.dtype.itemsize
+    for ii in range(1, out.ndim):
+        frame_size *= <size_t>out.shape[ii]
+
+    cdef np.ndarray[np.uint8_t, ndim=1, mode="c"] out_flat = \
+        out.view(np.uint8).ravel()
+    cdef int64_t count
+    with nogil:
+        count = fp_decompress_frames(<const void*> &data[0],
+                                     <size_t>data.size,
+                                     <void*> &out_flat[0],
+                                     nframes, frame_size, <size_t>elem_size,
+                                     <size_t>block_size)
+    if count < 0:
+        _fp_raise(count)
+    return out
+
+
+@cython.boundscheck(False)
+@cython.wraparound(False)
+def decompress_one_chunk(np.ndarray[np.uint8_t, ndim=1, mode="c"] data,
+                         np.ndarray out not None, int block_size):
+    """Decompress a single chunk into the preallocated ``out``."""
+    cdef size_t frame_size = 1
+    cdef size_t ii
+    cdef int elem_size = out.dtype.itemsize
+    for ii in range(out.ndim):
+        frame_size *= <size_t>out.shape[ii]
+
+    cdef np.ndarray[np.uint8_t, ndim=1, mode="c"] out_flat = \
+        out.view(np.uint8).ravel()
+    cdef int64_t count
+    with nogil:
+        count = fp_decompress_one_api(<const void*> &data[0],
+                                      <size_t>data.size,
+                                      <void*> &out_flat[0],
+                                      frame_size, <size_t>elem_size,
+                                      <size_t>block_size)
+    if count < 0:
+        _fp_raise(count)
+    return out

@@ -35,7 +35,6 @@ __all__ = ["pack_frames", "unpack_frames", "read_frame", "frame_info"]
 MAGIC = b"BSFP"
 VERSION = 1
 
-_CHUNK = struct.Struct(">QI")
 _BLOCKED_MULT = 8
 _TARGET_BLOCK_SIZE_B = 8192
 _MIN_RECOMMEND_BLOCK = 128
@@ -97,6 +96,24 @@ def frame_info(buf):
     }
 
 
+def _chunk_region(buf, info, index):
+    """Return a contiguous uint8 view of one chunk without copying it."""
+    start = info["data_start"] + int(info["offsets"][index])
+    stop = info["data_start"] + int(info["offsets"][index + 1])
+    if stop > len(memoryview(buf)):
+        raise ValueError("Truncated frame pack.")
+    return np.frombuffer(memoryview(buf)[start:stop], dtype=np.uint8)
+
+
+def _all_chunks_view(buf, info):
+    """Return a contiguous uint8 view over every chunk without copying."""
+    end = info["data_start"] + int(info["offsets"][-1])
+    if end > len(memoryview(buf)):
+        raise ValueError("Truncated frame pack.")
+    mv = memoryview(buf)[info["data_start"] : end]
+    return np.frombuffer(mv, dtype=np.uint8)
+
+
 def pack_frames(frames, block_size=0):
     """Compress a stack of frames into a frame pack.
 
@@ -126,26 +143,16 @@ def pack_frames(frames, block_size=0):
     if block_size % _BLOCKED_MULT:
         raise ValueError("block_size must be a multiple of %d." % _BLOCKED_MULT)
 
-    chunks = []
-    for i in range(nframes):
-        frame = np.ascontiguousarray(frames[i])
-        comp = ext.compress_lz4(frame, block_size)
-        head = _CHUNK.pack(frame.nbytes, block_size * itemsize)
-        chunks.append(head + comp.tobytes())
+    # The batched worker wants one C-contiguous byte stream.  This also
+    # collapses Fortran/strided/non-contiguous views and byte-swaps nothing:
+    # big endian dtypes keep their in-memory byte order, which is all the
+    # byte-level bitshuffle routine ever sees.
+    contiguous = np.ascontiguousarray(frames)
 
-    offsets = np.zeros(nframes + 1, dtype=">u8")
-    offsets[1:] = np.cumsum([len(c) for c in chunks])
+    chunks, offsets, _nbytes = ext.pack_frames_batch(contiguous, block_size)
     header = _encode_header(dtype, frame_shape, nframes, block_size)
-    return header + offsets.tobytes() + b"".join(chunks)
-
-
-def _decode_chunk(chunk, shape, dtype):
-    nbytes, block_bytes = _CHUNK.unpack_from(chunk)
-    if nbytes != dtype.itemsize * int(np.prod(shape)):
-        raise ValueError("Chunk size does not match frame shape.")
-    block_size = block_bytes // dtype.itemsize
-    data = np.frombuffer(chunk, dtype=np.uint8, offset=_CHUNK.size)
-    return ext.decompress_lz4(data, shape, dtype, block_size)
+    offset_bytes = offsets.astype(">u8").tobytes()
+    return header + offset_bytes + chunks.tobytes()
 
 
 def read_frame(buf, index, info=None):
@@ -157,10 +164,10 @@ def read_frame(buf, index, info=None):
         index += n
     if not 0 <= index < n:
         raise IndexError("Frame index out of range.")
-    start = info["data_start"] + int(info["offsets"][index])
-    stop = info["data_start"] + int(info["offsets"][index + 1])
-    chunk = bytes(buf[start:stop])
-    return _decode_chunk(chunk, info["shape"], info["dtype"])
+    data = _chunk_region(buf, info, index)
+    out = np.empty(info["shape"], dtype=info["dtype"])
+    ext.decompress_one_chunk(data, out, info["block_size"])
+    return out
 
 
 def unpack_frames(buf):
@@ -169,7 +176,12 @@ def unpack_frames(buf):
     Returns an array of shape ``(nframes,) + frame_shape``.
     """
     info = frame_info(buf)
-    if info["nframes"] == 0:
-        return np.empty((0,) + info["shape"], dtype=info["dtype"])
-    frames = [read_frame(buf, i, info) for i in range(info["nframes"])]
-    return np.stack(frames)
+    nframes = info["nframes"]
+    shape = info["shape"]
+    if nframes == 0:
+        return np.empty((0,) + shape, dtype=info["dtype"])
+    data = _all_chunks_view(buf, info)
+    # One allocation for the whole result: no per-frame arrays, no stack().
+    out = np.empty((nframes,) + shape, dtype=info["dtype"])
+    ext.unpack_frames_batch(data, out, info["block_size"])
+    return out

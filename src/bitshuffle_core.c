@@ -1870,6 +1870,92 @@ int64_t bshuf_untrans_bit_elem(const void* in, void* out, const size_t size,
 }
 
 
+/* Scratch-buffer variants of the transpose drivers.
+ *
+ * For power of two element sizes the per-architecture block routines are a
+ * fixed three stage pipeline whose only allocation is a size * elem_size
+ * scratch buffer.  These variants run that same pipeline against a caller
+ * provided scratch buffer of at least size * elem_size bytes, avoiding a
+ * malloc/free pair on every block.  For any other element size they fall
+ * back to the standard (self-allocating) routines, so results are always
+ * identical to bshuf_trans_bit_elem()/bshuf_untrans_bit_elem(). */
+static int bshuf_elem_size_is_pow2(const size_t elem_size) {
+    return elem_size != 0 && (elem_size & (elem_size - 1)) == 0;
+}
+
+int64_t bshuf_trans_bit_elem_scratch(const void* in, void* out,
+        const size_t size, const size_t elem_size, void* scratch) {
+
+    if (!bshuf_elem_size_is_pow2(elem_size)) {
+        return bshuf_trans_bit_elem(in, out, size, elem_size);
+    }
+    int64_t count;
+#ifdef USEAVX512
+    count = bshuf_trans_byte_elem_SSE(in, out, size, elem_size);
+    if (count < 0) return count;
+    count = bshuf_trans_bit_byte_AVX512(out, scratch, size, elem_size);
+    if (count < 0) return count;
+    count = bshuf_trans_bitrow_eight(scratch, out, size, elem_size);
+#elif defined USEAVX2
+    count = bshuf_trans_byte_elem_SSE(in, out, size, elem_size);
+    if (count < 0) return count;
+    count = bshuf_trans_bit_byte_AVX(out, scratch, size, elem_size);
+    if (count < 0) return count;
+    count = bshuf_trans_bitrow_eight(scratch, out, size, elem_size);
+#elif defined(USESSE2)
+    count = bshuf_trans_byte_elem_SSE(in, out, size, elem_size);
+    if (count < 0) return count;
+    count = bshuf_trans_bit_byte_SSE(out, scratch, size, elem_size);
+    if (count < 0) return count;
+    count = bshuf_trans_bitrow_eight(scratch, out, size, elem_size);
+#elif defined(USEARMNEON)
+    count = bshuf_trans_byte_elem_NEON(in, out, size, elem_size);
+    if (count < 0) return count;
+    count = bshuf_trans_bit_byte_NEON(out, scratch, size, elem_size);
+    if (count < 0) return count;
+    count = bshuf_trans_bitrow_eight(scratch, out, size, elem_size);
+#else
+    count = bshuf_trans_byte_elem_scal(in, out, size, elem_size);
+    if (count < 0) return count;
+    count = bshuf_trans_bit_byte_scal(out, scratch, size, elem_size);
+    if (count < 0) return count;
+    count = bshuf_trans_bitrow_eight(scratch, out, size, elem_size);
+#endif
+    return count;
+}
+
+int64_t bshuf_untrans_bit_elem_scratch(const void* in, void* out,
+        const size_t size, const size_t elem_size, void* scratch) {
+
+    if (!bshuf_elem_size_is_pow2(elem_size)) {
+        return bshuf_untrans_bit_elem(in, out, size, elem_size);
+    }
+    int64_t count;
+#ifdef USEAVX512
+    count = bshuf_trans_byte_bitrow_AVX(in, scratch, size, elem_size);
+    if (count < 0) return count;
+    count = bshuf_shuffle_bit_eightelem_AVX512(scratch, out, size, elem_size);
+#elif defined USEAVX2
+    count = bshuf_trans_byte_bitrow_AVX(in, scratch, size, elem_size);
+    if (count < 0) return count;
+    count = bshuf_shuffle_bit_eightelem_AVX(scratch, out, size, elem_size);
+#elif defined(USESSE2)
+    count = bshuf_trans_byte_bitrow_SSE(in, scratch, size, elem_size);
+    if (count < 0) return count;
+    count = bshuf_shuffle_bit_eightelem_SSE(scratch, out, size, elem_size);
+#elif defined(USEARMNEON)
+    count = bshuf_trans_byte_bitrow_NEON(in, scratch, size, elem_size);
+    if (count < 0) return count;
+    count = bshuf_shuffle_bit_eightelem_NEON(scratch, out, size, elem_size);
+#else
+    count = bshuf_trans_byte_bitrow_scal(in, scratch, size, elem_size);
+    if (count < 0) return count;
+    count = bshuf_shuffle_bit_eightelem_scal(scratch, out, size, elem_size);
+#endif
+    return count;
+}
+
+
 /* ---- Wrappers for implementing blocking ---- */
 
 /* Wrap a function for processing a single block to process an entire buffer in

@@ -56,6 +56,13 @@ extern "C" {
 int64_t bshuf_trans_bit_elem(const void* in, void* out, const size_t size,
         const size_t elem_size);
 
+/* Same as bshuf_trans_bit_elem() but using a caller provided scratch buffer
+ * of at least size * elem_size bytes, avoiding an internal allocation.
+ * Falls back to the self-allocating routine for non power of two element
+ * sizes, so output is always identical. */
+int64_t bshuf_trans_bit_elem_scratch(const void* in, void* out,
+        const size_t size, const size_t elem_size, void* scratch);
+
 /* Read a 32 bit unsigned integer from a buffer big endian order. */
 uint32_t bshuf_read_uint32_BE(const void* buf);
 
@@ -64,6 +71,11 @@ void bshuf_write_uint32_BE(void* buf, uint32_t num);
 
 int64_t bshuf_untrans_bit_elem(const void* in, void* out, const size_t size,
         const size_t elem_size);
+
+/* Scratch-buffer counterpart of bshuf_untrans_bit_elem(); see
+ * bshuf_trans_bit_elem_scratch(). */
+int64_t bshuf_untrans_bit_elem_scratch(const void* in, void* out,
+        const size_t size, const size_t elem_size, void* scratch);
 
 /* Function definition for worker functions that process a single block. */
 typedef int64_t (*bshufBlockFunDef)(ioc_chain* C_ptr,
