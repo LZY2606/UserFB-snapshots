@@ -1872,56 +1872,79 @@ static LIBDIVIDE_INLINE int32x4_t libdivide_mullhi_s32_vec128(int32x4_t a, int32
     return vuzp2q_s32(w1, w2);                                              // [x0, x1, x2, x3]
 }
 
+// High 64 bits of the 64x64 -> 128 product for the two lanes of a NEON
+// register. NEON has no 64-bit-lane high-multiply instruction, and the
+// generic 32-bit decomposition below costs well over a dozen vector ops
+// with a long serial dependency chain. On AArch64 the scalar ISA provides
+// UMULH/SMULH (which libdivide_mullhi_u64/s64 lower to via __int128), so
+// move the two lanes to the general-purpose registers, do the high multiply
+// there, and move the results back. This is both shorter and bit-identical
+// to the scalar mullhi helpers used by the scalar division API.
 static LIBDIVIDE_INLINE uint64x2_t libdivide_mullhi_u64_vec128(uint64x2_t x, uint64_t sy) {
-    // full 128 bits product is:
-    // x0*y0 + (x0*y1 << 32) + (x1*y0 << 32) + (x1*y1 << 64)
-    // Note x0,y0,x1,y1 are all conceptually uint32, products are 32x32->64.
-
-    // Get low and high words. x0 contains low 32 bits, x1 is high 32 bits.
-    uint64x2_t y = vdupq_n_u64(sy);
-    uint32x2_t x0 = vmovn_u64(x);
-    uint32x2_t y0 = vmovn_u64(y);
-    uint32x2_t x1 = vshrn_n_u64(x, 32);
-    uint32x2_t y1 = vshrn_n_u64(y, 32);
-
-    // Compute x0*y0.
-    uint64x2_t x0y0 = vmull_u32(x0, y0);
-    uint64x2_t x0y0_hi = vshrq_n_u64(x0y0, 32);
-
-    // Compute other intermediate products.
-    uint64x2_t temp = vmlal_u32(x0y0_hi, x1, y0);  // temp = x0y0_hi + x1*y0;
-    // We want to split temp into its low 32 bits and high 32 bits, both
-    // in the low half of 64 bit registers.
-    // Use shifts to avoid needing a reg for the mask.
-    uint64x2_t temp_lo = vshrq_n_u64(vshlq_n_u64(temp, 32), 32);  // temp_lo = temp & 0xFFFFFFFF;
-    uint64x2_t temp_hi = vshrq_n_u64(temp, 32);                   // temp_hi = temp >> 32;
-
-    temp_lo = vmlal_u32(temp_lo, x0, y1);  // temp_lo += x0*y0
-    temp_lo = vshrq_n_u64(temp_lo, 32);    // temp_lo >>= 32
-    temp_hi = vmlal_u32(temp_hi, x1, y1);  // temp_hi += x1*y1
-    uint64x2_t result = vaddq_u64(temp_hi, temp_lo);
-    return result;
+    uint64_t x0 = vgetq_lane_u64(x, 0);
+    uint64_t x1 = vgetq_lane_u64(x, 1);
+    uint64_t r0 = libdivide_mullhi_u64(x0, sy);
+    uint64_t r1 = libdivide_mullhi_u64(x1, sy);
+    uint64x2_t r = vdupq_n_u64(r0);
+    return vsetq_lane_u64(r1, r, 1);
 }
 
 static LIBDIVIDE_INLINE int64x2_t libdivide_mullhi_s64_vec128(int64x2_t x, int64_t sy) {
-    int64x2_t p = vreinterpretq_s64_u64(
-        libdivide_mullhi_u64_vec128(vreinterpretq_u64_s64(x), (uint64_t)(sy)));
-    int64x2_t y = vdupq_n_s64(sy);
-    int64x2_t t1 = vandq_s64(libdivide_s64_signbits(x), y);
-    int64x2_t t2 = vandq_s64(libdivide_s64_signbits(y), x);
-    p = vsubq_s64(p, t1);
-    p = vsubq_s64(p, t2);
-    return p;
+    int64_t x0 = vgetq_lane_s64(x, 0);
+    int64_t x1 = vgetq_lane_s64(x, 1);
+    int64_t r0 = libdivide_mullhi_s64(x0, sy);
+    int64_t r1 = libdivide_mullhi_s64(x1, sy);
+    int64x2_t r = vdupq_n_s64(r0);
+    return vsetq_lane_s64(r1, r, 1);
 }
 
 ////////// UINT16
 
+// High half of eight independent 16x16 -> 32 multiplies with a scalar
+// multiplier. vmull widens four 16-bit lanes to 32 bits and vshrn takes the
+// upper 16 bits, so each call is bit-identical to libdivide_mullhi_u16().
+static LIBDIVIDE_INLINE uint16x8_t libdivide_mullhi_u16_vec128(
+    uint16x8_t x, uint16_t y) {
+    uint16x4_t lo = vshrn_n_u32(vmull_n_u16(vget_low_u16(x), y), 16);
+    uint16x4_t hi = vshrn_n_u32(vmull_n_u16(vget_high_u16(x), y), 16);
+    return vcombine_u16(lo, hi);
+}
+
+// Logical right shift of eight 16-bit lanes by a runtime amount. NEON shifts
+// by an immediate only, so encode the right shift as a left shift by -amt,
+// matching libdivide_u32_neon_srl() above.
+static LIBDIVIDE_INLINE uint16x8_t libdivide_u16_neon_srl(
+    uint16x8_t v, uint8_t amt) {
+    int16_t wamt = (int16_t)amt;
+    return vshlq_u16(v, vdupq_n_s16(-wamt));
+}
+
 uint16x8_t libdivide_u16_do_vec128(uint16x8_t numers, const struct libdivide_u16_t *denom){
-    SIMPLE_VECTOR_DIVISION(uint16_t, uint16x8_t, u16)}
+    uint16_t magic = denom->magic;
+    uint8_t more = denom->more;
+    if (!magic) {
+        return libdivide_u16_neon_srl(numers, (uint8_t)(more & LIBDIVIDE_16_SHIFT_MASK));
+    }
+    uint16x8_t q = libdivide_mullhi_u16_vec128(numers, magic);
+    if (more & LIBDIVIDE_ADD_MARKER) {
+        uint8_t shift = (uint8_t)(more & LIBDIVIDE_16_SHIFT_MASK);
+        // uint16_t t = ((numer - q) >> 1) + q;
+        uint16x8_t t = vaddq_u16(vshrq_n_u16(vsubq_u16(numers, q), 1), q);
+        return libdivide_u16_neon_srl(t, shift);
+    }
+    // Scalar code shifts q by the raw more; the ADD_MARKER bit is clear here
+    // and u16 never sets LIBDIVIDE_NEGATIVE_DIVISOR, so more is the shift.
+    return libdivide_u16_neon_srl(q, more);
+}
 
 uint16x8_t libdivide_u16_branchfree_do_vec128(
     uint16x8_t numers, const struct libdivide_u16_branchfree_t *denom){
-    SIMPLE_VECTOR_DIVISION(uint16_t, uint16x8_t, u16_branchfree)}
+    uint16x8_t q = libdivide_mullhi_u16_vec128(numers, denom->magic);
+    // uint16_t t = ((numer - q) >> 1) + q;  (the hardcoded >> 1 is part of
+    // the branchfree algorithm, including the magic == 0 power-of-two case)
+    uint16x8_t t = vaddq_u16(vshrq_n_u16(vsubq_u16(numers, q), 1), q);
+    return libdivide_u16_neon_srl(t, denom->more);
+}
 
 ////////// UINT32
 
@@ -1981,12 +2004,76 @@ uint64x2_t libdivide_u64_branchfree_do_vec128(
 
 ////////// SINT16
 
+// Signed counterpart of libdivide_mullhi_u16_vec128; vshrn_n_s32 performs
+// the arithmetic (sign-extending) shift, matching libdivide_mullhi_s16().
+static LIBDIVIDE_INLINE int16x8_t libdivide_mullhi_s16_vec128(
+    int16x8_t x, int16_t y) {
+    int16x4_t lo = vshrn_n_s32(vmull_n_s16(vget_low_s16(x), y), 16);
+    int16x4_t hi = vshrn_n_s32(vmull_n_s16(vget_high_s16(x), y), 16);
+    return vcombine_s16(lo, hi);
+}
+
+// Arithmetic right shift of eight 16-bit lanes by a runtime amount. For the
+// signed VSHL form a negative shift count shifts right arithmetically.
+static LIBDIVIDE_INLINE int16x8_t libdivide_s16_neon_sra(
+    int16x8_t v, uint8_t amt) {
+    int16_t wamt = (int16_t)amt;
+    return vshlq_s16(v, vdupq_n_s16(-wamt));
+}
+
 int16x8_t libdivide_s16_do_vec128(int16x8_t numers, const struct libdivide_s16_t *denom){
-    SIMPLE_VECTOR_DIVISION(int16_t, int16x8_t, s16)}
+    uint8_t more = denom->more;
+    int16_t magic = denom->magic;
+    uint8_t shift = (uint8_t)(more & LIBDIVIDE_16_SHIFT_MASK);
+    // Bit 7 of more is the negative-divisor flag; sign extends to 0/-1.
+    int16x8_t sign = vdupq_n_s16((int16_t)((int8_t)more >> 7));
+    if (!magic) {
+        uint16_t mask = (uint16_t)(((uint16_t)1 << shift) - 1);
+        int16x8_t roundToZeroTweak = vdupq_n_s16((int16_t)mask);
+        // q = numer + ((numer >> 15) & roundToZeroTweak);
+        int16x8_t q = vaddq_s16(
+            numers, vandq_s16(vshrq_n_s16(numers, 15), roundToZeroTweak));
+        q = libdivide_s16_neon_sra(q, shift);
+        // q = (q ^ sign) - sign;
+        q = vsubq_s16(veorq_s16(q, sign), sign);
+        return q;
+    }
+    int16x8_t q = libdivide_mullhi_s16_vec128(numers, magic);
+    if (more & LIBDIVIDE_ADD_MARKER) {
+        // q += ((numer ^ sign) - sign);
+        q = vaddq_s16(q, vsubq_s16(veorq_s16(numers, sign), sign));
+    }
+    // q >>= shift
+    q = libdivide_s16_neon_sra(q, shift);
+    // q += (q < 0)
+    q = vaddq_s16(q,
+        vreinterpretq_s16_u16(vshrq_n_u16(vreinterpretq_u16_s16(q), 15)));
+    return q;
+}
 
 int16x8_t libdivide_s16_branchfree_do_vec128(
     int16x8_t numers, const struct libdivide_s16_branchfree_t *denom){
-    SIMPLE_VECTOR_DIVISION(int16_t, int16x8_t, s16_branchfree)}
+    int16_t magic = denom->magic;
+    uint8_t more = denom->more;
+    uint8_t shift = (uint8_t)(more & LIBDIVIDE_16_SHIFT_MASK);
+    // Bit 7 of more is the negative-divisor flag; sign extends to 0/-1.
+    int16x8_t sign = vdupq_n_s16((int16_t)((int8_t)more >> 7));
+
+    int16x8_t q = libdivide_mullhi_s16_vec128(numers, magic);
+    q = vaddq_s16(q, numers);  // q += numers
+
+    // If q is non-negative, nothing to do. If q is negative, add
+    // (2**shift)-1 for a power-of-two divisor (magic == 0) or 2**shift
+    // otherwise, so the following arithmetic shift rounds toward zero.
+    uint16_t is_power_of_2 = (magic == 0);
+    int16x8_t q_sign = vshrq_n_s16(q, 15);  // q_sign = q >> 15
+    int16x8_t mask =
+        vdupq_n_s16((int16_t)(((uint16_t)1 << shift) - is_power_of_2));
+    q = vaddq_s16(q, vandq_s16(q_sign, mask));  // q = q + (q_sign & mask)
+    q = libdivide_s16_neon_sra(q, shift);       // q >>= shift
+    q = vsubq_s16(veorq_s16(q, sign), sign);    // q = (q ^ sign) - sign
+    return q;
+}
 
 ////////// SINT32
 
