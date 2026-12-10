@@ -2460,6 +2460,10 @@ func funcHistogramFraction(vectorVals []Vector, _ Matrix, args parser.Expression
 	upper := vectorVals[1][0].F
 	inVec := vectorVals[2]
 
+	if enh.multiStep {
+		return enh.cachedHistogramFraction(lower, upper, inVec, args)
+	}
+
 	annos := enh.resetHistograms(inVec, args[2])
 
 	// Deal with the native histograms.
@@ -2506,6 +2510,11 @@ func funcHistogramQuantile(vectorVals []Vector, _ Matrix, args parser.Expression
 	}
 	q := vectorVals[0][0].F
 	inVec := vectorVals[1]
+
+	if enh.multiStep {
+		return enh.cachedHistogramQuantile(q, inVec, args)
+	}
+
 	var annos annotations.Annotations
 
 	if err := validateQuantile(q, args[0]); err != nil {

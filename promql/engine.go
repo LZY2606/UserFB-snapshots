@@ -1860,6 +1860,14 @@ type EvalNodeHelper struct {
 	// floatWinScan optionally caches incremental pair scans over a non-anchored,
 	// non-smoothed sliding float window.
 	floatWinScan *floatWinScan
+
+	// classicHistCache optionally memoizes classic histogram grouping across
+	// range-query steps for histogram_quantile/histogram_fraction.
+	classicHistCache *classicHistCache
+
+	// multiStep reports whether the owning rangeEval runs more than one
+	// evaluation step. Single-step (instant) queries keep the uncached path.
+	multiStep bool
 }
 
 // floatWinScan tracks incremental pair-scan state over a sliding floatWindow so
@@ -1889,7 +1897,13 @@ func (s *floatWinScan) advance(floats []FPoint) (fromSeq, toSeq int, ok bool) {
 		s.eventOff = 0
 		s.lastOverlapCurrSeq = 0
 	} else {
-		for s.eventOff < len(s.eventSeqs) && s.eventSeqs[s.eventOff] <= w.startSeq {
+		// A pair event at sequence e spans points e and e+1. It stays in the
+		// window while its first point is retained, i.e. while e >= w.startSeq
+		// (matrixIterSlice only evicts points with sequence < startSeq).
+		// Evicting at e == startSeq would drop an event whose pair is still
+		// fully inside the window and make range queries disagree with the
+		// equivalent per-step instant query.
+		for s.eventOff < len(s.eventSeqs) && s.eventSeqs[s.eventOff] < w.startSeq {
 			s.eventOff++
 		}
 		if s.eventOff == len(s.eventSeqs) {
@@ -2108,7 +2122,7 @@ func (ev *evaluator) rangeEval(ctx context.Context, matching *parser.VectorMatch
 			biggestLen = len(matrixes[i])
 		}
 	}
-	enh := &EvalNodeHelper{Out: make(Vector, 0, biggestLen), LookbackDelta: ev.lookbackDelta, enableDelayedNameRemoval: ev.enableDelayedNameRemoval}
+	enh := &EvalNodeHelper{Out: make(Vector, 0, biggestLen), LookbackDelta: ev.lookbackDelta, enableDelayedNameRemoval: ev.enableDelayedNameRemoval, multiStep: numSteps > 1}
 	type seriesAndTimestamp struct {
 		Series
 		ts int64
