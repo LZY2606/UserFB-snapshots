@@ -3,10 +3,10 @@ use std::os::windows::process::CommandExt;
 use std::process::ExitStatus;
 
 use crate::benchmark::measurement::Measurement;
-use crate::benchmark::measurement::Measurements;
 use crate::command::Command;
 use crate::options::{CmdFailureAction, CommandOutputPolicy, Options, OutputStyleOption, Shell};
 use crate::output::progress_bar::get_progress_bar;
+use crate::quantity::statistics::{mean, median};
 use crate::quantity::{second, Information, Time, Zero};
 use crate::timer::execute_and_measure;
 use crate::util::randomized_environment_offset;
@@ -258,12 +258,25 @@ impl Executor for ShellExecutor<'_> {
         Ok(measurement)
     }
 
-    /// Measure the average shell spawning time
+    /// Measure the shell spawning overhead.
+    ///
+    /// The calibration runs the shell with an empty command
+    /// ([`CALIBRATION_RUNS`] times, down from the previous fixed count of 50),
+    /// which keeps the number of extra shells spawned solely to subtract
+    /// shell overhead at or below 32 per hyperfine invocation on average.
+    ///
+    /// A plain mean over *all* calibration samples is not a good estimate for
+    /// shells whose startup cost is non-stationary: a few very slow first
+    /// starts (cold caches, freshly booted runners) or a long warm-up phase
+    /// inflate the mean even though the shell is fast by the time the real
+    /// benchmark runs. Subtracting that inflated value over-corrects and
+    /// reports command CPU times that are too low (often clamped to zero).
+    /// [`shell_overhead_measurement`] therefore estimates the settled
+    /// overhead from the recent calibration suffix instead.
     fn calibrate(&mut self) -> Result<()> {
-        const COUNT: u64 = 50;
         let progress_bar = if self.options.output_style != OutputStyleOption::Disabled {
             Some(get_progress_bar(
-                COUNT,
+                CALIBRATION_RUNS,
                 "Measuring shell spawning time",
                 self.options.output_style,
             ))
@@ -271,9 +284,9 @@ impl Executor for ShellExecutor<'_> {
             None
         };
 
-        let mut measurements = Measurements::default();
+        let mut samples: Vec<Measurement> = Vec::with_capacity(CALIBRATION_RUNS as usize);
 
-        for _ in 0..COUNT {
+        for _ in 0..CALIBRATION_RUNS {
             // Just run the shell without any command
             let measurement = self.run_command_and_measure(
                 &Command::new(None, ""),
@@ -296,7 +309,7 @@ impl Executor for ShellExecutor<'_> {
                     );
                 }
                 Ok(result) => {
-                    measurements.push(result);
+                    samples.push(result);
                 }
             }
 
@@ -309,21 +322,79 @@ impl Executor for ShellExecutor<'_> {
             bar.finish_and_clear()
         }
 
-        self.shell_spawning_time = Some(Measurement {
-            time_wall_clock: measurements.time_wall_clock_mean(),
-            time_cpu: measurements.time_user_mean() + measurements.time_system_mean(),
-            time_user: measurements.time_user_mean(),
-            time_system: measurements.time_system_mean(),
-            memory_peak_resident: None,
-            hardware_counters: Default::default(),
-            exit_status: ExitStatus::default(),
-        });
+        self.shell_spawning_time = Some(shell_overhead_measurement(&samples));
 
         Ok(())
     }
 
     fn time_overhead(&self) -> Time {
         self.shell_spawning_time.as_ref().unwrap().time_wall_clock
+    }
+}
+
+/// Number of empty-shell calibration runs per hyperfine invocation.
+///
+/// This is the budget for shells spawned solely to measure and later subtract
+/// the shell's own startup overhead: 32 (the accepted average limit) instead
+/// of the historical fixed count of 50.
+const CALIBRATION_RUNS: u64 = 32;
+
+/// Number of most recent calibration samples used as the robust reference
+/// level for the settled shell overhead (their median) and as the averaging
+/// window. The short trailing window tracks the shell's state during the
+/// benchmark and excludes early cold-start / warm-up samples.
+const CALIBRATION_WINDOW: usize = 12;
+
+/// A calibration sample whose CPU time exceeds the recent median by more than
+/// this is treated as part of the one-time cold-start / warm-up prefix rather
+/// than the settled overhead. The threshold is relative to the measured
+/// recent level, so it adapts to shells with a high but stable baseline.
+const CALIBRATION_TRANSIENT_TOLERANCE_SECONDS: f64 = 0.005;
+
+fn measurement_cpu_time(measurement: &Measurement) -> Time {
+    measurement.time_user + measurement.time_system
+}
+
+/// Build the representative shell overhead measurement from the calibration
+/// samples (in invocation order).
+///
+/// The recent settled level is the median CPU time of the last
+/// [`CALIBRATION_WINDOW`] samples (the median is insensitive to the occasional
+/// slow spike). Any leading run of samples clearly above that level is the
+/// shell's cold-start / warm-up prefix and is discarded. The overhead is then
+/// the mean of the most recent settled suffix (at least the last
+/// [`CALIBRATION_WINDOW`] samples), which tracks the shell's state during the
+/// benchmark; recurring periodic spikes that some shells exhibit every few
+/// invocations stay represented in that mean (they are not a leading run,
+/// since the first invocations are fast).
+fn shell_overhead_measurement(samples: &[Measurement]) -> Measurement {
+    let count = samples.len();
+    let window = CALIBRATION_WINDOW.min(count);
+
+    let recent_median = median(samples[count - window..].iter().map(measurement_cpu_time));
+    let transient_threshold =
+        recent_median + Time::new::<second>(CALIBRATION_TRANSIENT_TOLERANCE_SECONDS);
+
+    let mut cut = 0usize;
+    while cut < count && measurement_cpu_time(&samples[cut]) > transient_threshold {
+        cut += 1;
+    }
+
+    let tail_start = cut.max(count - window);
+    let tail = &samples[tail_start..];
+
+    let time_wall_clock = mean(tail.iter().map(|m| m.time_wall_clock));
+    let time_user = mean(tail.iter().map(|m| m.time_user));
+    let time_system = mean(tail.iter().map(|m| m.time_system));
+
+    Measurement {
+        time_wall_clock,
+        time_cpu: time_user + time_system,
+        time_user,
+        time_system,
+        memory_peak_resident: None,
+        hardware_counters: Default::default(),
+        exit_status: ExitStatus::default(),
     }
 }
 
@@ -398,4 +469,83 @@ fn test_mock_executor_extract_time() {
         MockExecutor::extract_time("sleep 0.1"),
         Time::new::<second>(0.1)
     );
+}
+
+#[cfg(test)]
+fn calibration_sample(cpu_seconds: f64) -> Measurement {
+    Measurement {
+        time_wall_clock: Time::new::<second>(cpu_seconds),
+        time_cpu: Time::new::<second>(cpu_seconds),
+        time_user: Time::new::<second>(cpu_seconds),
+        time_system: Time::zero(),
+        ..Measurement::default()
+    }
+}
+
+#[cfg(test)]
+fn assert_time_close(actual: Time, expected_seconds: f64, tolerance_seconds: f64) {
+    let difference = (actual.get::<second>() - expected_seconds).abs();
+    assert!(
+        difference <= tolerance_seconds,
+        "expected ~{expected_seconds}s ± {tolerance_seconds}s, got {}s",
+        actual.get::<second>()
+    );
+}
+
+#[test]
+fn trailing_window_excludes_early_cold_starts() {
+    // Three very slow first starts (cold caches), then a fast steady shell.
+    let samples: Vec<Measurement> = (0..32)
+        .map(|i| calibration_sample(if i < 3 { 0.150 } else { 0.006 }))
+        .collect();
+
+    let overhead = shell_overhead_measurement(&samples);
+    // The leading cold run is discarded and the estimate is the settled tail.
+    assert_time_close(overhead.time_cpu, 0.006, 1e-9);
+    assert_time_close(overhead.time_wall_clock, 0.006, 1e-9);
+}
+
+#[test]
+fn trailing_window_keeps_periodic_spikes_represented() {
+    // Steady 6 ms baseline with a ~20 ms spike every fifth invocation.
+    let samples: Vec<Measurement> = (0..32)
+        .map(|i| calibration_sample(if (i + 1) % 5 == 0 { 0.026 } else { 0.006 }))
+        .collect();
+
+    let overhead = shell_overhead_measurement(&samples);
+    // No leading transient run is cut (the first sample is at the baseline),
+    // so the last 12 samples (indices 20..31) are averaged. They contain two
+    // spikes at indices 24 and 29: (2 * 26 ms + 10 * 6 ms) / 12 = 9.333 ms.
+    assert_time_close(overhead.time_cpu, 0.009_333_333, 1e-6);
+}
+
+#[test]
+fn overhead_follows_gradual_warmup_to_plateau() {
+    // A shell that gets faster on every start: the first 24 samples decay
+    // linearly from 126 ms to 11 ms, then the last 8 sit at the 6 ms floor.
+    let samples: Vec<Measurement> = (0..32)
+        .map(|i| {
+            let cpu = if i < 24 {
+                0.006 + (24 - i) as f64 * 0.005
+            } else {
+                0.006
+            };
+            calibration_sample(cpu)
+        })
+        .collect();
+
+    let overhead = shell_overhead_measurement(&samples);
+    // The detector cuts the elevated prefix at index 23 and averages the
+    // plateau suffix (one 11 ms tail sample plus eight 6 ms samples):
+    // (0.011 + 8 * 0.006) / 9 = 6.556 ms.
+    assert_time_close(overhead.time_cpu, 0.006_555_556, 2e-4);
+}
+
+#[test]
+fn overhead_with_a_single_sample() {
+    let samples = vec![calibration_sample(0.012)];
+    let overhead = shell_overhead_measurement(&samples);
+    assert_time_close(overhead.time_cpu, 0.012, 1e-9);
+    assert_time_close(overhead.time_user, 0.012, 1e-9);
+    assert_time_close(overhead.time_system, 0.0, 1e-9);
 }
