@@ -1,0 +1,695 @@
+{
+  "tests": 109,
+  "name": "AllTests",
+  "testsuites": [
+    {
+      "name": "API",
+      "tests": 17,
+      "testsuite": [
+        {
+          "name": "TestFp",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_api.cpp",
+          "line": 12
+        },
+        {
+          "name": "Test2SilenceFp",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_api.cpp",
+          "line": 37
+        },
+        {
+          "name": "Test2SilenceRawFp",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_api.cpp",
+          "line": 64
+        },
+        {
+          "name": "TestEncodeFingerprint",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_api.cpp",
+          "line": 91
+        },
+        {
+          "name": "TestEncodeFingerprintBase64",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_api.cpp",
+          "line": 107
+        },
+        {
+          "name": "TestDecodeFingerprintBinary",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_api.cpp",
+          "line": 121
+        },
+        {
+          "name": "TestDecodeFingerprintText",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_api.cpp",
+          "line": 137
+        },
+        {
+          "name": "TestDecodeFingerprintHeaderBinary",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_api.cpp",
+          "line": 153
+        },
+        {
+          "name": "TestDecodeFingerprintHeaderText",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_api.cpp",
+          "line": 165
+        },
+        {
+          "name": "TestHashFingerprint",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_api.cpp",
+          "line": 178
+        },
+        {
+          "name": "TestDecodeFingerprintOutOfRange",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_api.cpp",
+          "line": 191
+        },
+        {
+          "name": "TestDecodeFingerprintEmpty",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_api.cpp",
+          "line": 201
+        },
+        {
+          "name": "TestDecodeFingerprintNull",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_api.cpp",
+          "line": 214
+        },
+        {
+          "name": "TestDecodeFingerprintCoustidFingerprint",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_api.cpp",
+          "line": 227
+        },
+        {
+          "name": "TestEncodeFingerprintInvalidSize",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_api.cpp",
+          "line": 240
+        },
+        {
+          "name": "TestDecodeFingerprintInvalidSize",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_api.cpp",
+          "line": 252
+        },
+        {
+          "name": "TestDecodeFingerprintBitPastPosition32",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_api.cpp",
+          "line": 269
+        }
+      ]
+    },
+    {
+      "name": "Utils",
+      "tests": 11,
+      "testsuite": [
+        {
+          "name": "PrepareHammingWindow",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils.cpp",
+          "line": 9
+        },
+        {
+          "name": "ApplyWindow",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils.cpp",
+          "line": 18
+        },
+        {
+          "name": "Sum",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils.cpp",
+          "line": 35
+        },
+        {
+          "name": "EuclideanNorm",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils.cpp",
+          "line": 40
+        },
+        {
+          "name": "NormalizeVector",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils.cpp",
+          "line": 45
+        },
+        {
+          "name": "NormalizeVectorNearZero",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils.cpp",
+          "line": 54
+        },
+        {
+          "name": "NormalizeVectorZero",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils.cpp",
+          "line": 62
+        },
+        {
+          "name": "IsNaN",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils.cpp",
+          "line": 70
+        },
+        {
+          "name": "CountSetBits32",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils.cpp",
+          "line": 75
+        },
+        {
+          "name": "CountSetBits64",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils.cpp",
+          "line": 84
+        },
+        {
+          "name": "LoadAudioFile",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils.cpp",
+          "line": 97
+        }
+      ]
+    },
+    {
+      "name": "Quantizer",
+      "tests": 1,
+      "testsuite": [
+        {
+          "name": "Quantize",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_quantizer.cpp",
+          "line": 6
+        }
+      ]
+    },
+    {
+      "name": "Filter",
+      "tests": 1,
+      "testsuite": [
+        {
+          "name": "Filter0",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_filter.cpp",
+          "line": 11
+        }
+      ]
+    },
+    {
+      "name": "FilterUtils",
+      "tests": 8,
+      "testsuite": [
+        {
+          "name": "CompareSubtract",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_filter_utils.cpp",
+          "line": 10
+        },
+        {
+          "name": "CompareSubtractLog",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_filter_utils.cpp",
+          "line": 15
+        },
+        {
+          "name": "Filter0",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_filter_utils.cpp",
+          "line": 20
+        },
+        {
+          "name": "Filter1",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_filter_utils.cpp",
+          "line": 44
+        },
+        {
+          "name": "Filter2",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_filter_utils.cpp",
+          "line": 64
+        },
+        {
+          "name": "Filter3",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_filter_utils.cpp",
+          "line": 80
+        },
+        {
+          "name": "Filter4",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_filter_utils.cpp",
+          "line": 96
+        },
+        {
+          "name": "Filter5",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_filter_utils.cpp",
+          "line": 108
+        }
+      ]
+    },
+    {
+      "name": "AudioProcessor",
+      "tests": 7,
+      "testsuite": [
+        {
+          "name": "Accessors",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_audio_processor.cpp",
+          "line": 13
+        },
+        {
+          "name": "PassThrough",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_audio_processor.cpp",
+          "line": 31
+        },
+        {
+          "name": "StereoToMono",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_audio_processor.cpp",
+          "line": 47
+        },
+        {
+          "name": "ResampleMono",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_audio_processor.cpp",
+          "line": 64
+        },
+        {
+          "name": "ResampleMonoNonInteger",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_audio_processor.cpp",
+          "line": 81
+        },
+        {
+          "name": "StereoToMonoAndResample",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_audio_processor.cpp",
+          "line": 98
+        },
+        {
+          "name": "ChunkedConsumeMatchesSingleConsume",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_audio_processor.cpp",
+          "line": 115
+        }
+      ]
+    },
+    {
+      "name": "SimHash",
+      "tests": 3,
+      "testsuite": [
+        {
+          "name": "Empty",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_simhash.cpp",
+          "line": 7
+        },
+        {
+          "name": "Normal",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_simhash.cpp",
+          "line": 12
+        },
+        {
+          "name": "CompareCropped",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_simhash.cpp",
+          "line": 19
+        }
+      ]
+    },
+    {
+      "name": "Chromaprint",
+      "tests": 1,
+      "testsuite": [
+        {
+          "name": "BasicImage",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_chromaprint.cpp",
+          "line": 26
+        }
+      ]
+    },
+    {
+      "name": "Chroma",
+      "tests": 6,
+      "testsuite": [
+        {
+          "name": "NormalA",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_chroma.cpp",
+          "line": 20
+        },
+        {
+          "name": "NormalGSharp",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_chroma.cpp",
+          "line": 37
+        },
+        {
+          "name": "NormalB",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_chroma.cpp",
+          "line": 54
+        },
+        {
+          "name": "InterpolatedB",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_chroma.cpp",
+          "line": 71
+        },
+        {
+          "name": "InterpolatedA",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_chroma.cpp",
+          "line": 89
+        },
+        {
+          "name": "InterpolatedGSharp",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_chroma.cpp",
+          "line": 107
+        }
+      ]
+    },
+    {
+      "name": "ChromaFilter",
+      "tests": 3,
+      "testsuite": [
+        {
+          "name": "Blur2",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_chroma_filter.cpp",
+          "line": 8
+        },
+        {
+          "name": "Blur3",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_chroma_filter.cpp",
+          "line": 29
+        },
+        {
+          "name": "Diff",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_chroma_filter.cpp",
+          "line": 53
+        }
+      ]
+    },
+    {
+      "name": "ChromaResampler",
+      "tests": 2,
+      "testsuite": [
+        {
+          "name": "Test1",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_chroma_resampler.cpp",
+          "line": 8
+        },
+        {
+          "name": "Test2",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_chroma_resampler.cpp",
+          "line": 26
+        }
+      ]
+    },
+    {
+      "name": "FingerprintCompressor",
+      "tests": 6,
+      "testsuite": [
+        {
+          "name": "OneItemOneBit",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_compressor.cpp",
+          "line": 13
+        },
+        {
+          "name": "OneItemThreeBits",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_compressor.cpp",
+          "line": 24
+        },
+        {
+          "name": "OneItemOneBitExcept",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_compressor.cpp",
+          "line": 35
+        },
+        {
+          "name": "OneItemOneBitExcept2",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_compressor.cpp",
+          "line": 46
+        },
+        {
+          "name": "TwoItems",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_compressor.cpp",
+          "line": 57
+        },
+        {
+          "name": "TwoItemsNoChange",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_compressor.cpp",
+          "line": 68
+        }
+      ]
+    },
+    {
+      "name": "FingerprintDecompressor",
+      "tests": 17,
+      "testsuite": [
+        {
+          "name": "Header",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_decompressor.cpp",
+          "line": 11
+        },
+        {
+          "name": "OneItemOneBit",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_decompressor.cpp",
+          "line": 22
+        },
+        {
+          "name": "OneItemThreeBits",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_decompressor.cpp",
+          "line": 35
+        },
+        {
+          "name": "OneItemOneBitExcept",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_decompressor.cpp",
+          "line": 47
+        },
+        {
+          "name": "OneItemOneBitExcept2",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_decompressor.cpp",
+          "line": 59
+        },
+        {
+          "name": "OneItemOneBitExceptWithTrailingData",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_decompressor.cpp",
+          "line": 71
+        },
+        {
+          "name": "TwoItems",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_decompressor.cpp",
+          "line": 83
+        },
+        {
+          "name": "TwoItemsNoChange",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_decompressor.cpp",
+          "line": 95
+        },
+        {
+          "name": "Invalid1",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_decompressor.cpp",
+          "line": 107
+        },
+        {
+          "name": "Long",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_decompressor.cpp",
+          "line": 119
+        },
+        {
+          "name": "BitAtPosition32",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_decompressor.cpp",
+          "line": 131
+        },
+        {
+          "name": "BitPastPosition32",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_decompressor.cpp",
+          "line": 143
+        },
+        {
+          "name": "ExceptionPastPosition32",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_decompressor.cpp",
+          "line": 153
+        },
+        {
+          "name": "SecondItemPastPosition32",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_decompressor.cpp",
+          "line": 163
+        },
+        {
+          "name": "SecondItemExceptionPastPosition32",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_decompressor.cpp",
+          "line": 173
+        },
+        {
+          "name": "ZeroItemsWithTrailingData",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_decompressor.cpp",
+          "line": 183
+        },
+        {
+          "name": "Corrupted",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_decompressor.cpp",
+          "line": 200
+        }
+      ]
+    },
+    {
+      "name": "FingerprintMatcher",
+      "tests": 1,
+      "testsuite": [
+        {
+          "name": "Match",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_fingerprint_matcher.cpp",
+          "line": 12
+        }
+      ]
+    },
+    {
+      "name": "SilenceRemover",
+      "tests": 2,
+      "testsuite": [
+        {
+          "name": "PassThrough",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_silence_remover.cpp",
+          "line": 12
+        },
+        {
+          "name": "RemoveLeadingSilence",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_silence_remover.cpp",
+          "line": 29
+        }
+      ]
+    },
+    {
+      "name": "MovingAverage",
+      "tests": 1,
+      "testsuite": [
+        {
+          "name": "Empty",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_moving_average.cpp",
+          "line": 7
+        }
+      ]
+    },
+    {
+      "name": "Gradient",
+      "tests": 6,
+      "testsuite": [
+        {
+          "name": "Empty",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils_gradient.cpp",
+          "line": 9
+        },
+        {
+          "name": "OneElement",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils_gradient.cpp",
+          "line": 16
+        },
+        {
+          "name": "TwoElements",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils_gradient.cpp",
+          "line": 25
+        },
+        {
+          "name": "ThreeElements",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils_gradient.cpp",
+          "line": 36
+        },
+        {
+          "name": "FourElements",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils_gradient.cpp",
+          "line": 49
+        },
+        {
+          "name": "OverrideInput",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils_gradient.cpp",
+          "line": 64
+        }
+      ]
+    },
+    {
+      "name": "ReflectIterator",
+      "tests": 1,
+      "testsuite": [
+        {
+          "name": "Iterate",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils_gaussian_filter.cpp",
+          "line": 9
+        }
+      ]
+    },
+    {
+      "name": "BoxFilter",
+      "tests": 5,
+      "testsuite": [
+        {
+          "name": "Width1",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils_gaussian_filter.cpp",
+          "line": 31
+        },
+        {
+          "name": "Width2",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils_gaussian_filter.cpp",
+          "line": 42
+        },
+        {
+          "name": "Width3",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils_gaussian_filter.cpp",
+          "line": 53
+        },
+        {
+          "name": "Width4",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils_gaussian_filter.cpp",
+          "line": 64
+        },
+        {
+          "name": "Width5",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils_gaussian_filter.cpp",
+          "line": 75
+        }
+      ]
+    },
+    {
+      "name": "GaussianFilter",
+      "tests": 2,
+      "testsuite": [
+        {
+          "name": "Test1",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils_gaussian_filter.cpp",
+          "line": 86
+        },
+        {
+          "name": "Test2",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/tests\/test_utils_gaussian_filter.cpp",
+          "line": 97
+        }
+      ]
+    },
+    {
+      "name": "FFTTest",
+      "tests": 2,
+      "testsuite": [
+        {
+          "name": "Sine",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/src\/fft_test.cpp",
+          "line": 23
+        },
+        {
+          "name": "DC",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/src\/fft_test.cpp",
+          "line": 81
+        }
+      ]
+    },
+    {
+      "name": "AudioSlicerTest",
+      "tests": 1,
+      "testsuite": [
+        {
+          "name": "Process",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/src\/audio\/audio_slicer_test.cpp",
+          "line": 26
+        }
+      ]
+    },
+    {
+      "name": "Base64",
+      "tests": 4,
+      "testsuite": [
+        {
+          "name": "Base64Encode",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/src\/utils\/base64_test.cpp",
+          "line": 7
+        },
+        {
+          "name": "Base64Decode",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/src\/utils\/base64_test.cpp",
+          "line": 18
+        },
+        {
+          "name": "Base64EncodeLong",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/src\/utils\/base64_test.cpp",
+          "line": 29
+        },
+        {
+          "name": "Base64DecodeLong",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/src\/utils\/base64_test.cpp",
+          "line": 45
+        }
+      ]
+    },
+    {
+      "name": "RollingIntegralImageTest",
+      "tests": 1,
+      "testsuite": [
+        {
+          "name": "All",
+          "file": "\/Users\/lzy\/pro\/UserFB\/tmp\/author\/C_1061\/sources\/acoustid__chromaprint\/src\/utils\/rolling_integral_image_test.cpp",
+          "line": 11
+        }
+      ]
+    }
+  ]
+}
