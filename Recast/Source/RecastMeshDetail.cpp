@@ -165,22 +165,6 @@ static float distancePtSeg2d(const float* pt, const float* p, const float* q)
 	return dx*dx + dz*dz;
 }
 
-static float distToTriMesh(const float* p, const float* verts, const int /*nverts*/, const int* tris, const int ntris)
-{
-	float dmin = FLT_MAX;
-	for (int i = 0; i < ntris; ++i)
-	{
-		const float* va = &verts[tris[i*4+0]*3];
-		const float* vb = &verts[tris[i*4+1]*3];
-		const float* vc = &verts[tris[i*4+2]*3];
-		float d = distPtTri(p, va,vb,vc);
-		if (d < dmin)
-			dmin = d;
-	}
-	if (dmin == FLT_MAX) return -1;
-	return dmin;
-}
-
 static float distToPoly(int nvert, const float* verts, const float* p)
 {
 	
@@ -286,27 +270,73 @@ enum EdgeValues
 	EV_HULL = -2
 };
 
-static int findEdge(const int* edges, int nedges, int s, int t)
+// Edge lookup accelerator for delaunayHull. delaunayHull rebuilds the whole
+// triangulation after every inserted sample and used to scan the edge list
+// linearly, which made the rebuild cubic in the number of vertices. The table
+// maps the unordered vertex pair of an edge to its index; edges are only ever
+// appended, and addEdge never stores the same unordered pair twice, so the
+// index it returns is exactly the one the linear scan would have found.
+// sizeof edges is at most MAX_VERTS*10 = 1270 < EDGE_HASH_SIZE/2, so probe
+// sequences always terminate with an empty slot available.
+static const int EDGE_HASH_SIZE = 4096;
+static const unsigned EDGE_HASH_MASK = EDGE_HASH_SIZE - 1;
+
+static inline unsigned edgeHashKey(int s, int t)
 {
-	for (int i = 0; i < nedges; i++)
-	{
-		const int* e = &edges[i*4];
-		if ((e[0] == s && e[1] == t) || (e[0] == t && e[1] == s))
-			return i;
-	}
-	return EV_UNDEF;
+	const unsigned a = (unsigned)(s < t ? s : t);
+	const unsigned b = (unsigned)(s < t ? t : s);
+	unsigned h = a*73856093u ^ b*19349663u;
+	h ^= h >> 16;
+	h *= 0x7feb352du;
+	h ^= h >> 15;
+	return h & EDGE_HASH_MASK;
 }
 
-static int addEdge(rcContext* ctx, int* edges, int& nedges, const int maxEdges, int s, int t, int l, int r)
+static int findEdge(const int* edges, const int* edgeTable, int s, int t)
+{
+	unsigned h = edgeHashKey(s, t);
+	for (;;)
+	{
+		const int idx = edgeTable[h];
+		if (idx == EV_UNDEF)
+			return EV_UNDEF;
+		const int* e = &edges[idx*4];
+		if ((e[0] == s && e[1] == t) || (e[0] == t && e[1] == s))
+			return idx;
+		h = (h + 1) & EDGE_HASH_MASK;
+	}
+}
+
+static void insertEdgeHash(int* edgeTable, int idx, int s, int t)
+{
+	unsigned h = edgeHashKey(s, t);
+	while (edgeTable[h] != EV_UNDEF)
+		h = (h + 1) & EDGE_HASH_MASK;
+	edgeTable[h] = idx;
+}
+
+// True when the float is finite (neither NaN nor +/-inf). Implemented on the
+// bit pattern so it is not affected by -ffast-math, which is allowed to
+// assume the absence of non-finite values and could otherwise fold the usual
+// comparisons. Non-finite vertex data makes the spatial bounds meaningless;
+// the caller then falls back to the unpruned evaluation.
+static inline bool rcIsFinite(const float x)
+{
+	unsigned u;
+	memcpy(&u, &x, sizeof(u));
+	return (u & 0x7f800000u) != 0x7f800000u;
+}
+
+static int addEdge(rcContext* ctx, int* edges, int* edgeTable, int& nedges, const int maxEdges, int s, int t, int l, int r)
 {
 	if (nedges >= maxEdges)
 	{
 		ctx->log(RC_LOG_ERROR, "addEdge: Too many edges (%d/%d).", nedges, maxEdges);
 		return EV_UNDEF;
 	}
-	
+
 	// Add edge if not already in the triangulation.
-	int e = findEdge(edges, nedges, s, t);
+	int e = findEdge(edges, edgeTable, s, t);
 	if (e == EV_UNDEF)
 	{
 		int* edge = &edges[nedges*4];
@@ -314,6 +344,7 @@ static int addEdge(rcContext* ctx, int* edges, int& nedges, const int maxEdges, 
 		edge[1] = t;
 		edge[2] = l;
 		edge[3] = r;
+		insertEdgeHash(edgeTable, nedges, s, t);
 		return nedges++;
 	}
 	else
@@ -359,7 +390,7 @@ static bool overlapEdges(const float* pts, const int* edges, int nedges, int s1,
 	return false;
 }
 
-static void completeFacet(rcContext* ctx, const float* pts, int npts, int* edges, int& nedges, const int maxEdges, int& nfaces, int e)
+static void completeFacet(rcContext* ctx, const float* pts, int npts, int* edges, int* edgeTable, int& nedges, const int maxEdges, int& nfaces, int e)
 {
 	static const float EPS = 1e-5f;
 	
@@ -434,16 +465,16 @@ static void completeFacet(rcContext* ctx, const float* pts, int npts, int* edges
 		updateLeftFace(&edges[e*4], s, t, nfaces);
 		
 		// Add new edge or update face info of old edge.
-		e = findEdge(edges, nedges, pt, s);
+		e = findEdge(edges, edgeTable, pt, s);
 		if (e == EV_UNDEF)
-		    addEdge(ctx, edges, nedges, maxEdges, pt, s, nfaces, EV_UNDEF);
+		    addEdge(ctx, edges, edgeTable, nedges, maxEdges, pt, s, nfaces, EV_UNDEF);
 		else
 		    updateLeftFace(&edges[e*4], pt, s, nfaces);
-		
+
 		// Add new edge or update face info of old edge.
-		e = findEdge(edges, nedges, t, pt);
+		e = findEdge(edges, edgeTable, t, pt);
 		if (e == EV_UNDEF)
-		    addEdge(ctx, edges, nedges, maxEdges, t, pt, nfaces, EV_UNDEF);
+		    addEdge(ctx, edges, edgeTable, nedges, maxEdges, t, pt, nfaces, EV_UNDEF);
 		else
 		    updateLeftFace(&edges[e*4], t, pt, nfaces);
 		
@@ -457,23 +488,27 @@ static void completeFacet(rcContext* ctx, const float* pts, int npts, int* edges
 
 static void delaunayHull(rcContext* ctx, const int npts, const float* pts,
 						 const int nhull, const int* hull,
-						 rcTempVector<int>& tris, rcTempVector<int>& edges)
+						 rcTempVector<int>& tris, rcTempVector<int>& edges,
+						 rcTempVector<int>& edgeTable)
 {
 	int nfaces = 0;
 	int nedges = 0;
 	const int maxEdges = npts*10;
 	edges.resize(maxEdges*4);
-	
+	edgeTable.resize(EDGE_HASH_SIZE);
+	for (int i = 0; i < EDGE_HASH_SIZE; ++i)
+		edgeTable[i] = EV_UNDEF;
+
 	for (int i = 0, j = nhull-1; i < nhull; j=i++)
-		addEdge(ctx, &edges[0], nedges, maxEdges, hull[j],hull[i], EV_HULL, EV_UNDEF);
-	
+		addEdge(ctx, &edges[0], &edgeTable[0], nedges, maxEdges, hull[j],hull[i], EV_HULL, EV_UNDEF);
+
 	int currentEdge = 0;
 	while (currentEdge < nedges)
 	{
 		if (edges[currentEdge*4+2] == EV_UNDEF)
-			completeFacet(ctx, pts, npts, &edges[0], nedges, maxEdges, nfaces, currentEdge);
+			completeFacet(ctx, pts, npts, &edges[0], &edgeTable[0], nedges, maxEdges, nfaces, currentEdge);
 		if (edges[currentEdge*4+3] == EV_UNDEF)
-			completeFacet(ctx, pts, npts, &edges[0], nedges, maxEdges, nfaces, currentEdge);
+			completeFacet(ctx, pts, npts, &edges[0], &edgeTable[0], nedges, maxEdges, nfaces, currentEdge);
 		currentEdge++;
 	}
 	
@@ -672,7 +707,8 @@ static bool buildPolyDetail(rcContext* ctx, const float* in, const int nin,
 							const float sampleDist, const float sampleMaxError,
 							const int heightSearchRadius, const rcCompactHeightfield& chf,
 							const rcHeightPatch& hp, float* verts, int& nverts,
-							rcTempVector<int>& tris, rcTempVector<int>& edges, rcTempVector<int>& samples)
+							rcTempVector<int>& tris, rcTempVector<int>& edges, rcTempVector<int>& samples,
+							rcTempVector<int>& edgeTable)
 {
 	static const int MAX_VERTS = 127;
 	static const int MAX_TRIS = 255;	// Max tris for delaunay is 2n-2-k (n=num verts, k=num hull verts).
@@ -859,11 +895,178 @@ static bool buildPolyDetail(rcContext* ctx, const float* in, const int nin,
 		// error. The procedure stops when all samples are added
 		// or when the max error is within treshold.
 		const int nsamples = static_cast<int>(samples.size()) / 4;
+
+		// samples[] is filled row by row (z outer, x inner), so its entries
+		// are sorted by (z, x) grid coordinate. That ordering lets a triangle
+		// locate the samples inside its XZ bounding box with binary searches,
+		// without allocating storage proportional to the bounding box (which
+		// can be enormous for large or extreme polygons).
+		//
+		// rowStart[r] is the first sample index of the r-th non-empty z row,
+		// with a sentinel at the end. Rows are consecutive, so a triangle can
+		// binary-search the row range it covers and then binary-search x
+		// inside each covered row.
+		rcTempVector<int> rowStart;
+		rowStart.push_back(0);
+		for (int i = 1; i < nsamples; ++i)
+		{
+			if (samples[i*4+2] != samples[(i-1)*4+2])
+				rowStart.push_back(i);
+		}
+		rowStart.push_back(nsamples);
+		const int nrows = static_cast<int>(rowStart.size()) - 1;
+
+		// Lower bound of every sample's distance to the current triangulation,
+		// recomputed before each refinement step. A sample is skipped when this
+		// stays FLT_MAX, which means no triangle can contain it.
+		rcTempVector<float> sampleErr;
+		sampleErr.resize(nsamples);
+
 		for (int iter = 0; iter < nsamples; ++iter)
 		{
 			if (nverts >= MAX_VERTS)
 				break;
-			
+
+			// Recompute the distance from every candidate sample to the
+			// current triangulation. Each triangle only visits the samples
+			// inside its XZ bounding box, which is expanded by a margin that
+			// dominates the barycentric tolerance (EPS=1e-4 in distPtTri) and
+			// the float rounding of the containment arithmetic. A skipped
+			// triangle can therefore only have returned FLT_MAX, and taking
+			// the minimum of floats does not depend on the visit order, so
+			// the result is bit-identical to testing every sample against
+			// every triangle.
+			for (int i = 0; i < nsamples; ++i)
+				sampleErr[i] = FLT_MAX;
+			const int ntris = static_cast<int>(tris.size()) / 4;
+			for (int t = 0; t < ntris; ++t)
+			{
+				const int* tr = &tris[t*4];
+				const float* va = &verts[tr[0]*3];
+				const float* vb = &verts[tr[1]*3];
+				const float* vc = &verts[tr[2]*3];
+				float xmin = rcMin(va[0], rcMin(vb[0], vc[0]));
+				float xmax = rcMax(va[0], rcMax(vb[0], vc[0]));
+				float zmin = rcMin(va[2], rcMin(vb[2], vc[2]));
+				float zmax = rcMax(va[2], rcMax(vb[2], vc[2]));
+				const float dx = xmax-xmin;
+				const float dz = zmax-zmin;
+				const float extent = rcSqrt(dx*dx + dz*dz);
+				// distPtTri accepts p when its barycentric coordinates satisfy
+				// u,v >= -EPS and u+v <= 1+EPS (EPS = 1e-4). With exact
+				// arithmetic the accepted region is the triangle expanded by
+				// at most 3*EPS*extent (moving p along both axes rescales each
+				// barycentric coordinate by at most 1/(2*area) per unit, and
+				// area >= extent^2/(2*sqrt(2)) for a non-degenerate triangle).
+				// A well-shaped triangle gets p from the same float pipeline
+				// used for the containment test, so the remaining error is a
+				// few ulps of the barycentric evaluation. Its magnitude is
+				// bounded by C*FLT_EPSILON*extent^2/(2*|area|). The condition
+				// number cond = extent^2/(2*|area|) therefore also measures how
+				// fast that error grows; triangles with a large cond are
+				// rejected below and tested without the bounding box, which
+				// keeps the bound tight enough for a generous margin.
+				const double ax = (double)vb[0]-(double)va[0];
+				const double az = (double)vb[2]-(double)va[2];
+				const double bx = (double)vc[0]-(double)va[0];
+				const double bz = (double)vc[2]-(double)va[2];
+				const double area2 = ax*bz - az*bx;
+				const double den2 = ax*ax + az*az + bx*bx + bz*bz;
+				const double cond = den2/(area2 < 0 ? -area2 : area2);
+				const bool safe = rcIsFinite(va[0]) && rcIsFinite(va[2]) &&
+					rcIsFinite(vb[0]) && rcIsFinite(vb[2]) &&
+					rcIsFinite(vc[0]) && rcIsFinite(vc[2]) &&
+					(area2 != 0.0) && cond < 1.0e4 && (double)extent < 1.0e6;
+				if (!safe)
+				{
+					// Degenerate, ill-conditioned or unreasonably large
+					// triangle: test every sample exactly as the unpruned
+					// algorithm would.
+					for (int si = 0; si < nsamples; ++si)
+					{
+						const int* s = &samples[si*4];
+						if (s[3])
+							continue;
+						float pt[3];
+						pt[0] = s[0]*sampleDist + getJitterX(si)*cs*0.1f;
+						pt[1] = s[1]*chf.ch;
+						pt[2] = s[2]*sampleDist + getJitterY(si)*cs*0.1f;
+						const float d = distPtTri(pt, va, vb, vc);
+						if (d < sampleErr[si])
+							sampleErr[si] = d;
+					}
+					continue;
+				}
+				// Margin: tolerance expansion (3*EPS*extent, doubled for
+				// safety), the barycentric float error (with a wide constant
+				// factor of 64 ulps, which cond < 1e4 keeps below
+				// 1e-2*extent), the sample jitter cs*0.1 per axis (the sample
+				// grid coordinate is unjittered) and one extra grid cell so
+				// the floor()/division round-off cannot shrink the visited
+				// range.
+				const double marginD = 6.0e-4*(double)extent
+					+ 64.0*FLT_EPSILON*cond*(double)extent
+					+ (double)cs*0.1 + (double)sampleDist;
+				const float margin = (float)marginD;
+				// Grid-coordinate window covered by the expanded triangle.
+				// Clamp in double before converting to int, so a huge margin or
+				// extreme coordinate cannot overflow the int conversion; the
+				// result is intersected with the sample grid window anyway.
+				const double fx0 = (double)floor((double)(xmin - margin)/sampleDist);
+				const double fx1 = (double)floor((double)(xmax + margin)/sampleDist);
+				const double fz0 = (double)floor((double)(zmin - margin)/sampleDist);
+				const double fz1 = (double)floor((double)(zmax + margin)/sampleDist);
+				int sx0 = fx0 <= (double)x0 ? x0 : (fx0 >= (double)(x1-1) ? x1-1 : (int)fx0);
+				int sx1 = fx1 <= (double)x0 ? x0-1 : (fx1 >= (double)(x1-1) ? x1-1 : (int)fx1);
+				int sz0 = fz0 <= (double)z0 ? z0 : (fz0 >= (double)(z1-1) ? z1-1 : (int)fz0);
+				int sz1 = fz1 <= (double)z0 ? z0-1 : (fz1 >= (double)(z1-1) ? z1-1 : (int)fz1);
+				if (sx0 > sx1 || sz0 > sz1)
+					continue;
+
+				// Row range covered by the expanded triangle, via the sorted
+				// first z coordinate of each row.
+				int rlo = 0, rhi = nrows; // first row with z >= sz0
+				while (rlo < rhi)
+				{
+					const int mid = rlo + ((rhi - rlo) >> 1);
+					if (samples[rowStart[mid]*4+2] < sz0)
+						rlo = mid + 1;
+					else
+						rhi = mid;
+				}
+				for (int r = rlo; r < nrows && samples[rowStart[r]*4+2] <= sz1; ++r)
+				{
+					const int a = rowStart[r];
+					const int b = rowStart[r+1];
+					// Samples in a row are sorted by x; find the first x >= sx0.
+					int xlo = a, xhi = b;
+					while (xlo < xhi)
+					{
+						const int mid = xlo + ((xhi - xlo) >> 1);
+						if (samples[mid*4+0] < sx0)
+							xlo = mid + 1;
+						else
+							xhi = mid;
+					}
+					for (int sj = xlo; sj < b && samples[sj*4+0] <= sx1; ++sj)
+					{
+						const int* sm = &samples[sj*4];
+						if (sm[3])
+							continue; // already added.
+						float pt[3];
+						// The sample location is jittered to get rid of some bad
+						// triangulations which are caused by symmetrical data
+						// from the grid structure.
+						pt[0] = sm[0]*sampleDist + getJitterX(sj)*cs*0.1f;
+						pt[1] = sm[1]*chf.ch;
+						pt[2] = sm[2]*sampleDist + getJitterY(sj)*cs*0.1f;
+						const float d = distPtTri(pt, va, vb, vc);
+						if (d < sampleErr[sj])
+							sampleErr[sj] = d;
+					}
+				}
+			}
+
 			// Find sample with most error.
 			float bestpt[3] = {0,0,0};
 			float bestd = 0;
@@ -872,19 +1075,17 @@ static bool buildPolyDetail(rcContext* ctx, const float* in, const int nin,
 			{
 				const int* s = &samples[i*4];
 				if (s[3]) continue; // skip added.
-				float pt[3];
-				// The sample location is jittered to get rid of some bad triangulations
-				// which are cause by symmetrical data from the grid structure.
-				pt[0] = s[0]*sampleDist + getJitterX(i)*cs*0.1f;
-				pt[1] = s[1]*chf.ch;
-				pt[2] = s[2]*sampleDist + getJitterY(i)*cs*0.1f;
 				if (tris.size() == 0) continue;
-				float d = distToTriMesh(pt, verts, nverts, &tris[0], static_cast<int>(tris.size()) / 4);
-				if (d < 0) continue; // did not hit the mesh.
+				const float d = sampleErr[i];
+				if (d == FLT_MAX) continue; // did not hit the mesh.
 				if (d > bestd)
 				{
 					bestd = d;
 					besti = i;
+					float pt[3];
+					pt[0] = s[0]*sampleDist + getJitterX(i)*cs*0.1f;
+					pt[1] = s[1]*chf.ch;
+					pt[2] = s[2]*sampleDist + getJitterY(i)*cs*0.1f;
 					rcVcopy(bestpt,pt);
 				}
 			}
@@ -901,7 +1102,7 @@ static bool buildPolyDetail(rcContext* ctx, const float* in, const int nin,
 			// TODO: Incremental add instead of full rebuild.
 			edges.clear();
 			tris.clear();
-			delaunayHull(ctx, nverts, verts, nhull, hull, tris, edges);
+			delaunayHull(ctx, nverts, verts, nhull, hull, tris, edges, edgeTable);
 		}
 	}
 	
@@ -1202,6 +1403,7 @@ bool rcBuildPolyMeshDetail(rcContext* ctx, const rcPolyMesh& mesh, const rcCompa
 	rcTempVector<int> tris(512);
 	rcTempVector<int> arr(512);
 	rcTempVector<int> samples(512);
+	rcTempVector<int> edgeTable(EDGE_HASH_SIZE);
 	float verts[256*3];
 	rcHeightPatch hp;
 	int nPolyVerts = 0;
@@ -1315,7 +1517,7 @@ bool rcBuildPolyMeshDetail(rcContext* ctx, const rcPolyMesh& mesh, const rcCompa
 							 sampleDist, sampleMaxError,
 							 heightSearchRadius, chf, hp,
 							 verts, nverts, tris,
-							 edges, samples))
+							 edges, samples, edgeTable))
 		{
 			return false;
 		}
