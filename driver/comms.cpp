@@ -47,6 +47,14 @@ void min_over_ranks(Settings &settings, double *a) {
   STOP_PROFILING(settings.kernel_profile, __func__);
 }
 
+// Reduce across all ranks to get maximum value
+void max_over_ranks(Settings &settings, double *a) {
+  START_PROFILING(settings.kernel_profile);
+  double temp = *a;
+  MPI_Allreduce(&temp, a, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+  STOP_PROFILING(settings.kernel_profile, __func__);
+}
+
 // Synchronise all ranks
 void barrier() { MPI_Barrier(MPI_COMM_WORLD); }
 

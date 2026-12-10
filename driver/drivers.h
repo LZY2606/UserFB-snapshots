@@ -26,7 +26,7 @@ void cheby_main_step_driver(Chunk *chunks, Settings &settings, int cheby_iters, 
 // PPCG solver drivers
 void ppcg_driver(Chunk *chunks, Settings &settings, double rx, double ry, double *error);
 void ppcg_init_driver(Chunk *chunks, Settings &settings, double *rro);
-void ppcg_main_step_driver(Chunk *chunks, Settings &settings, double *rro, double *error);
+void ppcg_main_step_driver(Chunk *chunks, Settings &settings, double *rro, double *error, int inner_steps);
 
 // Jacobi solver drivers
 void jacobi_driver(Chunk *chunks, Settings &settings, double rx, double ry, double *error);

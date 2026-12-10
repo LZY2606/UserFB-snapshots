@@ -170,10 +170,6 @@ int main(int argc, char **argv) {
   settings_overload(settings, argc, argv);
   settings.dx = (settings.grid_x_max - settings.grid_x_min) / settings.grid_x_cells;
   settings.dy = (settings.grid_y_max - settings.grid_y_min) / settings.grid_y_cells;
-  if (settings.ppcg_inner_steps == -1 && settings.solver == Solver::PPCG_SOLVER) {
-    const double cells = static_cast<double>(settings.grid_x_cells) * settings.grid_y_cells;
-    settings.ppcg_inner_steps = 4 * static_cast<int>(std::sqrt(std::sqrt(cells)));
-  }
 
   switch (settings.staging_buffer_preference) {
     case StagingBuffer::ENABLE: settings.staging_buffer = true; break;

@@ -52,6 +52,7 @@ void run_jacobi_init(Chunk *chunk, Settings &settings, double rx, double ry);
 void run_jacobi_iterate(Chunk *chunk, Settings &settings, double *error);
 
 // PPCG solver kernels
+void run_ppcg_eig_bounds(Chunk *chunk, Settings &settings, double *eigmin, double *eigmax);
 void run_ppcg_init(Chunk *chunk, Settings &settings);
 void run_ppcg_inner_iteration(Chunk *chunk, Settings &settings, double alpha, double beta);
 
