@@ -93,8 +93,8 @@ static void destroy_node(art_node *n) {
         case NODE48:
             p.p3 = (art_node48*)n;
             for (i=0;i<256;i++) {
-                idx = ((art_node48*)n)->keys[i]; 
-                if (!idx) continue; 
+                idx = ((art_node48*)n)->keys[i];
+                if (!idx) continue;
                 destroy_node(p.p3->children[idx-1]);
             }
             break;
@@ -156,18 +156,7 @@ static art_node** find_child(art_node *n, unsigned char c) {
         case NODE16:
             p.p2 = (art_node16*)n;
 
-            // support non-86 architectures
-            #ifdef __i386__
-                // Compare the key to all 16 stored keys
-                __m128i cmp;
-                cmp = _mm_cmpeq_epi8(_mm_set1_epi8(c),
-                        _mm_loadu_si128((__m128i*)p.p2->keys));
-                
-                // Use a mask to ignore children that don't exist
-                mask = (1 << n->num_children) - 1;
-                bitfield = _mm_movemask_epi8(cmp) & mask;
-            #else
-            #ifdef __amd64__
+            #if defined(__i386__) || defined(__amd64__)
                 // Compare the key to all 16 stored keys
                 __m128i cmp;
                 cmp = _mm_cmpeq_epi8(_mm_set1_epi8(c),
@@ -187,7 +176,6 @@ static art_node** find_child(art_node *n, unsigned char c) {
                 // Use a mask to ignore children that don't exist
                 mask = (1 << n->num_children) - 1;
                 bitfield &= mask;
-            #endif
             #endif
 
             /*
@@ -225,6 +213,35 @@ static inline int min(int a, int b) {
 }
 
 /**
+ * Word-at-a-time compare of the prefix stored in a node against a key.
+ * Loads go through memcpy so there is no alignment or strict-aliasing
+ * assumption (the buffers may be unaligned); on the targets we care about
+ * these compile to ordinary word loads.
+ */
+static inline int prefix_equals(const art_node *n, const unsigned char *key) {
+    const unsigned char *p = n->partial;
+    unsigned len = n->partial_len < MAX_PREFIX_LEN ? n->partial_len : MAX_PREFIX_LEN;
+    uint64_t a0, b0;
+    uint16_t a2, b2;
+    switch (len) {
+        case 0: case 1: case 2: case 3: case 4: case 5: case 6: case 7:
+            return memcmp(p, key, len) == 0;
+        case 8:
+            memcpy(&a0, p, 8); memcpy(&b0, key, 8);
+            return a0 == b0;
+        case 9:
+            memcpy(&a0, p, 8); memcpy(&b0, key, 8);
+            return a0 == b0 && p[8] == key[8];
+        case 10:
+            memcpy(&a0, p, 8); memcpy(&b0, key, 8);
+            memcpy(&a2, p + 8, 2); memcpy(&b2, key + 8, 2);
+            return a0 == b0 && a2 == b2;
+        default:
+            abort();
+    }
+}
+
+/**
  * Returns the number of prefix characters shared between
  * the key and node.
  */
@@ -252,32 +269,32 @@ static int leaf_matches(const art_leaf *n, const unsigned char *key, int key_len
 }
 
 /**
- * Searches for a value in the ART tree
- * @arg t The tree
- * @arg key The key
- * @arg key_len The length of the key
- * @return NULL if the item was not found, otherwise
- * the value pointer is returned.
+ * Locates the leaf for an existing key, or returns NULL if the key is not
+ * present. This is the exact-search walk: node prefixes are checked against
+ * the stored bytes and the reached leaf is confirmed with a full compare
+ * (required because a compressed partial longer than MAX_PREFIX_LEN hides
+ * some of its bytes from the walk), so a non-NULL result means the key
+ * genuinely exists. Used only by point search.
  */
-void* art_search(const art_tree *t, const unsigned char *key, int key_len) {
+static art_leaf* locate_leaf(const art_tree *t, const unsigned char *key, int key_len) {
     art_node **child;
     art_node *n = t->root;
-    int prefix_len, depth = 0;
+    int depth = 0;
     while (n) {
         // Might be a leaf
         if (IS_LEAF(n)) {
-            n = (art_node*)LEAF_RAW(n);
+            art_leaf *l = LEAF_RAW(n);
             // Check if the expanded path matches
-            if (!leaf_matches((art_leaf*)n, key, key_len, depth)) {
-                return ((art_leaf*)n)->value;
-            }
+            if (!leaf_matches(l, key, key_len, depth))
+                return l;
             return NULL;
         }
 
         // Bail if the prefix does not match
         if (n->partial_len) {
-            prefix_len = check_prefix(n, key, key_len, depth);
-            if (prefix_len != min(MAX_PREFIX_LEN, n->partial_len))
+            if (key_len - depth < (int)(n->partial_len < MAX_PREFIX_LEN ? n->partial_len : MAX_PREFIX_LEN))
+                return NULL;
+            if (!prefix_equals(n, key + depth))
                 return NULL;
             depth = depth + n->partial_len;
         }
@@ -288,6 +305,19 @@ void* art_search(const art_tree *t, const unsigned char *key, int key_len) {
         depth++;
     }
     return NULL;
+}
+
+/**
+ * Searches for a value in the ART tree
+ * @arg t The tree
+ * @arg key The key
+ * @arg key_len The length of the key
+ * @return NULL if the item was not found, otherwise
+ * the value pointer is returned.
+ */
+void* art_search(const art_tree *t, const unsigned char *key, int key_len) {
+    art_leaf *l = locate_leaf(t, key, key_len);
+    return l ? l->value : NULL;
 }
 
 // Find the minimum leaf under a node
@@ -402,7 +432,7 @@ static void add_child48(art_node48 *n, art_node **ref, unsigned char c, void *ch
         }
         copy_header((art_node*)new_node, (art_node*)n);
         *ref = (art_node*)new_node;
-        free(n);
+        free((art_node*)n);
         add_child256(new_node, ref, c, child);
     }
 }
@@ -410,19 +440,8 @@ static void add_child48(art_node48 *n, art_node **ref, unsigned char c, void *ch
 static void add_child16(art_node16 *n, art_node **ref, unsigned char c, void *child) {
     if (n->n.num_children < 16) {
         unsigned mask = (1 << n->n.num_children) - 1;
-        
-        // support non-x86 architectures
-        #ifdef __i386__
-            __m128i cmp;
 
-            // Compare the key to all 16 stored keys
-            cmp = _mm_cmplt_epi8(_mm_set1_epi8(c),
-                    _mm_loadu_si128((__m128i*)n->keys));
-
-            // Use a mask to ignore children that don't exist
-            unsigned bitfield = _mm_movemask_epi8(cmp) & mask;
-        #else
-        #ifdef __amd64__
+        #if defined(__i386__) || defined(__amd64__)
             __m128i cmp;
 
             // Compare the key to all 16 stored keys
@@ -440,8 +459,7 @@ static void add_child16(art_node16 *n, art_node **ref, unsigned char c, void *ch
             }
 
             // Use a mask to ignore children that don't exist
-            bitfield &= mask;    
-        #endif
+            bitfield &= mask;
         #endif
 
         // Check if less than any
@@ -470,7 +488,7 @@ static void add_child16(art_node16 *n, art_node **ref, unsigned char c, void *ch
         }
         copy_header((art_node*)new_node, (art_node*)n);
         *ref = (art_node*)new_node;
-        free(n);
+        free((art_node*)n);
         add_child48(new_node, ref, c, child);
     }
 }
@@ -502,7 +520,7 @@ static void add_child4(art_node4 *n, art_node **ref, unsigned char c, void *chil
                 sizeof(unsigned char)*n->n.num_children);
         copy_header((art_node*)new_node, (art_node*)n);
         *ref = (art_node*)new_node;
-        free(n);
+        free((art_node*)n);
         add_child16(new_node, ref, c, child);
     }
 }
@@ -546,88 +564,189 @@ static int prefix_mismatch(const art_node *n, const unsigned char *key, int key_
     return idx;
 }
 
-static void* recursive_insert(art_node *n, art_node **ref, const unsigned char *key, int key_len, void *value, int depth, int *old, int replace) {
-    // If we are at a NULL node, inject a leaf
-    if (!n) {
-        *ref = (art_node*)SET_LEAF(make_leaf(key, key_len, value));
-        return NULL;
-    }
+/**
+ * Careful, exact insertion. Handles every structural case (splitting inside
+ * a compressed path that extends past MAX_PREFIX_LEN, leaf splits, missing
+ * children). This is the original recursive algorithm expressed iteratively,
+ * so its node and child layout is identical to the reference implementation.
+ * It always walks from the root: it is only used for the rare new-key and
+ * split cases, where the exact divergence point may lie above the node the
+ * fast walk reached (inside a compressed partial), so a fresh authoritative
+ * walk is required.
+ */
+static void* insert_slow(art_tree *t, const unsigned char *key, int key_len,
+                             void *value, int replace) {
+    art_node **ref = &t->root;
+    art_node *n = t->root;
+    int depth = 0;
 
-    // If we are at a leaf, we need to replace it with a node
-    if (IS_LEAF(n)) {
-        art_leaf *l = LEAF_RAW(n);
+    while (n) {
+        // If we are at a leaf, either update it or split it
+        if (IS_LEAF(n)) {
+            art_leaf *l = LEAF_RAW(n);
 
-        // Check if we are updating an existing value
-        if (!leaf_matches(l, key, key_len, depth)) {
-            *old = 1;
-            void *old_val = l->value;
-            if(replace) l->value = value;
-            return old_val;
+            // Check if we are updating an existing value
+            if (!leaf_matches(l, key, key_len, depth)) {
+                void *old_val = l->value;
+                if (replace) l->value = value;
+                return old_val;
+            }
+
+            // New value, we must split the leaf into a node4
+            art_node4 *new_node = (art_node4*)alloc_node(NODE4);
+
+            // Create a new leaf
+            art_leaf *l2 = make_leaf(key, key_len, value);
+
+            // Determine longest prefix
+            int longest_prefix = longest_common_prefix(l, l2, depth);
+            new_node->n.partial_len = longest_prefix;
+            memcpy(new_node->n.partial, key+depth, min(MAX_PREFIX_LEN, longest_prefix));
+            // Add the leafs to the new node4
+            *ref = (art_node*)new_node;
+            add_child4(new_node, ref, l->key[depth+longest_prefix], SET_LEAF(l));
+            add_child4(new_node, ref, l2->key[depth+longest_prefix], SET_LEAF(l2));
+            t->size++;
+            return NULL;
         }
 
-        // New value, we must split the leaf into a node4
-        art_node4 *new_node = (art_node4*)alloc_node(NODE4);
+        // Check if given node has a prefix
+        if (n->partial_len) {
+            // Determine if the prefixes differ, since we need to split
+            int prefix_diff = prefix_mismatch(n, key, key_len, depth);
+            if ((uint32_t)prefix_diff >= n->partial_len) {
+                depth += n->partial_len;
+                goto recurse_search;
+            }
 
-        // Create a new leaf
-        art_leaf *l2 = make_leaf(key, key_len, value);
+            // Create a new node
+            art_node4 *new_node = (art_node4*)alloc_node(NODE4);
+            *ref = (art_node*)new_node;
+            new_node->n.partial_len = prefix_diff;
+            memcpy(new_node->n.partial, n->partial, min(MAX_PREFIX_LEN, prefix_diff));
 
-        // Determine longest prefix
-        int longest_prefix = longest_common_prefix(l, l2, depth);
-        new_node->n.partial_len = longest_prefix;
-        memcpy(new_node->n.partial, key+depth, min(MAX_PREFIX_LEN, longest_prefix));
-        // Add the leafs to the new node4
-        *ref = (art_node*)new_node;
-        add_child4(new_node, ref, l->key[depth+longest_prefix], SET_LEAF(l));
-        add_child4(new_node, ref, l2->key[depth+longest_prefix], SET_LEAF(l2));
-        return NULL;
-    }
+            // Adjust the prefix of the old node
+            if (n->partial_len <= MAX_PREFIX_LEN) {
+                add_child4(new_node, ref, n->partial[prefix_diff], n);
+                n->partial_len -= (prefix_diff+1);
+                memmove(n->partial, n->partial+prefix_diff+1,
+                        min(MAX_PREFIX_LEN, n->partial_len));
+            } else {
+                n->partial_len -= (prefix_diff+1);
+                art_leaf *l = minimum(n);
+                add_child4(new_node, ref, l->key[depth+prefix_diff], n);
+                memcpy(n->partial, l->key+depth+prefix_diff+1,
+                        min(MAX_PREFIX_LEN, n->partial_len));
+            }
 
-    // Check if given node has a prefix
-    if (n->partial_len) {
-        // Determine if the prefixes differ, since we need to split
-        int prefix_diff = prefix_mismatch(n, key, key_len, depth);
-        if ((uint32_t)prefix_diff >= n->partial_len) {
-            depth += n->partial_len;
-            goto RECURSE_SEARCH;
+            // Insert the new leaf
+            art_leaf *l = make_leaf(key, key_len, value);
+            add_child4(new_node, ref, key[depth+prefix_diff], SET_LEAF(l));
+            t->size++;
+            return NULL;
         }
 
-        // Create a new node
-        art_node4 *new_node = (art_node4*)alloc_node(NODE4);
-        *ref = (art_node*)new_node;
-        new_node->n.partial_len = prefix_diff;
-        memcpy(new_node->n.partial, n->partial, min(MAX_PREFIX_LEN, prefix_diff));
+recurse_search:;
 
-        // Adjust the prefix of the old node
-        if (n->partial_len <= MAX_PREFIX_LEN) {
-            add_child4(new_node, ref, n->partial[prefix_diff], n);
-            n->partial_len -= (prefix_diff+1);
-            memmove(n->partial, n->partial+prefix_diff+1,
-                    min(MAX_PREFIX_LEN, n->partial_len));
-        } else {
-            n->partial_len -= (prefix_diff+1);
-            art_leaf *l = minimum(n);
-            add_child4(new_node, ref, l->key[depth+prefix_diff], n);
-            memcpy(n->partial, l->key+depth+prefix_diff+1,
-                    min(MAX_PREFIX_LEN, n->partial_len));
+        // Find a child to recurse to
+        art_node **child = find_child(n, key[depth]);
+        if (child) {
+            ref = child;
+            n = *child;
+            depth++;
+            continue;
         }
 
-        // Insert the new leaf
+        // No child, node goes within us
         art_leaf *l = make_leaf(key, key_len, value);
-        add_child4(new_node, ref, key[depth+prefix_diff], SET_LEAF(l));
+        add_child(n, ref, key[depth], SET_LEAF(l));
+        t->size++;
         return NULL;
     }
 
-RECURSE_SEARCH:;
+    // If we are at a NULL node, inject a leaf
+    *ref = (art_node*)SET_LEAF(make_leaf(key, key_len, value));
+    t->size++;
+    return NULL;
+}
 
-    // Find a child to recurse to
-    art_node **child = find_child(n, key[depth]);
-    if (child) {
-        return recursive_insert(*child, child, key, key_len, value, depth+1, old, replace);
+/**
+ * Fast insertion. A scrape mostly overwrites keys that already exist, so the
+ * hot path is the same cheap walk as a search: node prefixes are checked
+ * against their stored bytes (prefix_equals) and an existing leaf is updated
+ * in place with no allocation and no minimum()/leaf-extension chase.
+ *
+ * Only three outcomes are committed here:
+ *   - an exact hit on a leaf,
+ *   - a new key attached at a previously missing child edge,
+ *   - a leaf placed in an empty tree.
+ * Every structural change that splits a leaf or a compressed path is handed
+ * to insert_slow(), whose behaviour is byte-for-byte that of the original
+ * recursive implementation. Keeping all splits in one place (instead of
+ * duplicating the split arithmetic) preserves the exact node/child layout
+ * and therefore ordered-iteration semantics for every key shape, including
+ * prefix keys and binary keys containing NUL bytes.
+ */
+static void* art_insert_impl(art_tree *t, const unsigned char *key, int key_len,
+                             void *value, int replace) {
+    art_node **ref = &t->root;
+    art_node *n = t->root;
+    int depth = 0;
+    /* Set once we cheaply skip a compressed partial longer than
+     * MAX_PREFIX_LEN: its bytes past the stored ten were not individually
+     * verified, so a later miss must be resolved by the exact insert_slow. */
+    int unverified = 0;
+
+    while (n) {
+        // Reached a leaf: an exact full compare proves a hit regardless of
+        // any compressed path above it. A distinct key needs a split, which
+        // insert_slow handles exactly (including the prefix-key edge case).
+        if (IS_LEAF(n)) {
+            art_leaf *l = LEAF_RAW(n);
+            if (!leaf_matches(l, key, key_len, depth)) {
+                void *old_val = l->value;
+                if (replace) l->value = value;
+                return old_val;
+            }
+            return insert_slow(t, key, key_len, value, replace);
+        }
+
+        if (n->partial_len) {
+            unsigned stored = n->partial_len < MAX_PREFIX_LEN ? n->partial_len : MAX_PREFIX_LEN;
+
+            if (key_len - depth >= (int)stored && prefix_equals(n, key + depth)) {
+                if (n->partial_len > MAX_PREFIX_LEN)
+                    unverified = 1;
+                depth += n->partial_len;
+            } else {
+                // Mismatch inside the compressed path: hand to the exact
+                // algorithm, which walks from the root to the true split.
+                return insert_slow(t, key, key_len, value, replace);
+            }
+        }
+
+        // Find a child to recurse to
+        art_node **child = find_child(n, key[depth]);
+        if (!child) {
+            // A missing edge after an unverified long partial may hide a
+            // divergence in its un-checked suffix; resolve it exactly. When
+            // every partial on the path was fully verified, the key is
+            // genuinely new here and can be attached directly.
+            if (unverified)
+                return insert_slow(t, key, key_len, value, replace);
+            art_leaf *l = make_leaf(key, key_len, value);
+            add_child(n, ref, key[depth], SET_LEAF(l));
+            t->size++;
+            return NULL;
+        }
+        ref = child;
+        n = *child;
+        depth++;
     }
 
-    // No child, node goes within us
-    art_leaf *l = make_leaf(key, key_len, value);
-    add_child(n, ref, key[depth], SET_LEAF(l));
+    // Empty tree: inject a leaf at the root.
+    *ref = (art_node*)SET_LEAF(make_leaf(key, key_len, value));
+    t->size++;
     return NULL;
 }
 
@@ -641,10 +760,7 @@ RECURSE_SEARCH:;
  * the old value pointer is returned.
  */
 void* art_insert(art_tree *t, const unsigned char *key, int key_len, void *value) {
-    int old_val = 0;
-    void *old = recursive_insert(t->root, &t->root, key, key_len, value, 0, &old_val, 1);
-    if (!old_val) t->size++;
-    return old;
+    return art_insert_impl(t, key, key_len, value, 1);
 }
 
 /**
@@ -657,10 +773,7 @@ void* art_insert(art_tree *t, const unsigned char *key, int key_len, void *value
  * the old value pointer is returned.
  */
 void* art_insert_no_replace(art_tree *t, const unsigned char *key, int key_len, void *value) {
-    int old_val = 0;
-    void *old = recursive_insert(t->root, &t->root, key, key_len, value, 0, &old_val, 0);
-    if (!old_val) t->size++;
-    return old;
+    return art_insert_impl(t, key, key_len, value, 0);
 }
 
 static void remove_child256(art_node256 *n, art_node **ref, unsigned char c) {
@@ -682,7 +795,7 @@ static void remove_child256(art_node256 *n, art_node **ref, unsigned char c) {
                 pos++;
             }
         }
-        free(n);
+        free((art_node*)n);
     }
 }
 
@@ -706,7 +819,7 @@ static void remove_child48(art_node48 *n, art_node **ref, unsigned char c) {
                 child++;
             }
         }
-        free(n);
+        free((art_node*)n);
     }
 }
 
@@ -722,7 +835,7 @@ static void remove_child16(art_node16 *n, art_node **ref, art_node **l) {
         copy_header((art_node*)new_node, (art_node*)n);
         memcpy(new_node->keys, n->keys, 4);
         memcpy(new_node->children, n->children, 4*sizeof(void*));
-        free(n);
+        free((art_node*)n);
     }
 }
 
@@ -753,7 +866,7 @@ static void remove_child4(art_node4 *n, art_node **ref, art_node **l) {
             child->partial_len += n->n.partial_len + 1;
         }
         *ref = child;
-        free(n);
+        free((art_node*)n);
     }
 }
 
@@ -908,6 +1021,23 @@ static int leaf_prefix_matches(const art_leaf *n, const unsigned char *prefix, i
     return memcmp(n->key, prefix, prefix_len);
 }
 
+/*
+ * Prefix iteration correctness note.
+ *
+ * Walking the ART proves prefix matches only while we consume node
+ * partials and child edges that are physically on the path. The one trap
+ * is a compressed partial longer than MAX_PREFIX_LEN: only its first 10
+ * bytes are stored in the node, so prefix_mismatch() extends the compare
+ * against a leaf. If the requested prefix ends exactly on a byte that
+ * differs inside that extended region, the mismatch index equals the
+ * remaining prefix length and looks like a full match; blindly iterating
+ * the subtree would then emit keys that do not carry the prefix. Whenever
+ * the prefix ends inside a node partial we therefore compare the tail
+ * against one representative leaf (every leaf below the node shares the
+ * node's full partial): a mismatch means no key can match, a match means
+ * the whole subtree is safe to emit without per-key rechecks.
+ */
+
 /**
  * Iterates through the entries pairs in the map,
  * invoking a callback for each that matches a given prefix.
@@ -923,7 +1053,14 @@ static int leaf_prefix_matches(const art_leaf *n, const unsigned char *prefix, i
 int art_iter_prefix(art_tree *t, const unsigned char *key, int key_len, art_callback cb, void *data) {
     art_node **child;
     art_node *n = t->root;
-    int prefix_len, depth = 0;
+    int depth = 0;
+    /* Set once the walk has consumed a compressed partial longer than
+     * MAX_PREFIX_LEN while the requested prefix still extended past the
+     * stored ten bytes. Those extra bytes are shared by every descendant but
+     * are not stored in the node, so they cannot be verified in place; when
+     * the prefix is later satisfied we confirm them once via a leaf. */
+    int unverified = 0;
+
     while (n) {
         // Might be a leaf
         if (IS_LEAF(n)) {
@@ -936,39 +1073,56 @@ int art_iter_prefix(art_tree *t, const unsigned char *key, int key_len, art_call
             return 0;
         }
 
-        // If the depth matches the prefix, we need to handle this node
+        // If the depth matches the prefix, every leaf below shares the path
+        // bytes walked so far. If none of them were unverified compressed
+        // bytes, the whole subtree matches; otherwise confirm via one leaf.
         if (depth == key_len) {
+            if (!unverified)
+                return recursive_iter(n, cb, data);
             art_leaf *l = minimum(n);
             if (!leaf_prefix_matches(l, key, key_len))
-               return recursive_iter(n, cb, data);
+                return recursive_iter(n, cb, data);
             return 0;
         }
 
-        // Bail if the prefix does not match
         if (n->partial_len) {
-            prefix_len = prefix_mismatch(n, key, key_len, depth);
+            unsigned stored = n->partial_len < MAX_PREFIX_LEN ? n->partial_len : MAX_PREFIX_LEN;
+            int rem = key_len - depth;
 
-            // Guard if the mis-match is longer than the MAX_PREFIX_LEN
-            if ((uint32_t)prefix_len > n->partial_len) {
-                prefix_len = n->partial_len;
-            }
-
-            // If there is no match, search is terminated
-            if (!prefix_len) {
+            if (rem <= n->partial_len) {
+                // The prefix ends within this very partial, so every leaf in
+                // the subtree either carries it or diverges right here; we
+                // never descend past this node.
+                int need_leaf = unverified || rem > (int)stored;
+                if (!need_leaf) {
+                    // Every remaining prefix byte is inside the stored window.
+                    if (memcmp(n->partial, key + depth, (size_t)rem) != 0)
+                        return 0;
+                    return recursive_iter(n, cb, data);
+                }
+                // Some prefix bytes lie in an un-stored compressed region
+                // (this partial's extension or an earlier one): confirm the
+                // whole prefix against one representative leaf, then emit.
+                art_leaf *l = minimum(n);
+                if (!leaf_prefix_matches(l, key, key_len))
+                    return recursive_iter(n, cb, data);
                 return 0;
-
-            // If we've matched the prefix, iterate on this node
-            } else if (depth + prefix_len == key_len) {
-                return recursive_iter(n, cb, data);
             }
 
-            // if there is a full match, go deeper
-            depth = depth + n->partial_len;
+            // The prefix extends beyond the whole partial. Only the stored
+            // window can be checked in place; a long partial hides its tail,
+            // which we defer to the single leaf gate at the end.
+            if (!prefix_equals(n, key + depth))
+                return 0;
+            if (n->partial_len > MAX_PREFIX_LEN)
+                unverified = 1;
+            depth += n->partial_len;
         }
 
-        // Recursively search
+        // Follow the edge for the next prefix byte.
         child = find_child(n, key[depth]);
-        n = (child) ? *child : NULL;
+        if (!child) return 0;
+        n = *child;
         depth++;
     }
     return 0;
