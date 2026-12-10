@@ -36,34 +36,21 @@ int ti_var(int size, TI_REAL const *const *inputs, TI_REAL const *options, TI_RE
     const int period = (int)options[0];
     TI_REAL *output = outputs[0];
 
-    const TI_REAL scale = 1.0 / period;
-
     if (period < 1) return TI_INVALID_OPTION;
     if (size <= ti_var_start(options)) return TI_OKAY;
 
-    TI_REAL sum = 0;
-    TI_REAL sum2 = 0;
+    const int count = size - period + 1;
+    const TI_REAL inv_period = 1.0 / (TI_REAL)period;
 
+    ti_winroll window;
     int i;
-    for (i = 0; i < period; ++i) {
-        sum += input[i];
-        sum2 += input[i] * input[i];
-    }
+    ti_winroll_init(&window, input, 0, period);
 
-    TI_REAL v = sum2 * scale - (sum * scale) * (sum * scale);
-    if (v <= 0.0) v = ti_winvar(input, period);
-    *output++ = v;
-
-    for (i = period; i < size; ++i) {
-        sum += input[i];
-        sum2 += input[i] * input[i];
-
-        sum -= input[i-period];
-        sum2 -= input[i-period] * input[i-period];
-
-        v = sum2 * scale - (sum * scale) * (sum * scale);
-        if (v <= 0.0) v = ti_winvar(input + i - period + 1, period);
-        *output++ = v;
+    for (i = 0; i < count; ++i) {
+        *output++ = ti_winroll_var(&window, inv_period);
+        if (i + 1 < count) {
+            ti_winroll_advance(&window, input, i, period);
+        }
     }
 
     assert(output - outputs[0] == size - ti_var_start(options));

@@ -1537,6 +1537,182 @@ do { \
 
 
 #endif /*__MINMAX_H__*/
+/*
+ * Tulip Indicators
+ * https://tulipindicators.org/
+ * Copyright (c) 2010-2017 Tulip Charts LLC
+ * Lewis Van Winkle (LV@tulipcharts.org)
+ *
+ * This file is part of Tulip Indicators.
+ *
+ * Tulip Indicators is free software: you can redistribute it and/or modify it
+ * under the terms of the GNU Lesser General Public License as published by the
+ * Free Software Foundation, either version 3 of the License, or (at your
+ * option) any later version.
+ *
+ * Tulip Indicators is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public License
+ * for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public License
+ * along with Tulip Indicators.  If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
+
+#ifndef __WINVAR_H__
+#define __WINVAR_H__
+
+
+/*
+ * Stable rolling mean and population variance for a fixed-length window.
+ *
+ * The classic rolling formula
+ *
+ *     var = sum(x^2)/n - (sum(x)/n)^2
+ *
+ * cancels two large nearly-equal numbers whenever the price level is far
+ * above the window's own dispersion (e.g. prices near 2,000,000 with
+ * 0.01 ticks).  That destroys the result or produces small negative
+ * values; repairing it by recomputing the whole window on every suspect
+ * window is O(n*period) and makes long periods far too slow.
+ *
+ * Instead each window is expressed relative to its oldest sample, which
+ * is itself a member of the window: d[j] = x[start+j] - x[start].
+ * Those differences are small numbers and nearby-double subtraction is
+ * exact (Sterbenz), so the moments
+ *
+ *     da = sum(d[j])
+ *     db = sum(d[j]^2)
+ *
+ * stay in the window's own scale.  The window mean and variance are
+ *
+ *     mean = x[start] + da/n
+ *     var  = db/n - (da/n)^2
+ *
+ * and shifting the window by one bar updates da/db with the exact shift
+ * identities below, giving O(1) work per bar independent of the period.
+ *
+ * A run-length counter detects windows whose samples are all bit-identical
+ * (trading halts).  Such windows are reported as exactly zero statistics
+ * rather than tiny rounding residues, and the carried moments are reset to
+ * the exact flat state so the first bar after a halt is handled exactly.
+ */
+
+typedef struct {
+    TI_REAL anchor; /* Oldest sample of the current window, x[start]. */
+    TI_REAL da;    /* Sum of (x[j] - anchor) over the current window. */
+    TI_REAL db;    /* Sum of (x[j] - anchor)^2 over the current window. */
+    int run;        /* Length of the equal-value run ending at the newest sample. */
+    int flat;       /* Non-zero when every sample of the current window is equal. */
+    int sync_left;  /* Advances until the next direct raw-window re-synchronization. */
+} ti_winroll;
+
+
+/* Initialize the state for the window x[start .. start+period-1].
+ * period must be >= 1 and the caller must provide at least start+period
+ * readable samples. */
+static inline void ti_winroll_init(ti_winroll *r, TI_REAL const *x, int start, int period) {
+    const TI_REAL anchor = x[start];
+    TI_REAL da = 0.0;
+    TI_REAL db = 0.0;
+    int run = 1;
+    int j;
+
+    for (j = 1; j < period; ++j) {
+        const TI_REAL d = x[start + j] - anchor;
+        da += d;
+        db += d * d;
+        if (x[start + j] == x[start + j - 1]) {
+            ++run;
+        } else {
+            run = 1;
+        }
+    }
+
+    r->anchor = anchor;
+    r->run = run;
+    r->flat = (run >= period);
+    r->sync_left = period;
+
+    if (r->flat) {
+        /* All samples are exactly equal to anchor. */
+        da = 0.0;
+        db = 0.0;
+    }
+
+    r->da = da;
+    r->db = db;
+}
+
+
+/* Advance from the window x[start .. start+period-1] to
+ * x[start+1 .. start+period].  The caller must ensure the new sample
+ * x[start+period] is readable and that another output window exists. */
+static inline void ti_winroll_advance(ti_winroll *r, TI_REAL const *x, int start, int period) {
+    const TI_REAL delta = x[start + 1] - x[start];
+    const TI_REAL enter = x[start + period] - x[start + 1];
+    const TI_REAL da_old = r->da;
+
+    /* New anchor is x[start+1]; every overlapping deviation shifts by
+     * -delta, and the entering bar contributes `enter`. */
+    TI_REAL da = r->da - (TI_REAL)(period - 1) * delta + enter;
+    TI_REAL db = r->db
+               - 2.0 * delta * da_old
+               + (TI_REAL)(period - 1) * delta * delta
+               + enter * enter;
+
+    if (x[start + period] == x[start + period - 1]) {
+        ++r->run;
+    } else {
+        r->run = 1;
+    }
+
+    r->anchor = x[start + 1];
+    r->flat = (r->run >= period);
+
+    if (r->flat) {
+        /* The whole new window is one constant value.  Drop the recurrence
+         * residue and carry the exact zero moments. */
+        da = 0.0;
+        db = 0.0;
+    }
+
+    r->da = da;
+    r->db = db;
+
+    /* Re-synchronize from the raw window every `period` slides.  The shift
+     * identities are exact in real arithmetic, but repeated floating-point
+     * updates can drift on very long tapes; a direct evaluation bounds the
+     * recurrence chain to at most period-1 steps and keeps tiny variances
+     * (near-flat windows) accurate to the required relative tolerance.
+     * The extra scans cost one window-length pass per period of output. */
+    if (--r->sync_left <= 0) {
+        ti_winroll_init(r, x, start + 1, period);
+    }
+}
+
+
+/* Window mean. */
+static inline TI_REAL ti_winroll_mean(const ti_winroll *r, TI_REAL inv_period) {
+    return r->anchor + r->da * inv_period;
+}
+
+
+/* Population variance, always non-negative (exactly 0 for flat windows). */
+static inline TI_REAL ti_winroll_var(const ti_winroll *r, TI_REAL inv_period) {
+    const TI_REAL mean_dev = r->da * inv_period;
+    TI_REAL v = r->db * inv_period - mean_dev * mean_dev;
+    if (v < 0.0) {
+        /* Only rounding noise can reach here for a non-flat window. */
+        v = 0.0;
+    }
+    return v;
+}
+
+
+#endif /*__WINVAR_H__*/
 int ti_abs_start(TI_REAL const *options) { (void)options; return 0; } int ti_abs(int size, TI_REAL const *const *inputs, TI_REAL const *options, TI_REAL *const *outputs) { const TI_REAL *in1 = inputs[0]; (void)options; TI_REAL *output = outputs[0]; int i; for (i = 0; i < size; ++i) { output[i] = (fabs(in1[i])); } return TI_OKAY; }
 int ti_acos_start(TI_REAL const *options) { (void)options; return 0; } int ti_acos(int size, TI_REAL const *const *inputs, TI_REAL const *options, TI_REAL *const *outputs) { const TI_REAL *in1 = inputs[0]; (void)options; TI_REAL *output = outputs[0]; int i; for (i = 0; i < size; ++i) { output[i] = (acos(in1[i])); } return TI_OKAY; }
 int ti_ad_start(TI_REAL const *options) {
@@ -2024,31 +2200,28 @@ int ti_bbands(int size, TI_REAL const *const *inputs, TI_REAL const *options, TI
     TI_REAL *middle = outputs[1];
     TI_REAL *upper = outputs[2];
     const int period = (int)options[0];
-    const TI_REAL stddev = options[1];
-    const TI_REAL scale = 1.0 / period;
+    const TI_REAL stddev_mult = options[1];
+    const TI_REAL inv_period = 1.0 / (TI_REAL)period;
     if (period < 1) return TI_INVALID_OPTION;
     if (size <= ti_bbands_start(options)) return TI_OKAY;
-    TI_REAL sum = 0;
-    TI_REAL sum2 = 0;
+    ti_winroll window;
     int i;
-    for (i = 0; i < period; ++i) {
-        sum += input[i];
-        sum2 += input[i] * input[i];
+    ti_winroll_init(&window, input, 0, period);
+    {
+        const TI_REAL mid = ti_winroll_mean(&window, inv_period);
+        const TI_REAL sd = sqrt(ti_winroll_var(&window, inv_period));
+        *middle = mid;
+        *lower++ = *middle - stddev_mult * sd;
+        *upper++ = *middle + stddev_mult * sd;
+        ++middle;
     }
-    TI_REAL sd = sqrt(sum2 * scale - (sum * scale) * (sum * scale));
-    *middle = sum * scale;
-    *lower++ = *middle - stddev * sd;
-    *upper++ = *middle + stddev * sd;
-    ++middle;
     for (i = period; i < size; ++i) {
-        sum += input[i];
-        sum2 += input[i] * input[i];
-        sum -= input[i-period];
-        sum2 -= input[i-period] * input[i-period];
-        sd = sqrt(sum2 * scale - (sum * scale) * (sum * scale));
-        *middle = sum * scale;
-        *upper++ = *middle + stddev * sd;
-        *lower++ = *middle - stddev * sd;
+        ti_winroll_advance(&window, input, i - period, period);
+        const TI_REAL mid = ti_winroll_mean(&window, inv_period);
+        const TI_REAL sd = sqrt(ti_winroll_var(&window, inv_period));
+        *middle = mid;
+        *upper++ = *middle + stddev_mult * sd;
+        *lower++ = *middle - stddev_mult * sd;
         ++middle;
     }
     assert(lower - outputs[0] == size - ti_bbands_start(options));
@@ -3386,7 +3559,7 @@ int ti_sma_stream_new(TI_REAL const *options, ti_stream **stream_in) {
     ti_stream_sma **stream = (ti_stream_sma**)stream_in;
     int period = (int)options[0];
     if (period < 1) return TI_INVALID_OPTION;
-    *stream = malloc(sizeof(ti_stream_sma) + sizeof(TI_REAL[period]));
+    *stream = malloc(sizeof(ti_stream_sma) + sizeof(TI_REAL) * period);
     if (!stream) {
         return TI_OUT_OF_MEMORY;
     }
@@ -3436,29 +3609,18 @@ int ti_stddev(int size, TI_REAL const *const *inputs, TI_REAL const *options, TI
     const TI_REAL *input = inputs[0];
     const int period = (int)options[0];
     TI_REAL *output = outputs[0];
-    const TI_REAL scale = 1.0 / period;
     if (period < 1) return TI_INVALID_OPTION;
     if (size <= ti_stddev_start(options)) return TI_OKAY;
-    TI_REAL sum = 0;
-    TI_REAL sum2 = 0;
+    const int count = size - period + 1;
+    const TI_REAL inv_period = 1.0 / (TI_REAL)period;
+    ti_winroll window;
     int i;
-    for (i = 0; i < period; ++i) {
-        sum += input[i];
-        sum2 += input[i] * input[i];
-    }
-    {
-        TI_REAL s2s2 = (sum2 * scale - (sum * scale) * (sum * scale));
-        if (s2s2 > 0.0) s2s2 = sqrt(s2s2);
-        *output++ = s2s2;
-    }
-    for (i = period; i < size; ++i) {
-        sum += input[i];
-        sum2 += input[i] * input[i];
-        sum -= input[i-period];
-        sum2 -= input[i-period] * input[i-period];
-        TI_REAL s2s2 = (sum2 * scale - (sum * scale) * (sum * scale));
-        if (s2s2 > 0.0) s2s2 = sqrt(s2s2);
-        *output++ = s2s2;
+    ti_winroll_init(&window, input, 0, period);
+    for (i = 0; i < count; ++i) {
+        *output++ = sqrt(ti_winroll_var(&window, inv_period));
+        if (i + 1 < count) {
+            ti_winroll_advance(&window, input, i, period);
+        }
     }
     assert(output - outputs[0] == size - ti_stddev_start(options));
     return TI_OKAY;
@@ -3470,30 +3632,19 @@ int ti_stderr(int size, TI_REAL const *const *inputs, TI_REAL const *options, TI
     const TI_REAL *input = inputs[0];
     const int period = (int)options[0];
     TI_REAL *output = outputs[0];
-    const TI_REAL scale = 1.0 / period;
+    const TI_REAL mul = 1.0 / sqrt((TI_REAL)period);
     if (period < 1) return TI_INVALID_OPTION;
     if (size <= ti_stderr_start(options)) return TI_OKAY;
-    TI_REAL sum = 0;
-    TI_REAL sum2 = 0;
-    const TI_REAL mul = 1.0 / sqrt(period);
+    const int count = size - period + 1;
+    const TI_REAL inv_period = 1.0 / (TI_REAL)period;
+    ti_winroll window;
     int i;
-    for (i = 0; i < period; ++i) {
-        sum += input[i];
-        sum2 += input[i] * input[i];
-    }
-    {
-        TI_REAL s2s2 = (sum2 * scale - (sum * scale) * (sum * scale));
-        if (s2s2 > 0.0) s2s2 = sqrt(s2s2);
-        *output++ = mul * s2s2;
-    }
-    for (i = period; i < size; ++i) {
-        sum += input[i];
-        sum2 += input[i] * input[i];
-        sum -= input[i-period];
-        sum2 -= input[i-period] * input[i-period];
-        TI_REAL s2s2 = (sum2 * scale - (sum * scale) * (sum * scale));
-        if (s2s2 > 0.0) s2s2 = sqrt(s2s2);
-        *output++ = mul * s2s2;
+    ti_winroll_init(&window, input, 0, period);
+    for (i = 0; i < count; ++i) {
+        *output++ = mul * sqrt(ti_winroll_var(&window, inv_period));
+        if (i + 1 < count) {
+            ti_winroll_advance(&window, input, i, period);
+        }
     }
     assert(output - outputs[0] == size - ti_stderr_start(options));
     return TI_OKAY;
@@ -3578,6 +3729,7 @@ int ti_stoch(int size, TI_REAL const *const *inputs, TI_REAL const *options, TI_
     assert(stoch_ma - outputs[1] == size - ti_stoch_start(options));
     return TI_OKAY;
 }
+
 int ti_stochrsi_start(TI_REAL const *options) {
     return ((int)options[0]) * 2 - 1;
 }
@@ -3912,23 +4064,18 @@ int ti_var(int size, TI_REAL const *const *inputs, TI_REAL const *options, TI_RE
     const TI_REAL *input = inputs[0];
     const int period = (int)options[0];
     TI_REAL *output = outputs[0];
-    const TI_REAL scale = 1.0 / period;
     if (period < 1) return TI_INVALID_OPTION;
     if (size <= ti_var_start(options)) return TI_OKAY;
-    TI_REAL sum = 0;
-    TI_REAL sum2 = 0;
+    const int count = size - period + 1;
+    const TI_REAL inv_period = 1.0 / (TI_REAL)period;
+    ti_winroll window;
     int i;
-    for (i = 0; i < period; ++i) {
-        sum += input[i];
-        sum2 += input[i] * input[i];
-    }
-    *output++ = sum2 * scale - (sum * scale) * (sum * scale);
-    for (i = period; i < size; ++i) {
-        sum += input[i];
-        sum2 += input[i] * input[i];
-        sum -= input[i-period];
-        sum2 -= input[i-period] * input[i-period];
-        *output++ = sum2 * scale - (sum * scale) * (sum * scale);
+    ti_winroll_init(&window, input, 0, period);
+    for (i = 0; i < count; ++i) {
+        *output++ = ti_winroll_var(&window, inv_period);
+        if (i + 1 < count) {
+            ti_winroll_advance(&window, input, i, period);
+        }
     }
     assert(output - outputs[0] == size - ti_var_start(options));
     return TI_OKAY;
@@ -4001,61 +4148,55 @@ int ti_vhf(int size, TI_REAL const *const *inputs, TI_REAL const *options, TI_RE
 int ti_vidya_start(TI_REAL const *options) {
     return ((int)(options[1])) - 2;
 }
+static inline TI_REAL ti_vidya_k(const ti_winroll *short_window,
+                                 const ti_winroll *long_window,
+                                 TI_REAL inv_short, TI_REAL inv_long,
+                                 TI_REAL alpha) {
+    const TI_REAL long_var = ti_winroll_var(long_window, inv_long);
+    if (long_var == 0.0) {
+        return 0.0;
+    }
+    const TI_REAL short_var = ti_winroll_var(short_window, inv_short);
+    TI_REAL k = sqrt(short_var) / sqrt(long_var);
+    if (k != k) k = 0.0;
+    return k * alpha;
+}
 int ti_vidya(int size, TI_REAL const *const *inputs, TI_REAL const *options, TI_REAL *const *outputs) {
     const TI_REAL *input = inputs[0];
     const int short_period = (int)options[0];
     const int long_period = (int)options[1];
     const TI_REAL alpha = options[2];
     TI_REAL *output = outputs[0];
-    const TI_REAL short_div = 1.0 / short_period;
-    const TI_REAL long_div = 1.0 / long_period;
     if (short_period < 1) return TI_INVALID_OPTION;
     if (long_period < short_period) return TI_INVALID_OPTION;
     if (long_period < 2) return TI_INVALID_OPTION;
     if (alpha < 0.0 || alpha > 1.0) return TI_INVALID_OPTION;
     if (size <= ti_vidya_start(options)) return TI_OKAY;
-    TI_REAL short_sum = 0;
-    TI_REAL short_sum2 = 0;
-    TI_REAL long_sum = 0;
-    TI_REAL long_sum2 = 0;
-    int i;
-    for (i = 0; i < long_period; ++i) {
-        long_sum += input[i];
-        long_sum2 += input[i] * input[i];
-        if (i >= long_period - short_period) {
-            short_sum += input[i];
-            short_sum2 += input[i] * input[i];
-        }
-    }
-    TI_REAL val = input[long_period-2];
+    const TI_REAL inv_short = 1.0 / (TI_REAL)short_period;
+    const TI_REAL inv_long = 1.0 / (TI_REAL)long_period;
+    TI_REAL val = input[long_period - 2];
     *output++ = val;
-    if (long_period - 1 < size) {
-        TI_REAL short_stddev = sqrt(short_sum2 * short_div - (short_sum * short_div) * (short_sum * short_div));
-        TI_REAL long_stddev = sqrt(long_sum2 * long_div - (long_sum * long_div) * (long_sum * long_div));
-        TI_REAL k = short_stddev / long_stddev;
-        if (k != k) k = 0;
-        k *= alpha;
-        val = (input[long_period-1]-val) * k + val;
+    if (size < long_period) {
+        assert(output - outputs[0] == size - ti_vidya_start(options));
+        return TI_OKAY;
+    }
+    ti_winroll short_window;
+    ti_winroll long_window;
+    ti_winroll_init(&long_window, input, 0, long_period);
+    ti_winroll_init(&short_window, input, long_period - short_period, short_period);
+    {
+        const TI_REAL k = ti_vidya_k(&short_window, &long_window,
+                                     inv_short, inv_long, alpha);
+        val = (input[long_period - 1] - val) * k + val;
         *output++ = val;
     }
-    for (i = long_period; i < size; ++i) {
-        long_sum += input[i];
-        long_sum2 += input[i] * input[i];
-        short_sum += input[i];
-        short_sum2 += input[i] * input[i];
-        long_sum -= input[i-long_period];
-        long_sum2 -= input[i-long_period] * input[i-long_period];
-        short_sum -= input[i-short_period];
-        short_sum2 -= input[i-short_period] * input[i-short_period];
-        {
-            TI_REAL short_stddev = sqrt(short_sum2 * short_div - (short_sum * short_div) * (short_sum * short_div));
-            TI_REAL long_stddev = sqrt(long_sum2 * long_div - (long_sum * long_div) * (long_sum * long_div));
-            TI_REAL k = short_stddev / long_stddev;
-            if (k != k) k = 0;
-            k *= alpha;
-            val = (input[i]-val) * k + val;
-            *output++ = val;
-        }
+    for (int i = long_period; i < size; ++i) {
+        ti_winroll_advance(&long_window, input, i - long_period, long_period);
+        ti_winroll_advance(&short_window, input, i - short_period, short_period);
+        const TI_REAL k = ti_vidya_k(&short_window, &long_window,
+                                     inv_short, inv_long, alpha);
+        val = (input[i] - val) * k + val;
+        *output++ = val;
     }
     assert(output - outputs[0] == size - ti_vidya_start(options));
     return TI_OKAY;

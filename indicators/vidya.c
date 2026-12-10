@@ -25,8 +25,32 @@
 #include "../utils/winvar.h"
 
 
+
 int ti_vidya_start(TI_REAL const *options) {
     return ((int)(options[1])) - 2;
+}
+
+
+/* VIDA smoothing coefficient: alpha times the ratio of the short-window
+ * to long-window standard deviations.  When the long window is constant
+ * (e.g. a trading halt), the short suffix is constant as well and the
+ * 0/0 ratio is taken as zero so the line holds its previous value and no
+ * NaN or infinity can reach the recursion. */
+static inline TI_REAL ti_vidya_k(const ti_winroll *short_window,
+                                 const ti_winroll *long_window,
+                                 TI_REAL inv_short, TI_REAL inv_long,
+                                 TI_REAL alpha) {
+    const TI_REAL long_var = ti_winroll_var(long_window, inv_long);
+
+    if (long_var == 0.0) {
+        return 0.0;
+    }
+
+    const TI_REAL short_var = ti_winroll_var(short_window, inv_short);
+    TI_REAL k = sqrt(short_var) / sqrt(long_var);
+    if (k != k) k = 0.0; /* Defensive: never propagate NaN. */
+
+    return k * alpha;
 }
 
 
@@ -39,72 +63,52 @@ int ti_vidya(int size, TI_REAL const *const *inputs, TI_REAL const *options, TI_
 
     TI_REAL *output = outputs[0];
 
-    const TI_REAL short_div = 1.0 / short_period;
-    const TI_REAL long_div = 1.0 / long_period;
-
     if (short_period < 1) return TI_INVALID_OPTION;
     if (long_period < short_period) return TI_INVALID_OPTION;
     if (long_period < 2) return TI_INVALID_OPTION;
     if (alpha < 0.0 || alpha > 1.0) return TI_INVALID_OPTION;
     if (size <= ti_vidya_start(options)) return TI_OKAY;
 
-    TI_REAL short_sum = 0;
-    TI_REAL short_sum2 = 0;
+    const TI_REAL inv_short = 1.0 / (TI_REAL)short_period;
+    const TI_REAL inv_long = 1.0 / (TI_REAL)long_period;
 
-    TI_REAL long_sum = 0;
-    TI_REAL long_sum2 = 0;
-
-    int i;
-    for (i = 0; i < long_period; ++i) {
-        long_sum += input[i];
-        long_sum2 += input[i] * input[i];
-
-        if (i >= long_period - short_period) {
-            short_sum += input[i];
-            short_sum2 += input[i] * input[i];
-        }
-    }
-
-    TI_REAL val = input[long_period-2];
+    /* The first output is seeded with the bar at long_period-2. */
+    TI_REAL val = input[long_period - 2];
     *output++ = val;
 
-    if (long_period - 1 < size) {
-        TI_REAL short_var = short_sum2 * short_div - (short_sum * short_div) * (short_sum * short_div);
-        TI_REAL long_var = long_sum2 * long_div - (long_sum * long_div) * (long_sum * long_div);
-        if (short_var <= 0.0) short_var = ti_winvar(input + long_period - short_period, short_period);
-        if (long_var <= 0.0) long_var = ti_winvar(input, long_period);
-        TI_REAL k = sqrt(short_var) / sqrt(long_var);
-        if (k != k) k = 0; /* Both windows flat: 0/0. */
-        k *= alpha;
-        val = (input[long_period-1]-val) * k + val;
+    /* With only long_period-1 samples the seed is the sole output. */
+    if (size < long_period) {
+        assert(output - outputs[0] == size - ti_vidya_start(options));
+        return TI_OKAY;
+    }
+
+    ti_winroll short_window;
+    ti_winroll long_window;
+
+    /* At bar long_period-1 the long window is input[0..long_period-1]
+     * and the short window is its suffix input[long_period-short_period..
+     * long_period-1]. */
+    ti_winroll_init(&long_window, input, 0, long_period);
+    ti_winroll_init(&short_window, input, long_period - short_period, short_period);
+
+    {
+        const TI_REAL k = ti_vidya_k(&short_window, &long_window,
+                                     inv_short, inv_long, alpha);
+        val = (input[long_period - 1] - val) * k + val;
         *output++ = val;
     }
 
-    for (i = long_period; i < size; ++i) {
-        long_sum += input[i];
-        long_sum2 += input[i] * input[i];
+    for (int i = long_period; i < size; ++i) {
+        /* The states currently hold the windows ending at i-1; advance
+         * them to the windows ending at i. */
+        ti_winroll_advance(&long_window, input, i - long_period, long_period);
+        ti_winroll_advance(&short_window, input, i - short_period, short_period);
 
-        short_sum += input[i];
-        short_sum2 += input[i] * input[i];
+        const TI_REAL k = ti_vidya_k(&short_window, &long_window,
+                                     inv_short, inv_long, alpha);
+        val = (input[i] - val) * k + val;
 
-        long_sum -= input[i-long_period];
-        long_sum2 -= input[i-long_period] * input[i-long_period];
-
-        short_sum -= input[i-short_period];
-        short_sum2 -= input[i-short_period] * input[i-short_period];
-
-        {
-            TI_REAL short_var = short_sum2 * short_div - (short_sum * short_div) * (short_sum * short_div);
-            TI_REAL long_var = long_sum2 * long_div - (long_sum * long_div) * (long_sum * long_div);
-            if (short_var <= 0.0) short_var = ti_winvar(input + i - short_period + 1, short_period);
-            if (long_var <= 0.0) long_var = ti_winvar(input + i - long_period + 1, long_period);
-            TI_REAL k = sqrt(short_var) / sqrt(long_var);
-            if (k != k) k = 0;
-            k *= alpha;
-            val = (input[i]-val) * k + val;
-
-            *output++ = val;
-        }
+        *output++ = val;
     }
 
     assert(output - outputs[0] == size - ti_vidya_start(options));

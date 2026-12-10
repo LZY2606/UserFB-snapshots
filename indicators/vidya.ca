@@ -1,0 +1,56 @@
+int ti_vidya_start(TI_REAL const *options) {
+    return ((int)(options[1])) - 2;
+}
+static inline TI_REAL ti_vidya_k(const ti_winroll *short_window,
+                                 const ti_winroll *long_window,
+                                 TI_REAL inv_short, TI_REAL inv_long,
+                                 TI_REAL alpha) {
+    const TI_REAL long_var = ti_winroll_var(long_window, inv_long);
+    if (long_var == 0.0) {
+        return 0.0;
+    }
+    const TI_REAL short_var = ti_winroll_var(short_window, inv_short);
+    TI_REAL k = sqrt(short_var) / sqrt(long_var);
+    if (k != k) k = 0.0;
+    return k * alpha;
+}
+int ti_vidya(int size, TI_REAL const *const *inputs, TI_REAL const *options, TI_REAL *const *outputs) {
+    const TI_REAL *input = inputs[0];
+    const int short_period = (int)options[0];
+    const int long_period = (int)options[1];
+    const TI_REAL alpha = options[2];
+    TI_REAL *output = outputs[0];
+    if (short_period < 1) return TI_INVALID_OPTION;
+    if (long_period < short_period) return TI_INVALID_OPTION;
+    if (long_period < 2) return TI_INVALID_OPTION;
+    if (alpha < 0.0 || alpha > 1.0) return TI_INVALID_OPTION;
+    if (size <= ti_vidya_start(options)) return TI_OKAY;
+    const TI_REAL inv_short = 1.0 / (TI_REAL)short_period;
+    const TI_REAL inv_long = 1.0 / (TI_REAL)long_period;
+    TI_REAL val = input[long_period - 2];
+    *output++ = val;
+    if (size < long_period) {
+        assert(output - outputs[0] == size - ti_vidya_start(options));
+        return TI_OKAY;
+    }
+    ti_winroll short_window;
+    ti_winroll long_window;
+    ti_winroll_init(&long_window, input, 0, long_period);
+    ti_winroll_init(&short_window, input, long_period - short_period, short_period);
+    {
+        const TI_REAL k = ti_vidya_k(&short_window, &long_window,
+                                     inv_short, inv_long, alpha);
+        val = (input[long_period - 1] - val) * k + val;
+        *output++ = val;
+    }
+    for (int i = long_period; i < size; ++i) {
+        ti_winroll_advance(&long_window, input, i - long_period, long_period);
+        ti_winroll_advance(&short_window, input, i - short_period, short_period);
+        const TI_REAL k = ti_vidya_k(&short_window, &long_window,
+                                     inv_short, inv_long, alpha);
+        val = (input[i] - val) * k + val;
+        *output++ = val;
+    }
+    assert(output - outputs[0] == size - ti_vidya_start(options));
+    return TI_OKAY;
+}

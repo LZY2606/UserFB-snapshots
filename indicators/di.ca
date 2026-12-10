@@ -1,0 +1,43 @@
+int ti_di_start(TI_REAL const *options) {
+    return (int)options[0]-1;
+}
+int ti_di(int size, TI_REAL const *const *inputs, TI_REAL const *options, TI_REAL *const *outputs) {
+    const TI_REAL *high = inputs[0];
+    const TI_REAL *low = inputs[1];
+    const TI_REAL *close = inputs[2];
+    const int period = (int)options[0];
+    TI_REAL *plus_di = outputs[0];
+    TI_REAL *minus_di = outputs[1];
+    if (period < 1) return TI_INVALID_OPTION;
+    if (size <= ti_di_start(options)) return TI_OKAY;
+    const TI_REAL per = ((TI_REAL)period-1) / ((TI_REAL)period);
+    TI_REAL atr = 0;
+    TI_REAL dmup = 0;
+    TI_REAL dmdown = 0;
+    int i;
+    for (i = 1; i < period; ++i) {
+        TI_REAL truerange;
+        do{ const TI_REAL l = low[i]; const TI_REAL h = high[i]; const TI_REAL c = close[i-1]; const TI_REAL ych = fabs(h - c); const TI_REAL ycl = fabs(l - c); TI_REAL v = h - l; if (ych > v) v = ych; if (ycl > v) v = ycl; truerange = v;}while(0);
+        atr += truerange;
+        TI_REAL dp, dm;
+        do { dp = high[i] - high[i-1]; dm = low[i-1] - low[i]; if (dp < 0) dp = 0; else if (dp > dm) dm = 0; if (dm < 0) dm = 0; else if (dm > dp) dp = 0;} while (0);
+        dmup += dp;
+        dmdown += dm;
+    }
+    *plus_di++ = 100.0 * dmup / atr;
+    *minus_di++ = 100.0 * dmdown / atr;
+    for (i = period; i < size; ++i) {
+        TI_REAL truerange;
+        do{ const TI_REAL l = low[i]; const TI_REAL h = high[i]; const TI_REAL c = close[i-1]; const TI_REAL ych = fabs(h - c); const TI_REAL ycl = fabs(l - c); TI_REAL v = h - l; if (ych > v) v = ych; if (ycl > v) v = ycl; truerange = v;}while(0);
+        atr = atr * per + truerange;
+        TI_REAL dp, dm;
+        do { dp = high[i] - high[i-1]; dm = low[i-1] - low[i]; if (dp < 0) dp = 0; else if (dp > dm) dm = 0; if (dm < 0) dm = 0; else if (dm > dp) dp = 0;} while (0);
+        dmup = dmup * per + dp;
+        dmdown = dmdown * per + dm;
+        *plus_di++ = 100.0 * dmup / atr;
+        *minus_di++ = 100.0 * dmdown / atr;
+    }
+    assert(plus_di - outputs[0] == size - ti_di_start(options));
+    assert(minus_di - outputs[1] == size - ti_di_start(options));
+    return TI_OKAY;
+}

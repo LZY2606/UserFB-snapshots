@@ -38,43 +38,35 @@ int ti_bbands(int size, TI_REAL const *const *inputs, TI_REAL const *options, TI
     TI_REAL *upper = outputs[2];
 
     const int period = (int)options[0];
-
-    const TI_REAL stddev = options[1];
-    const TI_REAL scale = 1.0 / period;
+    const TI_REAL stddev_mult = options[1];
+    const TI_REAL inv_period = 1.0 / (TI_REAL)period;
 
     if (period < 1) return TI_INVALID_OPTION;
     if (size <= ti_bbands_start(options)) return TI_OKAY;
 
-    TI_REAL sum = 0;
-    TI_REAL sum2 = 0;
-
+    ti_winroll window;
     int i;
-    for (i = 0; i < period; ++i) {
-        sum += input[i];
-        sum2 += input[i] * input[i];
+    ti_winroll_init(&window, input, 0, period);
+
+    {
+        const TI_REAL mid = ti_winroll_mean(&window, inv_period);
+        const TI_REAL sd = sqrt(ti_winroll_var(&window, inv_period));
+
+        *middle = mid;
+        *lower++ = *middle - stddev_mult * sd;
+        *upper++ = *middle + stddev_mult * sd;
+        ++middle;
     }
 
-    TI_REAL v = sum2 * scale - (sum * scale) * (sum * scale);
-    if (v <= 0.0) v = ti_winvar(input, period);
-    TI_REAL sd = sqrt(v);
-    *middle = sum * scale;
-    *lower++ = *middle - stddev * sd;
-    *upper++ = *middle + stddev * sd;
-    ++middle;
-
     for (i = period; i < size; ++i) {
-        sum += input[i];
-        sum2 += input[i] * input[i];
+        ti_winroll_advance(&window, input, i - period, period);
 
-        sum -= input[i-period];
-        sum2 -= input[i-period] * input[i-period];
+        const TI_REAL mid = ti_winroll_mean(&window, inv_period);
+        const TI_REAL sd = sqrt(ti_winroll_var(&window, inv_period));
 
-        v = sum2 * scale - (sum * scale) * (sum * scale);
-        if (v <= 0.0) v = ti_winvar(input + i - period + 1, period);
-        sd = sqrt(v);
-        *middle = sum * scale;
-        *upper++ = *middle + stddev * sd;
-        *lower++ = *middle - stddev * sd;
+        *middle = mid;
+        *upper++ = *middle + stddev_mult * sd;
+        *lower++ = *middle - stddev_mult * sd;
         ++middle;
     }
 
