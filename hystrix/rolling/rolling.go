@@ -5,6 +5,10 @@ import (
 	"time"
 )
 
+// numberWindow is the number of one-second buckets Number reads span,
+// including the bucket for the current second.
+const numberWindow = 10
+
 // Number tracks a numberBucket over a bounded number of
 // time buckets. Currently the buckets are one second long and only the last 10 seconds are kept.
 type Number struct {
@@ -39,14 +43,19 @@ func (r *Number) getCurrentBucket() *numberBucket {
 }
 
 func (r *Number) removeOldBuckets() {
-	now := time.Now().Unix() - 10
+	now := time.Now().Unix()
 
 	for timestamp := range r.Buckets {
-		// TODO: configurable rolling window
-		if timestamp <= now {
+		if !inNumberWindow(timestamp, now) {
 			delete(r.Buckets, timestamp)
 		}
 	}
+}
+
+// inNumberWindow reports whether timestamp is one of the numberWindow whole
+// seconds ending at now, now included.
+func inNumberWindow(timestamp, now int64) bool {
+	return timestamp > now-numberWindow && timestamp <= now
 }
 
 // Increment increments the number in current timeBucket.
@@ -83,8 +92,7 @@ func (r *Number) Sum(now time.Time) float64 {
 	defer r.Mutex.RUnlock()
 
 	for timestamp, bucket := range r.Buckets {
-		// TODO: configurable rolling window
-		if timestamp >= now.Unix()-10 {
+		if inNumberWindow(timestamp, now.Unix()) {
 			sum += bucket.Value
 		}
 	}
@@ -100,8 +108,7 @@ func (r *Number) Max(now time.Time) float64 {
 	defer r.Mutex.RUnlock()
 
 	for timestamp, bucket := range r.Buckets {
-		// TODO: configurable rolling window
-		if timestamp >= now.Unix()-10 {
+		if inNumberWindow(timestamp, now.Unix()) {
 			if bucket.Value > max {
 				max = bucket.Value
 			}
@@ -112,5 +119,5 @@ func (r *Number) Max(now time.Time) float64 {
 }
 
 func (r *Number) Avg(now time.Time) float64 {
-	return r.Sum(now) / 10
+	return r.Sum(now) / numberWindow
 }
