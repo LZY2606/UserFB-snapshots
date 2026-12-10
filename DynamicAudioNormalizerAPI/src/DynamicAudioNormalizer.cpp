@@ -120,10 +120,12 @@ static inline double FADE(const double &prev, const double &next, const uint32_t
 	return (fadeFactors[0][pos] * prev) + (fadeFactors[1][pos] * next);
 }
 
+static const double SQRT_PI_2 = 0.8862269254527580136490837416705725913987747280611935; //sqrt(PI) / 2.0
+static const double SQRT_PI   = 1.7724538509055160272981674833411451827975494561223871; //sqrt(PI)
+
 static inline double BOUND(const double &threshold, const double &val)
 {
-	const double SQRT_PI = 0.8862269254527580136490837416705725913987747280611935; //sqrt(PI) / 2.0
-	return erf(SQRT_PI * (val / threshold)) * threshold;
+	return erf(SQRT_PI_2 * (val / threshold)) * threshold;
 }
 
 static inline double POW2(const double &value)
@@ -214,9 +216,12 @@ protected:
 	double findPeakMagnitude(DYNAUDNORM_NS::FrameData *const frame, const uint32_t channel = UINT32_MAX);
 	double computeFrameRMS(const DYNAUDNORM_NS::FrameData *const frame, const uint32_t channel = UINT32_MAX);
 	double computeFrameStdDev(const DYNAUDNORM_NS::FrameData *const frame, const uint32_t channel = UINT32_MAX);
+	bool channelsIdentical(const DYNAUDNORM_NS::FrameData *const frame);
 	void updateGainHistory(const uint32_t &channel, const double &currentGainFactor);
 	void perfromDCCorrection(DYNAUDNORM_NS::FrameData *const frame, const bool &isFirstFrame);
 	void perfromCompression(DYNAUDNORM_NS::FrameData *const frame, const bool &isFirstFrame);
+	void compressChannels(DYNAUDNORM_NS::FrameData *const frame, const uint32_t firstChannel, const double &prevActualThresh, const double &currActualThresh);
+	double updateCompressThresh(const bool &isFirstFrame, const double &prevThreshold, const double &standardDeviation);
 	void writeLogFile(void);
 	void printParameters(void);
 	
@@ -864,10 +869,18 @@ double MDynamicAudioNormalizer_PrivateData::computeFrameRMS(const DYNAUDNORM_NS:
 
 double MDynamicAudioNormalizer_PrivateData::computeFrameStdDev(const DYNAUDNORM_NS::FrameData *const frame, const uint32_t channel)
 {
-	double variance = 0.0;
-
 	if(channel == UINT32_MAX)
 	{
+		//All channels are bit-identical (e.g. dual-mono input), so the exact single-channel result applies.
+		//This keeps the coupled mode invariant to the number of identical channels. In particular this avoids
+		//the (m_channels * m_frameLen) - 1 denominator, which would turn N identical channels into a slightly
+		//different standard deviation than a single channel.
+		if(channelsIdentical(frame))
+		{
+			return computeFrameStdDev(frame, 0);
+		}
+
+		double variance = 0.0;
 		for(uint32_t c = 0; c < m_channels; c++)
 		{
 			const double *dataPtr = frame->data(c);
@@ -877,19 +890,36 @@ double MDynamicAudioNormalizer_PrivateData::computeFrameStdDev(const DYNAUDNORM_
 			}
 		}
 		variance /= double((m_channels * m_frameLen) - 1);
-	}
-	else
-	{
-		const double *dataPtr = frame->data(channel);
-		for(uint32_t i = 0; i < m_frameLen; i++)
-		{
-			variance += POW2(dataPtr[i]);	//Assume that MEAN is *zero*
-		}
-		variance /= double(m_frameLen - 1);
+
+		return std::max(sqrt(variance), DBL_EPSILON);
 	}
 
+	const double *dataPtr = frame->data(channel);
+	double variance = 0.0;
+	for(uint32_t i = 0; i < m_frameLen; i++)
+	{
+		variance += POW2(dataPtr[i]);	//Assume that MEAN is *zero*
+	}
+	variance /= double(m_frameLen - 1);
 
 	return std::max(sqrt(variance), DBL_EPSILON);
+}
+
+bool MDynamicAudioNormalizer_PrivateData::channelsIdentical(const DYNAUDNORM_NS::FrameData *const frame)
+{
+	const double *const reference = frame->data(0);
+	for(uint32_t c = 1; c < m_channels; c++)
+	{
+		const double *const dataPtr = frame->data(c);
+		for(uint32_t i = 0; i < m_frameLen; i++)
+		{
+			if(dataPtr[i] != reference[i])
+			{
+				return false;
+			}
+		}
+	}
+	return true;
 }
 
 void MDynamicAudioNormalizer_PrivateData::updateGainHistory(const uint32_t &channel, const double &currentGainFactor)
@@ -968,46 +998,54 @@ void MDynamicAudioNormalizer_PrivateData::perfromCompression(DYNAUDNORM_NS::Fram
 {
 	if(m_channelsCoupled)
 	{
-		const double standardDeviation = computeFrameStdDev(frame);
-		const double currentThreshold  = std::min(1.0, m_compressFactor * standardDeviation);
-
-		const double prevValue = isFirstFrame ? currentThreshold : m_compressThreshold[0];
-		m_compressThreshold[0] = isFirstFrame ? currentThreshold : UPDATE_VALUE(currentThreshold, m_compressThreshold[0], (1.0/3.0));
-
-		const double prevActualThresh = setupCompressThresh(prevValue);
+		const double standardDeviation = computeFrameStdDev(frame, UINT32_MAX);
+		const double prevRawThreshold = m_compressThreshold[0];
+		m_compressThreshold[0] = updateCompressThresh(isFirstFrame, prevRawThreshold, standardDeviation);
+		const double prevActualThresh = setupCompressThresh(isFirstFrame ? m_compressThreshold[0] : prevRawThreshold);
 		const double currActualThresh = setupCompressThresh(m_compressThreshold[0]);
-
-		for(uint32_t c = 0; c < m_channels; c++)
-		{
-			double *const dataPtr = frame->data(c);
-			for(uint32_t i = 0; i < m_frameLen; i++)
-			{
-				const double localThresh = FADE(prevActualThresh, currActualThresh, i, m_fadeFactors);
-				dataPtr[i] = copysign(BOUND(localThresh, fabs(dataPtr[i])), dataPtr[i]);
-			}
-		}
+		compressChannels(frame, UINT32_MAX, prevActualThresh, currActualThresh);
 	}
 	else
 	{
 		for(uint32_t c = 0; c < m_channels; c++)
 		{
 			const double standardDeviation = computeFrameStdDev(frame, c);
-			const double currentThreshold  = setupCompressThresh(std::min(1.0,m_compressFactor * standardDeviation));
-
-			const double prevValue = isFirstFrame ? currentThreshold : m_compressThreshold[c];
-			m_compressThreshold[c] = isFirstFrame ? currentThreshold : UPDATE_VALUE(currentThreshold, m_compressThreshold[c], (1.0/3.0));
-
-			const double prevActualThresh = setupCompressThresh(prevValue);
+			const double prevRawThreshold = m_compressThreshold[c];
+			m_compressThreshold[c] = updateCompressThresh(isFirstFrame, prevRawThreshold, standardDeviation);
+			const double prevActualThresh = setupCompressThresh(isFirstFrame ? m_compressThreshold[c] : prevRawThreshold);
 			const double currActualThresh = setupCompressThresh(m_compressThreshold[c]);
-
-			double *const dataPtr = frame->data(c);
-			for(uint32_t i = 0; i < m_frameLen; i++)
-			{
-				const double localThresh = FADE(prevActualThresh, currActualThresh, i, m_fadeFactors);
-				dataPtr[i] = copysign(BOUND(localThresh, fabs(dataPtr[i])), dataPtr[i]);
-			}
+			compressChannels(frame, c, prevActualThresh, currActualThresh);
 		}
 	}
+}
+
+void MDynamicAudioNormalizer_PrivateData::compressChannels(DYNAUDNORM_NS::FrameData *const frame, const uint32_t firstChannel, const double &prevActualThresh, const double &currActualThresh)
+{
+	const uint32_t startChannel = (firstChannel == UINT32_MAX) ? 0U : firstChannel;
+	const uint32_t lastChannel  = (firstChannel == UINT32_MAX) ? m_channels : (firstChannel + 1U);
+
+	for(uint32_t c = startChannel; c < lastChannel; c++)
+	{
+		double *const dataPtr = frame->data(c);
+		for(uint32_t i = 0; i < m_frameLen; i++)
+		{
+			const double localThresh = FADE(prevActualThresh, currActualThresh, i, m_fadeFactors);
+			dataPtr[i] = copysign(BOUND(localThresh, fabs(dataPtr[i])), dataPtr[i]);
+		}
+	}
+}
+
+double MDynamicAudioNormalizer_PrivateData::updateCompressThresh(const bool &isFirstFrame, const double &prevThreshold, const double &standardDeviation)
+{
+	const double currentThreshold = std::min(1.0, m_compressFactor * standardDeviation);
+	if(isFirstFrame)
+	{
+		//First frame: initialize the threshold to the current frame's value
+		return currentThreshold;
+	}
+
+	//Subsequent frames: smooth the threshold towards the current frame's value
+	return UPDATE_VALUE(currentThreshold, prevThreshold, (1.0/3.0));
 }
 
 void MDynamicAudioNormalizer_PrivateData::writeLogFile(void)
@@ -1091,22 +1129,63 @@ void MDynamicAudioNormalizer_PrivateData::precalculateFadeFactors(double *const 
 
 double MDynamicAudioNormalizer_PrivateData::setupCompressThresh(const double &dThreshold)
 {
-	if((dThreshold > DBL_EPSILON) && (dThreshold < (1.0 - DBL_EPSILON)))
-	{
-		double dCurrentThreshold = dThreshold;
-		double dStepSize = 1.0;
-		while(dStepSize > DBL_EPSILON)
-		{
-			while((dCurrentThreshold + dStepSize > dCurrentThreshold) && (BOUND(dCurrentThreshold + dStepSize, 1.0) <= dThreshold))
-			{
-				dCurrentThreshold += dStepSize;
-			}
-			dStepSize /= 2.0;
-		}
-		return dCurrentThreshold;
-	}
-	else
+	if(!((dThreshold > DBL_EPSILON) && (dThreshold < (1.0 - DBL_EPSILON))))
 	{
 		return dThreshold;
 	}
+
+	//Find the threshold T that satisfies BOUND(T, 1.0) == T * erf((SQRT_PI/2) / T) == dThreshold.
+	//Using z = (SQRT_PI/2) / T this is equivalent to solving g(z) = (SQRT_PI/2) * erf(z) - dThreshold * z = 0,
+	//with T = (SQRT_PI/2) / z. A safeguarded Newton iteration finds that root in a handful of steps.
+	//The original implementation used a plain bisection here, which degenerated into a *linear* search
+	//with up to millions of iterations (and one erf() call each) while the threshold approached 1.0.
+
+	if(dThreshold <= SQRT_PI_2 / 6.0)
+	{
+		//erf(z) == 1.0 for z >= 6.0 in double precision, so BOUND(T, 1.0) == T for T <= (SQRT_PI/2) / 6.0
+		return dThreshold;
+	}
+
+	//Start close to the root: near the asymptote (dThreshold -> 2/SQRT_PI) the root is z ~ sqrt(3 * (1 - dThreshold * SQRT_PI / 2)),
+	//for smaller thresholds the erf(z) term becomes negligible and z ~ SQRT_PI_2 / dThreshold.
+	const double asymptoteRatio = dThreshold * SQRT_PI / 2.0;
+	double zLow = 0.0, zHigh = SQRT_PI_2 / dThreshold;
+	double z = (asymptoteRatio > 0.75) ? sqrt(3.0 * (1.0 - asymptoteRatio)) : (SQRT_PI_2 / dThreshold);
+	if(!(z > 0.0) || !(z < zHigh))
+	{
+		z = 0.5 * (zLow + zHigh);
+	}
+
+	for(uint32_t iter = 0; iter < 100; iter++)
+	{
+		const double g  = SQRT_PI_2 * erf(z) - dThreshold * z;
+		const double gp = exp(-(z * z)) - dThreshold;
+
+		if(fabs(g) <= 8.0 * DBL_EPSILON)
+		{
+			break; //residual is at the resolution limit of double precision
+		}
+		if(g > 0.0)
+		{
+			zLow = z;
+		}
+		else
+		{
+			zHigh = z;
+		}
+
+		double zNext = (gp != 0.0) ? (z - (g / gp)) : (0.5 * (zLow + zHigh));
+		if(!(zNext > zLow) || !(zNext < zHigh))
+		{
+			zNext = 0.5 * (zLow + zHigh); //fall back to bisection, keeps the iteration bracketed
+		}
+		if(!(zNext > 0.0) || (zNext == z))
+		{
+			z = zNext;
+			break;
+		}
+		z = zNext;
+	}
+
+	return SQRT_PI_2 / z;
 }
