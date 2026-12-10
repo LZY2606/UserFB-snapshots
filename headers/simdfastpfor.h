@@ -143,6 +143,7 @@ public:
     for (size_t i = 0; i < datatobepacked.size(); ++i) {
       std::vector<uint32_t, cacheallocator>().swap(datatobepacked[i]);
     }
+    exceptionsBuffered = false;
   }
 
   const uint32_t PageSize;
@@ -150,6 +151,32 @@ public:
 
   std::vector<std::vector<uint32_t, cacheallocator>> datatobepacked;
   std::vector<uint8_t> bytescontainer;
+
+  // Upper bound on the total capacity (in 32-bit words) of the exception
+  // buffers that a decode may leave behind for reuse by the next call.
+  // Anything beyond this bound is released, so that decoding one large
+  // list cannot make the instance retain a large heap allocation.
+  enum { MaxRetainedExceptionWords = 8192 }; // 32 KiB
+
+  // Set by __decodeArray whenever exceptions were unpacked into
+  // datatobepacked; lets decodeArray skip all buffer bookkeeping for the
+  // (very common) lists that have no exceptions at all.
+  bool exceptionsBuffered = false;
+
+  // Called at the end of decodeArray. Keeps modestly sized exception
+  // buffers around so that decoding many small lists does not allocate,
+  // and releases them once they grow past MaxRetainedExceptionWords.
+  // Does nothing when the last decode unpacked no exceptions.
+  void releaseExceptionBuffers() {
+    if (!exceptionsBuffered)
+      return;
+    exceptionsBuffered = false;
+    size_t retained = 0;
+    for (size_t k = 0; k < datatobepacked.size(); ++k)
+      retained += datatobepacked[k].capacity();
+    if (retained > MaxRetainedExceptionWords)
+      resetBuffer();
+  }
 
 #ifndef NDEBUG
   const uint32_t *decodeArray(const uint32_t *in, const size_t length,
@@ -176,7 +203,7 @@ public:
       out += thissize;
     }
     assert(initin + length >= in);
-    resetBuffer(); // if you don't do this, the codec has a "memory".
+    releaseExceptionBuffers(); // don't let the codec retain too much memory
     return in;
   }
 
@@ -310,17 +337,16 @@ public:
     const uint8_t *bytep = reinterpret_cast<const uint8_t *>(inexcept);
     inexcept += (bytesize + sizeof(uint32_t) - 1) / sizeof(uint32_t);
     const uint32_t bitmap = *(inexcept++);
+    if (bitmap != 0)
+      exceptionsBuffered = true;
+    const uint32_t *unpackpointers[32 + 1];
     for (uint32_t k = 2; k <= 32; ++k) {
       if ((bitmap & (1U << (k - 1))) != 0) {
         inexcept = unpackmesimd(inexcept, datatobepacked[k], k);
+        unpackpointers[k] = datatobepacked[k].data();
       }
     }
     length = inexcept - initin;
-    std::vector<uint32_t, cacheallocator>::const_iterator
-        unpackpointers[32 + 1];
-    for (uint32_t k = 1; k <= 32; ++k) {
-      unpackpointers[k] = datatobepacked[k].begin();
-    }
     for (uint32_t run = 0; run < nvalue / BlockSize; ++run, out += BlockSize) {
       const uint8_t b = *bytep++;
       const uint8_t cexcept = *bytep++;
@@ -333,8 +359,7 @@ public:
             out[pos] |= static_cast<uint32_t>(1) << b;
           }
         } else {
-          std::vector<uint32_t, cacheallocator>::const_iterator &exceptionsptr =
-              unpackpointers[maxbits - b];
+          const uint32_t *&exceptionsptr = unpackpointers[maxbits - b];
           for (uint32_t k = 0; k < cexcept; ++k) {
             const uint8_t pos = *(bytep++);
             out[pos] |= (*(exceptionsptr++)) << b;

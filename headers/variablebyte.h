@@ -211,6 +211,40 @@ class VariableByte : public IntegerCODEC {
     // this assumes that there is a value to be read
 
     while (endbyte > inbyte + 10) {
+#if (defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) &&       \
+     (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)) ||                      \
+    defined(_WIN32)
+      // Fast path: runs of values that each fit in a single byte (the
+      // common case for small integers) are decoded eight at a time.
+      // This reads only the bytes it consumes and writes only the values
+      // it decodes.
+      uint64_t oct;
+      memcpy(&oct, inbyte, sizeof(oct));
+      if ((oct & 0x8080808080808080ULL) == 0x8080808080808080ULL) {
+        out[0] = static_cast<T>(oct & 0x7F);
+        out[1] = static_cast<T>((oct >> 8) & 0x7F);
+        out[2] = static_cast<T>((oct >> 16) & 0x7F);
+        out[3] = static_cast<T>((oct >> 24) & 0x7F);
+        out[4] = static_cast<T>((oct >> 32) & 0x7F);
+        out[5] = static_cast<T>((oct >> 40) & 0x7F);
+        out[6] = static_cast<T>((oct >> 48) & 0x7F);
+        out[7] = static_cast<T>((oct >> 56) & 0x7F);
+        out += 8;
+        inbyte += 8;
+        continue;
+      }
+      uint32_t quad;
+      memcpy(&quad, inbyte, sizeof(quad));
+      if ((quad & 0x80808080U) == 0x80808080U) {
+        out[0] = static_cast<T>(quad & 0x7F);
+        out[1] = static_cast<T>((quad >> 8) & 0x7F);
+        out[2] = static_cast<T>((quad >> 16) & 0x7F);
+        out[3] = static_cast<T>((quad >> 24) & 0x7F);
+        out += 4;
+        inbyte += 4;
+        continue;
+      }
+#endif
       uint64_t c;
       T v = 0;
 
@@ -291,6 +325,36 @@ class VariableByte : public IntegerCODEC {
       v |= static_cast<uint64_t>(c & 0x1) << 63;
       *out++ = v;
     }
+
+#if (defined(__BYTE_ORDER__) && defined(__ORDER_LITTLE_ENDIAN__) &&       \
+     (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)) ||                      \
+    defined(_WIN32)
+    // Only a few bytes are left: keep decoding runs of single-byte values
+    // four at a time, and take the scalar path for anything else. This
+    // never reads past endbyte nor writes past the decoded values.
+    while (endbyte >= inbyte + 4) {
+      uint32_t quad;
+      memcpy(&quad, inbyte, sizeof(quad));
+      if ((quad & 0x80808080U) == 0x80808080U) {
+        out[0] = static_cast<T>(quad & 0x7F);
+        out[1] = static_cast<T>((quad >> 8) & 0x7F);
+        out[2] = static_cast<T>((quad >> 16) & 0x7F);
+        out[3] = static_cast<T>((quad >> 24) & 0x7F);
+        out += 4;
+        inbyte += 4;
+        continue;
+      }
+      unsigned int shift = 0;
+      for (T v = 0; endbyte > inbyte; shift += 7) {
+        uint64_t c = *inbyte++;
+        v += ((c & 127) << shift);
+        if ((c & 128)) {
+          *out++ = v;
+          break;
+        }
+      }
+    }
+#endif
 
     while (endbyte > inbyte) {
       unsigned int shift = 0;
