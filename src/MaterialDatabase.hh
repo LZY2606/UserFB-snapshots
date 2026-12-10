@@ -32,15 +32,34 @@ class Material
    double _mass;
    qs_vector<Isotope> _iso;
 
+   // Precomputed cross section data.  Every isotope in a material is built
+   // from the same reactions with the same atom fraction, so the material
+   // total and the reaction sampling distribution can be derived from a
+   // single isotope.
+   //
+   //   _totalXS[g]        sum over isotopes of atomFraction * microscopic
+   //                      total cross section for group g (unit density)
+   //   _cumulativeXS      [g*(nIsotopes*_nReactions+1) + i] is the running
+   //                      sum, in the original isotope-major/reaction-minor
+   //                      order, of the atomFraction weighted reaction cross
+   //                      sections.  Entry 0 is 0.
+   //
+   // Collision sampling historically subtracted these reaction cross sections
+   // in that order from a single uniform draw.  Searching the precomputed
+   // cumulative array selects the identical reaction without the scan.
+   qs_vector<double> _totalXS;
+   qs_vector<double> _cumulativeXS;
+   int _nReactions;
+
    Material()
-   : _name("0"), _mass(1000.0) {}
+   : _name("0"), _mass(1000.0), _nReactions(0) {}
 
    Material(const std::string &name)
-   :   _name(name), _mass(1000.0){}
+   :   _name(name), _mass(1000.0), _nReactions(0){}
 
    Material(const std::string &name, double mass)
-   :   _name(name), _mass(mass){}
-   
+   :   _name(name), _mass(mass), _nReactions(0){}
+
    ~Material() {}
 
    void addIsotope(const Isotope& isotope)
@@ -49,7 +68,7 @@ class Material
        _iso.push_back(isotope);
        _iso.Close();
    }
-   
+
 };
 
 

@@ -36,6 +36,7 @@ namespace
 {
    void initGPUInfo(MonteCarlo* monteCarlo);
    void initNuclearData(MonteCarlo* monteCarlo, const Parameters& params);
+   void initMaterialCrossSections(MonteCarlo* monteCarlo, int numGroups);
    void initMesh(MonteCarlo* monteCarlo, const Parameters& params);
    void initTallies(MonteCarlo* monteCarlo, const Parameters& params);
    void initTimeInfo(MonteCarlo* monteCarlo, const Parameters& params);
@@ -194,8 +195,86 @@ namespace
         }
         monteCarlo->_materialDatabase->addMaterial(material);
      }
+
+     // Precompute the material level cross sections once.  The tracking hot
+     // path used to rebuild these by looping over every isotope and reaction
+     // for every collision and every new (cell, group) pair.
+     initMaterialCrossSections(monteCarlo, params.simulationParams.nGroups);
    }
 }
+
+namespace
+{
+   // Precompute the cross section data the tracking kernel reads most often.
+   //
+   // Every isotope of a material is built from the same set of reactions with
+   // identical cross sections and equal atom fractions, so the material total
+   // and the reaction sampling distribution can be derived from a single
+   // isotope.  Building these tables here keeps the collision and segment
+   // routines from looping over all isotopes/reactions in the hot path.
+   void initMaterialCrossSections(MonteCarlo* monteCarlo, int numGroups)
+   {
+      NuclearData* nuclearData = monteCarlo->_nuclearData;
+      MaterialDatabase* materialDatabase = monteCarlo->_materialDatabase;
+
+      for (int matIndex = 0; matIndex < materialDatabase->_mat.size(); ++matIndex)
+      {
+         Material& material = materialDatabase->_mat[matIndex];
+         int nIsotopes = material._iso.size();
+         if (nIsotopes == 0)
+         {
+            material._nReactions = 0;
+            continue;
+         }
+
+         // All isotopes in a material share the same reaction structure.
+         int representativeIso = material._iso[0]._gid;
+         int nReactions = nuclearData->getNumberReactions(representativeIso);
+         material._nReactions = nReactions;
+
+         material._totalXS.resize(numGroups, VAR_MEM);
+         material._cumulativeXS.resize(numGroups * (nIsotopes * nReactions + 1), VAR_MEM);
+
+         // Total cross section of the material at unit number density.  Keep
+         // the isotope accumulation order identical to the original
+         // macroscopicCrossSection() sum so results are unchanged.
+         for (int group = 0; group < numGroups; ++group)
+         {
+            double total = 0.0;
+            for (int isoIndex = 0; isoIndex < nIsotopes; ++isoIndex)
+            {
+               int isoGid = material._iso[isoIndex]._gid;
+               total += material._iso[isoIndex]._atomFraction *
+                        nuclearData->getTotalCrossSection(isoGid, group);
+            }
+            material._totalXS[group] = total;
+         }
+
+         // Cumulative reaction cross sections in the original sampling order
+         // (isotope major, reaction minor).  Every isotope block carries the
+         // same weighted cross sections.
+         for (int group = 0; group < numGroups; ++group)
+         {
+            double* cumulative = &material._cumulativeXS[group * (nIsotopes * nReactions + 1)];
+            cumulative[0] = 0.0;
+            int entry = 1;
+            for (int isoIndex = 0; isoIndex < nIsotopes; ++isoIndex)
+            {
+               double atomFraction = material._iso[isoIndex]._atomFraction;
+               int isoGid = material._iso[isoIndex]._gid;
+               for (int reactIndex = 0; reactIndex < nReactions; ++reactIndex)
+               {
+                  cumulative[entry] = cumulative[entry - 1] +
+                     atomFraction *
+                     nuclearData->getReactionCrossSection(reactIndex, isoGid, group);
+                  ++entry;
+               }
+            }
+         }
+      }
+   }
+}
+
 
 namespace
 {

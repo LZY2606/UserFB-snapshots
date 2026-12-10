@@ -54,34 +54,52 @@ bool CollisionEvent(MonteCarlo* monteCarlo, MC_Particle &mc_particle, unsigned i
    int globalMatIndex = cell._material;
 
    //------------------------------------------------------------------------------------------------------------------
-   //    Pick the isotope and reaction.
+   //    Pick the reaction.
+   //
+   //    The material's reaction cross sections have been pre-summed, in the
+   //    same isotope-major/reaction-minor order the code used to walk, into a
+   //    cumulative distribution (see initMaterialCrossSections).  A binary
+   //    search over that array selects the same reaction as the old nested
+   //    loop, without rescanning every isotope and reaction per collision.
    //------------------------------------------------------------------------------------------------------------------
    double randomNumber = rngSample(&mc_particle.random_number_seed);
    double totalCrossSection = mc_particle.totalCrossSection;
    double currentCrossSection = totalCrossSection * randomNumber;
-   int selectedIso = -1;
-   int selectedUniqueNumber = -1;
+
+   const Material &material = monteCarlo->_materialDatabase->_mat[globalMatIndex];
+   double cellNumberDensity = cell._cellNumberDensity;
+   int group = mc_particle.energy_group;
+   int nEntries = (int)material._iso.size() * material._nReactions;
+
    int selectedReact = -1;
-   int numIsos = (int)monteCarlo->_materialDatabase->_mat[globalMatIndex]._iso.size();
-   
-   for (int isoIndex = 0; isoIndex < numIsos && currentCrossSection >= 0; isoIndex++)
+   int selectedIso = 0;
+   if (nEntries > 0)
    {
-      int uniqueNumber = monteCarlo->_materialDatabase->_mat[globalMatIndex]._iso[isoIndex]._gid;
-      int numReacts = monteCarlo->_nuclearData->getNumberReactions(uniqueNumber);
-      for (int reactIndex = 0; reactIndex < numReacts; reactIndex++)
+      const double* cumulative = &material._cumulativeXS[group * (nEntries + 1)];
+
+      // Find the first running sum that exceeds the draw.  Scaling by the
+      // number density keeps the comparison in the same units as
+      // totalCrossSection.
+      int low = 0;
+      int high = nEntries;
+      while (low < high)
       {
-         currentCrossSection -= macroscopicCrossSection(monteCarlo, reactIndex, mc_particle.domain, mc_particle.cell,
-                   isoIndex, mc_particle.energy_group);
-         if (currentCrossSection < 0)
-         {
-            selectedIso = isoIndex;
-            selectedUniqueNumber = uniqueNumber;
-            selectedReact = reactIndex;
-            break;
-         }
+         int mid = (low + high) / 2;
+         if (cumulative[mid + 1] * cellNumberDensity > currentCrossSection)
+            high = mid;
+         else
+            low = mid + 1;
       }
+      if (low >= nEntries)
+         low = nEntries - 1;   // roundoff: fall back to the last reaction
+
+      selectedReact = low % material._nReactions;
+      selectedIso   = low / material._nReactions;
    }
-   qs_assert(selectedIso != -1);
+   qs_assert(selectedReact != -1);
+
+   // Isotopes within a material share the same reaction set.
+   int selectedUniqueNumber = material._iso[selectedIso]._gid;
 
    //------------------------------------------------------------------------------------------------------------------
    //    Do the collision.

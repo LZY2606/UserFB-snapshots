@@ -209,7 +209,12 @@ int NuclearData::getEnergyGroup(double energy)
 {
    int numEnergies = (int)_energies.size();
    if (energy <= _energies[0]) return 0;
-   if (energy > _energies[numEnergies-1]) return numEnergies-1;
+   // Energies above the tabulated range (e.g. fission neutrons produced with
+   // more energy than eMax) are still transported with their sampled energy,
+   // but they must be mapped onto the highest valid cross section group.
+   // _energies has numGroups+1 entries, so the last valid group index is
+   // numEnergies-2.
+   if (energy > _energies[numEnergies-1]) return numEnergies-2;
 
    int high = numEnergies-1;
    int low = 0;

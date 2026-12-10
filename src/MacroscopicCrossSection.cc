@@ -64,15 +64,13 @@ double weightedMacroscopicCrossSection(MonteCarlo* monteCarlo, int taskIndex, in
    qs_assert (precomputedCrossSection != NULL);
    if (*precomputedCrossSection > 0.0)
       return *precomputedCrossSection;
-   
+
+   // The material level total cross section at unit number density was
+   // precomputed once at initialization.  Scaling it here reproduces the
+   // sum over isotopes that used to be done in the tracking hot path.
    int globalMatIndex = monteCarlo->domain[domainIndex].cell_state[cellIndex]._material;
-   int nIsotopes = (int)monteCarlo->_materialDatabase->_mat[globalMatIndex]._iso.size();
-   double sum = 0.0;
-   for (int isoIndex = 0; isoIndex < nIsotopes; isoIndex++)
-   {
-      sum += macroscopicCrossSection(monteCarlo, -1, domainIndex, cellIndex,
-                                     isoIndex, energyGroup);
-   }
+   double cellNumberDensity = monteCarlo->domain[domainIndex].cell_state[cellIndex]._cellNumberDensity;
+   double sum = monteCarlo->_materialDatabase->_mat[globalMatIndex]._totalXS[energyGroup] * cellNumberDensity;
 
    QS::atomicWrite( *precomputedCrossSection, sum );
 
