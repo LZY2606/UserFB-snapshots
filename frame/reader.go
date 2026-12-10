@@ -1,0 +1,183 @@
+package frame
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"io"
+	"slices"
+)
+
+const (
+	bufferSize = 4096
+	newline    = byte(10)
+	cr         = byte(13)
+	colon      = byte(58)
+	nullByte   = byte(0)
+)
+
+var (
+	ErrInvalidCommand     = errors.New("invalid command")
+	ErrInvalidFrameFormat = errors.New("invalid frame format")
+)
+
+// The Reader type reads STOMP frames from a buffered io.Reader.
+// The buffer size controls buffering only; it does not limit the size of
+// frame commands, headers, or bodies.
+type Reader struct {
+	reader *bufio.Reader
+}
+
+// NewReader creates a Reader with the default underlying buffer size.
+func NewReader(reader io.Reader) *Reader {
+	return NewReaderSize(reader, bufferSize)
+}
+
+// NewReaderSize creates a Reader with an underlying bufferSize
+// of the specified size.
+func NewReaderSize(reader io.Reader, bufferSize int) *Reader {
+	return &Reader{reader: bufio.NewReaderSize(reader, bufferSize)}
+}
+
+// Read a STOMP frame from the input. If the input contains one
+// or more heart-beat characters and no frame, then nil will
+// be returned for the frame. Calling programs should always check
+// for a nil frame.
+func (r *Reader) Read() (*Frame, error) {
+	commandSlice, err := r.readLine()
+	if err != nil {
+		return nil, err
+	}
+
+	if len(commandSlice) == 0 {
+		// received a heart-beat newline char (or cr-lf)
+		return nil, nil
+	}
+
+	f := New(string(commandSlice))
+	//println("RX:", f.Command)
+	switch f.Command {
+	// TODO(jpj): Is it appropriate to perform validation on the
+	// command at this point. Probably better to validate higher up,
+	// this way this type can be useful for any other non-STOMP protocols
+	// which happen to use the same frame format.
+	case CONNECT, STOMP, SEND, SUBSCRIBE,
+		UNSUBSCRIBE, ACK, NACK, BEGIN,
+		COMMIT, ABORT, DISCONNECT, CONNECTED,
+		MESSAGE, RECEIPT, ERROR:
+		// valid command
+	default:
+		return nil, ErrInvalidCommand
+	}
+
+	// read headers
+	for {
+		headerSlice, err := r.readLine()
+		if err != nil {
+			return nil, err
+		}
+
+		if len(headerSlice) == 0 {
+			// empty line means end of headers
+			break
+		}
+
+		index := bytes.IndexByte(headerSlice, colon)
+		if index <= 0 {
+			// colon is missing or header name is zero length
+			return nil, ErrInvalidFrameFormat
+		}
+
+		var name, value string
+		if headersShouldBeEscaped(f.Command) {
+			name, err = unencodeValue(headerSlice[0:index])
+			if err != nil {
+				return nil, err
+			}
+			value, err = unencodeValue(headerSlice[index+1:])
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			name = string(headerSlice[0:index])
+			value = string(headerSlice[index+1:])
+		}
+
+		//println("   ", name, ":", value)
+
+		f.Header.Add(name, value)
+	}
+
+	// get content length from the headers
+	if contentLength, ok, err := f.Header.ContentLength(); err != nil {
+		// happens if the content is malformed
+		return nil, err
+	} else if ok {
+		// content length specified in the header, so use that
+		f.Body, err = readBody(r.reader, contentLength)
+		if err != nil {
+			return nil, err
+		}
+
+		// read the next byte and verify that it is a null byte
+		terminator, err := r.reader.ReadByte()
+		if err != nil {
+			return nil, err
+		}
+		if terminator != 0 {
+			return nil, ErrInvalidFrameFormat
+		}
+	} else {
+		f.Body, err = r.reader.ReadBytes(nullByte)
+		if err != nil {
+			return nil, err
+		}
+		// remove trailing null
+		f.Body = f.Body[0 : len(f.Body)-1]
+	}
+
+	// pass back frame
+	return f, nil
+}
+
+// bodyChunkSize is the initial capacity of a content-length body buffer.
+const bodyChunkSize = 64 * 1024
+
+// readBody reads exactly n bytes. The buffer grows as data arrives instead of
+// being allocated up front, because n comes from the untrusted content-length
+// header: a few bytes on the wire must not be able to allocate gigabytes.
+func readBody(r io.Reader, n int) ([]byte, error) {
+	body := make([]byte, 0, min(n, bodyChunkSize))
+	for len(body) < n {
+		if len(body) == cap(body) {
+			body = slices.Grow(body, min(n-len(body), cap(body)))
+		}
+		m, err := r.Read(body[len(body):min(n, cap(body))])
+		body = body[:len(body)+m]
+		if err != nil {
+			return nil, err
+		}
+	}
+	return body, nil
+}
+
+// read one line from input and strip off terminating LF or terminating CR-LF.
+// Lines that fit in the read buffer are returned without copying; the
+// returned slice is only valid until the next read.
+func (r *Reader) readLine() ([]byte, error) {
+	line, more, err := r.reader.ReadLine()
+	if err != nil || !more {
+		return line, err
+	}
+
+	// The line is longer than the read buffer: gather the rest of it.
+	parts := [][]byte{line}
+	for more && err == nil {
+		line, more, err = r.reader.ReadLine()
+		parts = append(parts, line)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return bytes.Join(parts, nil), nil
+}
