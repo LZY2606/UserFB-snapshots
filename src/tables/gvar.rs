@@ -176,14 +176,16 @@ impl<'a> VariationTuples<'a> {
 
     fn apply(
         &mut self,
-        all_points: glyf::GlyphPointsIter,
-        points: glyf::GlyphPointsIter,
+        all_points: glyf::GlyphPointsIter<'a>,
+        points: glyf::GlyphPointsIter<'a>,
         point: glyf::GlyphPoint,
+        point_index: u32,
+        caches: &mut [InferCache<'a>],
     ) -> Option<PointF> {
         let mut x = f32::from(point.x);
         let mut y = f32::from(point.y);
 
-        for tuple in self.as_mut_slice() {
+        for (tuple_index, tuple) in self.as_mut_slice().iter_mut().enumerate() {
             if let Some(ref mut set_points) = tuple.set_points {
                 if set_points.next()? {
                     if let Some((x_delta, y_delta)) = tuple.deltas.next() {
@@ -199,23 +201,34 @@ impl<'a> VariationTuples<'a> {
                         y += y_delta;
                     } else {
                         // If there are no more deltas, we have to resolve them manually.
-                        let set_points = set_points.clone();
-                        let (x_delta, y_delta) = infer_deltas(
-                            tuple,
-                            set_points,
-                            points.clone(),
-                            all_points.clone(),
-                            point,
-                        );
+                        let (x_delta, y_delta) = if let Some(cache) = caches.get_mut(tuple_index) {
+                            resolve_inferred(tuple, cache, point_index, point, &points, &all_points)
+                        } else {
+                            // More than `MAX_STACK_TUPLES_LEN` tuples only happens with
+                            // the `gvar-alloc` feature; the cache array covers the stack
+                            // buffer. Keep the original scanning implementation for
+                            // that unbounded case.
+                            let set_points = set_points.clone();
+                            infer_deltas(
+                                tuple,
+                                set_points,
+                                points.clone(),
+                                all_points.clone(),
+                                point,
+                            )
+                        };
 
                         x += x_delta;
                         y += y_delta;
                     }
                 } else {
                     // Point is not referenced, so we have to resolve it.
-                    let set_points = set_points.clone();
-                    let (x_delta, y_delta) =
-                        infer_deltas(tuple, set_points, points.clone(), all_points.clone(), point);
+                    let (x_delta, y_delta) = if let Some(cache) = caches.get_mut(tuple_index) {
+                        resolve_inferred(tuple, cache, point_index, point, &points, &all_points)
+                    } else {
+                        let set_points = set_points.clone();
+                        infer_deltas(tuple, set_points, points.clone(), all_points.clone(), point)
+                    };
 
                     x += x_delta;
                     y += y_delta;
@@ -1632,6 +1645,338 @@ fn infer_delta(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Linear delta inference
+//
+// The original `infer_deltas` (still used as a fallback for contours with
+// more anchors than the fixed cache capacity and for tuple counts above the
+// stack capacity) re-scanned the current contour from every unresolved
+// point, running up to three full contour walks per point. For a glyph with
+// `n` points and only a handful of referenced points this is O(n^2): the
+// 16k-point fixture glyph with two referenced points spent roughly a second
+// per instance here.
+//
+// The fast path below collects each contour's referenced anchors once with a
+// monotonic scan (every glyph point is pulled at most once per tuple) and
+// answers the same cyclic-neighbor lookup from that small list. The anchor
+// selection rules and the `infer_delta` interpolation are kept identical to
+// `infer_deltas`, including contour wrap-around and tolerant handling of
+// malformed data. The list is stack-allocated and bounded; a contour with
+// more anchors than the capacity transparently uses `infer_deltas`.
+// ---------------------------------------------------------------------------
+
+/// Maximum number of anchors cached per contour for the linear fast path.
+///
+/// The targeted pathology is a large outline with only a few referenced
+/// points. Dense tuples reference most points, but then almost every glyph
+/// point takes the explicit-delta branch and inference is not invoked.
+/// Contours exceeding this cap fall back to the exact scanning
+/// implementation, so output correctness does not depend on the cap.
+const INFER_ANCHOR_CAP: usize = 128;
+
+/// One referenced anchor inside a contour, with its global glyph point index.
+///
+/// Only set events that actually carry a packed delta pair are stored; the
+/// `SetPointsIter` synthetic trailing `true` events have no deltas and are
+/// not anchors.
+#[derive(Clone, Copy, Default)]
+struct AnchorEntry {
+    index: u16,
+    x: i16,
+    y: i16,
+    x_delta: f32,
+    y_delta: f32,
+}
+
+impl AnchorEntry {
+    #[inline]
+    fn point_and_delta(&self) -> PointAndDelta {
+        PointAndDelta {
+            x: self.x,
+            y: self.y,
+            x_delta: self.x_delta,
+            y_delta: self.y_delta,
+        }
+    }
+}
+
+/// Monotonic lockstep scan that collects one contour's anchors.
+struct AnchorBuild<'a> {
+    points: glyf::GlyphPointsIter<'a>,
+    set_points: SetPointsIter<'a>,
+    deltas: PackedDeltasIter<'a>,
+    consumed: u32,
+    contour: u16,
+}
+
+struct BuildEvent {
+    index: u32,
+    contour: u16,
+    point: glyf::GlyphPoint,
+    is_set: bool,
+    delta: Option<(f32, f32)>,
+}
+
+impl<'a> AnchorBuild<'a> {
+    fn new(
+        points: glyf::GlyphPointsIter<'a>,
+        set_points: SetPointsIter<'a>,
+        deltas: PackedDeltasIter<'a>,
+    ) -> Self {
+        AnchorBuild {
+            points,
+            set_points,
+            deltas,
+            consumed: 0,
+            contour: 0,
+        }
+    }
+
+    fn pull(&mut self) -> Option<BuildEvent> {
+        let index = self.consumed;
+        self.consumed = self.consumed.checked_add(1)?;
+
+        let point = self.points.next()?;
+        let contour = self.contour;
+        // `SetPointsIter` always yields `Some(bool)`; `unwrap_or(true)` keeps
+        // the lockstep going on a malformed stream instead of aborting.
+        let is_set = self.set_points.next().unwrap_or(true);
+        let delta = if is_set { self.deltas.next() } else { None };
+
+        if point.last_point {
+            self.contour = self.contour.saturating_add(1);
+        }
+
+        Some(BuildEvent {
+            index,
+            contour,
+            point,
+            is_set,
+            delta,
+        })
+    }
+
+    /// Pull events until the last point of contour `c` is consumed, appending
+    /// each set event in `c` to `entries` while capacity lasts.
+    ///
+    /// Earlier contours are skipped (the cursor may be freshly seeded at the
+    /// glyph start when the first inferred point already lies in a later
+    /// contour). The whole target contour is drained even after the cap is
+    /// reached, so the cursor stays positioned at the start of the next
+    /// contour. Returns `true` when the contour had more than `INFER_ANCHOR_CAP`
+    /// anchors.
+    fn collect_contour(
+        &mut self,
+        c: u16,
+        entries: &mut [AnchorEntry; INFER_ANCHOR_CAP],
+        len: &mut u8,
+    ) -> bool {
+        let mut overflow = false;
+
+        loop {
+            let event = match self.pull() {
+                Some(event) => event,
+                None => return overflow,
+            };
+
+            if event.contour < c {
+                // Skip contours before the target (cursor may start at 0).
+                continue;
+            }
+            if event.contour > c {
+                // The cursor passed the target contour without its end marker.
+                return overflow;
+            }
+
+            if event.is_set {
+                // Only events that actually carry a delta pair are anchors.
+                // `SetPointsIter` keeps yielding synthetic `true` after its
+                // packed point list is exhausted; those trailing points have
+                // no deltas and the original scans ignored them as anchors
+                // (their `deltas.next()` returned `None`).
+                if let Some((x_delta, y_delta)) = event.delta {
+                    if usize::from(*len) < INFER_ANCHOR_CAP {
+                        entries[usize::from(*len)] = AnchorEntry {
+                            // Successfully parsed simple glyphs have at most
+                            // `u16::MAX` points; clamp only for malformed iterators.
+                            index: event.index.min(u32::from(u16::MAX)) as u16,
+                            x: event.point.x,
+                            y: event.point.y,
+                            x_delta,
+                            y_delta,
+                        };
+                        *len = len.saturating_add(1);
+                    } else {
+                        overflow = true;
+                    }
+                }
+            }
+
+            if event.point.last_point {
+                return overflow;
+            }
+        }
+    }
+}
+
+/// Per-tuple linear inference state owned by the simple-glyph outline frame.
+struct InferCache<'a> {
+    /// Contour id currently described by `entries`; `None` before first use.
+    contour: Option<u16>,
+    /// Number of valid entries in `entries`.
+    len: u8,
+    /// The current contour exceeded `INFER_ANCHOR_CAP`; use `infer_deltas`.
+    overflow: bool,
+    entries: [AnchorEntry; INFER_ANCHOR_CAP],
+    /// Monotonic builder cursor, advanced once per contour.
+    build: Option<AnchorBuild<'a>>,
+}
+
+impl<'a> Default for InferCache<'a> {
+    fn default() -> Self {
+        Self {
+            contour: None,
+            len: 0,
+            overflow: false,
+            entries: core::array::from_fn(|_| AnchorEntry::default()),
+            build: None,
+        }
+    }
+}
+
+impl<'a> InferCache<'a> {
+    /// Build (once) the anchor list for contour `c`.
+    fn ensure_contour(
+        &mut self,
+        tuple: &VariationTuple<'a>,
+        c: u16,
+        all_points: &glyf::GlyphPointsIter<'a>,
+    ) {
+        if self.contour == Some(c) {
+            return;
+        }
+
+        self.contour = Some(c);
+        self.len = 0;
+        self.overflow = false;
+
+        let build = match self.build.as_mut() {
+            Some(build) => build,
+            None => {
+                // Restarted copies give the same from-glyph-start alignment
+                // as the wrap branch of `infer_deltas`.
+                let set_points = tuple
+                    .set_points
+                    .expect("resolve_inferred is only called for set-points tuples")
+                    .clone()
+                    .restart();
+                let deltas = tuple.deltas.clone().restart();
+                self.build = Some(AnchorBuild::new(all_points.clone(), set_points, deltas));
+                self.build.as_mut().expect("just inserted")
+            }
+        };
+
+        self.overflow = build.collect_contour(c, &mut self.entries, &mut self.len);
+    }
+}
+
+/// Linear equivalent of [`infer_deltas`].
+///
+/// Returns the inferred `(x_delta, y_delta)` for the current glyph point.
+/// The anchor selection mirrors the original scans exactly; only the repeated
+/// traversals are replaced by the per-contour anchor list.
+fn resolve_inferred<'a>(
+    tuple: &VariationTuple<'a>,
+    cache: &mut InferCache<'a>,
+    point_index: u32,
+    curr_point: glyf::GlyphPoint,
+    // A points iterator that starts after the current point.
+    points_after: &glyf::GlyphPointsIter<'a>,
+    // A points iterator that starts from the first point in the glyph.
+    all_points: &glyf::GlyphPointsIter<'a>,
+) -> (f32, f32) {
+    let mut current_contour = points_after.current_contour();
+    if curr_point.last_point && current_contour != 0 {
+        // When we parsed the last point of a contour, an iterator had switched
+        // to the next contour. So we have to move to the previous one.
+        current_contour -= 1;
+    }
+
+    cache.ensure_contour(tuple, current_contour, all_points);
+
+    // Anchor-dense contour beyond the stack cache: use the exact original
+    // scanning implementation (correctness, at the old cost for this case).
+    if cache.overflow {
+        let set_points = tuple
+            .set_points
+            .expect("resolve_inferred is only called for set-points tuples")
+            .clone();
+        return infer_deltas(
+            tuple,
+            set_points,
+            points_after.clone(),
+            all_points.clone(),
+            curr_point,
+        );
+    }
+
+    let entries = &cache.entries[..usize::from(cache.len)];
+
+    let prev_point = if let Some(prev_point) = tuple.prev_point {
+        // If a contour already had a delta - just use it.
+        prev_point
+    } else {
+        // If not, use the last anchor in the contour (the wrap-around
+        // previous anchor found by the first scan).
+        match entries.last().map(AnchorEntry::point_and_delta) {
+            Some(p) => p,
+            None => return (0.0, 0.0),
+        }
+    };
+
+    let next_point = if !curr_point.last_point {
+        // First anchor after the current point; if there is none, wrap to the
+        // contour's first anchor, exactly as the second scan plus restart
+        // wrap did.
+        match entries
+            .iter()
+            .find(|entry| u32::from(entry.index) > point_index)
+            .map(AnchorEntry::point_and_delta)
+        {
+            Some(p) => Some(p),
+            None => entries.first().map(AnchorEntry::point_and_delta),
+        }
+    } else {
+        // The current point is the last one in the contour, so the forward
+        // scan is skipped and we wrap to the contour's first delta.
+        entries.first().map(AnchorEntry::point_and_delta)
+    };
+
+    // If there is no next point, there are no deltas.
+    let next_point = match next_point {
+        Some(p) => p,
+        None => return (0.0, 0.0),
+    };
+
+    let dx = infer_delta(
+        prev_point.x,
+        curr_point.x,
+        next_point.x,
+        prev_point.x_delta,
+        next_point.x_delta,
+    );
+
+    let dy = infer_delta(
+        prev_point.y,
+        curr_point.y,
+        next_point.y,
+        prev_point.y_delta,
+        next_point.y_delta,
+    );
+
+    (dx, dy)
+}
+
 /// A [Glyph Variations Table](
 /// https://docs.microsoft.com/en-us/typography/opentype/spec/gvar).
 #[derive(Clone, Copy)]
@@ -1785,6 +2130,39 @@ impl core::fmt::Debug for Table<'_> {
     }
 }
 
+/// Outlines a simple (non-composite) glyph with linear-time delta inference.
+///
+/// The per-tuple monotonic inference caches live in this frame only: a simple
+/// glyph never recurses into components, so the stack footprint of the cache
+/// array is not multiplied by the composite recursion depth.
+fn outline_simple<'a>(
+    tuples: &mut VariationTuples<'a>,
+    glyph_points: &mut glyf::GlyphPointsIter<'a>,
+    all_glyph_points: glyf::GlyphPointsIter<'a>,
+    builder: &mut glyf::Builder<'_>,
+) -> Option<()> {
+    // One cache slot per stack tuple. `VariationTuples::apply` falls back to
+    // the original scanning `infer_deltas` for any tuple index without a slot
+    // (only reachable with the `gvar-alloc` feature and > 32 tuples).
+    let mut caches: [InferCache<'a>; MAX_STACK_TUPLES_LEN as usize] =
+        core::array::from_fn(|_| InferCache::default());
+
+    let mut point_index = 0u32;
+    while let Some(point) = glyph_points.next() {
+        let p = tuples.apply(
+            all_glyph_points.clone(),
+            glyph_points.clone(),
+            point,
+            point_index,
+            &mut caches,
+        )?;
+        point_index = point_index.saturating_add(1);
+        builder.push_point(p.x, p.y, point.on_curve_point, point.last_point);
+    }
+
+    Some(())
+}
+
 #[allow(clippy::comparison_chain)]
 fn outline_var_impl(
     glyf_table: glyf::Table,
@@ -1825,10 +2203,7 @@ fn outline_var_impl(
         let points_len = glyph_points.points_left;
         gvar_table.parse_variation_data(glyph_id, coordinates, points_len, &mut tuples)?;
 
-        while let Some(point) = glyph_points.next() {
-            let p = tuples.apply(all_glyph_points.clone(), glyph_points.clone(), point)?;
-            builder.push_point(p.x, p.y, point.on_curve_point, point.last_point);
-        }
+        outline_simple(&mut tuples, &mut glyph_points, all_glyph_points, builder)?;
 
         Some(())
     } else if number_of_contours < 0 {
