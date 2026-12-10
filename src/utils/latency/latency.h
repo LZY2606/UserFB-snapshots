@@ -31,10 +31,6 @@
 
 #include "utils_time.h"
 
-#ifndef HISTOGRAM_NUM_BINS
-#define HISTOGRAM_NUM_BINS 1000
-#endif
-
 struct latency_counter_s;
 typedef struct latency_counter_s latency_counter_t;
 
@@ -42,6 +38,21 @@ latency_counter_t *latency_counter_create(void);
 void latency_counter_destroy(latency_counter_t *lc);
 
 void latency_counter_add(latency_counter_t *lc, cdtime_t latency);
+
+/*
+ * NAME
+ *  latency_counter_add_weighted(counter, latency, weight)
+ *
+ * DESCRIPTION
+ *   Adds a latency that represents "weight" events, e.g. because the value
+ *   was sampled with a sample rate of 1/weight. The value itself is stored
+ *   unmodified; only its contribution to the event count (and therefore to
+ *   the distribution) is scaled. "weight" must be finite and greater than
+ *   zero.
+ */
+void latency_counter_add_weighted(latency_counter_t *lc, cdtime_t latency,
+                                  double weight);
+
 void latency_counter_reset(latency_counter_t *lc);
 
 cdtime_t latency_counter_get_min(latency_counter_t *lc);

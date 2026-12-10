@@ -274,6 +274,8 @@ static int statsd_handle_timer(char const *name, /* {{{ */
   value_t value_ms;
   value_t scale;
   cdtime_t value;
+  double seconds;
+  double weight;
   int status;
 
   if ((extra != NULL) && (extra[0] != '@'))
@@ -294,7 +296,18 @@ static int statsd_handle_timer(char const *name, /* {{{ */
   if (status != 0)
     return status;
 
-  value = MS_TO_CDTIME_T(value_ms.gauge / scale.gauge);
+  /* Convert the value from milliseconds to a cdtime_t *without* rounding to
+   * whole milliseconds first, so that sub-millisecond latencies (including
+   * the legal "0|ms") are accounted for correctly. */
+  seconds = value_ms.gauge / 1000.0;
+  if (!isfinite(seconds) || (seconds < 0.0) ||
+      (seconds > ((double)LLONG_MAX / 1073741824.0)))
+    return -1;
+  value = DOUBLE_TO_CDTIME_T(seconds);
+
+  /* The sample rate scales the *number of events* represented by this line,
+   * not the reported latency. */
+  weight = 1.0 / scale.gauge;
 
   pthread_mutex_lock(&metrics_lock);
 
@@ -311,7 +324,7 @@ static int statsd_handle_timer(char const *name, /* {{{ */
     return -1;
   }
 
-  latency_counter_add(metric->latency, value);
+  latency_counter_add_weighted(metric->latency, value, weight);
   metric->updates_num++;
 
   pthread_mutex_unlock(&metrics_lock);
