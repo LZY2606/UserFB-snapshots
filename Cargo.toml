@@ -1,0 +1,34 @@
+[package]
+name = "petgraph"
+version = "0.8.3"
+readme = "README.md"
+license = "MIT OR Apache-2.0"
+authors = ["bluss", "mitchmindtree"]
+description = "Graph data structure library. Provides graph types and graph algorithms."
+repository = "https://github.com/petgraph/petgraph"
+edition = "2021"
+rust-version = "1.64"
+
+[lib]
+name = "petgraph"
+bench = false
+
+[profile.release]
+debug = 1
+
+[dependencies]
+fixedbitset = { version = "0.5.7", default-features = false }
+indexmap = { version = "2.5.0", default-features = false }
+hashbrown = { version = "^0.15.0", default-features = false, features = ["default-hasher", "inline-more"] }
+
+[features]
+default = ["std", "graphmap", "stable_graph", "matrix_graph"]
+std = ["indexmap/std"]
+graphmap = []
+matrix_graph = []
+stable_graph = []
+generate = []
+unstable = ["generate"]
+
+[lints.rust]
+unexpected_cfgs = "allow"
