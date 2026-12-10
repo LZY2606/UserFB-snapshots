@@ -51,16 +51,37 @@ macro_rules! cms_define {
                 Q: Hash + ?Sized,
                 K: Borrow<Q>,
             {
+                self.add_and_estimate(key, value);
+            }
+
+            /// Adds `value` to `key` and returns the updated estimate.
+            ///
+            /// Conservative update: every row is raised to at least
+            /// `lowest + value`, not only the rows currently holding the
+            /// minimum. With weighted adds the latter can leave a counter
+            /// below the key's true total (a counter sitting between
+            /// `lowest` and `lowest + value` would neither be raised nor
+            /// satisfy the `estimate >= count` invariant). Raising all rows
+            /// keeps the estimate an upper bound of the true count for any
+            /// `value`, while still inflating less than a plain update.
+            pub fn add_and_estimate<Q>(&mut self, key: &Q, value: $Counter) -> $Counter
+            where
+                Q: Hash + ?Sized,
+                K: Borrow<Q>,
+            {
                 let (h1, h2) = self.hash(key);
                 let lowest = self.lowest(h1, h2);
                 let updated = lowest.saturating_add(value);
                 for k_i in 0..self.k_num {
                     let offset = self.offset(h1, h2, k_i);
                     let counter = &mut self.counters[offset];
-                    if *counter == lowest {
+                    if *counter < updated {
                         *counter = updated;
                     }
                 }
+                // At least one row held `lowest` and now holds `updated`,
+                // and no row is below `updated`, so this is the new estimate.
+                updated
             }
 
             pub fn increment<Q>(&mut self, key: &Q)
@@ -243,5 +264,108 @@ mod tests {
         }
         while cms.reset_next().is_some() {}
         assert_eq!(cms.estimate("key"), 50);
+    }
+
+    struct XorShift(u64);
+
+    impl XorShift {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+    }
+
+    // Weighted adds must never drive any key's estimate below its true
+    // accumulated total (saturated counters count as their capped value).
+    macro_rules! test_weighted_add_never_underestimates {
+        ($name:ident, $CountMinSketch:ident, $Counter:ty) => {
+            #[test]
+            fn $name() {
+                let mut rng = XorShift(0x9e3779b97f4a7c15);
+                let mut cms = $CountMinSketch::<u64>::new(1000, 0.99, 5.0).unwrap();
+                let mut exact: std::collections::HashMap<u64, u64> =
+                    std::collections::HashMap::new();
+                for _ in 0..50_000 {
+                    // Heavy-tailed keys, weights up to 100.
+                    let key = if rng.next() % 2 == 0 {
+                        rng.next() % 10
+                    } else {
+                        rng.next() % 1000
+                    };
+                    let value = (1 + rng.next() % 100) as $Counter;
+                    let est = cms.add_and_estimate(&key, value);
+                    assert_eq!(est, cms.estimate(&key));
+                    *exact.entry(key).or_insert(0) += value as u64;
+                }
+                for (key, total) in &exact {
+                    let expect = (*total).min(<$Counter>::MAX as u64);
+                    assert!(
+                        cms.estimate(key) as u64 >= expect,
+                        "key {}: estimate {} below true {}",
+                        key,
+                        cms.estimate(key),
+                        expect
+                    );
+                }
+            }
+        };
+    }
+
+    test_weighted_add_never_underestimates!(test_weighted_add_u8, CountMinSketch8, u8);
+    test_weighted_add_never_underestimates!(test_weighted_add_u16, CountMinSketch16, u16);
+    test_weighted_add_never_underestimates!(test_weighted_add_u32, CountMinSketch32, u32);
+    test_weighted_add_never_underestimates!(test_weighted_add_u64, CountMinSketch64, u64);
+
+    // The invariant must also hold across decays (`reset` / `reset_next`),
+    // taking the halved totals as the new reference.
+    #[test]
+    fn test_weighted_add_invariant_across_decay() {
+        let mut rng = XorShift(0x2545f4914f6cdd1d);
+        let mut cms = CountMinSketch32::<u64>::new(1000, 0.99, 5.0).unwrap();
+        let mut exact: std::collections::HashMap<u64, u64> = std::collections::HashMap::new();
+        let feed = |cms: &mut CountMinSketch32<u64>,
+                    exact: &mut std::collections::HashMap<u64, u64>,
+                    rng: &mut XorShift,
+                    n: usize| {
+            for _ in 0..n {
+                let key = if rng.next() % 2 == 0 {
+                    rng.next() % 10
+                } else {
+                    rng.next() % 1000
+                };
+                let value = (1 + rng.next() % 100) as u32;
+                cms.add(&key, value);
+                *exact.entry(key).or_insert(0) += value as u64;
+            }
+        };
+        let check = |cms: &CountMinSketch32<u64>, exact: &std::collections::HashMap<u64, u64>| {
+            for (key, total) in exact {
+                assert!(
+                    cms.estimate(key) as u64 >= *total,
+                    "key {}: estimate {} below true {}",
+                    key,
+                    cms.estimate(key),
+                    total
+                );
+            }
+        };
+        feed(&mut cms, &mut exact, &mut rng, 20_000);
+        check(&cms, &exact);
+        cms.reset();
+        for total in exact.values_mut() {
+            *total /= 2;
+        }
+        check(&cms, &exact);
+        feed(&mut cms, &mut exact, &mut rng, 20_000);
+        check(&cms, &exact);
+        while cms.reset_next().is_some() {}
+        for total in exact.values_mut() {
+            *total /= 2;
+        }
+        check(&cms, &exact);
+        feed(&mut cms, &mut exact, &mut rng, 20_000);
+        check(&cms, &exact);
     }
 }

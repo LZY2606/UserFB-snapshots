@@ -1,0 +1,1 @@
+{"rustc":13383937098559836816,"features":"","declared_features":"","target":0,"profile":0,"path":0,"deps":[[18408407127522236545,"build_script_build",false,8085167521021390659]],"local":[{"RerunIfChanged":{"output":"release/build/getrandom/afcef200eaa703e9/run/stdout","paths":["build.rs"]}}],"rustflags":[],"config":0,"compile_kind":0}
