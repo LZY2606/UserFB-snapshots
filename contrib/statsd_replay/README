@@ -1,0 +1,17 @@
+statsd-replay
+=============
+
+Offline driver for the statsd plugin: feeds recorded statsd lines to the
+plugin's parser and runs its read callback on every "#flush" line, without a
+daemon or sockets. Each dispatched value is printed as
+
+  <interval> <type> <type_instance> <value>
+
+Build and run:
+
+  make
+  ./statsd-replay -p 50 -p 90 -p 99 -l -u -s -c example.trace
+
+Options: -p <percent> (TimerPercentile, repeatable), -l/-u/-s/-c
+(TimerLower/TimerUpper/TimerSum/TimerCount), -C (CounterSum), -m (print heap
+bytes in use after every interval). Latencies are printed in seconds.
