@@ -91,6 +91,7 @@ double *state;                //Fluid state.             Dimensions: (1-hs:nx+hs
 double *state_tmp;            //Fluid state.             Dimensions: (1-hs:nx+hs,1-hs:nz+hs,NUM_VARS)
 double *flux;                 //Cell interface fluxes.   Dimensions: (nx+1,nz+1,NUM_VARS)
 double *tend;                 //Fluid state tendencies.  Dimensions: (nx,nz,NUM_VARS)
+double *mnt_forcing;          //Mountain vertical-momentum source (wpert*rho_h). Dimensions: (nz,nx)
 int    num_out = 0;           //The number of outputs performed so far
 int    direction_switch = 1;
 double mass0, te0;            //Initial domain totals for mass and total energy  
@@ -208,8 +209,7 @@ void perform_timestep( double *state , double *state_tmp , double *flux , double
 //state_out = state_init + dt * rhs(state_forcing)
 //Meaning the step starts from state_init, computes the rhs using state_forcing, and stores the result in state_out
 void semi_discrete_step( double *state_init , double *state_forcing , double *state_out , double dt , int dir , double *flux , double *tend ) {
-  int i, k, ll, inds, indt, indw;
-  double x, z, wpert, dist, x0, z0, xrad, zrad, amp;
+  int i, k, ll, inds, indt;
   if        (dir == DIR_X) {
     //Set the halo values for this MPI task's fluid state in the x-direction
     set_halo_values_x(state_forcing);
@@ -218,7 +218,9 @@ void semi_discrete_step( double *state_init , double *state_forcing , double *st
   } else if (dir == DIR_Z) {
     //Set the halo values for this MPI task's fluid state in the z-direction
     set_halo_values_z(state_forcing);
-    //Compute the time tendencies for the fluid state in the z-direction
+    //Compute the time tendencies for the fluid state in the z-direction.
+    //The mountain vertical-momentum source is added inside this routine, so
+    //the z-direction solve carries it exactly once per RK stage (3 per step).
     compute_tendencies_z(state_forcing,flux,tend,dt);
   }
 
@@ -229,30 +231,6 @@ void semi_discrete_step( double *state_init , double *state_forcing , double *st
   for (ll=0; ll<NUM_VARS; ll++) {
     for (k=0; k<nz; k++) {
       for (i=0; i<nx; i++) {
-        if (data_spec_int == DATA_SPEC_GRAVITY_WAVES) {
-          x = (i_beg + i+0.5)*dx;
-          z = (k_beg + k+0.5)*dz;
-          // Using sample_ellipse_cosine requires "acc routine" in OpenACC and "declare target" in OpenMP offload
-          // Neither of these are particularly well supported. So I'm manually inlining here
-          // wpert = sample_ellipse_cosine( x,z , 0.01 , xlen/8,1000., 500.,500. );
-          {
-            x0   = xlen/8;
-            z0   = 1000;
-            xrad = 500;
-            zrad = 500;
-            amp  = 0.01;
-            //Compute distance from bubble center
-            dist = sqrt( ((x-x0)/xrad)*((x-x0)/xrad) + ((z-z0)/zrad)*((z-z0)/zrad) ) * pi / 2.;
-            //If the distance from bubble center is less than the radius, create a cos**2 profile
-            if (dist <= pi / 2.) {
-              wpert = amp * pow(cos(dist),2.);
-            } else {
-              wpert = 0.;
-            }
-          }
-          indw = ID_WMOM*nz*nx + k*nx + i;
-          tend[indw] += wpert*hy_dens_cell[hs+k];
-        }
         inds = ll*(nz+2*hs)*(nx+2*hs) + (k+hs)*(nx+2*hs) + i+hs;
         indt = ll*nz*nx + k*nx + i;
         state_out[inds] = state_init[inds] + dt * tend[indt];
@@ -382,6 +360,10 @@ void compute_tendencies_z( double *state , double *flux , double *tend , double 
         if (ll == ID_WMOM) {
           inds = ID_DENS*(nz+2*hs)*(nx+2*hs) + (k+hs)*(nx+2*hs) + i+hs;
           tend[indt] = tend[indt] - state[inds]*grav;
+          //Mountain vertical-momentum source, fused here to avoid a separate pass
+          if (data_spec_int == DATA_SPEC_GRAVITY_WAVES) {
+            tend[indt] = tend[indt] + mnt_forcing[k*nx+i];
+          }
         }
       }
     }
@@ -597,6 +579,31 @@ void init( int *argc , char ***argv ) {
     hy_dens_theta_int[k] = hr*ht;
     hy_pressure_int  [k] = C0*pow((hr*ht),gamm);
   }
+
+  //////////////////////////////////////////////////////////////////////////
+  // Precompute the mountain vertical-momentum forcing once at cell centers.
+  // This is the same wpert*rho_h expression that used to be re-evaluated on
+  // every RK stage; it is constant in time and local to a small ellipse.
+  //////////////////////////////////////////////////////////////////////////
+  mnt_forcing = (double *) malloc( nx*nz*sizeof(double) );
+  if (data_spec_int == DATA_SPEC_GRAVITY_WAVES) {
+    const double x0   = xlen/8;
+    const double z0   = 1000;
+    const double xrad = 500;
+    const double zrad = 500;
+    const double amp  = 0.01;
+    for (k=0; k<nz; k++) {
+      for (i=0; i<nx; i++) {
+        double xc    = (i_beg + i+0.5)*dx;
+        double zc    = (k_beg + k+0.5)*dz;
+        double dist  = sqrt( ((xc-x0)/xrad)*((xc-x0)/xrad) + ((zc-z0)/zrad)*((zc-z0)/zrad) ) * pi / 2.;
+        double wpert = (dist <= pi / 2.) ? amp * pow(cos(dist),2.) : 0.;
+        mnt_forcing[k*nx+i] = wpert * hy_dens_cell[hs+k];
+      }
+    }
+  } else {
+    for (i=0; i<nx*nz; i++) { mnt_forcing[i] = 0.; }
+  }
 }
 
 
@@ -775,6 +782,7 @@ void finalize() {
   free( state_tmp );
   free( flux );
   free( tend );
+  free( mnt_forcing );
   free( hy_dens_cell );
   free( hy_dens_theta_cell );
   free( hy_dens_int );
