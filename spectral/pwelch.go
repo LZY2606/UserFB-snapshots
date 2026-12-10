@@ -17,10 +17,8 @@
 package spectral
 
 import (
-	"math/cmplx"
-
 	"github.com/madelynnblue/go-dsp/dsputils"
-	"github.com/madelynnblue/go-dsp/fft"
+	"github.com/madelynnblue/go-dsp/internal/fftcore"
 	"github.com/madelynnblue/go-dsp/window"
 )
 
@@ -84,6 +82,9 @@ func Pwelch(x []float64, Fs float64, o *PwelchOptions) (Pxx, freqs []float64) {
 	if nfft == 0 {
 		nfft = 256
 	}
+	if nfft < 1 {
+		nfft = 1
+	}
 
 	if wf == nil {
 		wf = window.Hann
@@ -92,53 +93,102 @@ func Pwelch(x []float64, Fs float64, o *PwelchOptions) (Pxx, freqs []float64) {
 	if pad == 0 {
 		pad = nfft
 	}
+	// Zero padding cannot remove data from a segment.
+	if pad < nfft {
+		pad = nfft
+	}
 
 	if len(x) < nfft {
 		x = dsputils.ZeroPadF(x, nfft)
 	}
 
+	stride := nfft - noverlap
+	if stride < 1 {
+		panic("spectral: noverlap must be less than NFFT")
+	}
+
 	lp := pad/2 + 1
-	var scale float64 = 2
-
-	segs := Segment(x, nfft, noverlap)
-
-	Pxx = make([]float64, lp)
-	for _, x := range segs {
-		x = dsputils.ZeroPadF(x, pad)
-		window.Apply(x, wf)
-
-		pgram := fft.FFTReal(x)
-
-		for j := range Pxx {
-			d := real(cmplx.Conj(pgram[j])*pgram[j]) / float64(len(segs))
-
-			if j > 0 && j < lp-1 {
-				d *= scale
-			}
-
-			Pxx[j] += d
-		}
+	lx := len(x)
+	var nseg int
+	switch {
+	case lx == nfft:
+		nseg = 1
+	case lx > nfft:
+		nseg = (lx-nfft)/stride + 1
+	}
+	if nseg == 0 {
+		return make([]float64, lp), makeFrequencyAxis(Fs, pad)
 	}
 
-	w := wf(nfft)
+	// The window applies to the NFFT data points of each segment, before any
+	// zero padding. The normalization is likewise based on the NFFT-point
+	// window, so padding only densifies the spectrum and never rescales it.
+	win := wf(nfft)
 	var norm float64
-	for _, x := range w {
-		norm += x * x
+	for _, v := range win {
+		norm += v * v
 	}
-
 	if enable_scaling {
 		norm *= Fs
 	}
 
-	for i := range Pxx {
-		Pxx[i] /= norm
+	plan := fftcore.GetPlan(pad)
+	ws := plan.NewWorkspace()
+	buf := ws.Buf()
+	storage := len(buf)
+
+	Pxx = make([]float64, lp)
+	for seg := 0; seg < nseg; seg++ {
+		base := seg * stride
+		// Windowed data in front, zeros everywhere else. pad >= nfft, and the
+		// workspace always holds at least pad points, so the data is written in
+		// full before the zero-fill clears the remainder.
+		for i := 0; i < nfft; i++ {
+			buf[i] = complex(x[base+i]*win[i], 0)
+		}
+		for i := nfft; i < storage; i++ {
+			buf[i] = 0
+		}
+
+		ws.Transform()
+
+		for j := range Pxx {
+			v := buf[j]
+			Pxx[j] += real(v)*real(v) + imag(v)*imag(v)
+		}
 	}
 
-	freqs = make([]float64, lp)
+	// One-sided spectrum: every positive frequency has a mirror image at the
+	// corresponding negative frequency, so those bins are doubled. DC is not
+	// doubled. For an even-length transform the Nyquist bin is its own mirror
+	// and is not doubled either; for an odd-length transform there is no
+	// Nyquist bin, so the last bin has a genuine mirror and is doubled.
+	// Folding every mirrored bin exactly is what makes the integral of the
+	// density equal the time-domain energy for both parities.
+	lastMirrored := lp
+	if pad%2 == 0 {
+		lastMirrored = lp - 1
+	}
+
+	normSeg := float64(nseg) * norm
+	for j := range Pxx {
+		d := Pxx[j] / normSeg
+		if j > 0 && j < lastMirrored {
+			d *= 2
+		}
+		Pxx[j] = d
+	}
+
+	freqs = makeFrequencyAxis(Fs, pad)
+	return
+}
+
+func makeFrequencyAxis(Fs float64, pad int) []float64 {
+	lp := pad/2 + 1
+	freqs := make([]float64, lp)
 	coef := Fs / float64(pad)
 	for i := range freqs {
 		freqs[i] = float64(i) * coef
 	}
-
-	return
+	return freqs
 }
