@@ -3,6 +3,8 @@
 // license that can be found in the LICENSE file.
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -66,11 +68,21 @@ static int btree_rc_fetch_add(btree_rc_t *ptr, int delta) {
 }
 #endif
 
+// A btree_item is an immutable, reference-counted box holding one user item.
+// Nodes store pointers to boxes instead of inline item bytes. Copying a node
+// for copy-on-write then only bumps box reference counts; the item clone
+// callback is invoked just once, when the box is created.
+struct btree_item {
+    btree_rc_t rc;
+    max_align_t align;    // pads data[] to max alignment for any user type
+    char data[];
+};
+
 struct btree_node {
     btree_rc_t rc;
     bool leaf;
     size_t nitems:16;
-    char *items;
+    struct btree_item **items;
     struct btree_node *children[];
 };
 
@@ -99,6 +111,7 @@ static void *btree_spare_at(const struct btree *btree, size_t index) {
     return (void*)(btree->spare_data+btree->spare_elsize*index);
 }
 
+
 BTREE_EXTERN
 void btree_set_searcher(struct btree *btree,
     int (*searcher)(const void *items, size_t nitems, const void *key,
@@ -109,43 +122,37 @@ void btree_set_searcher(struct btree *btree,
 
 #define BTREE_NSPARES 4
 #define BTREE_SPARE_RETURN btree_spare_at(btree, 0) // returned values
-#define BTREE_SPARE_NODE   btree_spare_at(btree, 1) // clone in btree_node_copy
-#define BTREE_SPARE_POPMAX btree_spare_at(btree, 2) // btree_delete popmax
-#define BTREE_SPARE_CLONE  btree_spare_at(btree, 3) // cloned inputs
+
+static void *btree_item_data(struct btree_item *item) {
+    return (void*)item->data;
+}
 
 static void *btree_get_item_at(struct btree *btree, struct btree_node *node,
     size_t index)
 {
-    return node->items+btree->elsize*index;
+    (void)btree;
+    return btree_item_data(node->items[index]);
 }
 
-static void btree_set_item_at(struct btree *btree, struct btree_node *node,
-    size_t index, const void *item)
-{
-    void *slot = btree_get_item_at(btree, node, index);
-    memcpy(slot, item, btree->elsize);
-}
-
-static void btree_swap_item_at(struct btree *btree, struct btree_node *node,
-    size_t index, const void *item, void *into)
-{
-    void *ptr = btree_get_item_at(btree, node, index);
-    memcpy(into, ptr, btree->elsize);
-    memcpy(ptr, item, btree->elsize);
-}
-
-static void btree_copy_item_into(struct btree *btree,
-    struct btree_node *node, size_t index, void *into)
-{
-    memcpy(into, btree_get_item_at(btree, node, index), btree->elsize);
+// btree_item_unref releases one reference to an item box and calls the user
+// free callback when the last reference goes away.
+static void btree_item_unref(struct btree *btree, struct btree_item *item) {
+    if (btree_rc_fetch_sub(&item->rc, 1) > 0) {
+        return;
+    }
+    if (btree->item_free) {
+        btree->item_free(item->data, btree->udata);
+    }
+    btree->free(item);
 }
 
 static void btree_node_shift_right(struct btree *btree, struct btree_node *node,
     size_t index)
 {
+    (void)btree;
     size_t num_items_to_shift = node->nitems - index;
-    memmove(node->items+btree->elsize*(index+1),
-        node->items+btree->elsize*index, num_items_to_shift*btree->elsize);
+    memmove(node->items+(index+1), node->items+index,
+        num_items_to_shift*sizeof(struct btree_item*));
     if (!node->leaf) {
         memmove(&node->children[index+1], &node->children[index],
             (num_items_to_shift+1)*sizeof(struct btree_node*));
@@ -156,9 +163,10 @@ static void btree_node_shift_right(struct btree *btree, struct btree_node *node,
 static void btree_node_shift_left(struct btree *btree, struct btree_node *node,
     size_t index, bool for_merge)
 {
+    (void)btree;
     size_t num_items_to_shift = node->nitems - index - 1;
-    memmove(node->items+btree->elsize*index,
-        node->items+btree->elsize*(index+1), num_items_to_shift*btree->elsize);
+    memmove(node->items+index, node->items+(index+1),
+        num_items_to_shift*sizeof(struct btree_item*));
     if (!node->leaf) {
         if (for_merge) {
             index++;
@@ -170,18 +178,18 @@ static void btree_node_shift_left(struct btree *btree, struct btree_node *node,
     node->nitems--;
 }
 
-static void btree_copy_item(struct btree *btree, struct btree_node *node_a,
-    size_t index_a, struct btree_node *node_b, size_t index_b)
+static void btree_copy_item_into(struct btree *btree,
+    struct btree_node *node, size_t index, void *into)
 {
-    memcpy(btree_get_item_at(btree, node_a, index_a),
-        btree_get_item_at(btree, node_b, index_b), btree->elsize);
+    memcpy(into, btree_item_data(node->items[index]), btree->elsize);
 }
 
 static void btree_node_join(struct btree *btree, struct btree_node *left,
     struct btree_node *right)
 {
-    memcpy(left->items+btree->elsize*left->nitems, right->items,
-        right->nitems*btree->elsize);
+    (void)btree;
+    memcpy(left->items+left->nitems, right->items,
+        right->nitems*sizeof(struct btree_item*));
     if (!left->leaf) {
         memcpy(&left->children[left->nitems], &right->children[0],
             (right->nitems+1)*sizeof(struct btree_node*));
@@ -267,6 +275,18 @@ done:
     return index;
 }
 
+static size_t btree_normalize_max_items(size_t max_items) {
+    size_t deg = max_items/2;
+    deg = deg == 0 ? 128 : deg == 1 ? 2 : deg;
+    size_t n = deg*2 - 1; // max items per node. max children is +1
+    if (n > 2045) {
+        // there must be a reasonable limit.
+        n = 2045;
+    }
+    return n;
+}
+
+// btree_memsize returns the size of the btree allocation.
 static size_t btree_memsize(size_t elsize, size_t *spare_elsize) {
     size_t size = btree_align_size(sizeof(struct btree));
     size_t elsize_aligned = btree_align_size(elsize);
@@ -290,6 +310,7 @@ struct btree *btree_new_with_allocator(
     free_ = free_ ? free_ : _btree_free ? _btree_free : free;
 
     // normalize max_items
+    size_t max_items_n = btree_normalize_max_items(max_items);
     size_t spare_elsize;
     size_t size = btree_memsize(elsize, &spare_elsize);
     struct btree *btree = malloc_(size);
@@ -297,13 +318,7 @@ struct btree *btree_new_with_allocator(
         return NULL;
     }
     memset(btree, 0, size);
-    size_t deg = max_items/2;
-    deg = deg == 0 ? 128 : deg == 1 ? 2 : deg;
-    btree->max_items = deg*2 - 1; // max items per node. max children is +1
-    if (btree->max_items > 2045) {
-        // there must be a reasonable limit.
-        btree->max_items = 2045;
-    }
+    btree->max_items = max_items_n;
     btree->min_items = btree->max_items / 2;
     btree->compare = compare;
     btree->elsize = elsize;
@@ -322,30 +337,33 @@ struct btree *btree_new(size_t elsize, size_t max_items,
         compare, udata);
 }
 
-static size_t btree_node_size(struct btree *btree, bool leaf,
-    size_t *items_offset)
+static size_t btree_node_size(struct btree *btree, bool leaf)
 {
     size_t size = sizeof(struct btree_node);
     if (!leaf) {
         // add children as flexible array
         size += sizeof(struct btree_node*)*(btree->max_items+1);
     }
-    if (items_offset) *items_offset = size;
-    size += btree->elsize*btree->max_items;
+    // item pointer array
+    size += sizeof(struct btree_item*)*btree->max_items;
     size = btree_align_size(size);
     return size;
 }
 
 static struct btree_node *btree_node_new(struct btree *btree, bool leaf) {
-    size_t items_offset;
-    size_t size = btree_node_size(btree, leaf, &items_offset);
+    size_t size = btree_node_size(btree, leaf);
     struct btree_node *node = btree->malloc(size);
     if (!node) {
         return NULL;
     }
     memset(node, 0, size);
     node->leaf = leaf;
-    node->items = (char*)node+items_offset;
+    node->items = (struct btree_item**)((char*)node+sizeof(struct btree_node));
+    if (!leaf) {
+        node->items = (struct btree_item**)
+            ((char*)node+sizeof(struct btree_node)+
+             sizeof(struct btree_node*)*(btree->max_items+1));
+    }
     return node;
 }
 
@@ -358,15 +376,44 @@ static void btree_node_free(struct btree *btree, struct btree_node *node) {
             btree_node_free(btree, node->children[i]);
         }
     }
-    if (btree->item_free) {
-        for (size_t i = 0; i < node->nitems; i++) {
-            void *item = btree_get_item_at(btree, node, i);
-            btree->item_free(item, btree->udata);
-        }
+    for (size_t i = 0; i < node->nitems; i++) {
+        btree_item_unref(btree, node->items[i]);
     }
     btree->free(node);
 }
 
+// btree_item_new clones item into a new reference-counted box. It returns
+// NULL when out of memory, or when the clone callback fails.
+static struct btree_item *btree_item_new(struct btree *btree,
+    const void *item)
+{
+    // struct btree_item::data is already max-aligned thanks to the align
+    // member, and malloc returns suitably aligned memory for the whole box.
+    size_t size = sizeof(struct btree_item) + btree->elsize;
+    struct btree_item *item2 = btree->malloc(size);
+    if (!item2) {
+        return NULL;
+    }
+    item2->rc = 0;
+    void *data = item2->data;
+    if (btree->item_clone) {
+        if (!btree->item_clone(item, data, btree->udata)) {
+            btree->free(item2);
+            return NULL;
+        }
+    } else {
+        memcpy(data, item, btree->elsize);
+    }
+    return item2;
+}
+
+static struct btree_item *btree_item_ref(struct btree_item *item) {
+    btree_rc_fetch_add(&item->rc, 1);
+    return item;
+}
+
+// btree_node_copy makes a shallow copy of a node: children nodes and item
+// boxes are shared by reference. Item data is never copied here.
 static struct btree_node *btree_node_copy(struct btree *btree,
     struct btree_node *node)
 {
@@ -375,43 +422,16 @@ static struct btree_node *btree_node_copy(struct btree *btree,
         return NULL;
     }
     node2->nitems = node->nitems;
-    size_t items_cloned = 0;
     if (!node2->leaf) {
         for (size_t i = 0; i < (size_t)(node2->nitems+1); i++) {
             node2->children[i] = node->children[i];
             btree_rc_fetch_add(&node2->children[i]->rc, 1);
         }
     }
-    if (btree->item_clone) {
-        for (size_t i = 0; i < node2->nitems; i++) {
-            void *item = btree_get_item_at(btree, node, i);
-            if (!btree->item_clone(item, BTREE_SPARE_NODE, btree->udata)) {
-                goto failed;
-            }
-            btree_set_item_at(btree, node2, i, BTREE_SPARE_NODE);
-            items_cloned++;
-        }
-    } else {
-        for (size_t i = 0; i < node2->nitems; i++) {
-            void *item = btree_get_item_at(btree, node, i);
-            btree_set_item_at(btree, node2, i, item);
-        }
+    for (size_t i = 0; i < node2->nitems; i++) {
+        node2->items[i] = btree_item_ref(node->items[i]);
     }
     return node2;
-failed:
-    if (!node2->leaf) {
-        for (size_t i = 0; i < (size_t)(node2->nitems+1); i++) {
-            btree_rc_fetch_sub(&node2->children[i]->rc, 1);
-        }
-    }
-    if (btree->item_free) {
-        for (size_t i = 0; i < items_cloned; i++) {
-            void *item = btree_get_item_at(btree, node2, i);
-            btree->item_free(item, btree->udata);
-        }
-    }
-    btree->free(node2);
-    return NULL;
 }
 
 #define btree_cow_node_or(bnode, code) { \
@@ -471,8 +491,33 @@ static size_t btree_search(const struct btree *btree, struct btree_node *node,
         return btree_node_bsearch(btree, node, key, found);
     }
     if (btree->searcher) {
-        return btree->searcher(node->items, node->nitems, key, found,
+        // A custom searcher expects the items as one contiguous array. The
+        // boxes store their data separately, so gather it into a temporary
+        // buffer: the stack for the common small case, else heap allocated.
+        // The buffer is per-call, so concurrent readers of shared nodes never
+        // race on it.
+        size_t bytes = btree->elsize*node->nitems;
+        char stackbuf[512];
+        char *staging = stackbuf;
+        if (bytes > sizeof(stackbuf)) {
+            staging = btree->malloc(bytes);
+            if (!staging) {
+                // Out of scratch memory for the searcher's contiguous view.
+                // Fall back to the built-in comparison so the operation still
+                // finds the right slot instead of mis-positioning it.
+                return btree_node_bsearch(btree, node, key, found);
+            }
+        }
+        for (size_t i = 0; i < node->nitems; i++) {
+            memcpy(staging+btree->elsize*i, node->items[i]->data,
+                btree->elsize);
+        }
+        size_t result = btree->searcher(staging, node->nitems, key, found,
             btree->udata);
+        if (staging != stackbuf) {
+            btree->free(staging);
+        }
+        return result;
     }
     return btree_node_bsearch_hint(btree, node, key, found, hint, depth);
 }
@@ -487,33 +532,43 @@ enum btree_mut_result {
 };
 
 static void btree_node_split(struct btree *btree, struct btree_node *node,
-    struct btree_node **right, void **median)
+    struct btree_node **right, struct btree_item **median)
 {
     *right = btree_node_new(btree, node->leaf);
     if (!*right) {
         return; // NOMEM
     }
     size_t mid = btree->max_items / 2;
-    *median = btree_get_item_at(btree, node, mid);
+    *median = node->items[mid];
     (*right)->leaf = node->leaf;
     (*right)->nitems = node->nitems-(mid+1);
-    memmove((*right)->items, node->items+btree->elsize*(mid+1),
-        (*right)->nitems*btree->elsize);
+    memmove((*right)->items, node->items+(mid+1),
+        (*right)->nitems*sizeof(struct btree_item*));
     if (!node->leaf) {
         for (size_t i = 0; i <= (*right)->nitems; i++) {
             (*right)->children[i] = node->children[mid+1+i];
         }
     }
     node->nitems = mid;
+    // Ownership of the item refs is transferred: the median goes to the
+    // parent, and [mid+1, nitems) go to the right node. The left node keeps
+    // [0, mid). No reference counts change.
 }
 
 static enum btree_mut_result btree_node_set(struct btree *btree,
-    struct btree_node *node, const void *item, uint64_t *hint, int depth)
+    struct btree_node *node, struct btree_item *item, uint64_t *hint,
+    int depth)
 {
     bool found = false;
-    size_t i = btree_search(btree, node, item, &found, hint, depth);
+    size_t i = btree_search(btree, node, btree_item_data(item), &found, hint,
+        depth);
     if (found) {
-        btree_swap_item_at(btree, node, i, item, BTREE_SPARE_RETURN);
+        // Preserve the replaced item's data for the caller, then drop the
+        // old box (which frees the old item on its last reference).
+        struct btree_item *old = node->items[i];
+        memcpy(BTREE_SPARE_RETURN, old->data, btree->elsize);
+        node->items[i] = item;
+        btree_item_unref(btree, old);
         return BTREE_REPLACED;
     }
     if (node->leaf) {
@@ -521,7 +576,7 @@ static enum btree_mut_result btree_node_set(struct btree *btree,
             return BTREE_MUST_SPLIT;
         }
         btree_node_shift_right(btree, node, i);
-        btree_set_item_at(btree, node, i, item);
+        node->items[i] = item;
         return BTREE_INSERTED;
     }
     btree_cow_node_or(node->children[i], return BTREE_NOMEM);
@@ -536,36 +591,32 @@ static enum btree_mut_result btree_node_set(struct btree *btree,
     if (node->nitems == btree->max_items) {
         return BTREE_MUST_SPLIT;
     }
-    void *median = NULL;
+    struct btree_item *median = NULL;
     struct btree_node *right = NULL;
     btree_node_split(btree, node->children[i], &right, &median);
     if (!right) {
         return BTREE_NOMEM;
     }
     btree_node_shift_right(btree, node, i);
-    btree_set_item_at(btree, node, i, median);
+    node->items[i] = median;
     node->children[i+1] = right;
     return btree_node_set(btree, node, item, hint, depth);
 }
 
-static void *btree_set0(struct btree *btree, const void *item, uint64_t *hint,
-    bool no_item_clone)
+// btree_set_box0 inserts or replaces an item given an already-created box.
+// On success ownership of the box passes to the tree. On OOM the box is
+// released.
+static void *btree_set_box0(struct btree *btree, struct btree_item *box,
+    uint64_t *hint)
 {
     btree->oom = false;
-    bool item_cloned = false;
-    if (btree->item_clone && !no_item_clone) {
-        if (!btree->item_clone(item, BTREE_SPARE_CLONE, btree->udata)) {
-            goto oom;
-        }
-        item = BTREE_SPARE_CLONE;
-        item_cloned = true;
-    }
+    bool box_owned = true;
     if (!btree->root) {
         btree->root = btree_node_new(btree, true);
         if (!btree->root) {
             goto oom;
         }
-        btree_set_item_at(btree, btree->root, 0, item);
+        btree->root->items[0] = box;
         btree->root->nitems = 1;
         btree->count++;
         btree->height++;
@@ -574,25 +625,26 @@ static void *btree_set0(struct btree *btree, const void *item, uint64_t *hint,
     btree_cow_node_or(btree->root, goto oom);
     enum btree_mut_result result;
 set:
-    result = btree_node_set(btree, btree->root, item, hint, 0);
+    result = btree_node_set(btree, btree->root, box, hint, 0);
     if (result == BTREE_REPLACED) {
-        if (btree->item_free) {
-            btree->item_free(BTREE_SPARE_RETURN, btree->udata);
-        }
+        // btree_node_set copied the replaced item's data into the return
+        // spare and released its box.
+        box_owned = false;
         return BTREE_SPARE_RETURN;
     } else if (result == BTREE_INSERTED) {
+        box_owned = false;
         btree->count++;
         return NULL;
     } else if (result == BTREE_NOMEM) {
         goto oom;
     }
-    void *old_root = btree->root;
+    struct btree_node *old_root = btree->root;
     struct btree_node *new_root = btree_node_new(btree, false);
     if (!new_root) {
         goto oom;
     }
     struct btree_node *right = NULL;
-    void *median = NULL;
+    struct btree_item *median = NULL;
     btree_node_split(btree, old_root, &right, &median);
     if (!right) {
         btree->free(new_root);
@@ -600,19 +652,27 @@ set:
     }
     btree->root = new_root;
     btree->root->children[0] = old_root;
-    btree_set_item_at(btree, btree->root, 0, median);
+    btree->root->items[0] = median;
     btree->root->children[1] = right;
     btree->root->nitems = 1;
     btree->height++;
     goto set;
 oom:
-    if (btree->item_free) {
-        if (item_cloned) {
-            btree->item_free(BTREE_SPARE_CLONE, btree->udata);
-        }
+    if (box_owned) {
+        btree_item_unref(btree, box);
     }
     btree->oom = true;
     return NULL;
+}
+
+static void *btree_set0(struct btree *btree, const void *item, uint64_t *hint)
+{
+    struct btree_item *box = btree_item_new(btree, item);
+    if (!box) {
+        btree->oom = true;
+        return NULL;
+    }
+    return btree_set_box0(btree, box, hint);
 }
 
 static const void *btree_get0(const struct btree *btree, const void *key,
@@ -656,8 +716,9 @@ static void btree_node_rebalance(struct btree *btree, struct btree_node *node,
         // existing left node. Delete the right node altogether and move the
         // following items and child nodes to the left by one slot.
 
-        // merge (left,item,right)
-        btree_copy_item(btree, left, left->nitems, node, i);
+        // merge (left,item,right). The parent's item moves into left; the
+        // right node's items move into left by pointer, ownership included.
+        left->items[left->nitems] = node->items[i];
         left->nitems++;
         btree_node_join(btree, left, right);
         btree->free(right);
@@ -669,11 +730,11 @@ static void btree_node_rebalance(struct btree *btree, struct btree_node *node,
         // slot, and move the left-node last item into the previously moved
         // parent item slot.
         btree_node_shift_right(btree, right, 0);
-        btree_copy_item(btree, right, 0, node, i);
+        right->items[0] = node->items[i];
         if (!left->leaf) {
             right->children[0] = left->children[left->nitems];
         }
-        btree_copy_item(btree, node, i, left, left->nitems-1);
+        node->items[i] = left->items[left->nitems-1];
         if (!left->leaf) {
             left->children[left->nitems] = NULL;
         }
@@ -682,19 +743,26 @@ static void btree_node_rebalance(struct btree *btree, struct btree_node *node,
         // move right -> left
 
         // Same as above but the other direction
-        btree_copy_item(btree, left, left->nitems, node, i);
+        left->items[left->nitems] = node->items[i];
         if (!left->leaf) {
             left->children[left->nitems+1] = right->children[0];
         }
         left->nitems++;
-        btree_copy_item(btree, node, i, right, 0);
+        node->items[i] = right->items[0];
         btree_node_shift_left(btree, right, 0, false);
     }
 }
 
+// btree_node_delete removes an item from the subtree rooted at node.
+//
+// For BTREE_DELKEY / BTREE_POPFRONT / BTREE_POPBACK, the removed item's box
+// ownership is transferred to *removed (when non-NULL). For BTREE_POPMAX the
+// removed (maximum) item's box ownership is transferred to *popmax_box, which
+// is used to fill the hole left by an internal-node deletion.
 static enum btree_mut_result btree_node_delete(struct btree *btree,
     struct btree_node *node, enum btree_delact act, size_t index,
-    const void *key, void *prev, uint64_t *hint, int depth)
+    const void *key, struct btree_item **removed,
+    struct btree_item **popmax_box, uint64_t *hint, int depth)
 {
     size_t i = 0;
     bool found = false;
@@ -717,11 +785,16 @@ static enum btree_mut_result btree_node_delete(struct btree *btree,
     }
     if (node->leaf) {
         if (found) {
-            // Item was found in leaf, copy its contents and delete it.
-            // This might cause the number of items to drop below min_items,
-            // and it so, the caller will take care of the rebalancing.
-            btree_copy_item_into(btree, node, i, prev);
+            // Item was found in leaf; hand its box to the caller and remove
+            // the slot. This might cause the number of items to drop below
+            // min_items, and if so, the caller will take care of rebalancing.
+            struct btree_item *item = node->items[i];
             btree_node_shift_left(btree, node, i, false);
+            if (act == BTREE_POPMAX && popmax_box) {
+                *popmax_box = item;
+            } else if (removed) {
+                *removed = item;
+            }
             return BTREE_DELETED;
         }
         return BTREE_NOCHANGE;
@@ -729,31 +802,35 @@ static enum btree_mut_result btree_node_delete(struct btree *btree,
     enum btree_mut_result result;
     if (found) {
         if (act == BTREE_POPMAX) {
-            // Popping off the max item into into its parent branch to maintain
+            // Popping off the max item into its parent branch to maintain
             // a balanced tree.
             i++;
             btree_cow_node_or(node->children[i], return BTREE_NOMEM);
             btree_cow_node_or(node->children[i==node->nitems?i-1:i+1],
                 return BTREE_NOMEM);
             result = btree_node_delete(btree, node->children[i], BTREE_POPMAX,
-                0, NULL, prev, hint, depth+1);
+                0, NULL, NULL, popmax_box, hint, depth+1);
             if (result == BTREE_NOMEM) {
                 return BTREE_NOMEM;
             }
             result = BTREE_DELETED;
         } else {
-            // item was found in branch, copy its contents, delete it, and
-            // begin popping off the max items in child nodes.
-            btree_copy_item_into(btree, node, i, prev);
+            // item was found in branch: hand its box to the caller, then
+            // move the max item of the left subtree into its slot.
+            struct btree_item *item = node->items[i];
             btree_cow_node_or(node->children[i], return BTREE_NOMEM);
             btree_cow_node_or(node->children[i==node->nitems?i-1:i+1],
                 return BTREE_NOMEM);
+            struct btree_item *succ = NULL;
             result = btree_node_delete(btree, node->children[i], BTREE_POPMAX,
-                0, NULL, BTREE_SPARE_POPMAX, hint, depth+1);
+                0, NULL, NULL, &succ, hint, depth+1);
             if (result == BTREE_NOMEM) {
                 return BTREE_NOMEM;
             }
-            btree_set_item_at(btree, node, i, BTREE_SPARE_POPMAX);
+            node->items[i] = succ;
+            if (removed) {
+                *removed = item;
+            }
             result = BTREE_DELETED;
         }
     } else {
@@ -762,7 +839,7 @@ static enum btree_mut_result btree_node_delete(struct btree *btree,
         btree_cow_node_or(node->children[i==node->nitems?i-1:i+1],
             return BTREE_NOMEM);
         result = btree_node_delete(btree, node->children[i], act, index, key,
-            prev, hint, depth+1);
+            removed, popmax_box, hint, depth+1);
     }
     if (result != BTREE_DELETED) {
         return result;
@@ -781,8 +858,9 @@ static void *btree_delete0(struct btree *btree, enum btree_delact act,
         return NULL;
     }
     btree_cow_node_or(btree->root, goto oom);
+    struct btree_item *removed = NULL;
     enum btree_mut_result result = btree_node_delete(btree, btree->root, act,
-        index, key, BTREE_SPARE_RETURN, hint, 0);
+        index, key, &removed, NULL, hint, 0);
     if (result == BTREE_NOCHANGE) {
         return NULL;
     } else if (result == BTREE_NOMEM) {
@@ -799,8 +877,10 @@ static void *btree_delete0(struct btree *btree, enum btree_delact act,
         btree->height--;
     }
     btree->count--;
-    if (btree->item_free) {
-        btree->item_free(BTREE_SPARE_RETURN, btree->udata);
+    // Present a copy of the removed item to the caller, and release the box.
+    if (removed) {
+        memcpy(BTREE_SPARE_RETURN, removed->data, btree->elsize);
+        btree_item_unref(btree, removed);
     }
     return BTREE_SPARE_RETURN;
 oom:
@@ -812,12 +892,12 @@ BTREE_EXTERN
 const void *btree_set_hint(struct btree *btree, const void *item,
     uint64_t *hint)
 {
-    return btree_set0(btree, item, hint, false);
+    return btree_set0(btree, item, hint);
 }
 
 BTREE_EXTERN
 const void *btree_set(struct btree *btree, const void *item) {
-    return btree_set0(btree, item, NULL, false);
+    return btree_set0(btree, item, NULL);
 }
 
 BTREE_EXTERN
@@ -854,11 +934,10 @@ const void *btree_pop_min(struct btree *btree) {
             if (node->leaf) {
                 if (node->nitems > btree->min_items) {
                     size_t i = 0;
-                    btree_copy_item_into(btree, node, i, BTREE_SPARE_RETURN);
+                    struct btree_item *item = node->items[i];
                     btree_node_shift_left(btree, node, i, false);
-                    if (btree->item_free) {
-                        btree->item_free(BTREE_SPARE_RETURN, btree->udata);
-                    }
+                    memcpy(BTREE_SPARE_RETURN, item->data, btree->elsize);
+                    btree_item_unref(btree, item);
                     btree->count--;
                     return BTREE_SPARE_RETURN;
                 }
@@ -884,11 +963,10 @@ const void *btree_pop_max(struct btree *btree) {
             if (node->leaf) {
                 if (node->nitems > btree->min_items) {
                     size_t i = node->nitems-1;
-                    btree_copy_item_into(btree, node, i, BTREE_SPARE_RETURN);
+                    struct btree_item *item = node->items[i];
                     node->nitems--;
-                    if (btree->item_free) {
-                        btree->item_free(BTREE_SPARE_RETURN, btree->udata);
-                    }
+                    memcpy(BTREE_SPARE_RETURN, item->data, btree->elsize);
+                    btree_item_unref(btree, item);
                     btree->count--;
                     return BTREE_SPARE_RETURN;
                 }
@@ -1113,39 +1191,34 @@ BTREE_EXTERN
 const void *btree_load(struct btree *btree, const void *item) {
     btree->oom = false;
     if (!btree->root) {
-        return btree_set0(btree, item, NULL, false);
+        return btree_set0(btree, item, NULL);
     }
-    bool item_cloned = false;
-    if (btree->item_clone) {
-        if (!btree->item_clone(item, BTREE_SPARE_CLONE, btree->udata)) {
-            goto oom;
-        }
-        item = BTREE_SPARE_CLONE;
-        item_cloned = true;
+    struct btree_item *box = btree_item_new(btree, item);
+    if (!box) {
+        goto oom;
     }
-    btree_cow_node_or(btree->root, goto oom);
+    btree_cow_node_or(btree->root, goto oom_unref);
     struct btree_node *node = btree->root;
     while (1) {
         if (node->leaf) {
             if (node->nitems == btree->max_items) break;
-            void *litem = btree_get_item_at(btree, node, node->nitems-1);
-            if (_btree_compare(btree, item, litem) <= 0) break;
-            btree_set_item_at(btree, node, node->nitems, item);
+            struct btree_item *litem = node->items[node->nitems-1];
+            if (_btree_compare(btree, btree_item_data(box),
+                btree_item_data(litem)) <= 0) break;
+            node->items[node->nitems] = box;
             node->nitems++;
             btree->count++;
             return NULL;
         }
-        btree_cow_node_or(node->children[node->nitems], goto oom);
+        btree_cow_node_or(node->children[node->nitems], goto oom_unref);
         node = node->children[node->nitems];
     }
-    const void *prev = btree_set0(btree, item, NULL, true);
-    if (!btree->oom) {
-        return prev;
-    }
+    // Could not append: fall back to a regular set with the same box, which
+    // still has to search for the right place. Ownership passes to it.
+    return btree_set_box0(btree, box, NULL);
+oom_unref:
+    btree_item_unref(btree, box);
 oom:
-    if (btree->item_free && item_cloned) {
-        btree->item_free(BTREE_SPARE_CLONE, btree->udata);
-    }
     btree->oom = true;
     return NULL;
 }
