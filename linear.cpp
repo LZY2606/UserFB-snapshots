@@ -108,7 +108,7 @@ public:
 class l2r_erm_fun: public function
 {
 public:
-	l2r_erm_fun(const problem *prob, const parameter *param, double *C);
+	l2r_erm_fun(const problem *prob, const parameter *param, double *C, const double *shift = NULL);
 	~l2r_erm_fun();
 
 	double fun(double *w);
@@ -119,6 +119,9 @@ protected:
 	virtual double C_times_loss(int i, double wx_i) = 0;
 	void Xv(double *v, double *Xv);
 	void XTv(double *v, double *XTv);
+	// Sum_j shift[j]*v[j], i.e. the row-independent score correction caused
+	// by solving on the mean-centered columns x_j - shift[j].
+	double shift_dot(const double *v) const;
 
 	double *C;
 	const problem *prob;
@@ -126,9 +129,10 @@ protected:
 	double *tmp; // a working array
 	double wTw;
 	int regularize_bias;
+	const double *shift; // column means for internal centering; NULL = raw data
 };
 
-l2r_erm_fun::l2r_erm_fun(const problem *prob, const parameter *param, double *C)
+l2r_erm_fun::l2r_erm_fun(const problem *prob, const parameter *param, double *C, const double *shift_)
 {
 	int l=prob->l;
 
@@ -138,6 +142,7 @@ l2r_erm_fun::l2r_erm_fun(const problem *prob, const parameter *param, double *C)
 	tmp = new double[l];
 	this->C = C;
 	this->regularize_bias = param->regularize_bias;
+	this->shift = shift_;
 }
 
 l2r_erm_fun::~l2r_erm_fun()
@@ -233,14 +238,28 @@ double l2r_erm_fun::linesearch_and_update(double *w, double *s, double *f, doubl
 	return alpha;
 }
 
+double l2r_erm_fun::shift_dot(const double *v) const
+{
+	if(shift == NULL)
+		return 0;
+	double ret = 0;
+	int w_size = prob->n;
+	for(int j=0;j<w_size;j++)
+		ret += shift[j]*v[j];
+	return ret;
+}
+
 void l2r_erm_fun::Xv(double *v, double *Xv)
 {
 	int i;
 	int l=prob->l;
 	feature_node **x=prob->x;
+	double center = shift_dot(v);
 
 	for(i=0;i<l;i++)
-		Xv[i]=sparse_operator::dot(v, x[i]);
+		// z_i^T v = (raw x_i)^T v - sum_j shift[j]*v[j], since every
+		// centered column is x_j - shift[j] for all rows (missing = 0).
+		Xv[i]=sparse_operator::dot(v, x[i]) - center;
 }
 
 void l2r_erm_fun::XTv(double *v, double *XTv)
@@ -254,12 +273,21 @@ void l2r_erm_fun::XTv(double *v, double *XTv)
 		XTv[i]=0;
 	for(i=0;i<l;i++)
 		sparse_operator::axpy(v[i], x[i], XTv);
+	if(shift != NULL)
+	{
+		// (Z^T v)_j = (X^T v)_j - shift[j] * sum_i v[i]
+		double sum_v = 0;
+		for(i=0;i<l;i++)
+			sum_v += v[i];
+		for(int j=0;j<w_size;j++)
+			XTv[j] -= shift[j]*sum_v;
+	}
 }
 
 class l2r_lr_fun: public l2r_erm_fun
 {
 public:
-	l2r_lr_fun(const problem *prob, const parameter *param, double *C);
+	l2r_lr_fun(const problem *prob, const parameter *param, double *C, const double *shift = NULL);
 	~l2r_lr_fun();
 
 	void grad(double *w, double *g);
@@ -272,8 +300,8 @@ private:
 	double C_times_loss(int i, double wx_i);
 };
 
-l2r_lr_fun::l2r_lr_fun(const problem *prob, const parameter *param, double *C):
-	l2r_erm_fun(prob, param, C)
+l2r_lr_fun::l2r_lr_fun(const problem *prob, const parameter *param, double *C, const double *shift):
+	l2r_erm_fun(prob, param, C, shift)
 {
 	int l=prob->l;
 	D = new double[l];
@@ -320,20 +348,53 @@ void l2r_lr_fun::get_diag_preconditioner(double *M)
 	int l = prob->l;
 	int w_size=get_nr_variable();
 	feature_node **x = prob->x;
+	double *sum_xD = NULL;
+	double sum_D_all = 0;
 
 	for (i=0; i<w_size; i++)
 		M[i] = 1;
 	if(regularize_bias == 0)
 		M[w_size-1] = 0;
+	if(shift != NULL)
+	{
+		sum_xD = new double[w_size];
+		for(i=0;i<w_size;i++)
+			sum_xD[i] = 0;
+	}
 
 	for (i=0; i<l; i++)
 	{
 		feature_node *xi = x[i];
-		while (xi->index!=-1)
+		if(shift == NULL)
 		{
-			M[xi->index-1] += xi->value*xi->value*C[i]*D[i];
-			xi++;
+			// Keep the original expression and evaluation order on the
+			// unmodified path so non -R models stay byte-identical.
+			while (xi->index!=-1)
+			{
+				M[xi->index-1] += xi->value*xi->value*C[i]*D[i];
+				xi++;
+			}
 		}
+		else
+		{
+			double w_i = C[i]*D[i];
+			sum_D_all += w_i;
+			while (xi->index!=-1)
+			{
+				M[xi->index-1] += xi->value*xi->value*w_i;
+				sum_xD[xi->index-1] += xi->value*w_i;
+				xi++;
+			}
+		}
+	}
+	if(shift != NULL)
+	{
+		// Diagonal of Z^T diag(C D) Z with Z_j = X_j - shift[j]:
+		// sum (x-shift)^2 w_i = sum x^2 w_i - 2 shift sum x w_i
+		//                      + shift^2 sum w_i (over all rows)
+		for(int j=0;j<w_size;j++)
+			M[j] += -2.0*shift[j]*sum_xD[j] + shift[j]*shift[j]*sum_D_all;
+		delete[] sum_xD;
 	}
 }
 
@@ -343,18 +404,25 @@ void l2r_lr_fun::Hv(double *s, double *Hs)
 	int l=prob->l;
 	int w_size=get_nr_variable();
 	feature_node **x=prob->x;
+	double center = shift_dot(s);
+	double sum_q = 0;
 
 	for(i=0;i<w_size;i++)
 		Hs[i] = 0;
 	for(i=0;i<l;i++)
 	{
 		feature_node * const xi=x[i];
-		double xTs = sparse_operator::dot(s, xi);
+		double xTs = sparse_operator::dot(s, xi) - center;
 
 		xTs = C[i]*D[i]*xTs;
+		sum_q += xTs;
 
 		sparse_operator::axpy(xTs, xi, Hs);
 	}
+	if(shift != NULL)
+		// Z^T q = X^T q - shift * sum_i q_i
+		for(int j=0;j<w_size;j++)
+			Hs[j] -= shift[j]*sum_q;
 	for(i=0;i<w_size;i++)
 		Hs[i] = s[i] + Hs[i];
 	if(regularize_bias == 0)
@@ -1793,7 +1861,7 @@ static int solve_l1r_l2_svc(const problem *prob_col, const parameter* param, dou
 #define GETI(i) (y[i]+1)
 // To support weights for instances, use GETI(i) (i)
 
-static int solve_l1r_lr(const problem *prob_col, const parameter *param, double *w, double Cp, double Cn, double eps)
+static int solve_l1r_lr(const problem *prob_col, const parameter *param, double *w, double Cp, double Cn, double eps, const double *shift = NULL)
 {
 	int l = prob_col->l;
 	int w_size = prob_col->n;
@@ -1804,6 +1872,7 @@ static int solve_l1r_lr(const problem *prob_col, const parameter *param, double 
 	int max_num_linesearch = 20;
 	int active_size;
 	int QP_active_size;
+	int n_neg = 0; // number of y == -1 instances (for shift corrections)
 
 	double nu = 1e-12;
 	double inner_eps = 1;
@@ -1816,6 +1885,13 @@ static int solve_l1r_lr(const problem *prob_col, const parameter *param, double 
 	double QP_Gmax_old = INF;
 	double QP_Gmax_new, QP_Gnorm1_new;
 	double delta, negsum_xTd, cond;
+	// Virtual mean-centering state. xTd stays the raw score change; the row
+	// independent shift part of the centered score change is shift_delta
+	// (= sum_j shift[j] * (wpd[j]-w[j])). sum_D_xTd = sum_i D[i]*xTd[i].
+	double shift_delta = 0;
+	double sum_D_xTd = 0;
+	double sum_tau_all = 0;
+	double sum_D_all = 0;
 
 	int *index = new int[w_size];
 	schar *y = new schar[l];
@@ -1841,7 +1917,10 @@ static int solve_l1r_lr(const problem *prob_col, const parameter *param, double 
 		if(prob_col->y[j] > 0)
 			y[j] = 1;
 		else
+		{
 			y[j] = -1;
+			n_neg++;
+		}
 
 		exp_wTx[j] = 0;
 	}
@@ -1863,6 +1942,10 @@ static int solve_l1r_lr(const problem *prob_col, const parameter *param, double 
 				xjneg_sum[j] += C[GETI(ind)]*val;
 			x++;
 		}
+		if(shift != NULL && shift[j] != 0)
+			// Centered column value is x_j - shift[j] for every row,
+			// including rows where the feature is absent (raw value 0).
+			xjneg_sum[j] -= shift[j]*Cn*n_neg;
 	}
 	if (regularize_bias == 0)
 		w_norm -= fabs(w[w_size-1]);
@@ -1881,6 +1964,17 @@ static int solve_l1r_lr(const problem *prob_col, const parameter *param, double 
 		Gnorm1_new = 0;
 		active_size = w_size;
 
+		if(shift != NULL)
+		{
+			sum_tau_all = 0;
+			sum_D_all = 0;
+			for(int i=0;i<l;i++)
+			{
+				sum_tau_all += tau[i];
+				sum_D_all += D[i];
+			}
+		}
+
 		for(s=0; s<active_size; s++)
 		{
 			j = index[s];
@@ -1888,13 +1982,26 @@ static int solve_l1r_lr(const problem *prob_col, const parameter *param, double 
 			Grad[j] = 0;
 
 			double tmp = 0;
+			double sum_valD = 0;
 			x = prob_col->x[j];
 			while(x->index != -1)
 			{
 				int ind = x->index-1;
-				Hdiag[j] += x->value*x->value*D[ind];
-				tmp += x->value*tau[ind];
+				double val = x->value;
+				Hdiag[j] += val*val*D[ind];
+				tmp += val*tau[ind];
+				if(shift != NULL)
+					sum_valD += val*D[ind];
 				x++;
+			}
+			if(shift != NULL && shift[j] != 0)
+			{
+				double mu = shift[j];
+				// Hdiag: sum_all (x-mu)^2 D = present x^2D
+				//   - 2 mu sum_present x D + mu^2 sum_all D
+				Hdiag[j] += -2.0*mu*sum_valD + mu*mu*sum_D_all;
+				// Grad loss term: sum_all (x-mu) tau
+				tmp -= mu*sum_tau_all;
 			}
 			Grad[j] = -tmp + xjneg_sum[j];
 
@@ -1941,6 +2048,8 @@ static int solve_l1r_lr(const problem *prob_col, const parameter *param, double 
 
 		for(int i=0; i<l; i++)
 			xTd[i] = 0;
+		shift_delta = 0;
+		sum_D_xTd = 0;
 
 		// optimize QP over wpd
 		while(iter < max_iter)
@@ -1961,11 +2070,27 @@ static int solve_l1r_lr(const problem *prob_col, const parameter *param, double 
 
 				x = prob_col->x[j];
 				G = Grad[j] + (wpd[j]-w[j])*nu;
+				double sum_xD_j = 0;
 				while(x->index != -1)
 				{
 					int ind = x->index-1;
-					G += x->value*D[ind]*xTd[ind];
+					double val = x->value;
+					G += val*D[ind]*xTd[ind];
+					if(shift != NULL)
+						sum_xD_j += val*D[ind];
 					x++;
+				}
+				if(shift != NULL)
+				{
+					// Shifted Hessian-vector term for coordinate j:
+					// sum_all (x_j-mu_j) D_i (xTd_i-shift_delta)
+					//   = G_node - XS*sum_present x_j D
+					//           - mu_j*sum_all D xTd + mu_j*XS*sum_all D
+					// The node loop covers present rows only; the all-row
+					// scalars sum_D_xTd / sum_D_all are maintained below.
+					G += -shift_delta*sum_xD_j
+					     - shift[j]*sum_D_xTd
+					     + shift[j]*shift_delta*sum_D_all;
 				}
 
 				double violation = 0;
@@ -2018,6 +2143,11 @@ static int solve_l1r_lr(const problem *prob_col, const parameter *param, double 
 
 				x = prob_col->x[j];
 				sparse_operator::axpy(z, x, xTd);
+				if(shift != NULL)
+				{
+					shift_delta += z*shift[j];
+					sum_D_xTd += z*sum_xD_j;
+				}
 			}
 
 			iter++;
@@ -2058,6 +2188,10 @@ static int solve_l1r_lr(const problem *prob_col, const parameter *param, double 
 		for(int i=0; i<l; i++)
 			if(y[i] == -1)
 				negsum_xTd += C[GETI(i)]*xTd[i];
+		if(shift != NULL)
+			// Centered score change is xTd[i] - shift_delta for every row;
+			// all negative instances share the same class weight Cn.
+			negsum_xTd -= shift_delta*Cn*n_neg;
 
 		int num_linesearch;
 		for(num_linesearch=0; num_linesearch < max_num_linesearch; num_linesearch++)
@@ -2066,7 +2200,8 @@ static int solve_l1r_lr(const problem *prob_col, const parameter *param, double 
 
 			for(int i=0; i<l; i++)
 			{
-				double exp_xTd = exp(xTd[i]);
+				double d_z = xTd[i] - (shift != NULL ? shift_delta : 0.0);
+				double exp_xTd = exp(d_z);
 				exp_wTx_new[i] = exp_wTx[i]*exp_xTd;
 				cond += C[GETI(i)]*log((1+exp_wTx_new[i])/(exp_xTd+exp_wTx_new[i]));
 			}
@@ -2098,6 +2233,8 @@ static int solve_l1r_lr(const problem *prob_col, const parameter *param, double 
 					w_norm_new -= fabs(wpd[w_size-1]);
 				delta *= 0.5;
 				negsum_xTd *= 0.5;
+				shift_delta *= 0.5;
+				sum_D_xTd *= 0.5;
 				for(int i=0; i<l; i++)
 					xTd[i] *= 0.5;
 			}
@@ -2114,6 +2251,14 @@ static int solve_l1r_lr(const problem *prob_col, const parameter *param, double 
 				if(w[i]==0) continue;
 				x = prob_col->x[i];
 				sparse_operator::axpy(w[i], x, exp_wTx);
+			}
+			if(shift != NULL)
+			{
+				double mu_w = 0;
+				for(j=0; j<w_size; j++)
+					mu_w += shift[j]*w[j];
+				for(int i=0; i<l; i++)
+					exp_wTx[i] -= mu_w;
 			}
 
 			for(int i=0; i<l; i++)
@@ -2615,7 +2760,7 @@ static void group_classes(const problem *prob, int *nr_class_ret, int **label_re
 	free(data_label);
 }
 
-static void train_one(const problem *prob, const parameter *param, double *w, double Cp, double Cn)
+static void train_one(const problem *prob, const parameter *param, double *w, double Cp, double Cn, const double *shift = NULL)
 {
 	int solver_type = param->solver_type;
 	int dual_solver_max_iter = 300;
@@ -2654,7 +2799,7 @@ static void train_one(const problem *prob, const parameter *param, double *w, do
 	{
 		case L2R_LR:
 		{
-			l2r_lr_fun fun_obj(prob, param, C);
+			l2r_lr_fun fun_obj(prob, param, C, shift);
 			NEWTON newton_obj(&fun_obj, primal_solver_tol);
 			newton_obj.set_print_string(liblinear_print_string);
 			newton_obj.newton(w);
@@ -2706,7 +2851,7 @@ static void train_one(const problem *prob, const parameter *param, double *w, do
 			problem prob_col;
 			feature_node *x_space = NULL;
 			transpose(prob, &x_space ,&prob_col);
-			solve_l1r_lr(&prob_col, param, w, Cp, Cn, primal_solver_tol);
+			solve_l1r_lr(&prob_col, param, w, Cp, Cn, primal_solver_tol, shift);
 			delete [] prob_col.y;
 			delete [] prob_col.x;
 			delete [] x_space;
@@ -2944,6 +3089,72 @@ static void find_parameter_C(const problem *prob, parameter *param_tmp, double s
 
 
 //
+// Internal feature centering for the unregularized-bias (-R) path.
+//
+// With -B 1 the last weight variable is the coefficient of an appended
+// constant feature (index prob->n, value prob->bias) and -R excludes it
+// from regularization. Subtracting each real column's training mean is an
+// exact affine reparameterization: for z_j = x_j - mu_j the centered
+// score sum_j u_j z_j + u_b equals the raw score with w_j = u_j and
+// w_b = u_b - sum_j mu_j u_j. Centering keeps columns whose values are
+// far from zero well conditioned, so the primal Newton (-s 0) and L1
+// coordinate-descent (-s 6) solvers converge to the same solution as on
+// explicitly centered data. The shift is applied inside the solver
+// algebra; no dense copy of the (mostly sparse) data is made.
+//
+
+// Arithmetic mean of every real column over all l instances. Features
+// absent from a sparse row contribute 0, matching the file convention.
+// mu[j] is the mean of feature index j+1 (weight slot j); mu[n-1], the
+// appended constant bias column, stays zero.
+static double *compute_column_means(const problem *prob)
+{
+	int n = prob->n;
+	int l = prob->l;
+	double *mu = new double[n];
+	int i, j;
+	for(j=0;j<n;j++)
+		mu[j] = 0;
+	for(i=0;i<l;i++)
+	{
+		feature_node *x = prob->x[i];
+		while(x->index != -1)
+		{
+			// With a bias term, real indices are 1..n-1 while the
+			// appended constant bias node has index n.
+			if(x->index >= 1 && x->index <= n-1)
+				mu[x->index-1] += x->value;
+			x++;
+		}
+	}
+	for(j=0;j<n-1;j++)
+		mu[j] /= (double)l;
+	return mu;
+}
+
+// Map centered-coordinate weights u back to raw coordinates (in place):
+// regularized coefficients are unchanged; the free bias absorbs the shift.
+static void map_centered_weights_to_raw(double *w, int n, const double *mu)
+{
+	double shift_sum = 0;
+	int j;
+	for(j=0;j<n-1;j++)
+		shift_sum += mu[j]*w[j];
+	w[n-1] -= shift_sum;
+}
+
+// Inverse mapping for a warm-start solution given in raw coordinates.
+static void map_raw_init_to_centered(double *w, int n, const double *mu)
+{
+	double shift_sum = 0;
+	int j;
+	for(j=0;j<n-1;j++)
+		shift_sum += mu[j]*w[j];
+	w[n-1] += shift_sum;
+}
+
+
+//
 // Interface functions
 //
 model* train(const problem *prob, const parameter *param)
@@ -2953,6 +3164,19 @@ model* train(const problem *prob, const parameter *param)
 	int n = prob->n;
 	int w_size = prob->n;
 	model *model_ = Malloc(model,1);
+
+	// Automatic mean-centering is only needed (and only valid) when the
+	// bias exists and is unregularized (-R -B 1). It is wired only for
+	// the two solvers covered by the shift-aware algebra below. The
+	// default regularized-bias path keeps the original code exactly.
+	const double *feature_shift = NULL;
+	double *shift_buf = NULL;
+	if(param->regularize_bias == 0 && prob->bias >= 0 &&
+	   (param->solver_type == L2R_LR || param->solver_type == L1R_LR))
+	{
+		shift_buf = compute_column_means(prob);
+		feature_shift = shift_buf;
+	}
 
 	if(prob->bias>=0)
 		model_->nr_feature=n-1;
@@ -3053,13 +3277,19 @@ model* train(const problem *prob, const parameter *param)
 					sub_prob.y[k] = -1;
 
 				if(param->init_sol != NULL)
+				{
 					for(i=0;i<w_size;i++)
 						model_->w[i] = param->init_sol[i];
+					if(feature_shift != NULL)
+						map_raw_init_to_centered(model_->w, w_size, feature_shift);
+				}
 				else
 					for(i=0;i<w_size;i++)
 						model_->w[i] = 0;
 
-				train_one(&sub_prob, param, model_->w, weighted_C[0], weighted_C[1]);
+				train_one(&sub_prob, param, model_->w, weighted_C[0], weighted_C[1], feature_shift);
+				if(feature_shift != NULL)
+					map_centered_weights_to_raw(model_->w, w_size, feature_shift);
 			}
 			else
 			{
@@ -3079,13 +3309,19 @@ model* train(const problem *prob, const parameter *param)
 						sub_prob.y[k] = -1;
 
 					if(param->init_sol != NULL)
+					{
 						for(j=0;j<w_size;j++)
 							w[j] = param->init_sol[j*nr_class+i];
+						if(feature_shift != NULL)
+							map_raw_init_to_centered(w, w_size, feature_shift);
+					}
 					else
 						for(j=0;j<w_size;j++)
 							w[j] = 0;
 
-					train_one(&sub_prob, param, w, weighted_C[i], param->C);
+					train_one(&sub_prob, param, w, weighted_C[i], param->C, feature_shift);
+					if(feature_shift != NULL)
+						map_centered_weights_to_raw(w, w_size, feature_shift);
 
 					for(j=0;j<w_size;j++)
 						model_->w[j*nr_class+i] = w[j];
@@ -3104,6 +3340,7 @@ model* train(const problem *prob, const parameter *param)
 		free(sub_prob.y);
 		free(weighted_C);
 	}
+	delete[] shift_buf;
 	return model_;
 }
 
