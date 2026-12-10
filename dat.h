@@ -176,8 +176,19 @@ enum // Jobrec.state
 
 enum
 {
-    Walver = 7
+    Walver7 = 7,
+    Walver  = 8
 };
+
+// Walver 8 keeps the exact Walver 7 record framing and sizes.  The two 4-byte
+// padding holes inside Jobrec (offsets 12 and 36 on the supported native
+// layouts) carry CRC32 seals:
+//   * seal at offset 12: CRC32 over the namelen field, the tube name (if any)
+//     and the whole Jobrec with both seal slots zeroed;
+//   * seal at offset 36: CRC32 over the job body (0 for short records).
+// A crash that leaves a partially written tail record makes at least one seal
+// fail; recovery then stops at that record and discards it instead of loading
+// a truncated/zero-padded job.  Walver 7 files are still read by readrec7().
 
 // If you modify Jobrec struct, you must increment Walver above.
 //
@@ -443,6 +454,7 @@ struct Wal {
     int    wantsync; // do we sync to disk?
     int64  syncrate; // how often we sync to disk, in nanoseconds
     int64  lastsync;
+    void   *tcache; // recovery-only tube name -> Tube cache (file.c)
 };
 int  waldirlock(Wal*);
 void walinit(Wal*, Job *list);
@@ -451,6 +463,9 @@ void walmaint(Wal*);
 int  walresvput(Wal*, Job*);
 int  walresvupdate(Wal*);
 void walgc(Wal*);
+void tcache_init(Wal*);
+void tcache_free(Wal*);
+Tube *tcache_get(Wal*, const char *name);
 
 
 struct File {
@@ -465,6 +480,11 @@ struct File {
     Wal  *w;
 
     Job jlist;    // jobs written in this file
+
+    // recovery-only buffered read state (file.c)
+    char *rbuf;
+    size_t rcap, rlen, rpos;
+    int64  roff;  // logical bytes consumed by the parser
 };
 int  fileinit(File*, Wal*, int);
 Wal* fileadd(File*, Wal*);
@@ -477,6 +497,7 @@ void filewopen(File*);
 void filewclose(File*);
 int  filewrjobshort(File*, Job*);
 int  filewrjobfull(File*, Job*);
+int  filewrjobfullraw(File*, Job*);
 
 
 #define Portdef "11300"

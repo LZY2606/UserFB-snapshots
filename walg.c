@@ -139,9 +139,37 @@ moveone(Wal *w)
         return;
     }
 
+    // Crash-safe migration ordering: write the replacement full record to the
+    // current file FIRST, while j is still associated with the head file and
+    // the head segment (with the job's original body) is still on disk.  Only
+    // after the new record has been written do we detach j from the head;
+    // that detach is what may drop the last reference and unlink the old
+    // segment.  If the process dies during the new write, CRC recovery discards
+    // the torn tail and the untouched head record still reconstructs the job;
+    // if it dies at the unlink, the replacement record is already complete.
+    int migbytes = sizeof(int) + (int)strlen(j->tube->name)
+                 + (int)sizeof(j->r) + j->r.body_size;
+    int walused_before = j->walused;
+
+    if (!filewrjobfullraw(w->cur, j)) {
+        filewclose(w->cur);
+        w->use = 0;
+        return;
+    }
+    w->nrec++;
+
+    // filewrite() attributed the migration bytes to j->walused.  Temporarily
+    // restore the pre-migration total so filermjob() charges the old segment
+    // exactly the bytes accumulated there (the same bookkeeping the original
+    // detach-before-write order produced); filermjob() zeroes walused.
+    j->walused = walused_before;
+
     filermjob(w->head, j);
     w->nmig++;
-    walwrite(w, j);
+    fileaddjob(w->cur, j);
+
+    // Attribute the new migration record to the job for later accounting.
+    j->walused += migbytes;
 }
 
 
@@ -439,6 +467,7 @@ walread(Wal *w, Job *list, int min)
     int i;
     int err = 0;
 
+    tcache_init(w);
     for (i = min; i < w->next; i++) {
         File *f = new(File);
         if (!f) {
@@ -466,6 +495,7 @@ walread(Wal *w, Job *list, int min)
         if (close(fd) == -1)
             twarn("close");
     }
+    tcache_free(w);
 
     if (err) {
         warnx("Errors reading one or more WAL files.");

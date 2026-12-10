@@ -720,7 +720,7 @@ cttest_job_size_max_plus_1()
     mustsend(fd, "put 0 0 0 1073741825\r\n");
 
     const int len = 1024*1024;
-    char body[len+1];
+    static char body[1024*1024 + 1];
     memset(body, 'a', len);
     body[len] = 0;
 
