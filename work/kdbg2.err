@@ -1,0 +1,3 @@
+KERNEL_RECOG_FAIL: pipe rate order
+CHLORAMINE_KERNEL=0 (sp=14 tm=11 pa=9 prate=7 trate=7)
+PROF instructions_retired=175834686 cycles=37099024 user_time=164574 sys_time=61108

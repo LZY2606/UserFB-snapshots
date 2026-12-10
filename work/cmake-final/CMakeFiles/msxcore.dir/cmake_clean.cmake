@@ -1,0 +1,41 @@
+file(REMOVE_RECURSE
+  "CMakeFiles/msxcore.dir/src/coretoolkit.c.o"
+  "CMakeFiles/msxcore.dir/src/coretoolkit.c.o.d"
+  "CMakeFiles/msxcore.dir/src/hash.c.o"
+  "CMakeFiles/msxcore.dir/src/hash.c.o.d"
+  "CMakeFiles/msxcore.dir/src/mathexpr.c.o"
+  "CMakeFiles/msxcore.dir/src/mathexpr.c.o.d"
+  "CMakeFiles/msxcore.dir/src/mempool.c.o"
+  "CMakeFiles/msxcore.dir/src/mempool.c.o.d"
+  "CMakeFiles/msxcore.dir/src/msxchem.c.o"
+  "CMakeFiles/msxcore.dir/src/msxchem.c.o.d"
+  "CMakeFiles/msxcore.dir/src/msxcompiler.c.o"
+  "CMakeFiles/msxcore.dir/src/msxcompiler.c.o.d"
+  "CMakeFiles/msxcore.dir/src/msxerr.c.o"
+  "CMakeFiles/msxcore.dir/src/msxerr.c.o.d"
+  "CMakeFiles/msxcore.dir/src/msxfuncs.c.o"
+  "CMakeFiles/msxcore.dir/src/msxfuncs.c.o.d"
+  "CMakeFiles/msxcore.dir/src/msxobjects.c.o"
+  "CMakeFiles/msxcore.dir/src/msxobjects.c.o.d"
+  "CMakeFiles/msxcore.dir/src/msxqual.c.o"
+  "CMakeFiles/msxcore.dir/src/msxqual.c.o.d"
+  "CMakeFiles/msxcore.dir/src/msxtank.c.o"
+  "CMakeFiles/msxcore.dir/src/msxtank.c.o.d"
+  "CMakeFiles/msxcore.dir/src/msxtoolkit.c.o"
+  "CMakeFiles/msxcore.dir/src/msxtoolkit.c.o.d"
+  "CMakeFiles/msxcore.dir/src/msxutils.c.o"
+  "CMakeFiles/msxcore.dir/src/msxutils.c.o.d"
+  "CMakeFiles/msxcore.dir/src/newton.c.o"
+  "CMakeFiles/msxcore.dir/src/newton.c.o.d"
+  "CMakeFiles/msxcore.dir/src/rk5.c.o"
+  "CMakeFiles/msxcore.dir/src/rk5.c.o.d"
+  "CMakeFiles/msxcore.dir/src/ros2.c.o"
+  "CMakeFiles/msxcore.dir/src/ros2.c.o.d"
+  "lib/libmsxcore.dylib"
+  "lib/libmsxcore.pdb"
+)
+
+# Per-language clean rules from dependency scanning.
+foreach(lang C)
+  include(CMakeFiles/msxcore.dir/cmake_clean_${lang}.cmake OPTIONAL)
+endforeach()

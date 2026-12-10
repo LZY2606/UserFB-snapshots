@@ -1,0 +1,2 @@
+CHLORAMINE_KERNEL=1 (sp=14 tm=11 pa=9 prate=7 trate=7)
+PROF instructions_retired=36150272 cycles=16380420 user_time=42252 sys_time=55903

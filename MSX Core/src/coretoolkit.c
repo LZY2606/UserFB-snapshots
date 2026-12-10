@@ -662,15 +662,19 @@ int DLLEXPORT MSX_addExpression(MSXproject MSX, int classType, int expressionTyp
     else return ERR_INVALID_OBJECT_PARAMS;
     MathExpr *expr = mathexpr_create(MSX, equation, getVariableCode);
     if ( expr == NULL ) return ERR_MATH_EXPR;
+    char *eqcopy = calloc(1, strlen(equation)+1);
+    if ( eqcopy != NULL ) strcpy(eqcopy, equation);
     switch (classType)
     {
     case LINK:
         MSX->Species[i].pipeExpr = expr;
         MSX->Species[i].pipeExprType = expressionType;
+        MSX->Species[i].pipeEquation = eqcopy;
         break;
     case TANK:
         MSX->Species[i].tankExpr = expr;
         MSX->Species[i].tankExprType = expressionType;
+        MSX->Species[i].tankEquation = eqcopy;
         break;
     }
     return err;

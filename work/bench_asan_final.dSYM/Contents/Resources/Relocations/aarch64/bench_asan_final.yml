@@ -1,0 +1,5 @@
+---
+triple:          'arm64-apple-darwin'
+binary-path:     '/Users/lzy/pro/UserFB/workspace/C01145/attempts/20261210T044738527831Z/repo/work/bench_asan_final'
+relocations:     []
+...

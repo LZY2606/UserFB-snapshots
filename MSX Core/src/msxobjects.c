@@ -507,6 +507,8 @@ void deleteObjects(MSXproject MSX)
             mathexpr_delete(MSX->Species[i].tankExpr);
         }
         mathexpr_delete(MSX->Species[i].pipeExpr);
+        FREE(MSX->Species[i].pipeEquation);
+        FREE(MSX->Species[i].tankEquation);
     }
 
 // --- delete all species, parameters, and constants

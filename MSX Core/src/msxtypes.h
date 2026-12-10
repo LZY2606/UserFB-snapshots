@@ -198,6 +198,8 @@ typedef struct                         // CHEMICAL SPECIES OBJECT
     char      rpt;                     // reporting flag
     MathExpr  *pipeExpr;               // pipe chemistry expression
     MathExpr  *tankExpr;               // tank chemistry expression
+    char      *pipeEquation;           // original pipe expression text (fast-path recognition)
+    char      *tankEquation;           // original tank expression text
 }   Sspecies;
 
 

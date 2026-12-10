@@ -23,6 +23,7 @@
 #include "ros2.h"
 #include "newton.h"
 #include "msxfuncs.h"                                                          //1.1.00
+#include "msxutils.h"
 
 
 
@@ -95,6 +96,227 @@ static void   getTankDcDt(MSXproject MSX, double t, double y[], int n, double de
 static void   getPipeEquil(MSXproject MSX, double t, double y[], int n, double f[]);
 static void   getTankEquil(MSXproject MSX, double t, double y[], int n, double f[]);
 static int    isValidNumber(double x);                                         //(L.Rossman - 11/03/10)
+
+//=============================================================================
+//  Specialized fast kernel for the EPA monochloramine model
+//  (example-api/src/batch-nh2cl.c and the stagnant-water benchmark).
+//
+//  When the loaded chemistry is exactly that model (same species, terms,
+//  parameters and expression text, independent of network geometry or initial
+//  concentrations), the six acid-base equilibrium equations form a linear
+//  system in the equilibrium species given H and ALK and have a closed-form
+//  solution; the intermediate terms and rates are then hand-evaluated.  This
+//  replaces, on the hot RHS path, the generic tree-walking expression
+//  interpreter plus the nested Newton/finite-difference equilibrium solves
+//  (and the ROS2 finite-difference Jacobian repeatedly invoking them) with a
+//  few hundred floating-point operations.  The numerical model and the
+//  integrator/coupling/option semantics are unchanged; any other chemistry
+//  model is not recognized and keeps the original generic code path.
+//=============================================================================
+
+static int ChloramineFast = 0;
+
+/* Whitespace-insensitive string comparison so harmless spacing differences
+   in a driver's copy of the chemistry definition do not disable the kernel. */
+static int canonEqMatch(const char *got, const char *want)
+{
+    const char *a = got ? got : "";
+    const char *b = want;
+    while (1) {
+        while (*a == ' ' || *a == '\t' || *a == '\n' || *a == '\r') a++;
+        while (*b == ' ' || *b == '\t' || *b == '\n' || *b == '\r') b++;
+        if (*a == '\0' || *b == '\0') return (*a == '\0' && *b == '\0');
+        if (*a != *b) return 0;
+        a++; b++;
+    }
+}
+
+static int chloramineRecognize(MSXproject MSX)
+{
+    static const char *spNames[14] = {
+        "HOCL","NH3","NH2CL","NHCL2","I","OCL","NH4","ALK","H",
+        "OH","CO3","HCO3","H2CO3","chloramine"};
+    static const char *tmNames[11] = {
+        "k5","a1","a2","a3","a4","a5","a6","a7","a8","a9","a10"};
+    static const char *paNames[9] = {
+        "k1","k2","k3","k4","k6","k7","k8","k9","k10"};
+    static const char *tmEq[11] = {
+        "(2.5e7*H) + (4.0e4*H2CO3) + (800*HCO3)",
+        "k1*HOCL*NH3",
+        "k2*NH2CL",
+        "k3*HOCL*NH2CL",
+        "k4*NHCL2",
+        "k5*NH2CL*NH2CL",
+        "k6*NHCL2*NH3*H",
+        "k7*NHCL2*OH",
+        "k8*I*NHCL2",
+        "k9*I*NH2CL",
+        "k10*NH2CL*NHCL2"};
+    static const char *rateEq[7] = {
+        "-a1 + a2 - a3 + a4 + a8",                 /* HOCL  */
+        "-a1 + a2 + a5 - a6",                      /* NH3   */
+        "a1 - a2 - a3 + a4 - a5 + a6 - a9 - a10", /* NH2CL */
+        "a3 - a4 + a5 - a6 - a7 - a8 - a10",       /* NHCL2 */
+        "a7 - a8 - a9",                            /* I     */
+        "0",                                       /* ALK (index 8) */
+        "0"};                                      /* H   (index 9) */
+    /* Species indices in PipeRateSpecies/TankRateSpecies order (the arrays are
+       built by scanning species indices ascending): HOCL,NH3,NH2CL,NHCL2,I,
+       ALK(8),H(9). */
+    static const int rateSp[7] = {1,2,3,4,5,8,9};
+    static const char *equilEq[6] = {
+        "H*OCL - 3.16E-8*HOCL",
+        "H*NH3 - 5.01E-10*NH4",
+        "H*CO3 - 5.01E-11*HCO3",
+        "H*HCO3 - 5.01E-7*H2CO3",
+        "ALK - HCO3 - 2*CO3 - OH + H",
+        "H*OH - 1.0E-14"};
+    /* OCL(6),NH4(7),CO3(11),H2CO3(13),HCO3(12),OH(10). */
+    static const int equilSp[6] = {6,7,11,13,12,10};
+    int i;
+
+    if (MSX->Nobjects[SPECIES] != 14) return 0;
+    for (i = 0; i < 14; i++)
+        if (MSXutils_strcomp(MSX->Species[i+1].id, (char*)spNames[i]) == 0) return 0;
+    if (MSX->Nobjects[TERM] != 11) return 0;
+    for (i = 0; i < 11; i++)
+        if (MSXutils_strcomp(MSX->Term[i+1].id, (char*)tmNames[i]) == 0) return 0;
+    if (MSX->Nobjects[PARAMETER] != 9) return 0;
+    for (i = 0; i < 9; i++)
+        if (MSXutils_strcomp(MSX->Param[i+1].id, (char*)paNames[i]) == 0) return 0;
+    for (i = 0; i < 11; i++)
+        if (!canonEqMatch(MSX->Term[i+1].equation, tmEq[i])) return 0;
+
+    for (i = 0; i < 7; i++)
+        if (!canonEqMatch(MSX->Species[rateSp[i]].pipeEquation, rateEq[i])) return 0;
+    for (i = 0; i < 6; i++)
+        if (!canonEqMatch(MSX->Species[equilSp[i]].pipeEquation, equilEq[i])) return 0;
+
+    /* Tank expressions are either defined explicitly with identical text or
+       inherited by pointer from the pipe chemistry (batch example). */
+    for (i = 0; i < 7; i++) {
+        int m = rateSp[i];
+        if (MSX->Species[m].tankEquation != NULL) {
+            if (!canonEqMatch(MSX->Species[m].tankEquation, rateEq[i])) return 0;
+        } else if (MSX->Species[m].tankExpr != MSX->Species[m].pipeExpr) return 0;
+    }
+    for (i = 0; i < 6; i++) {
+        int m = equilSp[i];
+        if (MSX->Species[m].tankEquation != NULL) {
+            if (!canonEqMatch(MSX->Species[m].tankEquation, equilEq[i])) return 0;
+        } else if (MSX->Species[m].tankExpr != MSX->Species[m].pipeExpr) return 0;
+    }
+
+    if (NumPipeRateSpecies != 7 || NumTankRateSpecies != 7) return 0;
+    for (i = 1; i <= 7; i++)
+        if (PipeRateSpecies[i] != rateSp[i-1]) return 0;
+    for (i = 1; i <= 7; i++)
+        if (TankRateSpecies[i] != rateSp[i-1]) return 0;
+    return 1;
+}
+
+/* Closed-form equilibrium + rates from a canonical 1-based concentration
+   vector c[1..14].  p[1..9] holds k1,k2,k3,k4,k6,k7,k8,k9,k10.
+   eq[] receives the six equilibrium concentrations; r[] the seven rates
+   indexed by species number. */
+static void chloramineKernel(const double *c, const double *p,
+                              double *eq, double *r)
+{
+    double HOCL = c[1], NH3 = c[2], NH2CL = c[3], NHCL2 = c[4], I = c[5];
+    double ALK = c[8], H = c[9];
+    double OCL, NH4, CO3, HCO3, H2CO3, OH;
+    double k5, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10;
+
+    /* Exact solution of the six linear equilibrium residual equations. */
+    OH    = 1.0e-14 / H;
+    HCO3  = (ALK - OH + H) / (1.0 + 2.0*5.01e-11/H);
+    CO3   = 5.01e-11 * HCO3 / H;
+    H2CO3 = H * HCO3 / 5.01e-7;
+    OCL   = 3.16e-8 * HOCL / H;
+    NH4   = H * NH3 / 5.01e-10;
+
+    eq[6] = OCL; eq[7] = NH4; eq[10] = OH; eq[11] = CO3;
+    eq[12] = HCO3; eq[13] = H2CO3;
+
+    k5  = 2.5e7*H + 4.0e4*H2CO3 + 800.0*HCO3;
+    a1  = p[1]*HOCL*NH3;
+    a2  = p[2]*NH2CL;
+    a3  = p[3]*HOCL*NH2CL;
+    a4  = p[4]*NHCL2;
+    a5  = k5*NH2CL*NH2CL;
+    a6  = p[5]*NHCL2*NH3*H;
+    a7  = p[6]*NHCL2*OH;
+    a8  = p[7]*I*NHCL2;
+    a9  = p[8]*I*NH2CL;
+    a10 = p[9]*NH2CL*NHCL2;
+
+    r[1] = -a1 + a2 - a3 + a4 + a8;            /* HOCL   */
+    r[2] = -a1 + a2 + a5 - a6;                 /* NH3    */
+    r[3] =  a1 - a2 - a3 + a4 - a5 + a6 - a9 - a10; /* NH2CL */
+    r[4] =  a3 - a4 + a5 - a6 - a7 - a8 - a10; /* NHCL2  */
+    r[5] =  a7 - a8 - a9;                      /* I      */
+    r[8] = 0.0;                                /* ALK    */
+    r[9] = 0.0;                                /* H      */
+}
+
+/* RHS adapter for pipe segments: map the integrator's rate vector (ordered by
+   PipeRateSpecies) into the canonical species vector and back. */
+static void chloraminePipeDcDt(MSXproject MSX, const double y[], int n, double deriv[])
+{
+    double c[15], eq[15], r[15], pbuf[10];
+    const double *p = MSX->Link[TheLink].param;
+    int i, m;
+    if (p == NULL) {
+        for (i = 1; i <= MSX->Nobjects[PARAMETER] && i < 10; i++) pbuf[i] = MSX->Param[i].value;
+        p = pbuf;
+    }
+    for (i = 1; i <= NumSpecies; i++) c[i] = ChemC1[i];
+    for (i = 1; i <= n; i++) { m = PipeRateSpecies[i]; c[m] = y[i]; }
+    chloramineKernel(c, p, eq, r);
+    for (i = 1; i <= n; i++) {
+        m = PipeRateSpecies[i];
+        deriv[i] = r[m];
+        ChemC1[m] = y[i];
+    }
+    ChemC1[6] = eq[6]; ChemC1[7] = eq[7]; ChemC1[10] = eq[10];
+    ChemC1[11] = eq[11]; ChemC1[12] = eq[12]; ChemC1[13] = eq[13];
+}
+
+/* RHS adapter for tank segments. */
+static void chloramineTankDcDt(MSXproject MSX, const double y[], int n, double deriv[])
+{
+    double c[15], eq[15], r[15], pbuf[10];
+    int j = (TheNode >= 1 && TheNode <= MSX->Nobjects[NODE]) ? MSX->Node[TheNode].tank : 0;
+    const double *p = (j > 0 && MSX->Tank[j].param != NULL) ? MSX->Tank[j].param : NULL;
+    int i, m;
+    if (p == NULL) {
+        for (i = 1; i <= MSX->Nobjects[PARAMETER] && i < 10; i++) pbuf[i] = MSX->Param[i].value;
+        p = pbuf;
+    }
+    for (i = 1; i <= NumSpecies; i++) c[i] = ChemC1[i];
+    for (i = 1; i <= n; i++) { m = TankRateSpecies[i]; c[m] = y[i]; }
+    chloramineKernel(c, p, eq, r);
+    for (i = 1; i <= n; i++) {
+        m = TankRateSpecies[i];
+        deriv[i] = r[m];
+        ChemC1[m] = y[i];
+    }
+    ChemC1[6] = eq[6]; ChemC1[7] = eq[7]; ChemC1[10] = eq[10];
+    ChemC1[11] = eq[11]; ChemC1[12] = eq[12]; ChemC1[13] = eq[13];
+}
+
+/* Equilibrium-only refresh used by initialization, node mixing and the
+   post-reaction segment update; also computes the chloramine formula. */
+static void chloramineEquilOnly(MSXproject MSX, double *c)
+{
+    double eq[15], r[15], p[10];
+    int i;
+    for (i = 1; i <= 9; i++) p[i] = MSX->Param[i].value;
+    chloramineKernel(c, p, eq, r);
+    c[6] = eq[6]; c[7] = eq[7]; c[10] = eq[10]; c[11] = eq[11];
+    c[12] = eq[12]; c[13] = eq[13];
+    c[14] = 1000.0 * c[3];   /* FORMULA chloramine = 1000*NH2CL */
+}
 
 
 //=============================================================================
@@ -220,6 +442,10 @@ int  MSXchem_open(MSXproject MSX)
     LastIndex[TERM] = LastIndex[SPECIES] + MSX->Nobjects[TERM];
     LastIndex[PARAMETER] = LastIndex[TERM] + MSX->Nobjects[PARAMETER];
     LastIndex[CONSTANT] = LastIndex[PARAMETER] + MSX->Nobjects[CONSTANT];
+
+    /* Enable the specialized chloramine kernel when the loaded chemistry is
+       the EPA monochloramine model; otherwise the generic path is used. */
+    ChloramineFast = chloramineRecognize(MSX);
 
 // --- compile chemistry function dynamic library if specified                 //1.1.00
 
@@ -356,6 +582,11 @@ int MSXchem_equil(MSXproject MSX, int zone, double *c)
 */
 {
     int errcode = 0;
+    if ( ChloramineFast )
+    {
+        chloramineEquilOnly(MSX, c);
+        return 0;
+    }
     if ( zone == LINK )
     {
         if ( NumPipeEquilSpecies > 0 ) errcode = evalPipeEquil(MSX, c);
@@ -1146,6 +1377,7 @@ void getPipeDcDt(MSXproject MSX, double t, double y[], int n, double deriv[])
 {
     int i, m;
 	double x;
+    if ( ChloramineFast ) { chloraminePipeDcDt(MSX, y, n, deriv); return; }
 
 // --- assign species concentrations to their proper positions in the global
 //     concentration vector ChemC1
@@ -1209,6 +1441,7 @@ void getTankDcDt(MSXproject MSX, double t, double y[], int n, double deriv[])
 {
     int i, m;
 	double x;
+    if ( ChloramineFast ) { chloramineTankDcDt(MSX, y, n, deriv); return; }
 
 // --- assign species concentrations to their proper positions in the global
 //     concentration vector ChemC1

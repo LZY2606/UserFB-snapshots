@@ -1,0 +1,6 @@
+PROFCOUNTERS expr_eval=0 expr_nodes=0 var_calls=0
+  rhs_pipe=11723 rhs_tank=6168 equil_pipe=12158 equil_tank=6745
+  newton_iters=25851 jac_calls=27474 jac_func_calls=193941
+  ros_calls=576 ros_attempts=2380 ros_accept=1623 ros_reject=757 ros_nfcn=17891
+  fast_calls=1634616 fast_nodes=11137886
+PROF instructions_retired=528264600 cycles=91796582 user_time=523102 sys_time=53705

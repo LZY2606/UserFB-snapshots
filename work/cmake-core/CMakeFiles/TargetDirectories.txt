@@ -1,0 +1,4 @@
+/Users/lzy/pro/UserFB/workspace/C01145/attempts/20261210T044738527831Z/repo/work/cmake-core/CMakeFiles/msxcore.dir
+/Users/lzy/pro/UserFB/workspace/C01145/attempts/20261210T044738527831Z/repo/work/cmake-core/CMakeFiles/msxcore_lib.dir
+/Users/lzy/pro/UserFB/workspace/C01145/attempts/20261210T044738527831Z/repo/work/cmake-core/CMakeFiles/edit_cache.dir
+/Users/lzy/pro/UserFB/workspace/C01145/attempts/20261210T044738527831Z/repo/work/cmake-core/CMakeFiles/rebuild_cache.dir

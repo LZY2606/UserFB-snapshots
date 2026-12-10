@@ -1,0 +1,5 @@
+xcrun: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-BQptHTr3' (errno=Operation not permitted)
+(lldb) target create "/Users/lzy/pro/UserFB/workspace/C01145/attempts/20261210T044738527831Z/repo/work/bench_fast"
+Current executable set to '/Users/lzy/pro/UserFB/workspace/C01145/attempts/20261210T044738527831Z/repo/work/bench_fast' (arm64).
+(lldb) run 0.0001 1.0e-8 1 300
+error: process exited with status -1 (attach failed ((os/kern) invalid address))

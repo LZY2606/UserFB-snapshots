@@ -33,13 +33,15 @@ if(OPENMP_FOUND)
   set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${OpenMP_C_FLAGS}")
   set(OpenMP_C_LIB_NAMES "libomp")
 else(OPENMP_FOUND)
-  message("ERROR: OpenMP could not be found.")
+  message(STATUS "OpenMP not found; building the MSX core single-threaded")
 endif(OPENMP_FOUND)
 
 add_library(msxcore SHARED ${CORE_SOURCES})
 add_library(msxcore_lib STATIC ${CORE_SOURCES})
-target_link_libraries(msxcore OpenMP::OpenMP_C)
-target_link_libraries(msxcore_lib OpenMP::OpenMP_C)
+if(OPENMP_FOUND)
+  target_link_libraries(msxcore OpenMP::OpenMP_C)
+  target_link_libraries(msxcore_lib OpenMP::OpenMP_C)
+endif()
 
 
 target_include_directories(msxcore PUBLIC ${PROJECT_SOURCE_DIR}/include)
