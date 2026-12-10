@@ -20,7 +20,15 @@
 
 /*
  * Sample from a F distribution
+ *
+ * The F ratio of two gamma variates is combined in log space inside
+ * fast_rand_core.hpp (and exponentiated once), which avoids the 0/0 NaNs
+ * and zero-denominator infinities produced by the old chi-square ratio
+ * when both degrees of freedom are far below 1, while preserving the
+ * huge-but-finite tail values.
  */
+
+#include "fast_rand_core.hpp"
 
 //
 // scalar output
@@ -37,12 +45,7 @@ rf_compute(const T df1_par, const T df2_par, rand_engine_t& engine)
         return STLIM<T>::quiet_NaN();
     }
 
-    //
-    
-    const T X = rchisq(df1_par,engine);
-    const T Y = rchisq(df2_par,engine);
-    
-    return( (df2_par / df1_par) * X / Y );
+    return fast_rand::fisher<T>(df1_par, df2_par, engine);
 }
 
 template<typename T1, typename T2, typename TC = common_return_t<T1,T2>>

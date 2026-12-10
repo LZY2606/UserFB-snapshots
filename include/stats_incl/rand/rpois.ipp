@@ -18,9 +18,11 @@
   ##
   ################################################################################*/
 
-/* 
+/*
  * Sample from a Poisson distribution
  */
+
+#include "fast_rand_core.hpp"
 
 //
 // scalar output
@@ -33,10 +35,16 @@ statslib_inline
 T
 rpois_compute(const T rate_par, rand_engine_t& engine)
 {
-    return( !pois_sanity_check(rate_par) ? \
-                STLIM<T>::quiet_NaN() :
-            //
-            qpois(runif(T(0),T(1),engine),rate_par) );
+    if (!pois_sanity_check(rate_par)) {
+        return STLIM<T>::quiet_NaN();
+    }
+
+    // The sanity check accepts +Inf; a Poisson mean must be finite.
+    if (!std::isfinite(rate_par)) {
+        return STLIM<T>::quiet_NaN();
+    }
+
+    return static_cast<T>(fast_rand::poisson<T>(rate_par, engine));
 }
 
 }

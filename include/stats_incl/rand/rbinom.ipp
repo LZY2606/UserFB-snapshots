@@ -20,7 +20,14 @@
 
 /*
  * Sample from a Binomial distribution
+ *
+ * Fast exact sampler in fast_rand_core.hpp: inverse-CDF walk for small
+ * n*p and Algorithm BTPEC for the large mean / large n regime, replacing
+ * the old O(n) Bernoulli loop (which cost hundreds of microseconds at
+ * n = 50000).
  */
+
+#include "fast_rand_core.hpp"
 
 //
 // scalar output
@@ -34,16 +41,11 @@ rbinom(const llint_t n_trials_par, const T prob_par, rand_engine_t& engine)
         return STLIM<T>::quiet_NaN();
     }
 
-    //
-
-    return_t<T> ret = return_t<T>(0);
-
-    for (llint_t i=llint_t(0); i < n_trials_par; ++i)
-    {
-        ret += rbern(prob_par,engine);
-    }
-
-    return ret;
+    // n == 0, p == 0 and p == 1 are degenerate cases handled inside the
+    // core sampler; invalid parameters already returned NaN above.
+    return static_cast<return_t<T>>(
+        fast_rand::binomial<T>(static_cast<long long>(n_trials_par),
+                               prob_par, engine));
 }
 
 template<typename T>

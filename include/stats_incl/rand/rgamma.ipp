@@ -21,7 +21,11 @@
 /*
  * Sample from a Gamma distribution
  * using the Marsaglia and Tsang method
+ *
+ * Robust fast generator (tiny-shape safe) lives in fast_rand_core.hpp.
  */
+
+#include "fast_rand_core.hpp"
 
 //
 // scalar output
@@ -38,41 +42,13 @@ rgamma_compute(const T shape_par, const T scale_par, rand_engine_t& engine)
         return STLIM<T>::quiet_NaN();
     }
 
-    //
-
-    T ret = 0;
-
-    if (shape_par > T(1)) {
-        const T d = shape_par - T(1)/T(3);
-        const T c = (T(1)/T(3)) / std::sqrt(d);
-        T V = 1;
-
-        bool keep_running = true;
-
-        while (keep_running) {
-            T Z = rnorm(T(0),T(1),engine);
-
-            if (Z > -T(1)/c) {
-                V = std::pow(T(1) + c*Z, 3);
-                T U = runif(T(0),T(1),engine);
-
-                T check_2 = T(0.5)*Z*Z + d*(T(1) - V + std::log(V));
-
-                if (std::log(U) < check_2) {
-                    keep_running = false;
-                }
-            }
-        }
-
-        ret = d * V * scale_par;
-    } else {
-        const T U = runif(T(0),T(1),engine);
-        ret = rgamma(T(1) + shape_par, scale_par,engine) * std::pow(U, T(1)/shape_par);
+    // shape == 0 is accepted by the legacy sanity check and is the
+    // degenerate Gamma(0, scale) distribution at zero.
+    if (shape_par == T(0)) {
+        return T(0);
     }
 
-    //
-
-    return ret;
+    return fast_rand::gamma<T>(shape_par, scale_par, engine);
 }
 
 template<typename T1, typename T2, typename TC = common_return_t<T1,T2>>

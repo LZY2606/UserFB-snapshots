@@ -20,7 +20,13 @@
 
 /* 
  * Sample from a Beta distribution
+ *
+ * The gamma-ratio construction is evaluated in log space inside
+ * fast_rand_core.hpp so that very small parameters (e.g. a=b=0.002)
+ * cannot produce 0/0 NaNs.
  */
+
+#include "fast_rand_core.hpp"
 
 //
 // scalar output
@@ -39,10 +45,16 @@ rbeta_compute(const T a_par, const T b_par, rand_engine_t& engine)
 
     //
     
-    const T X = rgamma(a_par,T(1),engine);
-    const T Y = rgamma(b_par,T(1),engine);
-    
-    return X / (X + Y);
+    // Legacy sanity checks allow zero shapes; preserve the resulting
+    // degenerate behavior.  (0,0) is improper and stays NaN.
+    if (a_par == T(0) || b_par == T(0)) {
+        if (a_par == T(0) && b_par == T(0)) {
+            return STLIM<T>::quiet_NaN();
+        }
+        return a_par == T(0) ? T(0) : T(1);
+    }
+
+    return fast_rand::beta<T>(a_par, b_par, engine);
 }
 
 template<typename T1, typename T2, typename TC = common_return_t<T1,T2>>
