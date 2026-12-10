@@ -20,6 +20,18 @@ segment_c.argtypes = (([ctypes.c_double] * 10)
 position_c = intersect_dso.position
 position_c.argtypes = ([ctypes.c_double] * 7) + ([ctypes.POINTER(ctypes.c_double)] * 2)
 
+crossings_batch_c = intersect_dso.crossings_batch
+crossings_batch_c.argtypes = (
+    [ctypes.c_double, ctypes.c_double,
+     ctypes.POINTER(ctypes.c_double), ctypes.c_size_t,
+     ctypes.c_ssize_t, ctypes.c_ssize_t,
+     ctypes.POINTER(ctypes.c_double), ctypes.c_size_t,
+     ctypes.c_ssize_t, ctypes.c_ssize_t]
+    + [ctypes.POINTER(ctypes.c_double)] * 2
+    + [ctypes.POINTER(ctypes.c_int)] * 2
+    + [ctypes.POINTER(ctypes.c_double)] * 2
+)
+
 
 def intersect(lat1, lon1, az1, lat2, lon2, az2):
     dX = ctypes.c_double()
@@ -89,19 +101,24 @@ def crossings(routes_x, routes_y, a=WGS84_A, f=WGS84_F):
     lat = np.full((n, m), np.nan)
     lon = np.full((n, m), np.nan)
 
-    for i in range(n):
-        latX1, lonX1, latX2, lonX2 = X[i]
-        for j in range(m):
-            latY1, lonY1, latY2, lonY2 = Y[j]
-            sx, sy, k, c = segment(latX1, lonX1, latX2, lonX2,
-                                   latY1, lonY1, latY2, lonY2, a, f)
-            dx[i, j] = sx
-            dy[i, j] = sy
-            mode[i, j] = k
-            coinc[i, j] = c
-            if k == 0:
-                lat[i, j], lon[i, j] = position(latX1, lonX1, latX2, lonX2,
-                                                sx, a, f)
+    if n > 0 and m > 0:
+        # Strides in doubles; Fortran-order and strided arrays are passed
+        # through without copying.
+        rstride_x, cstride_x = (s // X.itemsize for s in X.strides)
+        rstride_y, cstride_y = (s // Y.itemsize for s in Y.strides)
+        crossings_batch_c(
+            a, f,
+            X.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+            n, rstride_x, cstride_x,
+            Y.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+            m, rstride_y, cstride_y,
+            dx.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+            dy.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+            mode.ctypes.data_as(ctypes.POINTER(ctypes.c_int)),
+            coinc.ctypes.data_as(ctypes.POINTER(ctypes.c_int)),
+            lat.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+            lon.ctypes.data_as(ctypes.POINTER(ctypes.c_double)),
+        )
 
     return {'dx': dx, 'dy': dy, 'segmode': mode, 'c': coinc,
             'lat': lat, 'lon': lon}
