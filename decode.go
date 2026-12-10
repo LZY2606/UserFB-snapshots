@@ -77,12 +77,25 @@ func Decode(dst, src []byte) ([]byte, error) {
 // format described at
 // https://github.com/google/snappy/blob/master/framing_format.txt
 func NewReader(r io.Reader) *Reader {
-	return &Reader{
-		r:       r,
-		decoded: make([]byte, maxBlockSize),
-		buf:     make([]byte, maxEncodedLenOfMaxBlockSize+checksumSize),
-	}
+	return &Reader{r: r}
 }
+
+// Size thresholds for the Reader's internal buffers.
+const (
+	// maxChunkBufSize is the largest chunk that can be a compressed or
+	// uncompressed data chunk: a full block plus its checksum.
+	maxChunkBufSize = maxEncodedLenOfMaxBlockSize + checksumSize
+
+	// firstChunkBufSize is the initial size of the chunk buffer. Buffers are
+	// grown on demand up to maxChunkBufSize. Small streams are common, so
+	// sizing this for the maximum chunk up front wastes memory.
+	firstChunkBufSize = 64
+
+	// skipBufSize caps the scratch buffer used to discard padding and
+	// reserved skippable chunks. Larger chunks are discarded through
+	// repeated reads instead of being buffered in memory.
+	skipBufSize = 4096
+)
 
 // Reader is an io.Reader that can read Snappy-compressed bytes.
 //
@@ -118,9 +131,73 @@ func (r *Reader) readFull(p []byte, allowEOF bool) (ok bool) {
 	return true
 }
 
+// growBuf returns a slice of r.buf of length n, growing r.buf if necessary.
+// Its capacity never exceeds maxChunkBufSize. The old contents are not
+// preserved: callers only write into the returned slice.
+func (r *Reader) growBuf(n int) []byte {
+	if n <= cap(r.buf) {
+		r.buf = r.buf[:n]
+		return r.buf
+	}
+	size := cap(r.buf)
+	if size < firstChunkBufSize {
+		size = firstChunkBufSize
+	}
+	for size < n {
+		size *= 2
+	}
+	if size > maxChunkBufSize {
+		size = maxChunkBufSize
+	}
+	if size < n {
+		size = n
+	}
+	r.buf = make([]byte, n, size)
+	return r.buf
+}
+
+// growDecoded is growBuf for r.decoded, whose capacity is bounded by
+// maxBlockSize.
+func (r *Reader) growDecoded(n int) []byte {
+	if n <= cap(r.decoded) {
+		r.decoded = r.decoded[:n]
+		return r.decoded
+	}
+	size := cap(r.decoded)
+	if size < firstChunkBufSize {
+		size = firstChunkBufSize
+	}
+	for size < n {
+		size *= 2
+	}
+	if size > maxBlockSize {
+		size = maxBlockSize
+	}
+	if size < n {
+		size = n
+	}
+	r.decoded = make([]byte, n, size)
+	return r.decoded
+}
+
+// discard reads and drops n bytes from the underlying reader.
+func (r *Reader) discard(n int) bool {
+	for n > 0 {
+		m := n
+		if m > skipBufSize {
+			m = skipBufSize
+		}
+		if !r.readFull(r.growBuf(m), false) {
+			return false
+		}
+		n -= m
+	}
+	return true
+}
+
 func (r *Reader) fill() error {
 	for r.i >= r.j {
-		if !r.readFull(r.buf[:4], true) {
+		if !r.readFull(r.growBuf(chunkHeaderSize), true) {
 			return r.err
 		}
 		chunkType := r.buf[0]
@@ -132,7 +209,12 @@ func (r *Reader) fill() error {
 			r.readHeader = true
 		}
 		chunkLen := int(r.buf[1]) | int(r.buf[2])<<8 | int(r.buf[3])<<16
-		if chunkLen > len(r.buf) {
+		skippable := chunkType == chunkTypePadding || (0x80 <= chunkType && chunkType <= 0xfd)
+		if !skippable && chunkLen > maxChunkBufSize {
+			// A compressed or uncompressed data chunk can never be this
+			// long. The framing format also allows padding and reserved
+			// skippable chunks of any length up to 16 MiB-1; those are
+			// handled below without buffering the whole chunk.
 			r.err = ErrUnsupported
 			return r.err
 		}
@@ -146,7 +228,7 @@ func (r *Reader) fill() error {
 				r.err = ErrCorrupt
 				return r.err
 			}
-			buf := r.buf[:chunkLen]
+			buf := r.growBuf(chunkLen)
 			if !r.readFull(buf, false) {
 				return r.err
 			}
@@ -158,10 +240,11 @@ func (r *Reader) fill() error {
 				r.err = err
 				return r.err
 			}
-			if n > len(r.decoded) {
+			if n > maxBlockSize {
 				r.err = ErrCorrupt
 				return r.err
 			}
+			r.growDecoded(n)
 			if _, err := Decode(r.decoded, buf); err != nil {
 				r.err = err
 				return r.err
@@ -179,18 +262,18 @@ func (r *Reader) fill() error {
 				r.err = ErrCorrupt
 				return r.err
 			}
-			buf := r.buf[:checksumSize]
+			buf := r.growBuf(checksumSize)
 			if !r.readFull(buf, false) {
 				return r.err
 			}
 			checksum := uint32(buf[0]) | uint32(buf[1])<<8 | uint32(buf[2])<<16 | uint32(buf[3])<<24
 			// Read directly into r.decoded instead of via r.buf.
 			n := chunkLen - checksumSize
-			if n > len(r.decoded) {
+			if n > maxBlockSize {
 				r.err = ErrCorrupt
 				return r.err
 			}
-			if !r.readFull(r.decoded[:n], false) {
+			if !r.readFull(r.growDecoded(n), false) {
 				return r.err
 			}
 			if crc(r.decoded[:n]) != checksum {
@@ -206,7 +289,7 @@ func (r *Reader) fill() error {
 				r.err = ErrCorrupt
 				return r.err
 			}
-			if !r.readFull(r.buf[:len(magicBody)], false) {
+			if !r.readFull(r.growBuf(len(magicBody)), false) {
 				return r.err
 			}
 			for i := 0; i < len(magicBody); i++ {
@@ -225,7 +308,7 @@ func (r *Reader) fill() error {
 		}
 		// Section 4.4 Padding (chunk type 0xfe).
 		// Section 4.6. Reserved skippable chunks (chunk types 0x80-0xfd).
-		if !r.readFull(r.buf[:chunkLen], false) {
+		if !r.discard(chunkLen) {
 			return r.err
 		}
 	}
