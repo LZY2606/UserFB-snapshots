@@ -48,6 +48,7 @@
 #include "tools.h"
 #include "gravity.h"
 #include "integrator_bs.h"
+#include "integrator_ias15.h"
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
 #include <emscripten/html5.h>
@@ -283,7 +284,7 @@ static int error_message_waiting(struct reb_simulation* const r){
 }
 
 
-static int reb_check_exit(struct reb_simulation* const r, const double tmax, double* last_full_dt){
+static int reb_check_exit(struct reb_simulation* const r, const double tmax, double* last_full_dt, const int dense){
     if(r->status <= REB_STATUS_SINGLE_STEP){
         if(r->status == REB_STATUS_SINGLE_STEP){
             r->status = REB_STATUS_PAUSED;
@@ -312,7 +313,17 @@ static int reb_check_exit(struct reb_simulation* const r, const double tmax, dou
     }else if(tmax!=INFINITY){
         if(r->exact_finish_time==1){
             if ((r->t+r->dt)*dtsign>=tmax*dtsign){  // Next step would overshoot
-                if (r->t==tmax){
+                if (dense){
+                    // Dense output: allow a step to overshoot tmax. The
+                    // requested time is then hit by interpolation inside that
+                    // step (see reb_simulation_integrate_raw()). This avoids
+                    // shrinking the timestep for every single output time.
+                    if (r->t*dtsign>=tmax*dtsign){
+                        r->status = REB_STATUS_SUCCESS; // Step has passed tmax.
+                    }else if (r->status == REB_STATUS_LAST_STEP){
+                        r->status = REB_STATUS_RUNNING;
+                    }
+                }else if (r->t==tmax){
                     r->status = REB_STATUS_SUCCESS;
                 }else if(r->status == REB_STATUS_LAST_STEP){
                     double tscale = 1e-12*fabs(tmax);   // Find order of magnitude for time
@@ -369,14 +380,25 @@ static void* reb_simulation_integrate_raw(void* args){
     signal(SIGINT, reb_sigint_handler);
     struct reb_thread_info* thread_info = (struct reb_thread_info*)args;
     struct reb_simulation* const r = thread_info->r;
+    const double tmax = thread_info->tmax;
 
-    if (thread_info->tmax != r->t){
-        int dt_sign = (thread_info->tmax > r->t) ? 1.0 : -1.0; // determine integration direction
+    // IAS15 can evaluate its solution polynomial at any time inside the last
+    // successful timestep (dense output). When enabled, a step may overshoot
+    // the requested time, and the state at the requested time is obtained by
+    // interpolation. This makes sampling at many output times as cheap as a
+    // single integration to the end. Other integrators are unaffected.
+    const int dense = reb_integrator_ias15_dense_eligible(r);
+    reb_integrator_ias15_dense_set_track(r, dense);
+
+    if (tmax != r->t){
+        int dt_sign = (tmax > r->t) ? 1.0 : -1.0; // determine integration direction
         r->dt = copysign(r->dt, dt_sign);
     }
 
     double last_full_dt = r->dt; // need to store r->dt in case timestep gets artificially shrunk to meet exact_finish_time=1
-    r->dt_last_done = 0.; // Reset in case first timestep attempt will fail
+    if (!dense){
+        r->dt_last_done = 0.; // Reset in case first timestep attempt will fail
+    }
 
     if (r->testparticle_hidewarnings==0 && reb_particle_check_testparticles(r)){
         reb_simulation_warning(r,"At least one test particle (type 0) has finite mass. This might lead to unexpected behaviour. Set testparticle_hidewarnings=1 to hide this warning.");
@@ -385,10 +407,19 @@ static void* reb_simulation_integrate_raw(void* args){
         r->status = REB_STATUS_RUNNING;
     }
     run_heartbeat(r);
+    // If the simulation already ended inside a recorded step (dense output)
+    // then a request for a time inside that step is served without stepping.
+    int already_there = 0;
+    if (dense && r->status<0){
+        already_there = reb_integrator_ias15_dense_prepare(r, tmax);
+        if (already_there){
+            r->status = REB_STATUS_SUCCESS;
+        }
+    }
 #ifdef __EMSCRIPTEN__
     double t0 = emscripten_performance_now();
 #endif
-    while(reb_check_exit(r,thread_info->tmax,&last_full_dt)<0){
+    while(!already_there && reb_check_exit(r,tmax,&last_full_dt,dense)<0){
 #ifdef __EMSCRIPTEN__
         double t1 = emscripten_performance_now();
         if (t1-t0>1000./120.){ // max framerate 120Hz
@@ -423,10 +454,23 @@ static void* reb_simulation_integrate_raw(void* args){
         }
 #endif //SERVER
         if (r->simulationarchive_filename){ reb_simulationarchive_heartbeat(r);}
-        reb_simulation_step(r); 
+        // Dense output: if the previous call left the particle array at an
+        // interpolated sample, restore the exact end-of-step state before
+        // continuing (the integrator's internal state corresponds to it).
+        if (dense){
+            reb_integrator_ias15_dense_restore(r);
+        }
+        reb_simulation_step(r);
         run_heartbeat(r);
         if (reb_sigint){
             r->status = REB_STATUS_SIGINT;
+        }
+        // Dense output: if tmax lies inside the step that was just taken,
+        // evaluate the solution there and finish without further steps.
+        if (dense && r->status<0 && r->status!=REB_STATUS_PAUSED && r->status!=REB_STATUS_SCREENSHOT){
+            if (reb_integrator_ias15_dense_try_interpolate(r, tmax)){
+                r->status = REB_STATUS_SUCCESS;
+            }
         }
 #ifdef OPENGL
         if (r->display_data){
@@ -448,8 +492,8 @@ static void* reb_simulation_integrate_raw(void* args){
         }
     }
     reb_simulation_synchronize(r);
-    if(r->exact_finish_time==1){ // if finish_time = 1, r->dt could have been shrunk, so set to the last full timestep
-        r->dt = last_full_dt; 
+    if(r->exact_finish_time==1 && !dense){ // if finish_time = 1, r->dt could have been shrunk, so set to the last full timestep
+        r->dt = last_full_dt;
     }
     if (r->simulationarchive_filename){ reb_simulationarchive_heartbeat(r);}
 
@@ -501,6 +545,10 @@ enum REB_STATUS reb_simulation_steps(struct reb_simulation* const r, size_t N_st
     run_heartbeat(r);
     for (size_t i=0;i<N_steps && r->status<0;i++){
         if (r->simulationarchive_filename){ reb_simulationarchive_heartbeat(r);}
+        // If a previous reb_simulation_integrate() left the particle array at
+        // an interpolated sample, restore the exact end-of-step state before
+        // taking further steps (dense output is internal to IAS15).
+        reb_integrator_ias15_dense_restore(r);
         reb_simulation_step(r);
         run_heartbeat(r);
     }

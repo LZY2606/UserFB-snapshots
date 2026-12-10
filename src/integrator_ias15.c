@@ -147,6 +147,14 @@ void reb_integrator_ias15_free(void* p){
     free(ias15->csx);
     free(ias15->csv);
     free(ias15->csa0);
+    free(ias15->dopt_x0);
+    free(ias15->dopt_v0);
+    free(ias15->dopt_a0);
+    free(ias15->dopt_b);
+    free(ias15->dopt_end_x);
+    free(ias15->dopt_end_v);
+    free(ias15->dopt_sample_x);
+    free(ias15->dopt_sample_v);
     free(ias15);
 }
 
@@ -263,6 +271,17 @@ static void reb_integrator_ias15_alloc(struct reb_simulation* r, struct reb_inte
         ias15->csx= realloc(ias15->csx, sizeof(double)*N3);
         ias15->csv= realloc(ias15->csv, sizeof(double)*N3);
         ias15->csa0 = realloc(ias15->csa0,sizeof(double)*N3);
+        // Dense output storage (internal use only).
+        ias15->dopt_x0 = realloc(ias15->dopt_x0, sizeof(double)*N3);
+        ias15->dopt_v0 = realloc(ias15->dopt_v0, sizeof(double)*N3);
+        ias15->dopt_a0 = realloc(ias15->dopt_a0, sizeof(double)*N3);
+        ias15->dopt_end_x = realloc(ias15->dopt_end_x, sizeof(double)*N3);
+        ias15->dopt_end_v = realloc(ias15->dopt_end_v, sizeof(double)*N3);
+        ias15->dopt_sample_x = realloc(ias15->dopt_sample_x, sizeof(double)*N3);
+        ias15->dopt_sample_v = realloc(ias15->dopt_sample_v, sizeof(double)*N3);
+        ias15->dopt_b = realloc(ias15->dopt_b, sizeof(double)*N3*7);
+        ias15->dopt_valid = 0;
+        ias15->dopt_sampled = 0;
         double* REB_RESTRICT const csx = ias15->csx; 
         double* REB_RESTRICT const csv = ias15->csv; 
         for (size_t i=0;i<N3;i++){
@@ -272,6 +291,309 @@ static void reb_integrator_ias15_alloc(struct reb_simulation* r, struct reb_inte
         }
         ias15->N_allocated = N3;
     }
+}
+
+// Dense output (internal use only)
+//
+// The IAS15 predictor-corrector loop computes a 7th order polynomial in time
+// for the acceleration (the b coefficients) over each timestep. Integrating
+// that polynomial once yields an 8th order polynomial for the velocity and
+// twice a 9th order polynomial for the position. We can therefore evaluate the
+// state at any time inside the last successful timestep at essentially no
+// cost. This avoids shrinking the timestep (and redoing the whole
+// predictor-corrector loop) just to land exactly on an output time. The step
+// size is then only constrained by the dynamics of the system, not by the
+// sampling cadence.
+
+// A dense output snapshot is only usable if the particle arrays are not
+// reinterpreted or modified after the integrator step (no map, no variational
+// particles, no collisions, no boundary wrapping, no MEGNO, no ODEs, no user
+// callbacks that modify particles between steps) and if the integrator is
+// adaptive (with a fixed timestep there is nothing to gain).
+int reb_integrator_ias15_dense_eligible(struct reb_simulation* r){
+    if (!r) return 0;
+    if (r->integrator.callbacks.step != reb_integrator_ias15_step) return 0;
+    if (!r->integrator.state) return 0;
+    if (r->N==0) return 0;
+    if (r->exact_finish_time!=1) return 0; // only when the requested time must be hit exactly
+    if (r->map) return 0;
+    if (r->N_var) return 0;
+    if (r->N_odes) return 0;
+    if (r->calculate_megno) return 0;
+    if (r->pre_timestep_modifications || r->post_timestep_modifications) return 0;
+    if (r->collision != REB_COLLISION_NONE) return 0;
+    if (r->boundary != REB_BOUNDARY_NONE) return 0;
+    // A Simulationarchive snapshot is taken from the in-memory particle array,
+    // which may be an interpolated sample whose integrator state corresponds to
+    // the end of the last step. Keep the two consistent by only using dense
+    // output when no automatic archiving is active.
+    if (r->simulationarchive_filename && (r->simulationarchive_auto_interval!=0.
+            || r->simulationarchive_auto_walltime!=0.
+            || r->simulationarchive_auto_step!=0)) return 0;
+    const struct reb_integrator_ias15_state* ias15 = r->integrator.state;
+    if (ias15->epsilon <= 0.) return 0;
+    return 1;
+}
+
+void reb_integrator_ias15_dense_set_track(struct reb_simulation* r, int on){
+    if (!r || !r->integrator.state) return;
+    if (r->integrator.callbacks.step != reb_integrator_ias15_step) return;
+    struct reb_integrator_ias15_state* ias15 = r->integrator.state;
+    if (ias15->dopt_track != on){
+        ias15->dopt_valid = 0;
+        ias15->dopt_sampled = 0;
+        ias15->dopt_track = on;
+    }
+}
+
+void reb_integrator_ias15_dense_invalidate(struct reb_simulation* r){
+    if (!r || !r->integrator.state) return;
+    if (r->integrator.callbacks.step != reb_integrator_ias15_step) return;
+    struct reb_integrator_ias15_state* ias15 = r->integrator.state;
+    ias15->dopt_valid = 0;
+    ias15->dopt_sampled = 0;
+}
+
+// Computes the position and velocity offsets relative to the beginning of the
+// step at a fraction tau of the timestep. This is the same polynomial that the
+// final update at the end of reb_integrator_ias15_step_try() evaluates at
+// tau=1:
+//   v(tau) = v0 + dt*(a0*tau + sum_k b_k*tau^(k+2)/(k+2))
+//   x(tau) = x0 + dt*v0*tau + dt^2*(a0*tau^2/2 + sum_k b_k*tau^(k+3)/((k+2)(k+3)))
+// The returned values are the offsets (x - x0, v - v0).
+static void reb_integrator_ias15_dense_eval(const struct reb_dpconst7 b, const double* v0, const double* a0, size_t N3, double dt, double tau, double* x, double* v){
+    for (size_t k=0;k<N3;++k){
+        // s_k = b_k*tau^k;  v - v0 = dt*(a0*tau + sum_k s_k*tau^2/(k+2))
+        //                  = dt*tau*(a0 + sum_k s_k*tau/(k+2))
+        double qv = b.p6[k]/8.;
+        qv = qv*tau + b.p5[k]/7.;
+        qv = qv*tau + b.p4[k]/6.;
+        qv = qv*tau + b.p3[k]/5.;
+        qv = qv*tau + b.p2[k]/4.;
+        qv = qv*tau + b.p1[k]/3.;
+        qv = qv*tau + b.p0[k]/2.;
+        v[k] = dt*tau*(a0[k] + tau*qv);
+
+        // x - x0 = dt*v0*tau + dt^2*(a0*tau^2/2 + sum_k s_k*tau^3/((k+2)(k+3)))
+        double qx = b.p6[k]/72.;
+        qx = qx*tau + b.p5[k]/56.;
+        qx = qx*tau + b.p4[k]/42.;
+        qx = qx*tau + b.p3[k]/30.;
+        qx = qx*tau + b.p2[k]/20.;
+        qx = qx*tau + b.p1[k]/12.;
+        qx = qx*tau + b.p0[k]/6.;
+        x[k] = dt*v0[k]*tau + dt*dt*tau*tau*(a0[k]/2. + tau*qx);
+    }
+}
+
+// Saves the starting state and polynomial of the successful step. Called from
+// reb_integrator_ias15_step_try() right after the b coefficients are final and
+// before x0/v0 are advanced and before b is overwritten by the next-step
+// prediction. The exact endpoint is filled in by
+// reb_integrator_ias15_dense_snapshot_finalize() once the state has been
+// written back to the particle array.
+static void reb_integrator_ias15_dense_snapshot(struct reb_simulation* r, struct reb_integrator_ias15_state* ias15, const double* x0, const double* v0, const double* a0, size_t N3, size_t N, double t0, double dt){
+    if (!ias15->dopt_track) return;
+    ias15->dopt_N = N;
+    ias15->dopt_N_var = 0;
+    ias15->dopt_map = r->map;
+    ias15->dopt_particles = r->particles;
+    ias15->dopt_t0 = t0;
+    ias15->dopt_t_end = t0 + dt;
+    ias15->dopt_dt = dt;
+    // The particle state is written from x0 and v0 (see the final update
+    // below), so interpolate from the same raw values.
+    for (size_t k=0;k<N3;++k){
+        ias15->dopt_x0[k] = x0[k];
+        ias15->dopt_v0[k] = v0[k];
+    }
+    memcpy(ias15->dopt_a0, a0, sizeof(double)*N3);
+    memcpy(ias15->dopt_b, ias15->b, sizeof(double)*N3*7);
+    ias15->dopt_valid = 1;
+    ias15->dopt_sampled = 0;
+    ias15->dopt_returned_t = ias15->dopt_t_end;
+}
+
+static void reb_integrator_ias15_dense_snapshot_finalize(struct reb_integrator_ias15_state* ias15, const double* x0, const double* v0, size_t N3){
+    if (!ias15->dopt_track || !ias15->dopt_valid) return;
+    for (size_t k=0;k<N3;++k){
+        ias15->dopt_end_x[k] = x0[k];
+        ias15->dopt_end_v[k] = v0[k];
+    }
+}
+
+// Returns 1 if the particle array still holds the interpolated sample we
+// wrote (i.e. the user did not modify the particles in between).
+static int reb_integrator_ias15_dense_sample_intact(struct reb_simulation* r, struct reb_integrator_ias15_state* ias15){
+    for (size_t k=0;k<ias15->dopt_N;++k){
+        const struct reb_particle* p = &r->particles[k];
+        if (p->x  != ias15->dopt_sample_x[3*k+0]) return 0;
+        if (p->y  != ias15->dopt_sample_x[3*k+1]) return 0;
+        if (p->z  != ias15->dopt_sample_x[3*k+2]) return 0;
+        if (p->vx != ias15->dopt_sample_v[3*k+0]) return 0;
+        if (p->vy != ias15->dopt_sample_v[3*k+1]) return 0;
+        if (p->vz != ias15->dopt_sample_v[3*k+2]) return 0;
+    }
+    return 1;
+}
+
+// Discards the stored dense output and cold-starts the predictor-corrector
+// scheme from the current particle state (used when the user has modified the
+// particles or the time between calls).
+static void reb_integrator_ias15_dense_cold_start(struct reb_simulation* r, struct reb_integrator_ias15_state* ias15){
+    const size_t N3 = 3*(ias15->dopt_N+ias15->dopt_N_var);
+    ias15->dopt_valid = 0;
+    ias15->dopt_sampled = 0;
+    memset(ias15->b, 0, sizeof(double)*N3*7);
+    memset(ias15->e, 0, sizeof(double)*N3*7);
+    memset(ias15->csb, 0, sizeof(double)*N3*7);
+    memset(ias15->br, 0, sizeof(double)*N3*7);
+    memset(ias15->er, 0, sizeof(double)*N3*7);
+    r->dt_last_done = 0.;
+}
+
+// Restores the exact end-of-step state if the particle array currently holds an
+// interpolated sample. Returns 1 on success. Returns 0 if the sample was
+// modified by the user; in that case the particle state is left untouched and
+// the integrator is reset so that a fresh step starts from the current state.
+int reb_integrator_ias15_dense_restore(struct reb_simulation* r){
+    if (!r || !r->integrator.state) return 0;
+    struct reb_integrator_ias15_state* ias15 = r->integrator.state;
+    if (!ias15->dopt_valid) return 0;
+    if (ias15->dopt_map != r->map || ias15->dopt_particles != r->particles) return 0;
+    if (ias15->dopt_N != r->N || ias15->dopt_N_var != r->N_var) return 0;
+    if (!ias15->dopt_sampled){
+        if (r->t == ias15->dopt_t_end && r->N == ias15->dopt_N) return 1;
+        // The time or particles were changed between calls. The stored
+        // polynomial no longer applies to the current state; cold-start.
+        reb_integrator_ias15_dense_cold_start(r, ias15);
+        return 0;
+    }
+    if (r->t != ias15->dopt_returned_t){
+        // Time changed between calls. Cold-start from the current state.
+        reb_integrator_ias15_dense_cold_start(r, ias15);
+        return 0;
+    }
+    if (!reb_integrator_ias15_dense_sample_intact(r, ias15)){
+        // User modified the particles. Treat the current state as a fresh start.
+        reb_integrator_ias15_dense_cold_start(r, ias15);
+        return 0;
+    }
+    for (size_t k=0;k<ias15->dopt_N;++k){
+        struct reb_particle* p = &r->particles[k];
+        p->x  = ias15->dopt_end_x[3*k+0];
+        p->y  = ias15->dopt_end_x[3*k+1];
+        p->z  = ias15->dopt_end_x[3*k+2];
+        p->vx = ias15->dopt_end_v[3*k+0];
+        p->vy = ias15->dopt_end_v[3*k+1];
+        p->vz = ias15->dopt_end_v[3*k+2];
+    }
+    r->t = ias15->dopt_t_end;
+    r->is_synchronized = 1;
+    ias15->dopt_sampled = 0;
+    ias15->dopt_returned_t = r->t;
+    return 1;
+}
+
+// Writes the interpolated state at tmax into the particle array.
+static void reb_integrator_ias15_dense_apply(struct reb_simulation* r, struct reb_integrator_ias15_state* ias15, double tmax){
+    const size_t N3 = 3*(ias15->dopt_N+ias15->dopt_N_var);
+    const double tau = (tmax - ias15->dopt_t0)/ias15->dopt_dt;
+    for (size_t k=0;k<ias15->dopt_N;++k){
+        // Build a view of the seven b coefficient arrays offset to particle k.
+        const struct reb_dpconst7 b = {
+            .p0 = ias15->dopt_b + 0*N3 + 3*k,
+            .p1 = ias15->dopt_b + 1*N3 + 3*k,
+            .p2 = ias15->dopt_b + 2*N3 + 3*k,
+            .p3 = ias15->dopt_b + 3*N3 + 3*k,
+            .p4 = ias15->dopt_b + 4*N3 + 3*k,
+            .p5 = ias15->dopt_b + 5*N3 + 3*k,
+            .p6 = ias15->dopt_b + 6*N3 + 3*k,
+        };
+        double xv[3], vv[3];
+        reb_integrator_ias15_dense_eval(b, ias15->dopt_v0+3*k, ias15->dopt_a0+3*k, 3, ias15->dopt_dt, tau, xv, vv);
+        struct reb_particle* p = &r->particles[k];
+        p->x  = ias15->dopt_x0[3*k+0] + xv[0];
+        p->y  = ias15->dopt_x0[3*k+1] + xv[1];
+        p->z  = ias15->dopt_x0[3*k+2] + xv[2];
+        p->vx = ias15->dopt_v0[3*k+0] + vv[0];
+        p->vy = ias15->dopt_v0[3*k+1] + vv[1];
+        p->vz = ias15->dopt_v0[3*k+2] + vv[2];
+        ias15->dopt_sample_x[3*k+0] = p->x;
+        ias15->dopt_sample_x[3*k+1] = p->y;
+        ias15->dopt_sample_x[3*k+2] = p->z;
+        ias15->dopt_sample_v[3*k+0] = p->vx;
+        ias15->dopt_sample_v[3*k+1] = p->vy;
+        ias15->dopt_sample_v[3*k+2] = p->vz;
+    }
+    ias15->dopt_sampled = 1;
+    ias15->dopt_returned_t = tmax;
+    r->t = tmax;
+    r->is_synchronized = 1;
+}
+
+// Checks whether tmax lies within the recorded step (inclusive) in either
+// direction.
+static int reb_integrator_ias15_dense_in_step(struct reb_integrator_ias15_state* ias15, double tmax){
+    if (ias15->dopt_dt>0.){
+        return (tmax>=ias15->dopt_t0 && tmax<=ias15->dopt_t_end);
+    }else{
+        return (tmax<=ias15->dopt_t0 && tmax>=ias15->dopt_t_end);
+    }
+}
+
+// Prepares the state for an integration towards tmax. Returns 1 if the request
+// is already satisfied (state and time set, no stepping needed).
+int reb_integrator_ias15_dense_prepare(struct reb_simulation* r, double tmax){
+    if (!r || !r->integrator.state) return 0;
+    struct reb_integrator_ias15_state* ias15 = r->integrator.state;
+    if (!ias15->dopt_track) return 0;
+    if (tmax == r->t) return 1;
+    if (!ias15->dopt_valid) return 0;
+    if (ias15->dopt_map != r->map || ias15->dopt_particles != r->particles) return 0;
+    if (ias15->dopt_N != r->N || ias15->dopt_N_var != r->N_var) return 0;
+    if (ias15->dopt_sampled){
+        if (r->t != ias15->dopt_returned_t) return 0;
+        if (!reb_integrator_ias15_dense_sample_intact(r, ias15)){
+            reb_integrator_ias15_dense_restore(r); // resets to fresh start
+            return 0;
+        }
+        if (reb_integrator_ias15_dense_in_step(ias15, tmax)){
+            if (tmax == ias15->dopt_t_end){
+                // Exact endpoint: restore it bit-identically.
+                reb_integrator_ias15_dense_restore(r);
+            }else{
+                reb_integrator_ias15_dense_apply(r, ias15, tmax);
+            }
+            return 1;
+        }
+        // Target lies outside the recorded step: continue from the exact end.
+        reb_integrator_ias15_dense_restore(r);
+        return 0;
+    }
+    // Not currently sampled: the state is the exact end of the recorded step.
+    if (r->t == ias15->dopt_t_end && reb_integrator_ias15_dense_in_step(ias15, tmax)){
+        if (tmax == ias15->dopt_t_end) return 1;
+        reb_integrator_ias15_dense_apply(r, ias15, tmax);
+        return 1;
+    }
+    return 0;
+}
+
+// Called right after a successful timestep. If tmax lies inside the step that
+// was just taken, interpolate and return 1. Otherwise return 0.
+int reb_integrator_ias15_dense_try_interpolate(struct reb_simulation* r, double tmax){
+    if (!r || !r->integrator.state) return 0;
+    struct reb_integrator_ias15_state* ias15 = r->integrator.state;
+    if (!ias15->dopt_track || !ias15->dopt_valid) return 0;
+    if (ias15->dopt_map != r->map || ias15->dopt_particles != r->particles) return 0;
+    if (ias15->dopt_N != r->N || ias15->dopt_N_var != r->N_var) return 0;
+    if (ias15->dopt_dt==0.) return 0;
+    if (!reb_integrator_ias15_dense_in_step(ias15, tmax)) return 0;
+    if (tmax == ias15->dopt_t_end) return 0; // exact endpoint already there
+    ias15->dopt_sampled = 0;
+    reb_integrator_ias15_dense_apply(r, ias15, tmax);
+    return 1;
 }
 
 // Tries to do one actual timestep.
@@ -752,6 +1074,9 @@ static int reb_integrator_ias15_step_try(struct reb_simulation* r, struct reb_in
         r->dt = dt_new;
     }
 
+    // Save the dense-output polynomial before x0/v0 and b are modified.
+    reb_integrator_ias15_dense_snapshot(r, ias15, x0, v0, a0, N3, N, t_beginning, dt_done);
+
     // Find new position and velocity values at end of the sequence
     for(size_t k=0;k<N3;++k) {
         // Note: dt_done*dt_done is not precalculated to avoid 
@@ -804,8 +1129,9 @@ static int reb_integrator_ias15_step_try(struct reb_simulation* r, struct reb_in
         particles_var[mk].vy = v0[3*k+1];
         particles_var[mk].vz = v0[3*k+2];
     }
-    copybuffers(e,er,N3);       
-    copybuffers(b,br,N3);       
+    reb_integrator_ias15_dense_snapshot_finalize(ias15, x0, v0, N3);
+    copybuffers(e,er,N3);
+    copybuffers(b,br,N3);
     double ratio = r->dt/dt_done;
     predict_next_step(ratio, N3, e, b, e, b);
     return 1; // Success.
