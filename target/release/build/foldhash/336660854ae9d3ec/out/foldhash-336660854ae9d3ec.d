@@ -1,0 +1,10 @@
+/Users/lzy/pro/UserFB/workspace/C01076/attempts/20261210T044736172799Z/repo/target/release/build/foldhash/336660854ae9d3ec/out/foldhash-336660854ae9d3ec.d: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/foldhash-0.1.5/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/foldhash-0.1.5/src/fast.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/foldhash-0.1.5/src/quality.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/foldhash-0.1.5/src/seed.rs
+
+/Users/lzy/pro/UserFB/workspace/C01076/attempts/20261210T044736172799Z/repo/target/release/build/foldhash/336660854ae9d3ec/out/libfoldhash-336660854ae9d3ec.rlib: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/foldhash-0.1.5/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/foldhash-0.1.5/src/fast.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/foldhash-0.1.5/src/quality.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/foldhash-0.1.5/src/seed.rs
+
+/Users/lzy/pro/UserFB/workspace/C01076/attempts/20261210T044736172799Z/repo/target/release/build/foldhash/336660854ae9d3ec/out/libfoldhash-336660854ae9d3ec.rmeta: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/foldhash-0.1.5/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/foldhash-0.1.5/src/fast.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/foldhash-0.1.5/src/quality.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/foldhash-0.1.5/src/seed.rs
+
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/foldhash-0.1.5/src/lib.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/foldhash-0.1.5/src/fast.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/foldhash-0.1.5/src/quality.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/foldhash-0.1.5/src/seed.rs:

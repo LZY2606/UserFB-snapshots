@@ -13,9 +13,9 @@
 //! dominates **C** and **C** dominates **B**.
 
 use alloc::{vec, vec::Vec};
-use core::{cmp::Ordering, hash::Hash};
+use core::{cmp::Ordering, hash::Hash, slice};
 
-use hashbrown::{hash_map::Iter, HashMap, HashSet};
+use hashbrown::HashMap;
 
 use crate::visit::{DfsPostOrder, GraphBase, IntoNeighbors, Visitable, Walker};
 
@@ -26,7 +26,19 @@ where
     N: Copy + Eq + Hash,
 {
     root: N,
-    dominators: HashMap<N, N>,
+    /// All nodes reachable from `root`, in DFS post-order. `nodes[0]` is the
+    /// first node finished by the depth-first search and `nodes[len - 1]` is
+    /// the root.
+    nodes: Vec<N>,
+    /// For each entry in `nodes`, the index of its immediate dominator in
+    /// `nodes`. The root's immediate dominator is itself.
+    idom_idx: Vec<usize>,
+    /// Maps a node reachable from the root to its index in `nodes`.
+    node_to_idx: HashMap<N, usize>,
+    /// The dominator tree's children, flattened: the children of
+    /// `nodes[i]` are `children[child_start[i]..child_start[i + 1]]`.
+    child_start: Vec<usize>,
+    children: Vec<N>,
 }
 
 impl<N> Dominators<N>
@@ -46,7 +58,9 @@ where
         if node == self.root {
             None
         } else {
-            self.dominators.get(&node).cloned()
+            self.node_to_idx
+                .get(&node)
+                .map(|&idx| self.nodes[self.idom_idx[idx]])
         }
     }
 
@@ -55,10 +69,17 @@ where
     /// If the given node is not reachable from the root, then `None` is
     /// returned.
     pub fn strict_dominators(&self, node: N) -> Option<DominatorsIter<'_, N>> {
-        if self.dominators.contains_key(&node) {
+        if let Some(&idx) = self.node_to_idx.get(&node) {
+            // The root has no strict dominators; every other reachable node
+            // starts at its immediate dominator.
+            let next = if node == self.root {
+                None
+            } else {
+                Some(self.idom_idx[idx])
+            };
             Some(DominatorsIter {
                 dominators: self,
-                node: self.immediate_dominator(node),
+                next,
             })
         } else {
             None
@@ -71,10 +92,10 @@ where
     /// If the given node is not reachable from the root, then `None` is
     /// returned.
     pub fn dominators(&self, node: N) -> Option<DominatorsIter<'_, N>> {
-        if self.dominators.contains_key(&node) {
+        if let Some(&idx) = self.node_to_idx.get(&node) {
             Some(DominatorsIter {
                 dominators: self,
-                node: Some(node),
+                next: Some(idx),
             })
         } else {
             None
@@ -84,9 +105,12 @@ where
     /// Iterate over all nodes immediately dominated by the given node (not
     /// including the given node itself).
     pub fn immediately_dominated_by(&self, node: N) -> DominatedByIter<'_, N> {
+        let (start, end) = match self.node_to_idx.get(&node) {
+            Some(&idx) => (self.child_start[idx], self.child_start[idx + 1]),
+            None => (0, 0),
+        };
         DominatedByIter {
-            iter: self.dominators.iter(),
-            node,
+            iter: self.children[start..end].iter(),
         }
     }
 }
@@ -98,7 +122,8 @@ where
     N: 'a + Copy + Eq + Hash,
 {
     dominators: &'a Dominators<N>,
-    node: Option<N>,
+    /// Index in `dominators.nodes` of the node to yield next, if any.
+    next: Option<usize>,
 }
 
 impl<'a, N> Iterator for DominatorsIter<'a, N>
@@ -108,11 +133,16 @@ where
     type Item = N;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let next = self.node.take();
-        if let Some(next) = next {
-            self.node = self.dominators.immediate_dominator(next);
-        }
-        next
+        let idx = self.next?;
+        let node = self.dominators.nodes[idx];
+        // The root's immediate dominator is itself; stop after yielding it.
+        let idom_idx = self.dominators.idom_idx[idx];
+        self.next = if idom_idx == idx { None } else { Some(idom_idx) };
+        Some(node)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (0, self.next.map(|_| self.dominators.nodes.len()))
     }
 }
 
@@ -122,8 +152,7 @@ pub struct DominatedByIter<'a, N>
 where
     N: 'a + Copy + Eq + Hash,
 {
-    iter: Iter<'a, N, N>,
-    node: N,
+    iter: slice::Iter<'a, N>,
 }
 
 impl<'a, N> Iterator for DominatedByIter<'a, N>
@@ -133,18 +162,10 @@ where
     type Item = N;
 
     fn next(&mut self) -> Option<Self::Item> {
-        for (dominator, dominated) in self.iter.by_ref() {
-            // The root node dominates itself, but it should not be included in
-            // the results.
-            if dominated == &self.node && dominated != dominator {
-                return Some(*dominator);
-            }
-        }
-        None
+        self.iter.next().copied()
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let (_, upper) = self.iter.size_hint();
-        (0, upper)
+        self.iter.size_hint()
     }
 }
 
@@ -180,7 +201,11 @@ where
     G: IntoNeighbors + Visitable,
     <G as GraphBase>::NodeId: Eq + Hash,
 {
-    let (post_order, predecessor_sets) = simple_fast_post_order(graph, root);
+    // Nodes reachable from the root, in DFS post-order.
+    let mut post_order = vec![];
+    for node in DfsPostOrder::new(graph, root).iter(graph) {
+        post_order.push(node);
+    }
     let length = post_order.len();
     debug_assert!(length > 0);
     debug_assert!(post_order.last() == Some(&root));
@@ -191,16 +216,39 @@ where
     // convert our data structures to play along first.
 
     // Maps a node to its index into `post_order`.
-    let node_to_post_order_idx: HashMap<_, _> = post_order
-        .iter()
-        .enumerate()
-        .map(|(idx, &node)| (node, idx))
-        .collect();
+    let mut node_to_post_order_idx = HashMap::with_capacity(length);
+    for (idx, &node) in post_order.iter().enumerate() {
+        node_to_post_order_idx.insert(node, idx);
+    }
 
-    // Maps a node's `post_order` index to its set of predecessors's indices
-    // into `post_order` (as a vec).
-    let idx_to_predecessor_vec =
-        predecessor_sets_to_idx_vecs(&post_order, &node_to_post_order_idx, predecessor_sets);
+    // Predecessors of each node, restricted to reachable nodes, laid out in a
+    // single allocation: the predecessors of `post_order[i]` are
+    // `predecessors[pred_start[i]..pred_start[i + 1]]`.
+    //
+    // Collecting them in this flat form avoids allocating one set/vector per
+    // node, which used to dominate the allocation count.
+    let mut pred_start = vec![0usize; length + 1];
+    for &node in post_order.iter() {
+        for successor in graph.neighbors(node) {
+            if let Some(&succ_idx) = node_to_post_order_idx.get(&successor) {
+                pred_start[succ_idx + 1] += 1;
+            }
+        }
+    }
+    for idx in 0..length {
+        pred_start[idx + 1] += pred_start[idx];
+    }
+    let mut write_pos = pred_start[..length].to_vec();
+    let mut predecessors = vec![0usize; pred_start[length]];
+    for (idx, &node) in post_order.iter().enumerate() {
+        for successor in graph.neighbors(node) {
+            if let Some(&succ_idx) = node_to_post_order_idx.get(&successor) {
+                let slot = &mut write_pos[succ_idx];
+                predecessors[*slot] = idx;
+                *slot += 1;
+            }
+        }
+    }
 
     let mut dominators = vec![UNDEFINED; length];
     dominators[length - 1] = length - 1;
@@ -219,15 +267,16 @@ where
             // node.
 
             let new_idom_idx = {
-                let mut predecessors = idx_to_predecessor_vec[idx]
+                let mut preds = predecessors[pred_start[idx]..pred_start[idx + 1]]
                     .iter()
-                    .filter(|&&p| dominators[p] != UNDEFINED);
-                let new_idom_idx = predecessors.next().expect(
+                    .copied()
+                    .filter(|&p| dominators[p] != UNDEFINED);
+                let new_idom_idx = preds.next().expect(
                     "Because the root is initialized to dominate itself, and is the \
                      first node in every path, there must exist a predecessor to this \
                      node that also has a dominator",
                 );
-                predecessors.fold(*new_idom_idx, |new_idom_idx, &predecessor_idx| {
+                preds.fold(new_idom_idx, |new_idom_idx, predecessor_idx| {
                     intersect(&dominators, new_idom_idx, predecessor_idx)
                 })
             };
@@ -241,16 +290,37 @@ where
         }
     }
 
-    // All done! Translate the indices back into proper `G::NodeId`s.
     debug_assert!(!dominators.contains(&UNDEFINED));
+
+    // Build the dominator tree's children, flattened into one allocation.
+    let mut child_start = vec![0usize; length + 1];
+    for (idx, &dominator_idx) in dominators.iter().enumerate() {
+        // The root dominates itself but is not its own child.
+        if dominator_idx != idx {
+            child_start[dominator_idx + 1] += 1;
+        }
+    }
+    for idx in 0..length {
+        child_start[idx + 1] += child_start[idx];
+    }
+    let mut child_write_pos = child_start[..length].to_vec();
+    let mut children = vec![post_order[0]; child_start[length]];
+    for (idx, &node) in post_order.iter().enumerate() {
+        let dominator_idx = dominators[idx];
+        if dominator_idx != idx {
+            let slot = &mut child_write_pos[dominator_idx];
+            children[*slot] = node;
+            *slot += 1;
+        }
+    }
 
     Dominators {
         root,
-        dominators: dominators
-            .into_iter()
-            .enumerate()
-            .map(|(idx, dom_idx)| (post_order[idx], post_order[dom_idx]))
-            .collect(),
+        nodes: post_order,
+        idom_idx: dominators,
+        node_to_idx: node_to_post_order_idx,
+        child_start,
+        children,
     }
 }
 
@@ -264,66 +334,20 @@ fn intersect(dominators: &[usize], mut finger1: usize, mut finger2: usize) -> us
     }
 }
 
-fn predecessor_sets_to_idx_vecs<N>(
-    post_order: &[N],
-    node_to_post_order_idx: &HashMap<N, usize>,
-    mut predecessor_sets: HashMap<N, HashSet<N>>,
-) -> Vec<Vec<usize>>
-where
-    N: Copy + Eq + Hash,
-{
-    post_order
-        .iter()
-        .map(|node| {
-            predecessor_sets
-                .remove(node)
-                .map(|predecessors| {
-                    predecessors
-                        .into_iter()
-                        .map(|p| *node_to_post_order_idx.get(&p).unwrap())
-                        .collect()
-                })
-                .unwrap_or_default()
-        })
-        .collect()
-}
-
-type PredecessorSets<NodeId> = HashMap<NodeId, HashSet<NodeId>>;
-
-fn simple_fast_post_order<G>(
-    graph: G,
-    root: G::NodeId,
-) -> (Vec<G::NodeId>, PredecessorSets<G::NodeId>)
-where
-    G: IntoNeighbors + Visitable,
-    <G as GraphBase>::NodeId: Eq + Hash,
-{
-    let mut post_order = vec![];
-    let mut predecessor_sets = HashMap::new();
-
-    for node in DfsPostOrder::new(graph, root).iter(graph) {
-        post_order.push(node);
-
-        for successor in graph.neighbors(node) {
-            predecessor_sets
-                .entry(successor)
-                .or_insert_with(HashSet::new)
-                .insert(node);
-        }
-    }
-
-    (post_order, predecessor_sets)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn test_iter_dominators() {
+        // 2 dominates 1, 1 dominates 0 (the root).
         let doms: Dominators<u32> = Dominators {
             root: 0,
-            dominators: [(2, 1), (1, 0), (0, 0)].iter().cloned().collect(),
+            nodes: vec![2, 1, 0],
+            idom_idx: vec![1, 2, 2],
+            node_to_idx: [(2, 0), (1, 1), (0, 2)].into_iter().collect(),
+            child_start: vec![0, 0, 1, 2],
+            children: vec![2, 1],
         };
 
         let all_doms: Vec<_> = doms.dominators(2).unwrap().collect();
