@@ -2242,6 +2242,8 @@ SIMSIMD_PUBLIC void simsimd_spdot_counts_u16(simsimd_u16_t const *a, simsimd_u16
     simsimd_spdot_counts_u16_sve2(a, b, a_weights, b_weights, a_length, b_length, d);
 #elif SIMSIMD_TARGET_TURIN
     simsimd_spdot_counts_u16_turin(a, b, a_weights, b_weights, a_length, b_length, d);
+#elif SIMSIMD_TARGET_NEON
+    simsimd_spdot_counts_u16_neon(a, b, a_weights, b_weights, a_length, b_length, d);
 #else
     simsimd_spdot_counts_u16_serial(a, b, a_weights, b_weights, a_length, b_length, d);
 #endif
@@ -2254,6 +2256,8 @@ SIMSIMD_PUBLIC void simsimd_spdot_weights_u16(simsimd_u16_t const *a, simsimd_u1
     simsimd_spdot_weights_u16_sve2(a, b, a_weights, b_weights, a_length, b_length, d);
 #elif SIMSIMD_TARGET_TURIN
     simsimd_spdot_weights_u16_turin(a, b, a_weights, b_weights, a_length, b_length, d);
+#elif SIMSIMD_TARGET_NEON
+    simsimd_spdot_weights_u16_neon(a, b, a_weights, b_weights, a_length, b_length, d);
 #else
     simsimd_spdot_weights_u16_serial(a, b, a_weights, b_weights, a_length, b_length, d);
 #endif

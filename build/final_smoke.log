@@ -1,0 +1,85 @@
+  [ok] empty-empty n=0 w=0 (rel 0.00e+00) c=0
+  [ok] empty-a-100 n=0 w=0 (rel 0.00e+00) c=0
+  [ok] empty-b-100 n=0 w=0 (rel 0.00e+00) c=0
+  [ok] empty-a-8192 n=0 w=0 (rel 0.00e+00) c=0
+  [ok] empty-b-8192 n=0 w=0 (rel 0.00e+00) c=0
+  [ok] full-vocab-fullrange n=65536 w=-2.17418e+06 (rel 0.00e+00) c=-23456248037376
+  [ok] id0-extreme n=1 w=1 (rel 0.00e+00) c=1073741824
+  [ok] id65535-extreme n=1 w=1 (rel 0.00e+00) c=1073676289
+  [ok] small-fullrange-signs n=64 w=4.72237e+21 (rel 0.00e+00) c=-68717379584
+CORRECTNESS failures=0
+TIMING tag=final-smoke (ns/pair batch-min5)
+  shape 0 balanced 1024x1024 ...
+    intersect done 1208.4
+    weights public done 1891.7
+    counts public done 1722.5
+    weights serial done 4441.0
+    counts serial done 4112.3
+balanced 1024x1024     la= 1024 lb= 1024 | intersect    1208.4 | weights    1891.7 (serial    4441.0) | counts    1722.5 (serial    4112.3)
+  shape 1 balanced 1200x1200 ...
+    intersect done 1422.5
+    weights public done 2540.3
+    counts public done 2451.8
+    weights serial done 5128.6
+    counts serial done 5035.3
+balanced 1200x1200     la= 1200 lb= 1200 | intersect    1422.5 | weights    2540.3 (serial    5128.6) | counts    2451.8 (serial    5035.3)
+  shape 2 ratio4   512x2048 ...
+    intersect done 1870.4
+    weights public done 2321.0
+    counts public done 2411.5
+    weights serial done 5240.0
+    counts serial done 5296.0
+ratio4   512x2048      la=  512 lb= 2048 | intersect    1870.4 | weights    2321.0 (serial    5240.0) | counts    2411.5 (serial    5296.0)
+  shape 3 ratio40  200x8000 ...
+    intersect done 3191.7
+    weights public done 3213.4
+    counts public done 3433.8
+    weights serial done 6896.1
+    counts serial done 6755.7
+ratio40  200x8000      la=  200 lb= 8000 | intersect    3191.7 | weights    3213.4 (serial    6896.1) | counts    3433.8 (serial    6755.7)
+  shape 4 ratio40  128x5120 ...
+    intersect done 1865.4
+    weights public done 1760.4
+    counts public done 2036.1
+    weights serial done 3888.9
+    counts serial done 3917.2
+ratio40  128x5120      la=  128 lb= 5120 | intersect    1865.4 | weights    1760.4 (serial    3888.9) | counts    2036.1 (serial    3917.2)
+  shape 5 ratio128 64x8192 ...
+    intersect done 1085.7
+    weights public done 1376.4
+    counts public done 1406.1
+    weights serial done 2438.5
+    counts serial done 2221.5
+ratio128 64x8192       la=   64 lb= 8192 | intersect    1085.7 | weights    1376.4 (serial    2438.5) | counts    1406.1 (serial    2221.5)
+  shape 6 ratio256 32x8192 ...
+    intersect done 846.2
+    weights public done 1112.5
+    counts public done 1040.3
+    weights serial done 1277.1
+    counts serial done 1168.3
+ratio256 32x8192       la=   32 lb= 8192 | intersect     846.2 | weights    1112.5 (serial    1277.1) | counts    1040.3 (serial    1168.3)
+  shape 7 ratio512 16x8192 ...
+    intersect done 508.2
+    weights public done 670.0
+    counts public done 686.8
+    weights serial done 618.0
+    counts serial done 605.5
+ratio512 16x8192       la=   16 lb= 8192 | intersect     508.2 | weights     670.0 (serial     618.0) | counts     686.8 (serial     605.5)
+  shape 8 ratio256 64x16384 ...
+    intersect done 1514.8
+    weights public done 1675.7
+    counts public done 1839.8
+    weights serial done 2866.0
+    counts serial done 2870.1
+ratio256 64x16384      la=   64 lb=16384 | intersect    1514.8 | weights    1675.7 (serial    2866.0) | counts    1839.8 (serial    2870.1)
+  shape 9 ratio1024 32x32768 ...
+    intersect done 1758.3
+    weights public done 2031.8
+    counts public done 2547.9
+    weights serial done 2692.2
+    counts serial done 2414.6
+ratio1024 32x32768     la=   32 lb=32768 | intersect    1758.3 | weights    2031.8 (serial    2692.2) | counts    2547.9 (serial    2414.6)
+lat balanced 1024      median single-call weights    1000.0 ns (serial    4000.0 ns)
+lat ratio40 200x8000   median single-call weights    2000.0 ns (serial    5000.0 ns)
+lat ratio128 64x8192   median single-call weights    1000.0 ns (serial    2000.0 ns)
+lat ratio256 32x8192   median single-call weights    1000.0 ns (serial    1000.0 ns)

@@ -188,8 +188,8 @@ SIMSIMD_MAKE_INTERSECT_LINEAR(accurate, u32, size) // simsimd_intersect_u32_accu
             simsimd_##input_type##_t bj = b[j];                                                                   \
             int matches = ai == bj;                                                                               \
             simsimd_##accumulator_type##_t awi = load_and_convert(a_weights + i);                                 \
-            simsimd_##accumulator_type##_t bwi = load_and_convert(b_weights + i);                                 \
-            weights_product += matches * awi * bwi;                                                               \
+            simsimd_##accumulator_type##_t bwj = load_and_convert(b_weights + j);                                 \
+            weights_product += (simsimd_##accumulator_type##_t)matches * awi * bwj;                               \
             intersection_size += matches;                                                                         \
             i += ai < bj;                                                                                         \
             j += ai >= bj;                                                                                        \
@@ -253,10 +253,127 @@ SIMSIMD_MAKE_INTERSECT_WEIGHTED(accurate, spdot_weights, u16, size, bf16, f64,
 
 SIMSIMD_MAKE_INTERSECT_GALLOPING(serial, u16, size) // simsimd_intersect_u16_serial
 SIMSIMD_MAKE_INTERSECT_GALLOPING(serial, u32, size) // simsimd_intersect_u32_serial
-SIMSIMD_MAKE_INTERSECT_WEIGHTED(serial, spdot_counts, u16, size, i16, i32,
-                                SIMSIMD_DEREFERENCE) // simsimd_spdot_counts_u16_serial
-SIMSIMD_MAKE_INTERSECT_WEIGHTED(serial, spdot_weights, u16, size, bf16, f32,
-                                SIMSIMD_BF16_TO_F32) // simsimd_spdot_weights_u16_serial
+
+/*  Exact widening of a brain-float16 bit pattern to a double.
+ *
+ *  A bf16 is the top 16 bits of an IEEE-754 single-precision float, so decoding
+ *  is a shift-and-reinterpret. Going through `float` and then `double` yields
+ *  exactly the same scalar values as `simsimd_bf16_to_f32` followed by a cast to
+ *  double, while keeping the hot sparse kernel independent of the conversion
+ *  entry points (which may be dynamically dispatched in `c/lib.c`).
+ */
+SIMSIMD_INTERNAL simsimd_f64_t _simsimd_spdot_bf16_to_f64(simsimd_bf16_t const *x_ptr) {
+    simsimd_u16_t bits;
+    SIMSIMD_COPY16(&bits, x_ptr);
+    simsimd_f32i32_t conv;
+    conv.i = (simsimd_u32_t)bits << 16;
+    return (simsimd_f64_t)conv.f;
+}
+
+/*  Ratio (longer / shorter) at which the weighted kernel switches from a full
+ *  linear merge to one lower-bound search per element of the shorter array.
+ *  Override at compile time if needed.
+ */
+#ifndef SIMSIMD_SPDOT_GALLOP_RATIO
+#define SIMSIMD_SPDOT_GALLOP_RATIO 16
+#endif
+
+/*  Fast, exact sparse weighted intersection for sorted, unique `u16` ids.
+ *
+ *  The shorter side is always used as the driver, so argument order is irrelevant
+ *  for both cost and result. Two traversal strategies are combined:
+ *
+ *   - Near-balanced lengths: a textbook two-pointer merge. Weight arrays are
+ *     touched only on actual matches, avoiding the per-iteration weight loads and
+ *     conversions of the generic macro above.
+ *   - Strongly skewed lengths: for every id of the shorter array a monotonic-hint
+ *     binary lower bound is performed in the longer array (galloping would not
+ *     beat the branchless binary chain for the random id distributions seen in
+ *     retrieval workloads). This turns O(la + lb) scans into O(la * log lb)
+ *     probes, which is decisive for query-vs-document pairs.
+ *
+ *  `ACC_T` is `f64` for bf16 weights (products are formed from the exactly
+ *  decoded values and summed in double, meeting the 1e-4 relative tolerance with
+ *  huge margin) and `i64` for signed `i16` count weights (every product and the
+ *  whole sum stay exact for the full int16 range).
+ */
+#define SIMSIMD_MAKE_SPDOT_U16_FAST_SERIAL(FN, WEIGHT_T, ACC_T, DECODE)                                          \
+    SIMSIMD_PUBLIC void FN(                                                                                      \
+        simsimd_u16_t const *a, simsimd_u16_t const *b,                                                          \
+        WEIGHT_T const *a_weights, WEIGHT_T const *b_weights,                                                    \
+        simsimd_size_t a_length, simsimd_size_t b_length, simsimd_distance_t *results) {                        \
+        /* Orient the pair so `short_*` is the smaller sequence. Weights travel with their ids. */               \
+        simsimd_u16_t const *short_ids = a;                                                                      \
+        WEIGHT_T const *short_weights = a_weights;                                                               \
+        simsimd_size_t short_len = a_length;                                                                     \
+        simsimd_u16_t const *long_ids = b;                                                                       \
+        WEIGHT_T const *long_weights = b_weights;                                                                \
+        simsimd_size_t long_len = b_length;                                                                      \
+        if (long_len < short_len) {                                                                              \
+            short_ids = b;                                                                                       \
+            short_weights = b_weights;                                                                           \
+            short_len = b_length;                                                                                \
+            long_ids = a;                                                                                        \
+            long_weights = a_weights;                                                                            \
+            long_len = a_length;                                                                                 \
+        }                                                                                                         \
+                                                                                                                  \
+        simsimd_size_t intersection_size = 0;                                                                   \
+        ACC_T weights_sum = (ACC_T)0;                                                                           \
+                                                                                                                  \
+        if (short_len != 0 && long_len != 0) {                                                                  \
+            if (long_len <= (simsimd_size_t)SIMSIMD_SPDOT_GALLOP_RATIO * short_len) {                           \
+                /* Linear merge: O(short_len + long_len) sequential steps. The advance is branchless     \
+                 * (boolean increments), while the weight work sits behind the rare equality test. */    \
+                simsimd_size_t i = 0, j = 0;                                                                     \
+                while (i < short_len && j < long_len) {                                                          \
+                    simsimd_u16_t short_id = short_ids[i];                                                        \
+                    simsimd_u16_t long_id = long_ids[j];                                                         \
+                    int short_gt = (short_id > long_id);                                                         \
+                    int equal = (short_id == long_id);                                                           \
+                    if (equal) {                                                                                 \
+                        ACC_T aw = DECODE(short_weights + i);                                                    \
+                        ACC_T bw = DECODE(long_weights + j);                                                     \
+                        weights_sum += aw * bw;                                                                  \
+                        ++intersection_size;                                                                     \
+                    }                                                                                            \
+                    i += (simsimd_size_t)(!short_gt);          /* advance the short side when short <= long */ \
+                    j += (simsimd_size_t)(short_gt || equal);   /* advance the long side when short >= long */ \
+                }                                                                                                 \
+            } else {                                                                                             \
+                /* Skewed merge: lower-bound each short id in the long array, hinting from the previous hit. */ \
+                simsimd_size_t hint = 0;                                                                          \
+                for (simsimd_size_t i = 0; i < short_len; ++i) {                                                  \
+                    simsimd_u16_t target = short_ids[i];                                                          \
+                    simsimd_size_t lo = hint;                                                                    \
+                    simsimd_size_t hi = long_len;                                                                \
+                    while (lo < hi) {                                                                             \
+                        simsimd_size_t mid = lo + (hi - lo) / 2;                                                 \
+                        int before = (long_ids[mid] < target);                                                    \
+                        lo = before ? mid + 1 : lo;                                                             \
+                        hi = before ? hi : mid;                                                                  \
+                    }                                                                                            \
+                    if (lo < long_len && long_ids[lo] == target) {                                               \
+                        ACC_T aw = DECODE(short_weights + i);                                                    \
+                        ACC_T bw = DECODE(long_weights + lo);                                                    \
+                        weights_sum += aw * bw;                                                                  \
+                        ++intersection_size;                                                                     \
+                        hint = lo + 1; /* short ids are strictly increasing */                                   \
+                    } else {                                                                                     \
+                        hint = lo;                                                                               \
+                    }                                                                                            \
+                }                                                                                                 \
+            }                                                                                                     \
+        }                                                                                                         \
+                                                                                                                  \
+        results[0] = (simsimd_distance_t)intersection_size;                                                      \
+        results[1] = (simsimd_distance_t)weights_sum;                                                           \
+    }
+
+SIMSIMD_MAKE_SPDOT_U16_FAST_SERIAL(simsimd_spdot_counts_u16_serial, simsimd_i16_t, simsimd_i64_t,
+                                   SIMSIMD_DEREFERENCE)
+SIMSIMD_MAKE_SPDOT_U16_FAST_SERIAL(simsimd_spdot_weights_u16_serial, simsimd_bf16_t, simsimd_f64_t,
+                                   _simsimd_spdot_bf16_to_f64)
 
 /*  The AVX-512 implementations are inspired by the "Faster-Than-Native Alternatives
  *  for x86 VP2INTERSECT Instructions" paper by Guille Diez-Canas, 2022.
@@ -817,12 +934,27 @@ SIMSIMD_INTERNAL simsimd_u64_t _simsimd_u8_to_u4_neon(uint8x16_t vec) {
 }
 
 SIMSIMD_INTERNAL int _simsimd_clz_u64(simsimd_u64_t x) {
+    // A zero mask is reachable in the chunk-advance logic (no lane satisfies the
+    // comparison); `__builtin_clzll(0)` is undefined, while the ARM `CLZ` instruction
+    // would return 64. Make the contract explicit for every compiler.
+    if (x == 0) return 64;
 // On GCC and Clang use the builtin, otherwise use the generic implementation
 #if defined(__GNUC__) || defined(__clang__)
     return __builtin_clzll(x);
 #else
     int n = 0;
     while ((x & 0x8000000000000000ull) == 0) n++, x <<= 1;
+    return n;
+#endif
+}
+
+SIMSIMD_INTERNAL int _simsimd_ctz_u64(simsimd_u64_t x) {
+    if (x == 0) return 64;
+#if defined(__GNUC__) || defined(__clang__)
+    return __builtin_ctzll(x);
+#else
+    int n = 0;
+    while ((x & 1ull) == 0) n++, x >>= 1;
     return n;
 #endif
 }
@@ -940,7 +1072,9 @@ SIMSIMD_PUBLIC void simsimd_intersect_u16_neon(       //
     }
 
     simsimd_intersect_u16_serial(a, b, a_end - a, b_end - b, results);
-    *results += vaddvq_u16(c_counts_vec.u16x8);
+    /*  Widen the horizontal reduction: `vaddvq_u16` returns a 16-bit scalar and
+     *  wraps when the vocabulary-wide intersection reaches 65536 ids. */
+    *results += (simsimd_distance_t)vaddlvq_u16(c_counts_vec.u16x8);
 }
 
 SIMSIMD_PUBLIC void simsimd_intersect_u32_neon(       //
@@ -1014,6 +1148,98 @@ SIMSIMD_PUBLIC void simsimd_intersect_u32_neon(       //
     simsimd_intersect_u32_serial(a, b, a_end - a, b_end - b, results);
     *results += vaddvq_u32(c_counts_vec.u32x4);
 }
+
+/*  NEON weighted sparse dot-products.
+ *
+ *  The id intersection uses the same 8-wide chunk-merge traversal as
+ *  `simsimd_intersect_u16_neon` (range skips, cross-register matching and the
+ *  leading-prefix step masks), which is what makes skewed query/document pairs
+ *  cheap: the long array is scanned in vector chunks instead of one scalar step
+ *  per element. Weighted products are accumulated only for the matched lanes
+ *  and in the exact scalar accumulator (`f64` for bf16, `i64` for counts), so
+ *  the numerical guarantees of the serial kernel are preserved. The remaining
+ *  suffix (and very small inputs) is handled by the optimized serial kernel.
+ */
+#define SIMSIMD_MAKE_SPDOT_U16_NEON(FN, SERIAL_FN, WEIGHT_T, ACC_T, DECODE)                                    \
+    SIMSIMD_PUBLIC void FN(                                                                                    \
+        simsimd_u16_t const *a, simsimd_u16_t const *b,                                                        \
+        WEIGHT_T const *a_weights, WEIGHT_T const *b_weights,                                                \
+        simsimd_size_t a_length, simsimd_size_t b_length, simsimd_distance_t *results) {                      \
+        if (a_length < 32 && b_length < 32) {                                                                 \
+            SERIAL_FN(a, b, a_weights, b_weights, a_length, b_length, results);                                 \
+            return;                                                                                            \
+        }                                                                                                       \
+                                                                                                                \
+        simsimd_size_t i = 0, j = 0;                                                                           \
+        simsimd_size_t intersection_size = 0;                                                                  \
+        ACC_T weights_sum = (ACC_T)0;                                                                          \
+                                                                                                                \
+        while (i + 8 <= a_length && j + 8 <= b_length) {                                                        \
+            uint16x8_t a_vec = vld1q_u16(a + i);                                                               \
+            uint16x8_t b_vec = vld1q_u16(b + j);                                                               \
+                                                                                                                \
+            simsimd_u16_t a_min;                                                                               \
+            simsimd_u16_t a_max = vgetq_lane_u16(a_vec, 7);                                                    \
+            simsimd_u16_t b_min = vgetq_lane_u16(b_vec, 0);                                                    \
+            simsimd_u16_t b_max = vgetq_lane_u16(b_vec, 7);                                                    \
+                                                                                                                \
+            /* Skip chunks that cannot intersect because their ranges are disjoint. */                          \
+            while (a_max < b_min && i + 16 <= a_length) {                                                      \
+                i += 8;                                                                                        \
+                a_vec = vld1q_u16(a + i);                                                                      \
+                a_max = vgetq_lane_u16(a_vec, 7);                                                              \
+            }                                                                                                   \
+            a_min = vgetq_lane_u16(a_vec, 0);                                                                  \
+            while (b_max < a_min && j + 16 <= b_length) {                                                      \
+                j += 8;                                                                                        \
+                b_vec = vld1q_u16(b + j);                                                                      \
+                b_max = vgetq_lane_u16(b_vec, 7);                                                              \
+            }                                                                                                   \
+            b_min = vgetq_lane_u16(b_vec, 0);                                                                  \
+                                                                                                                \
+            /* Per-A-lane "matches any lane of this B chunk" mask. */                                          \
+            uint16x8_t a_matches = _simsimd_intersect_u16x8_neon(a_vec, b_vec);                                \
+            union {                                                                                            \
+                uint16x8_t vec;                                                                                \
+                simsimd_u16_t lanes[8];                                                                        \
+            } a_match_union;                                                                                   \
+            a_match_union.vec = a_matches;                                                                     \
+            for (int k = 0; k < 8; ++k) {                                                                      \
+                if (a_match_union.lanes[k] == 0) continue;                                                     \
+                simsimd_u16_t matched_id = a[i + (simsimd_size_t)k];                                           \
+                /* Unique ids per array: locate the single matching B lane with a branchless NEON compare   \
+                 * and a trailing-zero count on the narrowed byte mask (byte `m` is 0xFF). */                \
+                uint16x8_t b_equal = vceqq_u16(b_vec, vdupq_n_u16(matched_id));                               \
+                simsimd_u64_t b_match_bytes = _simsimd_u8_to_u4_neon(                                         \
+                    vreinterpretq_u8_u16(b_equal));                                                             \
+                int m = _simsimd_ctz_u64(b_match_bytes) >> 3;                                            \
+                ACC_T aw = DECODE(a_weights + i + (simsimd_size_t)k);                                         \
+                ACC_T bw = DECODE(b_weights + j + (simsimd_size_t)m);                                         \
+                weights_sum += aw * bw;                                                                        \
+                ++intersection_size;                                                                           \
+            }                                                                                                   \
+                                                                                                                \
+            /* Advance exactly like the counting NEON kernel: number of leading lanes <= the other max. */     \
+            uint16x8_t a_last_broadcasted = vdupq_n_u16(a_max);                                                \
+            uint16x8_t b_last_broadcasted = vdupq_n_u16(b_max);                                                \
+            simsimd_u64_t a_step = _simsimd_clz_u64(_simsimd_u8_to_u4_neon(                                    \
+                vreinterpretq_u8_u16(vcleq_u16(a_vec, b_last_broadcasted))));                                   \
+            simsimd_u64_t b_step = _simsimd_clz_u64(_simsimd_u8_to_u4_neon(                                    \
+                vreinterpretq_u8_u16(vcleq_u16(b_vec, a_last_broadcasted))));                                   \
+            i += (simsimd_size_t)((64 - a_step) / 8);                                                          \
+            j += (simsimd_size_t)((64 - b_step) / 8);                                                          \
+        }                                                                                                       \
+                                                                                                                \
+        simsimd_distance_t tail_results[2];                                                                     \
+        SERIAL_FN(a + i, b + j, a_weights + i, b_weights + j, a_length - i, b_length - j, tail_results);     \
+        results[0] = (simsimd_distance_t)intersection_size + tail_results[0];                                   \
+        results[1] = (simsimd_distance_t)weights_sum + tail_results[1];                                         \
+    }
+
+SIMSIMD_MAKE_SPDOT_U16_NEON(simsimd_spdot_counts_u16_neon, simsimd_spdot_counts_u16_serial, simsimd_i16_t,
+                            simsimd_i64_t, SIMSIMD_DEREFERENCE)
+SIMSIMD_MAKE_SPDOT_U16_NEON(simsimd_spdot_weights_u16_neon, simsimd_spdot_weights_u16_serial,
+                            simsimd_bf16_t, simsimd_f64_t, _simsimd_spdot_bf16_to_f64)
 
 #pragma clang attribute pop
 #pragma GCC pop_options
