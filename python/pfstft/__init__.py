@@ -21,6 +21,19 @@ _lib.pf_rfft.argtypes = [_dp, ctypes.c_ssize_t, ctypes.c_size_t, _dp]
 _lib.pf_rfft.restype = ctypes.c_int
 _lib.pf_abs.argtypes = [_dp, ctypes.c_size_t, _dp]
 _lib.pf_abs.restype = None
+# Batched whole-call STFT: one entry point gathers/windows every frame with the
+# input's own byte stride (negative strides allowed), runs the cached
+# pocketfft plans and writes all magnitude rows at once.
+_lib.pf_stft_mag.argtypes = [
+    _dp,               # in: pointer to logical sample 0
+    ctypes.c_ssize_t,  # in_stride: bytes between logical samples (signed)
+    ctypes.c_size_t,   # nsamp
+    ctypes.c_size_t,   # n_fft
+    ctypes.c_size_t,   # hop
+    _dp,               # win: n_fft periodic Hann doubles
+    _dp,               # out: nframes * (n_fft // 2 + 1) float64
+]
+_lib.pf_stft_mag.restype = ctypes.c_int
 
 
 def hann(n):
@@ -41,13 +54,15 @@ def stft_magnitude(x, n_fft, hop):
     nframes = 0 if x.shape[0] < n_fft else 1 + (x.shape[0] - n_fft) // hop
     out = np.empty((nframes, nbins), dtype=np.float64)
     win = hann(n_fft)
-    spec = np.empty(2 * nbins, dtype=np.float64)
-    mag = np.empty(nbins, dtype=np.float64)
-    for i in range(nframes):
-        frame = np.ascontiguousarray(x[i * hop:i * hop + n_fft]) * win
-        rc = _lib.pf_rfft(frame.ctypes.data_as(_dp), frame.strides[0], n_fft, spec.ctypes.data_as(_dp))
-        if rc != 0:
-            raise RuntimeError("pocketfft failed")
-        _lib.pf_abs(spec.ctypes.data_as(_dp), nbins, mag.ctypes.data_as(_dp))
-        out[i] = mag
+    rc = _lib.pf_stft_mag(
+        x.ctypes.data_as(_dp),
+        x.strides[0],
+        x.shape[0],
+        n_fft,
+        hop,
+        win.ctypes.data_as(_dp),
+        out.ctypes.data_as(_dp),
+    )
+    if rc != 0:
+        raise RuntimeError("pocketfft failed")
     return out
