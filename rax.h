@@ -109,6 +109,20 @@ typedef struct raxNode {
      *
      * [header iscompr=0][abc][a-ptr][b-ptr][c-ptr](value-ptr?)
      *
+     * The pointer slots are not packed: a non compressed node reserves more
+     * slots than its current number of children. The number of reserved
+     * slots (the *capacity*) is a pure function of 'size' (see
+     * raxNodeCapacity() in rax.c) so it does not need to be stored in the
+     * node. Both the edge byte array and the child pointer array are sized
+     * by the capacity, so a node can grow within a capacity bucket without
+     * reallocating. This removes most of the allocator traffic of a growing
+     * radix tree. The capacity is rounded up to a small granularity so that
+     * a node pays a reallocation only every few children.
+     *
+     * The character array is not padded: child pointers are accessed with
+     * memcpy(), so they do not need to be naturally aligned. This removes
+     * padding bytes from every node.
+     *
      * if node is compressed (iscompr bit is 1) the node has 1 children.
      * In that case the 'size' bytes of the string stored immediately at
      * the start of the data section, represent a sequence of successive
@@ -126,6 +140,10 @@ typedef struct raxNode {
      * (isnull=0), then after the raxNode pointers poiting to the
      * children, an additional value pointer is present (as you can see
      * in the representation above as "value-ptr" field).
+     *
+     * The value pointer is stored after the child pointer slots. Its
+     * position depends on 'size', so it moves when the node changes size;
+     * the code that grows or shrinks a node relocates it accordingly.
      */
     unsigned char data[];
 } raxNode;

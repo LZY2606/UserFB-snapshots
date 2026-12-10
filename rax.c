@@ -150,45 +150,65 @@ static inline void raxStackFree(raxStack *ts) {
  * Radix tree implementation
  * --------------------------------------------------------------------------*/
 
-/* Return the padding needed in the characters section of a node having size
- * 'nodesize'. The padding is needed to store the child pointers to aligned
- * addresses. Note that we add 4 to the node size because the node has a four
- * bytes header. */
-#define raxPadding(nodesize) ((sizeof(void*)-((nodesize+4) % sizeof(void*))) & (sizeof(void*)-1))
+/* Non compressed nodes reserve a few more child pointer slots than the
+ * number of children they currently have, so that adding a child usually
+ * does not require a reallocation. The capacity is a pure function of the
+ * number of children: this way we don't need to store it in the node, and
+ * the node length is always derivable from 'size'. Small nodes grow by a
+ * couple of slots, bigger ones by larger steps: this keeps the number of
+ * reallocations per node small while wasting little space. */
+static inline uint32_t raxNodeCapacity(uint32_t size) {
+    uint32_t cap = 0;
+    while (cap < size) {
+        if (cap < 4) cap += 2;
+        else if (cap < 16) cap += 4;
+        else if (cap < 128) cap += 8;
+        else cap += cap/2;
+    }
+    return cap;
+}
 
-/* Return the pointer to the last child pointer in a node. For the compressed
- * nodes this is the only child pointer. */
+/* Return the total size of a node given its number of children (or
+ * compressed string length), whether it is compressed and whether it holds
+ * an auxiliary data pointer. For non compressed nodes both the edge array and
+ * the child pointer array are sized by the capacity, so the node can grow
+ * within a capacity bucket without reallocating. */
+static inline size_t raxNodeSize(uint32_t size, int iscompr, int datafield) {
+    return sizeof(raxNode) +
+           (iscompr ? size + sizeof(raxNode*) :
+                      sizeof(raxNode*)*raxNodeCapacity(size) +
+                      raxNodeCapacity(size)) +
+           (datafield ? sizeof(void*) : 0);
+}
+
+/* Return the pointer to the last used child pointer of a node. For the
+ * compressed nodes this is the only child pointer. */
 #define raxNodeLastChildPtr(n) ((raxNode**) ( \
-    ((char*)(n)) + \
-    raxNodeCurrentLength(n) - \
-    sizeof(raxNode*) - \
-    (((n)->iskey && !(n)->isnull) ? sizeof(void*) : 0) \
+    (char*)(n)->data + \
+    ((n)->iscompr ? (n)->size : \
+                    (uint32_t)raxNodeCapacity((n)->size) + \
+                    sizeof(raxNode*)*((n)->size ? (n)->size-1 : 0)) \
 ))
 
 /* Return the pointer to the first child pointer. */
 #define raxNodeFirstChildPtr(n) ((raxNode**) ( \
-    (n)->data + \
-    (n)->size + \
-    raxPadding((n)->size)))
+    (char*)(n)->data + \
+    ((n)->iscompr ? (n)->size : (uint32_t)raxNodeCapacity((n)->size)) \
+))
 
-/* Return the current total size of the node. Note that the second line
- * computes the padding after the string of characters, needed in order to
- * save pointers to aligned addresses. */
-#define raxNodeCurrentLength(n) ( \
-    sizeof(raxNode)+(n)->size+ \
-    raxPadding((n)->size)+ \
-    ((n)->iscompr ? sizeof(raxNode*) : sizeof(raxNode*)*(n)->size)+ \
-    (((n)->iskey && !(n)->isnull)*sizeof(void*)) \
-)
+/* Return the pointer to the auxiliary data pointer (if any), that is stored
+ * after the child pointer slots. */
+#define raxNodeDataPtr(n) ((char*)(n)->data + \
+    ((n)->iscompr ? (n)->size + sizeof(raxNode*) : \
+                    (uint32_t)raxNodeCapacity((n)->size) + \
+                    sizeof(raxNode*)*raxNodeCapacity((n)->size)))
 
 /* Allocate a new non compressed node with the specified number of children.
  * If datafiled is true, the allocation is made large enough to hold the
  * associated data pointer.
  * Returns the new node pointer. On out of memory NULL is returned. */
 raxNode *raxNewNode(size_t children, int datafield) {
-    size_t nodesize = sizeof(raxNode)+children+raxPadding(children)+
-                      sizeof(raxNode*)*children;
-    if (datafield) nodesize += sizeof(void*);
+    size_t nodesize = raxNodeSize(children,0,datafield);
     raxNode *node = rax_malloc(nodesize);
     if (node == NULL) return NULL;
     node->iskey = 0;
@@ -215,10 +235,11 @@ rax *raxNew(void) {
 }
 
 /* realloc the node to make room for auxiliary data in order
- * to store an item in that node. On out of memory NULL is returned. */
+ * to store an item in that node. On out of memory NULL is returned,
+ * in that case the old node is left untouched. */
 raxNode *raxReallocForData(raxNode *n, void *data) {
     if (data == NULL) return n; /* No reallocation needed, setting isnull=1 */
-    size_t curlen = raxNodeCurrentLength(n);
+    size_t curlen = raxNodeSize(n->size,n->iscompr,0);
     return rax_realloc(n,curlen+sizeof(void*));
 }
 
@@ -227,8 +248,7 @@ void raxSetData(raxNode *n, void *data) {
     n->iskey = 1;
     if (data != NULL) {
         n->isnull = 0;
-        void **ndata = (void**)
-            ((char*)n+raxNodeCurrentLength(n)-sizeof(void*));
+        void **ndata = (void**)raxNodeDataPtr(n);
         memcpy(ndata,&data,sizeof(data));
     } else {
         n->isnull = 1;
@@ -238,11 +258,20 @@ void raxSetData(raxNode *n, void *data) {
 /* Get the node auxiliary data. */
 void *raxGetData(raxNode *n) {
     if (n->isnull) return NULL;
-    void **ndata =(void**)((char*)n+raxNodeCurrentLength(n)-sizeof(void*));
+    void **ndata =(void**)raxNodeDataPtr(n);
     void *data;
     memcpy(&data,ndata,sizeof(data));
     return data;
 }
+
+/* Insert a pointer to an already allocated node 'child' under the edge 'c'
+ * of the non compressed node 'n'. The tree is only modified if the needed
+ * allocation (if any) succeeds. Returns the new node pointer (which can
+ * differ from 'n' because of a reallocation) and stores in '*parentlink' the
+ * address of the child pointer slot. On out of memory NULL is returned and
+ * 'n' and the tree are left untouched. */
+raxNode *raxInsertChildPtr(raxNode *n, unsigned char c, raxNode *child,
+                           raxNode ***parentlink);
 
 /* Add a new child to the node 'n' representing the character 'c' and return
  * its new pointer, as well as the child pointer by reference. Additionally
@@ -253,135 +282,93 @@ void *raxGetData(raxNode *n) {
  * On success the new parent node pointer is returned (it may change because
  * of the realloc, so the caller should discard 'n' and use the new value).
  * On out of memory NULL is returned, and the old node is still valid. */
-raxNode *raxAddChild(raxNode *n, unsigned char c, raxNode **childptr, raxNode ***parentlink) {
+raxNode *raxAddChild(raxNode *n, unsigned char c, raxNode **childptr,
+                     raxNode ***parentlink, int child_datafield) {
     assert(n->iscompr == 0);
 
-    size_t curlen = raxNodeCurrentLength(n);
-    n->size++;
-    size_t newlen = raxNodeCurrentLength(n);
-    n->size--; /* For now restore the orignal size. We'll update it only on
-                  success at the end. */
-
-    /* Alloc the new child we will link to 'n'. */
-    raxNode *child = raxNewNode(0,0);
+    /* Alloc the new child we will link to 'n'. The child may need to hold an
+     * auxiliary data pointer: reserving it now saves a reallocation later,
+     * and makes the whole insertion path simpler (the terminal node is fully
+     * allocated before the tree is modified). */
+    raxNode *child = raxNewNode(0,child_datafield);
     if (child == NULL) return NULL;
 
-    /* Make space in the original node. */
-    raxNode *newn = rax_realloc(n,newlen);
+    raxNode *newn = raxInsertChildPtr(n,c,child,parentlink);
     if (newn == NULL) {
         rax_free(child);
         return NULL;
     }
-    n = newn;
+    *childptr = child;
+    return newn;
+}
 
-    /* After the reallocation, we have up to 8/16 (depending on the system
-     * pointer size, and the required node padding) bytes at the end, that is,
-     * the additional char in the 'data' section, plus one pointer to the new
-     * child, plus the padding needed in order to store addresses into aligned
-     * locations.
-     *
-     * So if we start with the following node, having "abde" edges.
-     *
-     * Note:
-     * - We assume 4 bytes pointer for simplicity.
-     * - Each space below corresponds to one byte
-     *
-     * [HDR*][abde][Aptr][Bptr][Dptr][Eptr]|AUXP|
-     *
-     * After the reallocation we need: 1 byte for the new edge character
-     * plus 4 bytes for a new child pointer (assuming 32 bit machine).
-     * However after adding 1 byte to the edge char, the header + the edge
-     * characters are no longer aligned, so we also need 3 bytes of padding.
-     * In total the reallocation will add 1+4+3 bytes = 8 bytes:
-     *
-     * (Blank bytes are represented by ".")
-     *
-     * [HDR*][abde][Aptr][Bptr][Dptr][Eptr]|AUXP|[....][....]
-     *
-     * Let's find where to insert the new child in order to make sure
-     * it is inserted in-place lexicographically. Assuming we are adding
-     * a child "c" in our case pos will be = 2 after the end of the following
-     * loop. */
+/* Insert a pointer to an already allocated node 'child' under the edge 'c'
+ * of the non compressed node 'n'. The tree is only modified if the needed
+ * allocation (if any) succeeds. Returns the new node pointer (which can
+ * differ from 'n' because of a reallocation) and stores in '*parentlink' the
+ * address of the child pointer slot. On out of memory NULL is returned and
+ * 'n' and the tree are left untouched. */
+raxNode *raxInsertChildPtr(raxNode *n, unsigned char c, raxNode *child,
+                           raxNode ***parentlink) {
+    assert(n->iscompr == 0);
+
+    uint32_t oldsize = n->size;
+    uint32_t oldcap = raxNodeCapacity(oldsize);
+    uint32_t newcap = raxNodeCapacity(oldsize+1);
+    int hasval = n->iskey && !n->isnull;
+
+    /* Make space in the original node, but only if the current capacity is
+     * not enough to hold the new child. The capacity is rounded up so that
+     * most inserts just append into the already reserved slots and never
+     * call the allocator. On failure the old node is still valid and
+     * untouched. */
+    if (newcap != oldcap) {
+        raxNode *newn = rax_realloc(n,raxNodeSize(oldsize+1,0,hasval));
+        if (newn == NULL) return NULL;
+        n = newn;
+    }
+
+    /* Both the edge array and the child pointer slots are laid out using the
+     * capacity, so moving from the old to the new layout is a matter of
+     * memmoving data. The value pointer (if any) lives right after the
+     * pointer slots and must be relocated first. */
+    char *oldptrbase = (char*)n->data + oldcap;
+    char *newptrbase = (char*)n->data + newcap;
+    if (hasval) {
+        char *oldval = oldptrbase + sizeof(raxNode*)*oldcap;
+        char *newval = newptrbase + sizeof(raxNode*)*newcap;
+        if (oldval != newval) memmove(newval,oldval,sizeof(void*));
+    }
+
+    /* Find the insertion position to keep the edges lexicographically
+     * sorted. */
     int pos;
-    for (pos = 0; pos < n->size; pos++) {
+    for (pos = 0; pos < (int)oldsize; pos++) {
         if (n->data[pos] > c) break;
     }
 
-    /* Now, if present, move auxiliary data pointer at the end
-     * so that we can mess with the other data without overwriting it.
-     * We will obtain something like that:
-     *
-     * [HDR*][abde][Aptr][Bptr][Dptr][Eptr][....][....]|AUXP|
-     */
-    unsigned char *src, *dst;
-    if (n->iskey && !n->isnull) {
-        src = ((unsigned char*)n+curlen-sizeof(void*));
-        dst = ((unsigned char*)n+newlen-sizeof(void*));
-        memmove(dst,src,sizeof(void*));
+    /* Relocate the child pointers to their new layout. Iterating from the
+     * last to the first used slot avoids overwriting a pointer we still have
+     * to move (the ranges can overlap, so use memmove). This must happen
+     * before the edge characters are shifted: when the capacity grows, the
+     * pointer region moves right, and the edge insertion below would
+     * otherwise clobber the first pointer's bytes. */
+    for (int i = (int)oldsize-1; i >= 0; i--) {
+        int dstidx = i < pos ? i : i+1;
+        memmove(newptrbase+sizeof(raxNode*)*dstidx,
+                oldptrbase+sizeof(raxNode*)*i,sizeof(raxNode*));
     }
 
-    /* Compute the "shift", that is, how many bytes we need to move the
-     * pointers section forward because of the addition of the new child
-     * byte in the string section. Note that if we had no padding, that
-     * would be always "1", since we are adding a single byte in the string
-     * section of the node (where now there is "abde" basically).
-     *
-     * However we have padding, so it could be zero, or up to 8.
-     *
-     * Another way to think at the shift is, how many bytes we need to
-     * move child pointers forward *other than* the obvious sizeof(void*)
-     * needed for the additional pointer itself. */
-    size_t shift = newlen - curlen - sizeof(void*);
+    /* Shift the edge characters after the insertion point by one byte. The
+     * edge array has capacity bytes available, so this never reaches into
+     * the (already relocated) pointer region. */
+    memmove(n->data+pos+1,n->data+pos,oldsize-pos);
 
-    /* We said we are adding a node with edge 'c'. The insertion
-     * point is between 'b' and 'd', so the 'pos' variable value is
-     * the index of the first child pointer that we need to move forward
-     * to make space for our new pointer.
-     *
-     * To start, move all the child pointers after the insertion point
-     * of shift+sizeof(pointer) bytes on the right, to obtain:
-     *
-     * [HDR*][abde][Aptr][Bptr][....][....][Dptr][Eptr]|AUXP|
-     */
-    src = n->data+n->size+
-          raxPadding(n->size)+
-          sizeof(raxNode*)*pos;
-    memmove(src+shift+sizeof(raxNode*),src,sizeof(raxNode*)*(n->size-pos));
-
-    /* Move the pointers to the left of the insertion position as well. Often
-     * we don't need to do anything if there was already some padding to use. In
-     * that case the final destination of the pointers will be the same, however
-     * in our example there was no pre-existing padding, so we added one byte
-     * plus thre bytes of padding. After the next memmove() things will look
-     * like thata:
-     *
-     * [HDR*][abde][....][Aptr][Bptr][....][Dptr][Eptr]|AUXP|
-     */
-    if (shift) {
-        src = (unsigned char*) raxNodeFirstChildPtr(n);
-        memmove(src+shift,src,sizeof(raxNode*)*pos);
-    }
-
-    /* Now make the space for the additional char in the data section,
-     * but also move the pointers before the insertion point to the right
-     * by shift bytes, in order to obtain the following:
-     *
-     * [HDR*][ab.d][e...][Aptr][Bptr][....][Dptr][Eptr]|AUXP|
-     */
-    src = n->data+pos;
-    memmove(src+1,src,n->size-pos);
-
-    /* We can now set the character and its child node pointer to get:
-     *
-     * [HDR*][abcd][e...][Aptr][Bptr][....][Dptr][Eptr]|AUXP|
-     * [HDR*][abcd][e...][Aptr][Bptr][Cptr][Dptr][Eptr]|AUXP|
-     */
+    /* Now set the character and its child node pointer. */
     n->data[pos] = c;
-    n->size++;
-    src = (unsigned char*) raxNodeFirstChildPtr(n);
-    raxNode **childfield = (raxNode**)(src+sizeof(raxNode*)*pos);
+    n->size = oldsize+1;
+    raxNode **childfield = (raxNode**)(newptrbase+sizeof(raxNode*)*pos);
     memcpy(childfield,&child,sizeof(child));
-    *childptr = child;
     *parentlink = childfield;
     return n;
 }
@@ -394,7 +381,8 @@ raxNode *raxAddChild(raxNode *n, unsigned char c, raxNode **childptr, raxNode **
  * The function also returns a child node, since the last node of the
  * compressed chain cannot be part of the chain: it has zero children while
  * we can only compress inner nodes with exactly one child each. */
-raxNode *raxCompressNode(raxNode *n, unsigned char *s, size_t len, raxNode **child) {
+raxNode *raxCompressNode(raxNode *n, unsigned char *s, size_t len,
+                         raxNode **child, int child_datafield) {
     assert(n->size == 0 && n->iscompr == 0);
     void *data = NULL; /* Initialized only to avoid warnings. */
     size_t newsize;
@@ -402,15 +390,12 @@ raxNode *raxCompressNode(raxNode *n, unsigned char *s, size_t len, raxNode **chi
     debugf("Compress node: %.*s\n", (int)len,s);
 
     /* Allocate the child to link to this node. */
-    *child = raxNewNode(0,0);
+    *child = raxNewNode(0,child_datafield);
     if (*child == NULL) return NULL;
 
     /* Make space in the parent node. */
-    newsize = sizeof(raxNode)+len+raxPadding(len)+sizeof(raxNode*);
-    if (n->iskey) {
-        data = raxGetData(n); /* To restore it later. */
-        if (!n->isnull) newsize += sizeof(void*);
-    }
+    newsize = raxNodeSize(len,1,n->iskey && !n->isnull);
+    if (n->iskey) data = raxGetData(n); /* To restore it later. */
     raxNode *newn = rax_realloc(n,newsize);
     if (newn == NULL) {
         rax_free(*child);
@@ -424,6 +409,106 @@ raxNode *raxCompressNode(raxNode *n, unsigned char *s, size_t len, raxNode **chi
     if (n->iskey) raxSetData(n,data);
     raxNode **childfield = raxNodeLastChildPtr(n);
     memcpy(childfield,child,sizeof(*child));
+    return n;
+}
+
+/* Turn the compressed node 'n' into a compressed or non compressed node of
+ * length 'newlen' holding the first 'newlen' bytes of its current string,
+ * keeping its key/value state and its (single) child pointer. This shrinks
+ * the node in place, without allocating a new one, which is possible because
+ * both the old and the new layouts store the character data at the beginning
+ * of the data section.
+ *
+ * Note that when newlen == 1 the node becomes a *non compressed* node with a
+ * single child, and the child pointer moves to the non compressed pointer
+ * base (which depends on the capacity). Returns the (possibly reallocated)
+ * node pointer; on realloc failure the old block is kept, which is still
+ * valid because the layout is entirely determined by the size. */
+raxNode *raxShrinkCompressedNode(raxNode *n, size_t newlen) {
+    assert(n->iscompr);
+    size_t oldlen = n->size;
+    int oldhasval = n->iskey && !n->isnull;
+    int newiscompr = newlen > 1;
+
+    /* Child pointer offsets: for compressed nodes the only child pointer is
+     * right after the string; for non compressed nodes it is after the
+     * capacity-sized edge array. The value pointer always sits at the very
+     * end of the node. */
+    char *oldptrbase = (char*)n->data + oldlen;
+    char *newptrbase = (char*)n->data +
+        (newiscompr ? newlen : raxNodeCapacity(newlen));
+    size_t oldsize = raxNodeSize(oldlen,1,oldhasval);
+    size_t newsize = raxNodeSize(newlen,newiscompr,oldhasval);
+
+    raxNode *oldchild;
+    memcpy(&oldchild,oldptrbase,sizeof(oldchild));
+    void *oldval = NULL;
+    if (oldhasval)
+        memcpy(&oldval,(char*)n+oldsize-sizeof(void*),sizeof(oldval));
+
+    /* Note that reducing the string length does not necessarily reduce the
+     * node size: a compressed node of length 1 is converted to a non
+     * compressed node with a capacity-rounded pointer array, which is larger
+     * for short original strings. When the new layout is larger, grow the
+     * allocation first (realloc preserves the existing bytes) and only then
+     * relocate the pointers; otherwise relocate within the old, larger block
+     * first and shrink afterwards. */
+    if (newsize > oldsize) {
+        raxNode *grown = rax_realloc(n,newsize);
+        if (grown == NULL) return n; /* keep the old, valid node */
+        n = grown;
+        oldptrbase = (char*)n->data + oldlen;
+        newptrbase = (char*)n->data +
+            (newiscompr ? newlen : raxNodeCapacity(newlen));
+    }
+    if (oldhasval)
+        memcpy((char*)n+newsize-sizeof(void*),&oldval,sizeof(oldval));
+    memcpy(newptrbase,&oldchild,sizeof(oldchild));
+
+    n->size = newlen;
+    n->iscompr = newiscompr;
+
+    if (newsize < oldsize && oldsize - newsize >= 96) {
+        raxNode *shrunk = rax_realloc(n,newsize);
+        if (shrunk) n = shrunk;
+    }
+    return n;
+}
+
+/* Build a brand new compressed node holding 'len' bytes of 's', with an
+ * empty child node linked as its only child. The child is the terminal node
+ * of the key, so it is allocated with an associated value pointer slot if
+ * 'datafield' is true. If 'oldkey' is not NULL, the new node inherits its
+ * key/value state (this is used when the compressed node replaces an empty
+ * node that was itself a key, i.e. the new key extends an existing key).
+ * Returns NULL on out of memory, in which case nothing is allocated. */
+raxNode *raxNewCompressedNode(unsigned char *s, size_t len, int datafield,
+                              raxNode *oldkey) {
+    int iskey = oldkey && oldkey->iskey;
+    int isnull = oldkey && oldkey->isnull;
+    void *oldval = NULL;
+    if (iskey && !isnull) {
+        oldval = raxGetData(oldkey);
+    }
+    raxNode *n = rax_malloc(raxNodeSize(len,1,iskey && !isnull));
+    if (n == NULL) return NULL;
+    n->iscompr = 1;
+    n->size = len;
+    memcpy(n->data,s,len);
+    if (iskey) {
+        raxSetData(n,oldval);
+    } else {
+        n->iskey = 0;
+        n->isnull = 0;
+    }
+
+    raxNode *child = raxNewNode(0,datafield);
+    if (child == NULL) {
+        rax_free(n);
+        return NULL;
+    }
+    raxNode **childfield = raxNodeLastChildPtr(n);
+    memcpy(childfield,&child,sizeof(child));
     return n;
 }
 
@@ -692,72 +777,37 @@ int raxGenericInsert(rax *rax, unsigned char *s, size_t len, void *data, void **
         }
 
         /* Set the length of the additional nodes we will need. */
-        size_t trimmedlen = j;
         size_t postfixlen = h->size - j - 1;
-        int split_node_is_key = !trimmedlen && h->iskey && !h->isnull;
+        int split_node_is_key = !j && h->iskey && !h->isnull;
         size_t nodesize;
 
-        /* 2: Create the split node. Also allocate the other nodes we'll need
-         *    ASAP, so that it will be simpler to handle OOM. */
+        /* 2: Create the split node. Also allocate the postfix node we'll
+         *    need ASAP, so that it will be simpler to handle OOM.
+         *    The trimmed node is obtained by shrinking the original node in
+         *    place: since it is a compressed node, its prefix characters are
+         *    already stored at the beginning of the data section, so a
+         *    shrink is enough (and saves an allocation plus a copy). */
         raxNode *splitnode = raxNewNode(1, split_node_is_key);
-        raxNode *trimmed = NULL;
         raxNode *postfix = NULL;
 
-        if (trimmedlen) {
-            nodesize = sizeof(raxNode)+trimmedlen+raxPadding(trimmedlen)+
-                       sizeof(raxNode*);
-            if (h->iskey && !h->isnull) nodesize += sizeof(void*);
-            trimmed = rax_malloc(nodesize);
-        }
-
         if (postfixlen) {
-            nodesize = sizeof(raxNode)+postfixlen+raxPadding(postfixlen)+
-                       sizeof(raxNode*);
+            nodesize = raxNodeSize(postfixlen,postfixlen > 1,0);
             postfix = rax_malloc(nodesize);
         }
 
         /* OOM? Abort now that the tree is untouched. */
-        if (splitnode == NULL ||
-            (trimmedlen && trimmed == NULL) ||
-            (postfixlen && postfix == NULL))
+        if (splitnode == NULL || (postfixlen && postfix == NULL))
         {
             rax_free(splitnode);
-            rax_free(trimmed);
             rax_free(postfix);
             errno = ENOMEM;
             return 0;
         }
         splitnode->data[0] = h->data[j];
 
-        if (j == 0) {
-            /* 3a: Replace the old node with the split node. */
-            if (h->iskey) {
-                void *ndata = raxGetData(h);
-                raxSetData(splitnode,ndata);
-            }
-            memcpy(parentlink,&splitnode,sizeof(splitnode));
-        } else {
-            /* 3b: Trim the compressed node. */
-            trimmed->size = j;
-            memcpy(trimmed->data,h->data,j);
-            trimmed->iscompr = j > 1 ? 1 : 0;
-            trimmed->iskey = h->iskey;
-            trimmed->isnull = h->isnull;
-            if (h->iskey && !h->isnull) {
-                void *ndata = raxGetData(h);
-                raxSetData(trimmed,ndata);
-            }
-            raxNode **cp = raxNodeLastChildPtr(trimmed);
-            memcpy(cp,&splitnode,sizeof(splitnode));
-            memcpy(parentlink,&trimmed,sizeof(trimmed));
-            parentlink = cp; /* Set parentlink to splitnode parent. */
-            rax->numnodes++;
-        }
-
-        /* 4: Create the postfix node: what remains of the original
-         * compressed node after the split. */
         if (postfixlen) {
-            /* 4a: create a postfix node. */
+            /* 4a: create the postfix node. This is done before shrinking h
+             * so that its tail bytes are still available. */
             postfix->iskey = 0;
             postfix->isnull = 0;
             postfix->size = postfixlen;
@@ -771,6 +821,25 @@ int raxGenericInsert(rax *rax, unsigned char *s, size_t len, void *data, void **
             postfix = next;
         }
 
+        if (j == 0) {
+            /* 3a: Replace the old node with the split node. */
+            if (h->iskey) {
+                void *ndata = raxGetData(h);
+                raxSetData(splitnode,ndata);
+            }
+            memcpy(parentlink,&splitnode,sizeof(splitnode));
+        } else {
+            /* 3b: Trim the compressed node in place to its first j bytes.
+             * This saves an allocation and a copy: the prefix bytes are
+             * already stored at the beginning of the node. */
+            h = raxShrinkCompressedNode(h,j);
+            memcpy(parentlink,&h,sizeof(h));
+            raxNode **cp = raxNodeLastChildPtr(h);
+            memcpy(cp,&splitnode,sizeof(splitnode));
+            parentlink = cp; /* Set parentlink to splitnode parent. */
+            rax->numnodes++; /* trimmed node is the old h, reused. */
+        }
+
         /* 5: Set splitnode first child as the postfix node. */
         raxNode **splitchild = raxNodeLastChildPtr(splitnode);
         memcpy(splitchild,&postfix,sizeof(postfix));
@@ -778,27 +847,23 @@ int raxGenericInsert(rax *rax, unsigned char *s, size_t len, void *data, void **
         /* 6. Continue insertion: this will cause the splitnode to
          * get a new child (the non common character at the currently
          * inserted key). */
-        rax_free(h);
+        if (j == 0) rax_free(h);
         h = splitnode;
     } else if (h->iscompr && i == len) {
     /* ------------------------- ALGORITHM 2 --------------------------- */
         debugf("ALGO 2: Stopped at compressed node %.*s (%p) j = %d\n",
             h->size, h->data, (void*)h, j);
 
-        /* Allocate postfix & trimmed nodes ASAP to fail for OOM gracefully. */
+        /* Allocate the postfix node ASAP to fail for OOM gracefully. The
+         * trimmed node is obtained by shrinking the original node in place
+         * (it is a compressed node, so its prefix bytes are already at the
+         * beginning of the data section): this saves an allocation and a
+         * copy. Note that in this branch j > 0 by construction. */
         size_t postfixlen = h->size - j;
-        size_t nodesize = sizeof(raxNode)+postfixlen+raxPadding(postfixlen)+
-                          sizeof(raxNode*);
-        if (data != NULL) nodesize += sizeof(void*);
+        size_t nodesize = raxNodeSize(postfixlen,postfixlen > 1,data != NULL);
         raxNode *postfix = rax_malloc(nodesize);
 
-        nodesize = sizeof(raxNode)+j+raxPadding(j)+sizeof(raxNode*);
-        if (h->iskey && !h->isnull) nodesize += sizeof(void*);
-        raxNode *trimmed = rax_malloc(nodesize);
-
-        if (postfix == NULL || trimmed == NULL) {
-            rax_free(postfix);
-            rax_free(trimmed);
+        if (postfix == NULL) {
             errno = ENOMEM;
             return 0;
         }
@@ -808,7 +873,8 @@ int raxGenericInsert(rax *rax, unsigned char *s, size_t len, void *data, void **
         raxNode *next;
         memcpy(&next,childfield,sizeof(next));
 
-        /* 2: Create the postfix node. */
+        /* 2: Create the postfix node. Its bytes are copied before h is
+         * shrunk, since they live in h's tail. */
         postfix->size = postfixlen;
         postfix->iscompr = postfixlen > 1;
         postfix->iskey = 1;
@@ -819,81 +885,107 @@ int raxGenericInsert(rax *rax, unsigned char *s, size_t len, void *data, void **
         memcpy(cp,&next,sizeof(next));
         rax->numnodes++;
 
-        /* 3: Trim the compressed node. */
-        trimmed->size = j;
-        trimmed->iscompr = j > 1;
-        trimmed->iskey = 0;
-        trimmed->isnull = 0;
-        memcpy(trimmed->data,h->data,j);
-        memcpy(parentlink,&trimmed,sizeof(trimmed));
-        if (h->iskey) {
-            void *aux = raxGetData(h);
-            raxSetData(trimmed,aux);
-        }
+        /* 3: Trim the compressed node in place to its first j bytes. */
+        h = raxShrinkCompressedNode(h,j);
+        memcpy(parentlink,&h,sizeof(h));
 
         /* Fix the trimmed node child pointer to point to
          * the postfix node. */
-        cp = raxNodeLastChildPtr(trimmed);
+        cp = raxNodeLastChildPtr(h);
         memcpy(cp,&postfix,sizeof(postfix));
 
         /* Finish! We don't need to continue with the insertion
          * algorithm for ALGO 2. The key is already inserted. */
         rax->numele++;
-        rax_free(h);
         return 1; /* Key inserted. */
     }
 
     /* We walked the radix tree as far as we could, but still there are left
-     * chars in our string. We need to insert the missing nodes. */
+     * chars in our string. We need to insert the missing nodes.
+     *
+     * When the remaining part of the key is longer than one byte, we create
+     * a single compressed node holding that whole suffix directly, instead of
+     * first appending an empty child and then compressing it: this halves the
+     * allocator calls for the common case of a long fresh suffix, and the
+     * result is exactly the same tree a compress-after-append would build.
+     * The node created here is always the terminal node of the key, so it is
+     * allocated with room for the value pointer when needed, and no further
+     * reallocation is required.
+     *
+     * Every helper used here modifies the tree only after its allocations
+     * succeeded. 'modified' tracks whether anything was attached already, so
+     * that the OOM path knows if it must undo a partial chain. */
+    int modified = 0;
     while(i < len) {
         raxNode *child;
 
-        /* If this node is going to have a single child, and there
-         * are other characters, so that that would result in a chain
-         * of single-childed nodes, turn it into a compressed node. */
-        if (h->size == 0 && len-i > 1) {
+        /* If this node is going to have a single child, and there are other
+         * characters, so that that would result in a chain of single-childed
+         * nodes, create a compressed node holding the whole suffix: this is
+         * the terminal node of the key, so it always fits in a single
+         * compressed node unless the suffix is huge. */
+        if (h->size == 0 && len-i > 1 && len-i <= RAX_NODE_MAX_SIZE) {
             debugf("Inserting compressed node\n");
             size_t comprsize = len-i;
-            if (comprsize > RAX_NODE_MAX_SIZE)
-                comprsize = RAX_NODE_MAX_SIZE;
-            raxNode *newh = raxCompressNode(h,s+i,comprsize,&child);
+            /* If the empty node we are replacing is itself a key (the new
+             * key has the old key as a prefix), the key and its value must be
+             * preserved on the new compressed node. */
+            int node_is_key = h->iskey;
+            raxNode *newh = raxNewCompressedNode(s+i,comprsize,
+                                                 data != NULL,
+                                                 node_is_key ? h : NULL);
             if (newh == NULL) goto oom;
-            h = newh;
-            memcpy(parentlink,&h,sizeof(h));
-            parentlink = raxNodeLastChildPtr(h);
+            /* Link the new node in place of the empty child slot. 'h' is an
+             * empty node: if it is a child it was just created by the
+             * previous iteration, so it can simply be freed; if it is the rax
+             * head (empty tree) it must be freed too, and *parentlink is
+             * rax->head which we replace below. */
+            raxNode **childfield = raxNodeLastChildPtr(newh);
+            memcpy(&child,childfield,sizeof(child));
+            memcpy(parentlink,&newh,sizeof(newh));
+            if (h != rax->head) rax_free(h); else rax->numnodes--;
+            h = child;
+            parentlink = childfield; /* The value slot of the chain ends here. */
+            rax->numnodes++;
+            modified = 1;
             i += comprsize;
         } else {
             debugf("Inserting normal node\n");
             raxNode **new_parentlink;
-            raxNode *newh = raxAddChild(h,s[i],&child,&new_parentlink);
+            int terminal = i+1 >= len;
+            raxNode *newh = raxAddChild(h,s[i],&child,&new_parentlink,
+                                        terminal && data != NULL);
             if (newh == NULL) goto oom;
             h = newh;
             memcpy(parentlink,&h,sizeof(h));
             parentlink = new_parentlink;
             i++;
+            rax->numnodes++;
+            modified = 1;
+            h = child;
         }
-        rax->numnodes++;
-        h = child;
     }
-    raxNode *newh = raxReallocForData(h,data);
-    if (newh == NULL) goto oom;
-    h = newh;
     if (!h->iskey) rax->numele++;
     raxSetData(h,data);
     memcpy(parentlink,&h,sizeof(h));
     return 1; /* Element inserted. */
 
 oom:
-    /* This code path handles out of memory after part of the sub-tree was
-     * already modified. Set the node as a key, and then remove it. However we
-     * do that only if the node is a terminal node, otherwise if the OOM
-     * happened reallocating a node in the middle, we don't need to free
-     * anything. */
-    if (h->size == 0) {
+    /* Out of memory while adding part of the new chain. The tree can only be
+     * dirty if at least one iteration succeeded. In that case 'h' is the new,
+     * empty terminal node created by the previous iteration and linked at the
+     * path spelled by the first 'i' characters of the key. Marking it as a
+     * key and removing it restores the tree to its state before the call:
+     * raxRemove() reclaims the whole chain of new non-key nodes and tolerates
+     * allocation failures during recompression. If no iteration succeeded the
+     * tree was never touched, so we must not remove anything: h may well be a
+     * pre-existing node. */
+    if (modified) {
         h->isnull = 1;
         h->iskey = 1;
-        rax->numele++; /* Compensate the next remove. */
-        assert(raxRemove(rax,s,i,NULL) != 0);
+        rax->numele++; /* Compensate the removal below. */
+        int removed = raxRemove(rax,s,i,NULL);
+        assert(removed != 0);
     }
     errno = ENOMEM;
     return 0;
@@ -945,7 +1037,9 @@ raxNode **raxFindParentLink(raxNode *parent, raxNode *child) {
 /* Low level child removal from node. The new node pointer (after the child
  * removal) is returned. Note that this function does not fix the pointer
  * of the parent node in its parent, so this task is up to the caller.
- * The function never fails for out of memory. */
+ * The function never fails for out of memory: if the shrinking realloc
+ * fails, the node keeps its current (larger) allocation, which is still
+ * valid and consistent because the capacity is derived from the size. */
 raxNode *raxRemoveChild(raxNode *parent, raxNode *child) {
     debugnode("raxRemoveChild before", parent);
     /* If parent is a compressed node (having a single child, as for definition
@@ -981,34 +1075,63 @@ raxNode *raxRemoveChild(raxNode *parent, raxNode *child) {
         e++;
     }
 
-    /* 3. Remove the edge and the pointer by memmoving the remaining children
-     *    pointer and edge bytes one position before. */
-    int taillen = parent->size - (e - parent->data) - 1;
-    debugf("raxRemoveChild tail len: %d\n", taillen);
-    memmove(e,e+1,taillen);
+    /* 3. Compute the index of the child being removed and the capacities
+     *    before and after the removal. The capacity is a pure function of
+     *    the size, so the node may move to a smaller capacity bucket. */
+    uint32_t oldsize = parent->size;
+    uint32_t oldcap = raxNodeCapacity(oldsize);
+    uint32_t newcap = raxNodeCapacity(oldsize-1);
+    uint32_t pos = (uint32_t)(e - parent->data);
+    int hasval = parent->iskey && !parent->isnull;
 
-    /* Compute the shift, that is the amount of bytes we should move our
-     * child pointers to the left, since the removal of one edge character
-     * and the corresponding padding change, may change the layout.
-     * We just check if in the old version of the node there was at the
-     * end just a single byte and all padding: in that case removing one char
-     * will remove a whole sizeof(void*) word. */
-    size_t shift = ((parent->size+4) % sizeof(void*)) == 1 ? sizeof(void*) : 0;
+    /* 4. Save the value pointer: the relocation below can overwrite the
+     *    bytes where it currently lives. */
+    void *val = NULL;
+    if (hasval) {
+        char *oldval = (char*)parent->data + oldcap + sizeof(raxNode*)*oldcap;
+        memcpy(&val,oldval,sizeof(val));
+    }
 
-    /* Move the children pointers before the deletion point. */
-    if (shift)
-        memmove(((char*)cp)-shift,cp,(parent->size-taillen-1)*sizeof(raxNode**));
+    /* 5. Remove the edge character by shifting the tail left by one byte.
+     *    This must happen before relocating the pointers: when the capacity
+     *    shrinks the new pointer base moves left, and it can overlap the
+     *    still-present tail of the edge array. After the shift the edge
+     *    array ends at oldsize-2, which is always below newcap. */
+    memmove(parent->data+pos,parent->data+pos+1,oldsize-pos-1);
 
-    /* Move the remaining "tail" pointers at the right position as well. */
-    size_t valuelen = (parent->iskey && !parent->isnull) ? sizeof(void*) : 0;
-    memmove(((char*)c)-shift,c+1,taillen*sizeof(raxNode**)+valuelen);
+    /* 6. Relocate the used child pointers to the new layout, skipping the
+     *    removed one. Both bases are >= the edge array end, and the
+     *    destination offset is never greater than the source offset, so an
+     *    ascending pass is safe even when the two ranges overlap. */
+    char *oldptrbase = (char*)parent->data + oldcap;
+    char *newptrbase = (char*)parent->data + newcap;
+    for (uint32_t i = 0; i < oldsize; i++) {
+        if (i == pos) continue;
+        uint32_t dstidx = i < pos ? i : i-1;
+        memmove(newptrbase+sizeof(raxNode*)*dstidx,
+                oldptrbase+sizeof(raxNode*)*i,sizeof(raxNode*));
+    }
 
-    /* 4. Update size. */
-    parent->size--;
+    /* 7. Store the value pointer in its new place, after the used slots. */
+    if (hasval) {
+        char *newval = newptrbase + sizeof(raxNode*)*newcap;
+        memcpy(newval,&val,sizeof(val));
+    }
 
-    /* realloc the node according to the theoretical memory usage, to free
-     * data if we are over-allocating right now. */
-    raxNode *newnode = rax_realloc(parent,raxNodeCurrentLength(parent));
+    /* 8. Update size. */
+    parent->size = oldsize-1;
+
+    /* Only reallocate when the capacity bucket actually changed and the
+     * reclaimable amount is worth an allocator call: within a capacity bucket
+     * the node already has room for the new size, and shrinking by a handful
+     * of bytes just costs a call. Not shrinking is always safe because the
+     * node layout is derived from 'size', not from the block size. */
+    raxNode *newnode = parent;
+    size_t oldbytes = raxNodeSize(oldsize,0,hasval);
+    size_t newbytes = raxNodeSize(parent->size,0,hasval);
+    if (newcap != oldcap && oldbytes > newbytes + 96) {
+        newnode = rax_realloc(parent,newbytes);
+    }
     if (newnode) {
         debugnode("raxRemoveChild after", newnode);
     }
@@ -1166,8 +1289,7 @@ int raxRemove(rax *rax, unsigned char *s, size_t len, void **old) {
         }
         if (nodes > 1) {
             /* If we can compress, create the new node and populate it. */
-            size_t nodesize =
-                sizeof(raxNode)+comprsize+raxPadding(comprsize)+sizeof(raxNode*);
+            size_t nodesize = raxNodeSize(comprsize,1,0);
             raxNode *new = rax_malloc(nodesize);
             /* An out of memory here just means we cannot optimize this
              * node, but the tree is left in a consistent state. */

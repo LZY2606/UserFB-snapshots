@@ -55,6 +55,14 @@ Every space represents a byte in the diagram.
     |HDR |xyz| x-ptr  | y-ptr  | z-ptr  |dataptr |
     +----+---+--------+--------+--------+--------+
 
+The child pointer slots are not packed: a node reserves a few more slots
+than its current number of children, so that appending an edge usually does
+not require reallocating the node (one of the main sources of allocator
+traffic while a radix tree grows). The number of reserved slots is a pure
+function of `size`, so it does not need to be stored in the node. The
+character array is not padded: pointers are read and written with `memcpy()`,
+so they do not need to be naturally aligned.
+
 The header `HDR` is actually a bitfield with the following fields:
 
     uint32_t iskey:1;     /* Does this node contain a key? */
