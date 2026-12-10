@@ -99,7 +99,25 @@ protected:
   void permuteAndPredictOobSamples(size_t permuted_varID, std::vector<size_t>& permutations);
 
   virtual double computePredictionAccuracyInternal(std::vector<double>* prediction_error_casewise) = 0;
-  
+
+  // Per-sample prediction error of OOB sample sample_pos with its current
+  // terminal node in prediction_terminal_nodeIDs. Only for tree types where
+  // the prediction accuracy decomposes into a mean of per-sample errors;
+  // used to speed up permutation importance.
+  virtual bool hasSamplePredictionError() const {
+    return false;
+  }
+  virtual double computeSamplePredictionError(size_t sample_pos) {
+    return 0;
+  }
+
+  // Whether to use a fast dedicated RNG for the permutations in permutation
+  // importance. Statistically equivalent to shuffling with the tree RNG, but
+  // not the same random stream.
+  virtual bool useFastPermutationRng() const {
+    return false;
+  }
+
   void bootstrap();
   void bootstrapWithoutReplacement();
 

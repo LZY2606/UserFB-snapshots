@@ -59,7 +59,18 @@ private:
   void createEmptyNodeInternal() override;
 
   double computePredictionAccuracyInternal(std::vector<double>* prediction_error_casewise) override;
-  
+
+  bool hasSamplePredictionError() const override {
+    return true;
+  }
+  double computeSamplePredictionError(size_t sample_pos) override {
+    size_t sampleID = oob_sampleIDs[sample_pos];
+    size_t real_classID = (*response_classIDs)[sampleID];
+    size_t terminal_nodeID = prediction_terminal_nodeIDs[sample_pos];
+    double predicted_value = terminal_class_counts[terminal_nodeID][real_classID];
+    return (1 - predicted_value) * (1 - predicted_value);
+  }
+
   // Called by splitNodeInternal(). Sets split_varIDs and split_values.
   bool findBestSplit(size_t nodeID, std::vector<size_t>& possible_split_varIDs);
   void findBestSplitValueSmallQ(size_t nodeID, size_t varID, size_t num_classes,

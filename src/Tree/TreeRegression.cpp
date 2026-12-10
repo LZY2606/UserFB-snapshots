@@ -173,7 +173,10 @@ double TreeRegression::computePredictionAccuracyInternal(std::vector<double>* pr
       sum_of_squares += diff;
     }
   }
-  return (1.0 - sum_of_squares / (double) num_predictions);
+  // Return negative MSE (higher is better, as an accuracy). Differences of these
+  // values are the same as for 1 - MSE, but computing 1 - MSE would cancel all
+  // information for small response scales (MSE << 1 rounds to exactly 1).
+  return (-sum_of_squares / (double) num_predictions);
 }
 
 bool TreeRegression::findBestSplit(size_t nodeID, std::vector<size_t>& possible_split_varIDs) {
@@ -288,6 +291,11 @@ void TreeRegression::findBestSplitValueSmallQ(size_t nodeID, size_t varID, doubl
   size_t n_left = 0;
   double sum_left = 0;
 
+  // Mean of responses in node; sums are centered by it before squaring for
+  // numerical stability. This shifts all decreases by the same constant and
+  // thus does not change the split choice.
+  double mean_node = sum_node / (double) num_samples_node;
+
   // Compute decrease of impurity for each split
   for (size_t i = 0; i < possible_split_values.size() - 1; ++i) {
 
@@ -311,7 +319,10 @@ void TreeRegression::findBestSplitValueSmallQ(size_t nodeID, size_t varID, doubl
     }
 
     double sum_right = sum_node - sum_left;
-    double decrease = sum_left * sum_left / (double) n_left + sum_right * sum_right / (double) n_right;
+    double sum_left_centered = sum_left - mean_node * (double) n_left;
+    double sum_right_centered = sum_right - mean_node * (double) n_right;
+    double decrease = sum_left_centered * sum_left_centered / (double) n_left
+        + sum_right_centered * sum_right_centered / (double) n_right;
 
     // Regularization
     regularize(decrease, varID);
@@ -350,6 +361,11 @@ void TreeRegression::findBestSplitValueLargeQ(size_t nodeID, size_t varID, doubl
   size_t n_left = 0;
   double sum_left = 0;
 
+  // Mean of responses in node; sums are centered by it before squaring for
+  // numerical stability. This shifts all decreases by the same constant and
+  // thus does not change the split choice.
+  double mean_node = sum_node / (double) num_samples_node;
+
   // Compute decrease of impurity for each split
   for (size_t i = 0; i < num_unique - 1; ++i) {
 
@@ -373,7 +389,10 @@ void TreeRegression::findBestSplitValueLargeQ(size_t nodeID, size_t varID, doubl
     }
 
     double sum_right = sum_node - sum_left;
-    double decrease = sum_left * sum_left / (double) n_left + sum_right * sum_right / (double) n_right;
+    double sum_left_centered = sum_left - mean_node * (double) n_left;
+    double sum_right_centered = sum_right - mean_node * (double) n_right;
+    double decrease = sum_left_centered * sum_left_centered / (double) n_left
+        + sum_right_centered * sum_right_centered / (double) n_right;
 
     // Regularization
     regularize(decrease, varID);
@@ -413,6 +432,11 @@ void TreeRegression::findBestSplitValueUnordered(size_t nodeID, size_t varID, do
 
   // Number of possible splits is 2^num_levels
   size_t num_splits = (1ULL << factor_levels.size());
+
+  // Mean of responses in node; sums are centered by it before squaring for
+  // numerical stability. This shifts all decreases by the same constant and
+  // thus does not change the split choice.
+  double mean_node = sum_node / (double) num_samples_node;
 
   // Compute decrease of impurity for each possible split
   // Split where all left (0) or all right (1) are excluded
@@ -456,7 +480,10 @@ void TreeRegression::findBestSplitValueUnordered(size_t nodeID, size_t varID, do
 
     // Sum of squares
     double sum_left = sum_node - sum_right;
-    double decrease = sum_left * sum_left / (double) n_left + sum_right * sum_right / (double) n_right;
+    double sum_left_centered = sum_left - mean_node * (double) n_left;
+    double sum_right_centered = sum_right - mean_node * (double) n_right;
+    double decrease = sum_left_centered * sum_left_centered / (double) n_left
+        + sum_right_centered * sum_right_centered / (double) n_right;
 
     // Regularization
     regularize(decrease, varID);
@@ -672,6 +699,11 @@ void TreeRegression::findBestSplitValueExtraTrees(size_t nodeID, size_t varID, d
     std::vector<double>& sums_right, std::vector<size_t>& n_right) {
   const size_t num_splits = possible_split_values.size();
 
+  // Mean of responses in node; sums are centered by it before squaring for
+  // numerical stability. This shifts all decreases by the same constant and
+  // thus does not change the split choice.
+  double mean_node = sum_node / (double) num_samples_node;
+
   // Sum in right child and possbile split
   for (size_t pos = start_pos[nodeID]; pos < end_pos[nodeID]; ++pos) {
     size_t sampleID = sampleIDs[pos];
@@ -705,7 +737,10 @@ void TreeRegression::findBestSplitValueExtraTrees(size_t nodeID, size_t varID, d
 
     double sum_right = sums_right[i];
     double sum_left = sum_node - sum_right;
-    double decrease = sum_left * sum_left / (double) n_left + sum_right * sum_right / (double) n_right[i];
+    double sum_left_centered = sum_left - mean_node * (double) n_left;
+    double sum_right_centered = sum_right - mean_node * (double) n_right[i];
+    double decrease = sum_left_centered * sum_left_centered / (double) n_left
+        + sum_right_centered * sum_right_centered / (double) n_right[i];
 
     // Regularization
     regularize(decrease, varID);
@@ -723,6 +758,11 @@ void TreeRegression::findBestSplitValueExtraTreesUnordered(size_t nodeID, size_t
     size_t num_samples_node, double& best_value, size_t& best_varID, double& best_decrease) {
 
   size_t num_unique_values = data->getNumUniqueDataValues(varID);
+
+  // Mean of responses in node; sums are centered by it before squaring for
+  // numerical stability. This shifts all decreases by the same constant and
+  // thus does not change the split choice.
+  double mean_node = sum_node / (double) num_samples_node;
 
   // Get all factor indices in node
   std::vector<bool> factor_in_node(num_unique_values, false);
@@ -805,7 +845,10 @@ void TreeRegression::findBestSplitValueExtraTreesUnordered(size_t nodeID, size_t
 
     // Sum of squares
     double sum_left = sum_node - sum_right;
-    double decrease = sum_left * sum_left / (double) n_left + sum_right * sum_right / (double) n_right;
+    double sum_left_centered = sum_left - mean_node * (double) n_left;
+    double sum_right_centered = sum_right - mean_node * (double) n_right;
+    double decrease = sum_left_centered * sum_left_centered / (double) n_left
+        + sum_right_centered * sum_right_centered / (double) n_right;
 
     // Regularization
     regularize(decrease, varID);
@@ -1205,18 +1248,23 @@ void TreeRegression::findBestSplitValueNanSmallQ(size_t nodeID, size_t varID, do
   
   size_t n_left = 0;
   double sum_left = 0;
-  
+
+  // Mean of responses in node; sums are centered by it before squaring for
+  // numerical stability. This shifts all decreases by the same constant and
+  // thus does not change the split choice.
+  double mean_node = sum_node / (double) num_samples_node;
+
   // Compute decrease of impurity for each split
   for (size_t i = 0; i < possible_split_values.size() - 1; ++i) {
-    
+
     // Stop if nothing here
     if (counter[i] == 0) {
       continue;
     }
-    
+
     n_left += counter[i];
     sum_left += sums[i];
-    
+
     // Stop if right child empty
     size_t n_right = num_samples_node - num_samples_node_nan - n_left;
     if (n_right == 0) {
@@ -1230,8 +1278,12 @@ void TreeRegression::findBestSplitValueNanSmallQ(size_t nodeID, size_t varID, do
     
     double sum_right = sum_node - sum_left - sum_nan;
 
-    double decrease_nanleft = (sum_left + sum_nan) * (sum_left + sum_nan)  / (double) (n_left + num_samples_node_nan) + sum_right * sum_right / (double) n_right;
-    double decrease_nanright = sum_left * sum_left / (double) n_left + (sum_right + sum_nan)  * (sum_right + sum_nan)  / (double) (n_right + num_samples_node_nan);
+    double sum_left_centered = sum_left - mean_node * (double) n_left;
+    double sum_right_centered = sum_right - mean_node * (double) n_right;
+    double sum_nan_centered = sum_nan - mean_node * (double) num_samples_node_nan;
+
+    double decrease_nanleft = (sum_left_centered + sum_nan_centered) * (sum_left_centered + sum_nan_centered)  / (double) (n_left + num_samples_node_nan) + sum_right_centered * sum_right_centered / (double) n_right;
+    double decrease_nanright = sum_left_centered * sum_left_centered / (double) n_left + (sum_right_centered + sum_nan_centered)  * (sum_right_centered + sum_nan_centered)  / (double) (n_right + num_samples_node_nan);
     
     double decrease;
     if (decrease_nanright > decrease_nanleft) {
@@ -1303,18 +1355,23 @@ void TreeRegression::findBestSplitValueNanLargeQ(size_t nodeID, size_t varID, do
   
   size_t n_left = 0;
   double sum_left = 0;
-  
+
+  // Mean of responses in node; sums are centered by it before squaring for
+  // numerical stability. This shifts all decreases by the same constant and
+  // thus does not change the split choice.
+  double mean_node = sum_node / (double) num_samples_node;
+
   // Compute decrease of impurity for each split
   for (size_t i = 0; i < num_unique - 1; ++i) {
-    
+
     // Stop if nothing here
     if (counter[i] == 0) {
       continue;
     }
-    
+
     n_left += counter[i];
     sum_left += sums[i];
-    
+
     // Stop if right child empty
     size_t n_right = num_samples_node - num_samples_node_nan - n_left;
     if (n_right == 0) {
@@ -1328,8 +1385,12 @@ void TreeRegression::findBestSplitValueNanLargeQ(size_t nodeID, size_t varID, do
     
     double sum_right = sum_node - sum_left;
 
-    double decrease_nanleft = (sum_left + sum_nan) * (sum_left + sum_nan)  / (double) (n_left + num_samples_node_nan) + sum_right * sum_right / (double) n_right;
-    double decrease_nanright = sum_left * sum_left / (double) n_left + (sum_right + sum_nan)  * (sum_right + sum_nan)  / (double) (n_right + num_samples_node_nan);
+    double sum_left_centered = sum_left - mean_node * (double) n_left;
+    double sum_right_centered = sum_right - mean_node * (double) n_right;
+    double sum_nan_centered = sum_nan - mean_node * (double) num_samples_node_nan;
+
+    double decrease_nanleft = (sum_left_centered + sum_nan_centered) * (sum_left_centered + sum_nan_centered)  / (double) (n_left + num_samples_node_nan) + sum_right_centered * sum_right_centered / (double) n_right;
+    double decrease_nanright = sum_left_centered * sum_left_centered / (double) n_left + (sum_right_centered + sum_nan_centered)  * (sum_right_centered + sum_nan_centered)  / (double) (n_right + num_samples_node_nan);
     
     double decrease;
     if (decrease_nanright > decrease_nanleft) {
@@ -1373,7 +1434,7 @@ void TreeRegression::addImpurityImportance(size_t nodeID, size_t varID, double d
   size_t num_samples_node = end_pos[nodeID] - start_pos[nodeID];
 
   double best_decrease = decrease;
-  if (splitrule != MAXSTAT) {
+  if (splitrule == POISSON || splitrule == BETA) {
     double sum_node = sumNodeResponse(nodeID);
     double impurity_node = (sum_node * sum_node / (double) num_samples_node);
 
@@ -1382,6 +1443,10 @@ void TreeRegression::addImpurityImportance(size_t nodeID, size_t varID, double d
 
     best_decrease = decrease - impurity_node;
   }
+  // For the variance and extratrees splitrules the decrease is computed from
+  // responses centered by the node mean, so the node impurity is 0 in these
+  // terms and nothing has to be subtracted. For MAXSTAT the decrease is used
+  // as is.
 
   // No variable importance for no split variables
   size_t tempvarID = data->getUnpermutedVarID(varID);

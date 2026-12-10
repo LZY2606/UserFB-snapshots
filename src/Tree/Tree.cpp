@@ -10,11 +10,42 @@
  #-------------------------------------------------------------------------------*/
 
 #include <iterator>
+#include <cstdint>
 
 #include "Tree.h"
 #include "utility.h"
 
 namespace ranger {
+
+namespace {
+
+// Fast xorshift128+ RNG, only used for permutations in permutation importance
+class PermutationRng {
+public:
+  void seed(uint64_t state1, uint64_t state2) {
+    state[0] = state1 | 1;
+    state[1] = state2;
+  }
+
+  uint64_t next() {
+    uint64_t x = state[0];
+    uint64_t y = state[1];
+    state[0] = y;
+    x ^= x << 23;
+    state[1] = x ^ y ^ (x >> 17) ^ (y >> 26);
+    return state[1] + y;
+  }
+
+  // Uniform in [0, bound) via multiply-and-shift (bound < 2^32)
+  size_t nextBounded(size_t bound) {
+    return (size_t) (((next() >> 32) * bound) >> 32);
+  }
+
+private:
+  uint64_t state[2];
+};
+
+} // namespace
 
 Tree::Tree() :
     mtry(0), num_samples(0), num_samples_oob(0), min_node_size(0), min_bucket(0), deterministic_varIDs(0), split_select_weights(0), case_weights(
@@ -227,55 +258,164 @@ void Tree::computePermutationImportance(std::vector<double>& forest_importance, 
 
   size_t num_independent_variables = data->getNumCols();
 
+  // Terminal nodes of the unpermuted OOB predictions
+  if (prediction_terminal_nodeIDs.size() != num_samples_oob) {
+    prediction_terminal_nodeIDs.assign(num_samples_oob, 0);
+  }
+
   // Compute normal prediction accuracy for each tree. Predictions already computed..
-  double accuracy_normal;
+  double accuracy_normal = 0;
   std::vector<double> prederr_normal_casewise;
   std::vector<double> prederr_shuf_casewise;
+  std::vector<double> sample_errors_normal;
+  bool use_sample_errors = importance_mode != IMP_PERM_CASEWISE && hasSamplePredictionError();
   if (importance_mode == IMP_PERM_CASEWISE) {
     prederr_normal_casewise.resize(num_samples_oob, 0);
     prederr_shuf_casewise.resize(num_samples_oob, 0);
     accuracy_normal = computePredictionAccuracyInternal(&prederr_normal_casewise);
+  } else if (use_sample_errors) {
+    // Per-sample errors of the unpermuted predictions
+    sample_errors_normal.reserve(num_samples_oob);
+    for (size_t i = 0; i < num_samples_oob; ++i) {
+      sample_errors_normal.push_back(computeSamplePredictionError(i));
+    }
   } else {
     accuracy_normal = computePredictionAccuracyInternal(NULL);
   }
 
-  prediction_terminal_nodeIDs.clear();
-  prediction_terminal_nodeIDs.resize(num_samples_oob, 0);
+  std::vector<size_t> normal_terminal_nodeIDs = prediction_terminal_nodeIDs;
+
+  // Variables used in the tree and parent node for each node
+  std::vector<bool> var_used(num_independent_variables, false);
+  std::vector<size_t> parent_nodeIDs(split_varIDs.size(), 0);
+  for (size_t nodeID = 0; nodeID < split_varIDs.size(); ++nodeID) {
+    var_used[split_varIDs[nodeID]] = true;
+    if (child_nodeIDs[0][nodeID] != 0) {
+      parent_nodeIDs[child_nodeIDs[0][nodeID]] = nodeID;
+    }
+    if (child_nodeIDs[1][nodeID] != 0) {
+      parent_nodeIDs[child_nodeIDs[1][nodeID]] = nodeID;
+    }
+  }
+
+  // For each variable the OOB samples whose path from the root to their
+  // terminal node contains a split on that variable. Only these samples can
+  // change their prediction when the variable is permuted.
+  std::vector<std::vector<size_t>> var_to_oob_samples(num_independent_variables);
+  for (size_t i = 0; i < num_samples_oob; ++i) {
+    size_t nodeID = normal_terminal_nodeIDs[i];
+    while (nodeID != 0) {
+      nodeID = parent_nodeIDs[nodeID];
+      std::vector<size_t>& samples = var_to_oob_samples[split_varIDs[nodeID]];
+      if (samples.empty() || samples.back() != i) {
+        samples.push_back(i);
+      }
+    }
+  }
 
   // Reserve space for permutations, initialize with oob_sampleIDs
   std::vector<size_t> permutations(oob_sampleIDs);
 
+  // Fast RNG for permutation importance if enabled for this tree type
+  PermutationRng permutation_rng;
+  bool fast_permutation_rng = use_sample_errors && useFastPermutationRng();
+  if (fast_permutation_rng) {
+    permutation_rng.seed(random_number_generator(), random_number_generator());
+  }
+  // Marks to draw distinct permuted partners without replacement
+  std::vector<size_t> permutation_marks(num_samples_oob, 0);
+  size_t permutation_epoch = 0;
+
   // Randomly permute for all independent variables
   for (size_t i = 0; i < num_independent_variables; ++i) {
 
-    // Check whether the i-th variable is used in the
-	  // tree:
-    bool isused = false;
-    for (size_t j = 0; j < split_varIDs.size(); ++j) {
-      if (split_varIDs[j] == i) {
-        isused = true;
-        break;
-      }
-    }
-     
-	 // Only do permutations if the variable is used in the tree, otherwise variable importance is 0
-    if (isused) {
-      // Permute and compute prediction accuracy again for this permutation and save difference
-      permuteAndPredictOobSamples(i, permutations);
-      double accuracy_permuted;
-      if (importance_mode == IMP_PERM_CASEWISE) {
-        accuracy_permuted = computePredictionAccuracyInternal(&prederr_shuf_casewise);
-        for (size_t j = 0; j < num_samples_oob; ++j) {
-          size_t pos = i * num_samples + oob_sampleIDs[j];
-          forest_importance_casewise[pos] += prederr_shuf_casewise[j] - prederr_normal_casewise[j];
+    // Only do permutations if the variable is used in the tree, otherwise variable importance is 0
+    if (var_used[i]) {
+      const std::vector<size_t>& affected_samples = var_to_oob_samples[i];
+
+      double accuracy_difference;
+      if (use_sample_errors) {
+        // Sum of changes in per-sample prediction error
+        double error_difference = 0;
+
+        if (fast_permutation_rng && affected_samples.size() * 2 < num_samples_oob) {
+          // Draw permuted partners only for affected samples: The images of a
+          // fixed set of positions under a uniform permutation are a uniform
+          // injection, so sample distinct OOB samples without replacement.
+          ++permutation_epoch;
+          for (size_t sample_pos : affected_samples) {
+            size_t permuted_pos;
+            do {
+              permuted_pos = permutation_rng.nextBounded(num_samples_oob);
+            } while (permutation_marks[permuted_pos] == permutation_epoch);
+            permutation_marks[permuted_pos] = permutation_epoch;
+
+            size_t permuted_nodeID = dropDownSamplePermuted(i, oob_sampleIDs[sample_pos],
+                oob_sampleIDs[permuted_pos]);
+            if (permuted_nodeID != normal_terminal_nodeIDs[sample_pos]) {
+              prediction_terminal_nodeIDs[sample_pos] = permuted_nodeID;
+              error_difference += computeSamplePredictionError(sample_pos) - sample_errors_normal[sample_pos];
+              prediction_terminal_nodeIDs[sample_pos] = normal_terminal_nodeIDs[sample_pos];
+            }
+          }
+        } else {
+          // Permute OOB samples
+          if (fast_permutation_rng) {
+            for (size_t j = num_samples_oob; j-- > 1;) {
+              std::swap(permutations[j], permutations[permutation_rng.nextBounded(j + 1)]);
+            }
+          } else {
+            std::shuffle(permutations.begin(), permutations.end(), random_number_generator);
+          }
+
+          // Drop down the tree only for OOB samples whose path contains the
+          // permuted variable, all other samples keep their terminal node
+          for (size_t sample_pos : affected_samples) {
+            size_t permuted_nodeID = dropDownSamplePermuted(i, oob_sampleIDs[sample_pos],
+                permutations[sample_pos]);
+            if (permuted_nodeID != normal_terminal_nodeIDs[sample_pos]) {
+              prediction_terminal_nodeIDs[sample_pos] = permuted_nodeID;
+              error_difference += computeSamplePredictionError(sample_pos) - sample_errors_normal[sample_pos];
+              prediction_terminal_nodeIDs[sample_pos] = normal_terminal_nodeIDs[sample_pos];
+            }
+          }
         }
+
+        // Accuracy is a mean of per-sample errors (up to sign and a constant)
+        accuracy_difference = error_difference / (double) num_samples_oob;
       } else {
-        accuracy_permuted = computePredictionAccuracyInternal(NULL);
+        // Permute OOB samples
+        std::shuffle(permutations.begin(), permutations.end(), random_number_generator);
+
+        // Drop down the tree only for OOB samples whose path contains the
+        // permuted variable, all other samples keep their terminal node
+        for (size_t sample_pos : affected_samples) {
+          prediction_terminal_nodeIDs[sample_pos] = dropDownSamplePermuted(i, oob_sampleIDs[sample_pos],
+              permutations[sample_pos]);
+        }
+
+        // Compute prediction accuracy for this permutation and save difference
+        double accuracy_permuted;
+        if (importance_mode == IMP_PERM_CASEWISE) {
+          accuracy_permuted = computePredictionAccuracyInternal(&prederr_shuf_casewise);
+          for (size_t j = 0; j < num_samples_oob; ++j) {
+            size_t pos = i * num_samples + oob_sampleIDs[j];
+            forest_importance_casewise[pos] += prederr_shuf_casewise[j] - prederr_normal_casewise[j];
+          }
+        } else {
+          accuracy_permuted = computePredictionAccuracyInternal(NULL);
+        }
+
+        accuracy_difference = accuracy_normal - accuracy_permuted;
+
+        // Restore unpermuted terminal nodes
+        for (size_t sample_pos : affected_samples) {
+          prediction_terminal_nodeIDs[sample_pos] = normal_terminal_nodeIDs[sample_pos];
+        }
       }
-  
-      double accuracy_difference = accuracy_normal - accuracy_permuted;
+
       forest_importance[i] += accuracy_difference;
-  
+
       // Compute variance
       if (importance_mode == IMP_PERM_BREIMAN) {
         forest_variance[i] += accuracy_difference * accuracy_difference;

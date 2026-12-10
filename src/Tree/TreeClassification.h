@@ -54,6 +54,16 @@ private:
 
   double computePredictionAccuracyInternal(std::vector<double>* prediction_error_casewise) override;
 
+  bool hasSamplePredictionError() const override {
+    return true;
+  }
+  double computeSamplePredictionError(size_t sample_pos) override {
+    size_t terminal_nodeID = prediction_terminal_nodeIDs[sample_pos];
+    double predicted_value = split_values[terminal_nodeID];
+    double real_value = data->get_y(oob_sampleIDs[sample_pos], 0);
+    return predicted_value != real_value ? 1.0 : 0.0;
+  }
+
   // Called by splitNodeInternal(). Sets split_varIDs and split_values.
   bool findBestSplit(size_t nodeID, std::vector<size_t>& possible_split_varIDs);
   void findBestSplitValueSmallQ(size_t nodeID, size_t varID, size_t num_classes,
