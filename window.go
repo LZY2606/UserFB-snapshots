@@ -48,9 +48,14 @@ func (w *Windowed) Mean() float64 {
 }
 
 func (w *Windowed) Var() float64 {
-	n := float64(w.Len())
-	mean := w.Mean()
 	l := w.Len()
+	if l < 2 {
+		// Fewer than two observations have no sample variance; this also
+		// avoids the division by (n-1) at n == 1.
+		return 0
+	}
+	n := float64(l)
+	mean := w.Mean()
 
 	sum1 := 0.0
 	sum2 := 0.0
