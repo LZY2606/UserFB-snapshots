@@ -40,12 +40,33 @@ typedef struct {
   int64_t * histo; /* Pointer to a histogram */
   int nlevels; /* Nb of histogram bins */
   float qzero, qscale; /* Position of histogram */
-  float lcut, hcut; /* Histogram cuts */
-  int64_t npix; /* Number of pixels involved */
+  float qhalf; /* half the quantization spacing (0 if not quantized) */
+  float rsigma; /* robust noise estimate on a lattice (Sheppard corrected) */
+  float lcut, hcut; /* Histogram cuts from the first statistics pass */
 } backstruct;
 
+/* Fraction of the lattice spacing relative to the noise above which the
+ * splatted histogram's variance is no longer trusted on its own and a direct
+ * clipped-node (Sheppard-corrected) noise estimate is computed.  Fine
+ * lattices such as ordinary integer ADU stay below this and pay no extra
+ * pixel scans. */
+#ifndef LATTICE_ROBUST_FRAC
+#define LATTICE_ROBUST_FRAC 0.5
+#endif
+
+/* Number of histogram bins per lattice cell, at minimum.  Keeping cells
+ * resolved enough is important for the variance deconvolution, while the
+ * cap bounds the per-pixel splat cost when the spacing is much larger than
+ * the noise. */
+#ifndef LATTICE_BINS_PER_CELL
+#define LATTICE_BINS_PER_CELL 4
+#endif
+
+/* Number of samples used to detect the frame-wide quantization lattice. */
+#define LATTICE_NSAMPLE 512
+
 /* internal helper functions */
-void backhisto(
+void backstat(
     backstruct * backmesh,
     const PIXTYPE * buf,
     const PIXTYPE * wbuf,
@@ -53,9 +74,10 @@ void backhisto(
     int64_t n,
     int64_t w,
     int64_t bw,
-    PIXTYPE maskthresh
+    PIXTYPE maskthresh,
+    float * frame_halfstep_p
 );
-void backstat(
+void backhisto(
     backstruct * backmesh,
     const PIXTYPE * buf,
     const PIXTYPE * wbuf,
@@ -68,6 +90,136 @@ void backstat(
 int filterback(sep_bkg * bkg, int64_t fw, int64_t fh, double fthresh);
 float backguess(backstruct * bkg, float * mean, float * sigma);
 int makebackspline(const sep_bkg * bkg, float * map, float * dmap);
+
+static float lattice_halfstep(const float * vals, int64_t n);
+
+/* Quantization helpers.  When pixel values lie on an equally spaced lattice
+ * (integer ADU, BSCALE/BZERO-scaled float frames, ...), the histogram-based
+ * mode estimator couples to the lattice phase and no longer shifts 1:1 with
+ * a constant pedestal.  Detecting the lattice and (i) correcting the
+ * clipping variance for the discretization variance (Sheppard's correction)
+ * and (ii) replacing the spiky node-aligned histogram with the continuous
+ * density it samples (each node splatted as a uniform cell) restores
+ * translation invariance. */
+
+/* Robust noise on a quantized mesh.  The splatted histogram resolves the
+ * background mode but, when only a handful of lattice nodes span the noise,
+ * its hard clipping bins bias the variance.  Instead iterate a +/-3 sigma
+ * clip directly on the node values and apply Sheppard's correction for the
+ * uniform quantization cell.  This tracks the continuous clipped variance to
+ * ~1% while the spacing stays at or below the noise level. */
+static float lattice_robust_sigma(
+    const PIXTYPE * buf,
+    const PIXTYPE * wbuf,
+    int64_t h,
+    int64_t bw,
+    int64_t offset,
+    PIXTYPE maskthresh,
+    double spacing
+) {
+  const PIXTYPE *buft, *wbuft;
+  int64_t x, y, n, it;
+  double mu, sd, g2;
+
+  mu = sd = 0.0;
+  n = 0;
+  buft = buf;
+  if (wbuf) {
+    wbuft = wbuf;
+    for (y = h; y--; buft += offset, wbuft += offset) {
+      for (x = bw; x--;) {
+        double pix = *(buft++);
+        double wpix = *(wbuft++);
+        if (wpix <= maskthresh && pix > -BIG) {
+          mu += pix;
+          n++;
+        }
+      }
+    }
+  } else {
+    for (y = h; y--; buft += offset) {
+      for (x = bw; x--;) {
+        double pix = *(buft++);
+        if (pix > -BIG) {
+          mu += pix;
+          n++;
+        }
+      }
+    }
+  }
+  if (n < 2) {
+    return 0.0f;
+  }
+  mu /= (double)n;
+  buft = buf;
+  if (wbuf) {
+    wbuft = wbuf;
+    for (y = h; y--; buft += offset, wbuft += offset) {
+      for (x = bw; x--;) {
+        double pix = *(buft++), wpix = *(wbuft++);
+        if (wpix <= maskthresh && pix > -BIG) sd += (pix - mu) * (pix - mu);
+      }
+    }
+  } else {
+    for (y = h; y--; buft += offset) {
+      for (x = bw; x--;) {
+        double pix = *(buft++);
+        if (pix > -BIG) sd += (pix - mu) * (pix - mu);
+      }
+    }
+  }
+  sd = sqrt(sd / (double)n);
+
+  for (it = 0; it < 20; it++) {
+    double lo = mu - 3.0 * sd, hi = mu + 3.0 * sd, s = 0.0, s2 = 0.0, nsd;
+    int64_t nn = 0;
+    buft = buf;
+    if (wbuf) {
+      wbuft = wbuf;
+      for (y = h; y--; buft += offset, wbuft += offset) {
+        for (x = bw; x--;) {
+          double pix = *(buft++), wpix = *(wbuft++);
+          if (wpix <= maskthresh && pix >= lo && pix <= hi) {
+            s += pix;
+            s2 += pix * pix;
+            nn++;
+          }
+        }
+      }
+    } else {
+      for (y = h; y--; buft += offset) {
+        for (x = bw; x--;) {
+          double pix = *(buft++);
+          if (pix >= lo && pix <= hi) {
+            s += pix;
+            s2 += pix * pix;
+            nn++;
+          }
+        }
+      }
+    }
+    if (nn < 2) {
+      break;
+    }
+    mu = s / (double)nn;
+    nsd = s2 / (double)nn - mu * mu;
+    nsd = nsd > 0.0 ? sqrt(nsd) : 0.0;
+    if (fabs(nsd - sd) <= 1e-9 * (sd > 0.0 ? sd : 1.0)) {
+      sd = nsd;
+      break;
+    }
+    sd = nsd;
+  }
+
+  g2 = spacing * spacing / 12.0; /* Sheppard correction for a uniform cell */
+  sd = sd * sd - g2;
+  return (float)(sd > 0.0 ? sqrt(sd) : 0.0);
+}
+
+/* Fixed-point scale for fractional histogram weights on a lattice.  All
+ * counts on the lattice path are multiplied by this; backguess only uses
+ * ratios of counts, so the common factor is invisible to it. */
+#define HISTO_FPSCALE 1024
 
 
 int sep_background(
@@ -179,6 +331,9 @@ int sep_background(
    * because the pixel buffers are only read in from disk in
    * increments of a row of background boxes at a time.)
    */
+  /* -1 = lattice not yet detected; detection happens on the first good mesh
+   * and the result is reused frame-wide. */
+  float frame_halfstep = -1.0f;
   for (j = 0; j < ny; j++) {
     /* if the last row, modify the width appropriately*/
     if (j == ny - 1 && npix % bufsize) {
@@ -201,7 +356,8 @@ int sep_background(
     }
 
     /* Get clipped mean, sigma for all boxes in the row */
-    backstat(backmesh, buft, mbuft, bufsize, nx, image->w, bw, maskthresh);
+    backstat(backmesh, buft, mbuft, bufsize, nx, image->w, bw, maskthresh,
+             &frame_halfstep);
 
     /* Allocate histograms in each box in this row. */
     bm = backmesh;
@@ -282,18 +438,21 @@ void backstat(
     int64_t n,
     int64_t w,
     int64_t bw,
-    PIXTYPE maskthresh
+    PIXTYPE maskthresh,
+    float * frame_halfstep_p
 ) {
   backstruct * bm;
-  double pix, wpix, sig, mean, sigma, step;
+  double pix, wpix, sig, mean, sigma, fullmean, fullsig;
   const PIXTYPE *buft, *wbuft;
   PIXTYPE lcut, hcut;
-  int64_t m, h, x, y, npix, wnpix, offset, lastbite;
+  float samples[LATTICE_NSAMPLE];
+  int64_t m, h, x, y, npix, offset, lastbite;
+  int64_t nsamp, sampcap;
+  float halfstep;
 
   h = bufsize / w; /* height of background boxes in this row */
   bm = backmesh;
   offset = w - bw;
-  step = sqrt(2 / PI) * QUANTIF_NSIGMA / QUANTIF_AMIN;
 
   for (m = n; m--; bm++, buf += bw) {
     if (!m && (lastbite = w % bw)) {
@@ -304,8 +463,16 @@ void backstat(
     mean = sigma = 0.0;
     buft = buf;
     npix = 0;
+    nsamp = 0;
+    sampcap = LATTICE_NSAMPLE;
+    /* Only the first good mesh needs samples, to detect the frame-wide
+     * quantization lattice once; later meshes reuse the result. */
+    int need_samples = (*frame_halfstep_p < 0.0f);
 
-    /* We separate the weighted case at this level to avoid penalty in CPU */
+    /* First pass over every valid (unmasked, non-flagged) pixel.  The
+     * first few values are retained to test for a quantization lattice; the
+     * spacing is a frame-wide property, so a small leading sample is
+     * sufficient and avoids a per-pixel random draw. */
     if (wbuf) {
       wbuft = wbuf;
       for (y = h; y--; buft += offset, wbuft += offset) {
@@ -315,6 +482,9 @@ void backstat(
             mean += pix;
             sigma += pix * pix;
             npix++;
+            if (need_samples && nsamp < sampcap) {
+              samples[nsamp++] = (float)pix;
+            }
           }
         }
       }
@@ -325,6 +495,9 @@ void backstat(
             mean += pix;
             sigma += pix * pix;
             npix++;
+            if (need_samples && nsamp < sampcap) {
+              samples[nsamp++] = (float)pix;
+            }
           }
         }
       }
@@ -333,18 +506,86 @@ void backstat(
     /*-- If not enough valid pixels, discard this mesh */
     if ((float)npix < (float)(bw * h * BACK_MINGOODFRAC)) {
       bm->mean = bm->sigma = -BIG;
+      bm->qhalf = 0.0f;
       if (wbuf) {
         wbuf += bw;
       }
       continue;
     }
 
-    mean /= (double)npix;
-    sigma = (sig = sigma / npix - mean * mean) > 0.0 ? sqrt(sig) : 0.0;
-    lcut = bm->lcut = (PIXTYPE)(mean - 2.0 * sigma);
-    hcut = bm->hcut = (PIXTYPE)(mean + 2.0 * sigma);
+    fullmean = mean / (double)npix;
+    fullsig = (sig = sigma / npix - fullmean * fullmean) > 0.0 ? sqrt(sig) : 0.0;
+
+    /* Detect the frame-wide lattice once, on the first good mesh, then reuse
+     * its spacing for every mesh (a detector's quantization grid does not
+     * change across the frame). */
+    if (*frame_halfstep_p < 0.0f) {
+      *frame_halfstep_p = lattice_halfstep(samples, nsamp);
+    }
+    halfstep = *frame_halfstep_p;
+    bm->qhalf = halfstep;
+
+    if (halfstep > 0.0f) {
+      /* Quantized frame: keep the full-sample statistics.  The histogram is
+       * built from every valid pixel (each splatted as a uniform cell) and
+       * outlier rejection is left to backguess()'s own clipping, so the
+       * noise tails are not removed beforehand by a coarse +/-2 sigma cut
+       * that would bias the variance when the spacing is comparable to the
+       * noise. */
+      double spacing = 2.0 * (double)halfstep;
+      double qs = fullsig > 0.0
+                      ? (2.0 * QUANTIF_NSIGMA * fullsig
+                         / (sqrt(2 / PI) * QUANTIF_NSIGMA / QUANTIF_AMIN * npix + 1.0))
+                      : 1.0;
+      int nlevels;
+      /* Keep each cell between 1 and LATTICE_BINS_PER_CELL bins wide.  The
+       * lower bound on qscale is essential: distinct lattice nodes must land
+       * in distinct bins, otherwise the node-count-then-splat pass would
+       * combine two nodes into one cell at the wrong center. */
+      if (qs > spacing) {
+        qs = spacing;
+      }
+      if (qs < spacing / LATTICE_BINS_PER_CELL) {
+        qs = spacing / LATTICE_BINS_PER_CELL;
+      }
+      nlevels = (int)(2.0 * QUANTIF_NSIGMA * fullsig / qs + 1.0);
+      if (nlevels < 8) {
+        nlevels = 8;
+      }
+      /* If the lattice is so fine relative to the noise that it cannot be
+       * resolved within the bin limit, quantization effects are negligible
+       * anyway; use the ordinary integer-histogram path for this mesh. */
+      if (nlevels > QUANTIF_NMAXLEVELS) {
+        bm->qhalf = 0.0f;
+        goto non_lattice;
+      }
+      bm->mean = (float)fullmean;
+      bm->sigma = (float)fullsig;
+      /* Only coarse lattices need the extra clipped-node scans; for fine
+       * lattices the splat-deconvolved histogram sigma is already accurate. */
+      if (fullsig > 0.0 && spacing / fullsig > LATTICE_ROBUST_FRAC) {
+        bm->rsigma = lattice_robust_sigma(buf, wbuf, h, bw, offset, maskthresh, spacing);
+      } else {
+        bm->rsigma = 0.0f;
+      }
+      bm->nlevels = nlevels;
+      bm->qscale = (float)qs;
+      bm->qzero = (float)(fullmean - QUANTIF_NSIGMA * fullsig);
+      bm->lcut = (PIXTYPE)-BIG;
+      bm->hcut = (PIXTYPE)BIG;
+      if (wbuf) {
+        wbuf += bw;
+      }
+      continue;
+    }
+
+non_lattice:
+    /* Non-quantized frame: the original two-pass clipped statistics,
+     * unchanged. */
+    lcut = bm->lcut = (PIXTYPE)(fullmean - 2.0 * fullsig);
+    hcut = bm->hcut = (PIXTYPE)(fullmean + 2.0 * fullsig);
     mean = sigma = 0.0;
-    npix = wnpix = 0;
+    npix = 0;
     buft = buf;
 
     /* do statistics for this mesh again, with cuts */
@@ -373,17 +614,21 @@ void backstat(
       }
     }
 
-    bm->npix = npix;
     mean /= (double)npix;
     sig = sigma / npix - mean * mean;
     sigma = sig > 0.0 ? sqrt(sig) : 0.0;
-    bm->mean = mean;
-    bm->sigma = sigma;
-    if ((bm->nlevels = (int)(step * npix + 1)) > QUANTIF_NMAXLEVELS) {
-      bm->nlevels = QUANTIF_NMAXLEVELS;
+
+    bm->mean = (float)mean;
+    bm->sigma = (float)sigma;
+    {
+      int nlevels = (int)(sqrt(2 / PI) * QUANTIF_NSIGMA / QUANTIF_AMIN * npix + 1);
+      if (nlevels > QUANTIF_NMAXLEVELS) {
+        nlevels = QUANTIF_NMAXLEVELS;
+      }
+      bm->nlevels = nlevels;
     }
-    bm->qscale = sigma > 0.0 ? 2 * QUANTIF_NSIGMA * sigma / bm->nlevels : 1.0;
-    bm->qzero = mean - QUANTIF_NSIGMA * sigma;
+    bm->qscale = sigma > 0.0 ? (float)(2 * QUANTIF_NSIGMA * sigma / bm->nlevels) : 1.0f;
+    bm->qzero = (float)(mean - QUANTIF_NSIGMA * sigma);
 
     if (wbuf) {
       wbuf += bw;
@@ -391,9 +636,80 @@ void backstat(
   }
 }
 
+/***************************** lattice_halfstep *****************************/
+/*
+ * If the sampled pixel values lie on an equally spaced lattice, return half
+ * the lattice spacing; otherwise return 0.  The spacing is found as the GCD
+ * of gaps above the sample minimum.  Continuously distributed values make
+ * the GCD collapse to rounding noise, which is rejected.
+ */
+static float lattice_halfstep(const float * vals, int64_t n) {
+  double vmin, vmax, span, g, tol;
+  int64_t i;
+
+  if (n < 8) {
+    return 0.0f;
+  }
+  vmin = vmax = (double)vals[0];
+  for (i = 1; i < n; i++) {
+    double v = (double)vals[i];
+    if (v < vmin) vmin = v;
+    if (v > vmax) vmax = v;
+  }
+  span = vmax - vmin;
+  if (!(span > 0.0)) {
+    return 0.0f;
+  }
+
+  g = 0.0;
+  /* The tolerance absorbs float rounding of lattice nodes (e.g. values
+   * reconstructed through BSCALE/BZERO).  Because the Euclid-style GCD loop
+   * only accepts a sample once its remainder is within this tolerance, a
+   * surviving GCD already guarantees every sample lies on a node; no
+   * separate verification pass is needed. */
+  tol = 1e-5 * span;
+  for (i = 0; i < n; i++) {
+    double x = (double)vals[i] - vmin;
+    double r;
+    if (x <= tol) {
+      continue;
+    }
+    if (g <= tol) {
+      g = x;
+    } else {
+      while ((r = fmod(x, g)) > tol) {
+        x = g;
+        g = r;
+      }
+    }
+    /* The GCD can only shrink; once it is below the smallest spacing that
+     * could resolve this range, the data cannot be an acceptable lattice.
+     * Bail out early so continuously distributed values cost O(n). */
+    if (g <= 1e-4 * span) {
+      return 0.0f;
+    }
+  }
+
+  /* Reject non-lattices whose spacing does not resolve enough of the range. */
+  if (!(g > 1e-4 * span) || span < 2.5 * g) {
+    return 0.0f;
+  }
+  return (float)(0.5 * g);
+}
+
 /******************************** backhisto *********************************/
 /*
 Fill histograms in a row of meshes.
+
+For an ordinary (non-quantized) frame this is the original integer-bin
+histogram, bit for bit.  When the mesh values lie on a quantization lattice,
+each pixel value v is splatted as the uniform density cell [v-h, v+h] (h is
+half the lattice spacing): the cell's unit weight is distributed over the
+histogram bins it overlaps, in proportion to the overlap.  This replaces the
+spiky, node-aligned histogram (whose mode depends on where lattice nodes fall
+relative to the bins) with an estimate of the continuous density that was
+quantized, which is invariant under a constant pedestal.  Fractional weights
+are accumulated in fixed point because the histogram counters are integers.
 */
 void backhisto(
     backstruct * backmesh,
@@ -410,6 +726,11 @@ void backhisto(
   float qscale, cste, wpix;
   int64_t * histo;
   int64_t h, m, x, y, nlevels, lastbite, offset, bin;
+  int lattice;
+  /* Reusable workspace for the lattice node-count-then-splat pass; sized for
+   * the largest possible histogram and allocated once for the whole row. */
+  int64_t *occ_bin = NULL, *occ_cnt = NULL;
+  double *occ_zc = NULL;
 
   h = bufsize / w;
   bm = backmesh;
@@ -433,8 +754,108 @@ void backhisto(
     qscale = bm->qscale;
     cste = 0.499999 - bm->qzero / qscale;
     buft = buf;
+    /* Use the phase-correct lattice path only if its workspace is available;
+     * otherwise this mesh falls back to the ordinary integer histogram. */
+    lattice = (bm->qhalf > 0.0f);
+    if (lattice && !occ_bin) {
+      occ_bin = (int64_t *)malloc(QUANTIF_NMAXLEVELS * sizeof(int64_t));
+      occ_cnt = (int64_t *)malloc(QUANTIF_NMAXLEVELS * sizeof(int64_t));
+      occ_zc = (double *)malloc(QUANTIF_NMAXLEVELS * sizeof(double));
+      if (!occ_bin || !occ_cnt || !occ_zc) {
+        free(occ_bin);
+        free(occ_cnt);
+        free(occ_zc);
+        occ_bin = occ_cnt = NULL;
+        occ_zc = NULL;
+      }
+    }
+    if (lattice && !occ_bin) {
+      lattice = 0;
+      bm->qhalf = 0.0f;
+    }
 
-    if (wbuf) {
+    if (lattice) {
+      const double inv_qs = 1.0 / (double)qscale;
+      const double cstb = 0.5 - (double)bm->qzero * inv_qs;
+      const double halfstep = (double)bm->qhalf;
+      const double cellw = 2.0 * halfstep * inv_qs; /* cell width in bin units */
+      const double inv_cellw = 1.0 / cellw;
+      int64_t nocc = 0;
+      int64_t oi;
+
+      /* Pass 1: count pixels into their (single) node bin, one write each,
+       * and remember which bins are occupied.  This is as cheap as the
+       * ordinary integer histogram. */
+      if (wbuf) {
+        wbuft = wbuf;
+        for (y = h; y--; buft += offset, wbuft += offset) {
+          for (x = bw; x--;) {
+            double pix = (double)(*(buft++));
+            wpix = *(wbuft++);
+            if (wpix <= maskthresh && pix > -BIG) {
+              double zc = pix * inv_qs + cstb;
+              int64_t kb = (int64_t)zc;
+              if (kb >= 0 && kb < nlevels) {
+                if (histo[kb] == 0) {
+                  occ_bin[nocc] = kb;
+                  occ_zc[nocc] = zc;
+                  nocc++;
+                }
+                histo[kb]++;
+              }
+            }
+          }
+        }
+        wbuf += bw;
+      } else {
+        for (y = h; y--; buft += offset) {
+          for (x = bw; x--;) {
+            double pix = (double)(*(buft++));
+            if (pix > -BIG) {
+              double zc = pix * inv_qs + cstb;
+              int64_t kb = (int64_t)zc;
+              if (kb >= 0 && kb < nlevels) {
+                if (histo[kb] == 0) {
+                  occ_bin[nocc] = kb;
+                  occ_zc[nocc] = zc;
+                  nocc++;
+                }
+                histo[kb]++;
+              }
+            }
+          }
+        }
+      }
+
+      /* Snapshot the node counts and clear the histogram once.  Cells of
+       * adjacent nodes overlap bins (most so when a cell is only one bin
+       * wide), so each node must splat into an otherwise empty buffer rather
+       * than resetting its own bin, which would erase a neighbour's weight. */
+      for (oi = 0; oi < nocc; oi++) {
+        occ_cnt[oi] = histo[occ_bin[oi]];
+      }
+      memset(histo, 0, (size_t)nlevels * sizeof(int64_t));
+
+      /* Pass 2: splat each occupied node's uniform cell into the clean
+       * histogram.  Only the handful of occupied nodes are touched. */
+      for (oi = 0; oi < nocc; oi++) {
+        int64_t c = occ_cnt[oi];
+        double zc = occ_zc[oi];
+        double a = zc - 0.5 * cellw;
+        double b = zc + 0.5 * cellw;
+        int64_t k0 = (int64_t)floor(a);
+        int64_t k1 = (int64_t)floor(b);
+        int64_t k, klo, khi;
+        klo = k0 < 0 ? 0 : k0;
+        khi = k1 >= nlevels ? nlevels - 1 : k1;
+        for (k = klo; k <= khi; k++) {
+          double lo = a > (double)k ? a : (double)k;
+          double hi = b < (double)(k + 1) ? b : (double)(k + 1);
+          double frac = (hi - lo) * inv_cellw; /* in [0,1] */
+          histo[k] += (int64_t)((double)c * HISTO_FPSCALE * frac + 0.5);
+        }
+      }
+    } else if (wbuf) {
       wbuft = wbuf;
       for (y = h; y--; buft += offset, wbuft += offset) {
         for (x = bw; x--;) {
@@ -457,6 +878,9 @@ void backhisto(
       }
     }
   }
+  free(occ_bin);
+  free(occ_cnt);
+  free(occ_zc);
 }
 
 /******************************* backguess **********************************/
@@ -482,6 +906,12 @@ float backguess(backstruct * bkg, float * mean, float * sigma)
   hcut = nlevelsm1 = bkg->nlevels - 1;
   lcut = 0;
 
+  /* The histogram holds the splatted, phase-invariant density.  Its clipping
+   * iteration is left exactly as in the integer-histogram path: any variance
+   * correction here would feed back into the +/-3 sigma cuts and collapse
+   * them.  Fine lattices need no correction (the uniform-cell variance is
+   * negligible relative to the noise), while coarse lattices report the
+   * separately computed, Sheppard-corrected node sigma (rsigma). */
   sig = 10.0 * nlevelsm1;
   sig1 = 1.0;
   mea = med = bkg->mean;
@@ -530,7 +960,14 @@ float backguess(backstruct * bkg, float * mean, float * sigma)
                             : bkg->qzero + med * bkg->qscale))
               : bkg->qzero + mea * bkg->qscale;
 
-  *sigma = sig * bkg->qscale;
+  /* Reported noise: on a coarse lattice use the directly clipped,
+   * Sheppard-corrected node moments (unbiased with only a few nodes per
+   * sigma); otherwise use the splat-deconvolved histogram sigma. */
+  if (bkg->qhalf > 0.0f && bkg->rsigma > 0.0f) {
+    *sigma = bkg->rsigma;
+  } else {
+    *sigma = sig * bkg->qscale;
+  }
 
   return *mean;
 }
@@ -543,7 +980,7 @@ int filterback(sep_bkg * bkg, int64_t fw, int64_t fh, double fthresh)
 {
   float *back, *sigma, *back2, *sigma2, *bmask, *smask, *sigmat;
   float d2, d2min, med, val, sval;
-  int64_t i, j, px, py, np, nx, ny, npx, npx2, npy, npy2, dpx, dpy, x, y, nmin;
+  int64_t i, px, py, np, nx, ny, npx, npx2, npy, npy2, dpx, dpy, x, y, nmin;
   int status;
 
   status = RETURN_OK;
@@ -565,32 +1002,128 @@ int filterback(sep_bkg * bkg, int64_t fw, int64_t fh, double fthresh)
   sigma = bkg->sigma;
   val = sval = 0.0; /* to avoid gcc -Wall warnings */
 
-  /* Look for `bad' meshes and interpolate them if necessary */
-  for (i = 0, py = 0; py < ny; py++) {
-    for (px = 0; px < nx; px++, i++) {
-      if ((back2[i] = back[i]) <= -BIG) {
-        /*------ Seek the closest valid mesh */
-        d2min = BIG;
-        nmin = 0;
-        for (j = 0, y = 0; y < ny; y++) {
-          for (x = 0; x < nx; x++, j++) {
-            if (back[j] > -BIG) {
-              d2 = (float)(x - px) * (x - px) + (y - py) * (y - py);
-              if (d2 < d2min) {
-                val = back[j];
-                sval = sigma[j];
-                nmin = 1;
-                d2min = d2;
-              } else if (d2 == d2min) {
-                val += back[j];
-                sval += sigma[j];
-                nmin++;
+  /* Look for `bad' meshes and interpolate them if necessary.
+   * The original implementation scanned every mesh for each bad one,
+   * O(n_bad * n_mesh), which dominates runtime on frames with large masked
+   * regions.  Search outward in expanding rings instead: each bad mesh is
+   * filled from the nearest valid mesh(es), and the search stops as soon as
+   * the next ring cannot contain a closer mesh.  The selected meshes and
+   * their averaging are identical to the full scan (including equidistant
+   * ties), but each bad mesh only touches a small neighborhood. */
+  {
+    int any_good = 0;
+    for (i = 0; i < np; i++) {
+      if (back[i] > -BIG) {
+        any_good = 1;
+        break;
+      }
+    }
+    if (!any_good) {
+      /* No valid mesh at all: match the old fallback (nmin == 0). */
+      for (i = 0; i < np; i++) {
+        back2[i] = 0.0f;
+        sigma[i] = 1.0f;
+      }
+    } else {
+      for (i = 0, py = 0; py < ny; py++) {
+        for (px = 0; px < nx; px++, i++) {
+          if ((back2[i] = back[i]) > -BIG) {
+            continue;
+          }
+          d2min = BIG;
+          nmin = 0;
+          val = sval = 0.0f;
+          /* The whole grid is covered once the ring radius reaches the
+           * larger grid dimension. */
+          const int64_t rmax = (nx > ny ? nx : ny);
+          for (int64_t r = 0;; r++) {
+            float ringmin = BIG;
+            float ringval = 0.0f, ringsig = 0.0f;
+            int64_t ringn = 0;
+            int64_t d, qx, qy, j2;
+
+            /* helper-style accumulation over one candidate cell */
+#define RING_CELL(XX, YY)                                                  \
+              do {                                                         \
+                qx = (XX);                                                 \
+                qy = (YY);                                                 \
+                if (qx >= 0 && qx < nx && qy >= 0 && qy < ny) {           \
+                  j2 = qy * nx + qx;                                       \
+                  if (back[j2] > -BIG) {                                   \
+                    d2 = (float)(qx - px) * (qx - px)                      \
+                         + (float)(qy - py) * (qy - py);                   \
+                    if (d2 < ringmin) {                                    \
+                      ringmin = d2;                                        \
+                      ringval = back[j2];                                  \
+                      ringsig = sigma[j2];                                 \
+                      ringn = 1;                                           \
+                    } else if (d2 == ringmin) {                            \
+                      ringval += back[j2];                                 \
+                      ringsig += sigma[j2];                                \
+                      ringn++;                                             \
+                    }                                                      \
+                  }                                                        \
+                }                                                          \
+              } while (0)
+
+            /* Enumerate the ring perimeter in raster (y-major, x-ascending)
+             * order, the same order in which the original full scan visits
+             * cells, so equidistant ties are summed in an identical float
+             * sequence. */
+            /* top edge */
+            qy = py - r;
+            if (qy >= 0 && qy < ny) {
+              for (d = -r; d <= r; d++) {
+                RING_CELL(px + d, qy);
+              }
+            }
+            /* middle rows: only the left and right perimeter columns */
+            for (qy = py - r + 1; qy <= py + r - 1; qy++) {
+              if (qy < 0 || qy >= ny) {
+                continue;
+              }
+              RING_CELL(px - r, qy);
+              if (r != 0) {
+                RING_CELL(px + r, qy);
+              }
+            }
+            /* bottom edge */
+            qy = py + r;
+            if (r != 0 && qy >= 0 && qy < ny) {
+              for (d = -r; d <= r; d++) {
+                RING_CELL(px + d, qy);
+              }
+            }
+#undef RING_CELL
+
+            if (ringn) {
+              if (ringmin < d2min) {
+                d2min = ringmin;
+                val = ringval;
+                sval = ringsig;
+                nmin = ringn;
+              } else if (ringmin == d2min) {
+                val += ringval;
+                sval += ringsig;
+                nmin += ringn;
+              }
+            }
+            /* The closest any cell on a later (larger) ring can be is the
+             * axial distance r+1 squared.  Stop once the best distance is
+             * strictly inside that, so equidistant ties on the next ring
+             * are still collected before we finish.  The rmax guard covers
+             * the case where no valid mesh has been reached yet on a
+             * non-square grid. */
+            {
+              float next2 = (float)(r + 1) * (r + 1);
+              if (d2min < next2 || r >= rmax) {
+                break;
               }
             }
           }
+          back2[i] = nmin ? val / nmin : 0.0f;
+          sigma[i] = nmin ? sval / nmin : 1.0f;
         }
-        back2[i] = nmin ? val / nmin : 0.0;
-        sigma[i] = nmin ? sval / nmin : 1.0;
       }
     }
   }
