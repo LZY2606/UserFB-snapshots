@@ -437,7 +437,9 @@ impose_dirichlet(typename MatrixType::ScalarType prescribed_value,
                     int global_nx,
                     int global_ny,
                     int global_nz,
-                    const std::set<typename MatrixType::GlobalOrdinalType>& bc_rows)
+                    const std::set<typename MatrixType::GlobalOrdinalType>& bc_rows,
+                    const std::set<typename MatrixType::GlobalOrdinalType>& override_rows =
+                        std::set<typename MatrixType::GlobalOrdinalType>())
 {
   typedef typename MatrixType::GlobalOrdinalType GlobalOrdinal;
   typedef typename MatrixType::LocalOrdinalType LocalOrdinal;
@@ -450,6 +452,12 @@ impose_dirichlet(typename MatrixType::ScalarType prescribed_value,
     bc_iter = bc_rows.begin(), bc_end = bc_rows.end();
   for(; bc_iter!=bc_end; ++bc_iter) {
     GlobalOrdinal row = *bc_iter;
+    //Rows that also belong to a different (higher-precedence) Dirichlet set
+    //must not be imposed here.  In particular the shared edges of the x=1
+    //face and the zero-valued faces belong to bc_rows_0 as well; imposing the
+    //zero value first would zero their couplings in neighbouring rows and the
+    //later value-1 pass could not restore them.
+    if (!override_rows.empty() && override_rows.find(row) != override_rows.end()) continue;
     if (row >= first_local_row && row <= last_local_row) {
       size_t local_row = row - first_local_row;
       b.coefs[local_row] = prescribed_value;
@@ -469,7 +477,11 @@ impose_dirichlet(typename MatrixType::ScalarType prescribed_value,
 
     Scalar sum = 0;
     for(size_t j=0; j<row_length; ++j) {
-      if (bc_rows.find(cols[j]) != bc_rows.end()) {
+      //Columns belonging to a higher-precedence Dirichlet set are left in
+      //place so that the later pass can handle them with its own value.
+      bool in_override = (!override_rows.empty() &&
+                          override_rows.find(cols[j]) != override_rows.end());
+      if (bc_rows.find(cols[j]) != bc_rows.end() && !in_override) {
         sum += coefs[j];
         coefs[j] = 0;
       }
