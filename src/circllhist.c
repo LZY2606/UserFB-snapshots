@@ -238,6 +238,12 @@ struct histogram_fast {
   struct histogram internal;
   uint16_t *faster[256];
 };
+
+/* Fast lookup-index maintenance, defined below but needed by the
+ * serialization code which appears earlier in this file. */
+static void hist_fast_rebuild(histogram_t *hist, int idx, int zero_first);
+static void hist_fast_reset(histogram_t *hist);
+
 uint64_t bvl_limits[7] = {
   0x00000000000000ffULL, 0x0000000000000ffffULL,
   0x0000000000ffffffULL, 0x00000000fffffffffULL,
@@ -434,6 +440,10 @@ hist_deserialize(histogram_t *h, const void *buff, ssize_t len) {
   if(len < 2) goto bad_read;
   if(h->bvs) h->allocator->free(h->bvs);
   h->bvs = NULL;
+  /* This may be a long-lived fast histogram being reused for a standby
+   * restore.  Its O(1) bucket-position index refers to the old contents and
+   * must be dropped before the replacement buckets are read in. */
+  if(h->fast) hist_fast_reset(h);
   memcpy(&nlen, cp, sizeof(nlen));
   ADVANCE(bytes_read, 2);
   h->used = 0;
@@ -449,12 +459,16 @@ hist_deserialize(histogram_t *h, const void *buff, ssize_t len) {
     ADVANCE(bytes_read, incr_read);
     cnt--;
   }
+  /* Rebuild the fast lookup index over the restored bucket array so that
+   * inserts after the restore resolve the correct positions. */
+  if(h->fast) hist_fast_rebuild(h, 0, 1);
   return bytes_read;
 
  bad_read:
   if(h->bvs) h->allocator->free(h->bvs);
   h->bvs = NULL;
   h->used = h->allocd = 0;
+  if(h->fast) hist_fast_reset(h);
   return -1;
 }
 
@@ -1196,6 +1210,22 @@ hist_fast_rebuild(histogram_t *hist, int idx, int zero_first) {
   }
 }
 
+/* Release and clear the O(1) bucket-position index.  The index only stores
+ * positions into hist->bvs, so it must be dropped whenever that array is
+ * replaced wholesale (e.g. hist_deserialize into a reused fast histogram). */
+static void
+hist_fast_reset(histogram_t *hist) {
+  int i;
+  struct histogram_fast *hfast = (struct histogram_fast *)hist;
+  if(!hist->fast) return;
+  for(i=0;i<256;i++) {
+    if(hfast->faster[i]) {
+      hist->allocator->free(hfast->faster[i]);
+      hfast->faster[i] = NULL;
+    }
+  }
+}
+
 uint64_t
 hist_insert_raw_end(histogram_t *hist, hist_bucket_t hb, uint64_t count) {
   if(unlikely(hist->used == hist->allocd ||
@@ -1470,6 +1500,7 @@ hist_subtract_as_int64(histogram_t *tgt, const histogram_t *src) {
   assert(src_idx == src->used);
 
   if(rv == 0) hist_remove_zeroes(tgt);
+  else if(tgt->fast) hist_fast_rebuild(tgt, 0, 1);
 
   ASSERT_GOOD_HIST(tgt);
   return rv;
@@ -1533,6 +1564,7 @@ hist_add_as_int64(histogram_t *tgt, const histogram_t *src) {
   assert(src_idx == src->used);
 
   if(rv == 0) hist_remove_zeroes(tgt);
+  else if(tgt->fast) hist_fast_rebuild(tgt, 0, 1);
 
   ASSERT_GOOD_HIST(tgt);
   return rv;
@@ -1561,11 +1593,67 @@ hist_reserve(histogram_t *hist, int needed) {
   return 0;
 }
 
+/* A source with at most this many buckets is folded key-by-key.  This is the
+ * "dozens of buckets per reporting shard" aggregation workload: the target is
+ * a long-lived histogram that already contains most buckets, so each source
+ * bucket resolves through the O(1) fast index (or a binary search) and only
+ * genuinely new buckets move the sorted array.  Folding through
+ * hist_insert_raw() also keeps the fast lookup index coherent, so direct
+ * records interleaved with merges can never resolve stale positions.
+ * The cutoff sits between the small reporting shards and the 1000+ bucket
+ * regional histograms merged in the bulk path below. */
+#define HIST_ACCUMULATE_KEYED_MAX_SRC 256
+
 static int
-hist_accumulate_one(histogram_t *tgt, const histogram_t *src) {
+hist_accumulate_one_keyed(histogram_t *tgt, const histogram_t *src) {
+  /* Reserve room for the whole source up front so the fold does not reallocate
+   * per bucket and so an allocation failure is reported before the target is
+   * touched.  The distinct-bucket universe is bounded by MAX_HIST_BINS. */
+  int needed = tgt->used + src->used;
+  if(needed > MAX_HIST_BINS) needed = MAX_HIST_BINS;
+  if(hist_reserve(tgt, needed) < 0) return -1;
+
+  /* Tight fold: resolve each source bucket with the same lookup the insert
+   * path uses (O(1) fast index for fast histograms, binary search otherwise)
+   * and add directly on a hit.  New buckets are routed through
+   * hist_insert_raw() so sorted insertion, growth and fast-index rebuild stay
+   * exactly as consistent as a direct record.  Count-only hits never move the
+   * array, so the fast index stays valid across the whole fold. */
+  for(int i = 0; i < src->used; i++) {
+    hist_bucket_t b = src->bvs[i].bucket;
+    uint64_t c = src->bvs[i].count;
+    int idx;
+    if(hist_internal_find(tgt, b, &idx)) {
+      tgt->bvs[idx].count = hist_saturating_add(tgt->bvs[idx].count, c);
+    }
+    else {
+      hist_insert_raw(tgt, b, c);
+    }
+  }
+  return 0;
+}
+
+/* Approximate number of hist_bucket_cmp() calls a key-by-key fold needs:
+ * one binary search per source bucket for a plain histogram, or a direct
+ * O(1) index hit for a fast histogram. */
+static int
+hist_keyed_lookup_units(const histogram_t *tgt) {
+  if(tgt->fast) return 1;
+  int span = tgt->used + 1;
+  int units = 0;
+  while(span > 1) {
+    span = (span + 1) >> 1;
+    units++;
+  }
+  return units;
+}
+
+static int
+hist_accumulate_one_linear(histogram_t *tgt, const histogram_t *src) {
   int tgt_idx = 0;
   int src_idx = 0;
   int matching_bucket_count = 0;
+  int first_new_bucket_idx = tgt->used + src->used;
 
   // count matching buckets so we can calculate target size
   while(tgt_idx < tgt->used && src_idx < src->used) {
@@ -1576,9 +1664,21 @@ hist_accumulate_one(histogram_t *tgt, const histogram_t *src) {
       tgt_idx++;
       src_idx++;
     }
-    else if(cmp > 0) tgt_idx++;
-    else src_idx++;
+    else if(cmp > 0) {
+      // The target bucket precedes the source bucket.
+      tgt_idx++;
+    }
+    else {
+      // The source bucket is new and would be inserted at target position
+      // tgt_idx; remember the earliest such position for index rebuild.
+      if(tgt_idx < first_new_bucket_idx)
+        first_new_bucket_idx = tgt_idx;
+      src_idx++;
+    }
   }
+  // The target is exhausted; any remaining source bucket is new at tgt->used.
+  if(src_idx < src->used && tgt_idx < first_new_bucket_idx)
+    first_new_bucket_idx = tgt_idx;
 
   int result_bucket_count = tgt->used + src->used - matching_bucket_count;
   if(hist_reserve(tgt, result_bucket_count) < 0) return -1;
@@ -1604,7 +1704,32 @@ hist_accumulate_one(histogram_t *tgt, const histogram_t *src) {
   while(tgt_idx > 0) tgt->bvs[--write_idx] = tgt->bvs[--tgt_idx];
   assert(write_idx == 0);
   tgt->used = result_bucket_count;
+  /* The reverse merge rewrites the ordered array.  Buckets before
+   * first_new_bucket_idx keep their positions; refresh the O(1) index for the
+   * shifted/new tail so subsequent direct inserts resolve correct buckets. */
+  if(tgt->fast && first_new_bucket_idx < result_bucket_count)
+    hist_fast_rebuild(tgt, first_new_bucket_idx, 0);
   return 0;
+}
+
+static int
+hist_accumulate_one(histogram_t *tgt, const histogram_t *src) {
+  if(src->used == 0) return 0;
+  /* Large regional sources always take the linear sorted merge: it is the
+   * optimal O(tgt + src) bulk union and avoids repeated array movement for
+   * thousands of new buckets. */
+  if(src->used > HIST_ACCUMULATE_KEYED_MAX_SRC)
+    return hist_accumulate_one_linear(tgt, src);
+  /* For small sources choose the keyed fold when its per-key lookups are
+   * cheaper than the linear merge's two full ordered scans plus rewrite
+   * (roughly 2*(tgt+src) bucket comparisons).  This keeps tiny targets with
+   * overlapping sources on the sequential path while sending many-small-
+   * shards-into-a-large-aggregate to the O(src) fold. */
+  long keyed_cost = (long)src->used * hist_keyed_lookup_units(tgt);
+  long linear_cost = 2L * (tgt->used + src->used);
+  if(keyed_cost <= linear_cost)
+    return hist_accumulate_one_keyed(tgt, src);
+  return hist_accumulate_one_linear(tgt, src);
 }
 
 int
