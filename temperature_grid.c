@@ -185,6 +185,171 @@ double find_cap_3D(int n, int i, int j, grid_model_t *model)
   }
 }//end->BU_3D
 
+/* =====================================================================
+ * Fast cached stencil for the transient grid slope.
+ *
+ * The generic slope_fn_grid() re-derives every neighbour resistance on
+ * every RK slope evaluation through find_res()/find_res_3D() (pointer
+ * chasing through the block-grid maps plus a division per link).  The
+ * RC network is fixed for a whole transient run (the benchmark driver
+ * never re-populates R/C mid-run), so the directional link
+ * conductances and the per-cell inverse capacitances are constant.
+ * This cache computes them once, using the exact same find_res() calls
+ * and argument order as the NP/SP/... macros, and the fast slope then
+ * evaluates the same equation as a compact, flat 7-point stencil.
+ * The twelve package peripheral nodes are still evaluated by the
+ * proven slope_fn_pack().  Any configuration outside the benchmark
+ * scope (secondary heat path, microchannels) keeps the generic slope.
+ * ===================================================================== */
+typedef struct hs_grid_fast_stencil_t
+{
+	int ncells;		/* n_layers * rows * cols */
+	double *link_g;		/* ncells*6 directional conductances,
+				 * order: N, S, E, W, U(layer-1), D(layer+1) */
+	double *inv_cap;	/* ncells inverse cell capacitance */
+	double inv_sp_y;	/* 1 / (l[sp].ry/2 + nc*r_sp1_y)	*/
+	double inv_sp_x;	/* 1 / (l[sp].rx/2 + nr*r_sp1_x)	*/
+	double inv_hs_y;	/* 1 / (l[hs].ry/2 + nc*r_hs1_y)	*/
+	double inv_hs_x;	/* 1 / (l[hs].rx/2 + nr*r_hs1_x)	*/
+	double inv_hs_rz;	/* 1 / l[hs].rz (sink cell to ambient)	*/
+} hs_grid_fast_stencil_t;
+
+/* slope_fn_pack is defined later in this file; the fast cell slope
+ * reuses it for the extra package nodes */
+void slope_fn_pack(grid_model_t *model, double *v, grid_model_vector_t *p, double *dv);
+
+/* the fast path only replicates the non-secondary, non-microchannel
+ * grid configuration exercised by the block/grid/3D benchmarks */
+static int hs_grid_fast_supported(const grid_model_t *model)
+{
+	int n;
+	if (model->config.model_secondary)
+		return FALSE;
+	for (n = 0; n < model->n_layers; n++)
+		if (model->layers[n].is_microchannel)
+			return FALSE;
+	return TRUE;
+}
+
+/* build the coefficient cache. called once from compute_temp_grid,
+ * after the R and C models have been populated */
+static void *hs_grid_fast_build(grid_model_t *model)
+{
+	hs_grid_fast_stencil_t *st;
+	int nl = model->n_layers, nr = model->rows, nc = model->cols;
+	int C = nr * nc;
+	int ncells = nl * C;
+	int spidx = nl - DEFAULT_PACK_LAYERS + LAYER_SP;
+	int hsidx = nl - DEFAULT_PACK_LAYERS + LAYER_SINK;
+	int n, i, j, k, d;
+	double rv[6];
+
+	st = (hs_grid_fast_stencil_t *) calloc(1, sizeof(*st));
+	if (!st)
+		fatal("memory allocation error\n");
+	st->ncells = ncells;
+	st->link_g = dvector(ncells * 6);
+	st->inv_cap = dvector(ncells);
+
+	for (n = 0; n < nl; n++)
+		for (i = 0; i < nr; i++)
+			for (j = 0; j < nc; j++) {
+				k = n * C + i * nc + j;
+				/* resistances with exactly the argument order
+				 * of the NP/SP/EP/WP/AP/BP macros in
+				 * slope_fn_grid(), so these are the same
+				 * numbers the generic path would use */
+				rv[0] = (i > 0)  ? find_res(model, n, i-1, j, n, i, j) : 0.0; /* N	*/
+				rv[1] = (i < nr-1) ? find_res(model, n, i+1, j, n, i, j) : 0.0; /* S	*/
+				rv[2] = (j < nc-1) ? find_res(model, n, i, j+1, n, i, j) : 0.0; /* E	*/
+				rv[3] = (j > 0)  ? find_res(model, n, i, j-1, n, i, j) : 0.0; /* W	*/
+				rv[4] = (n > 0)  ? find_res(model, n-1, i, j, n, i, j) : 0.0; /* U	*/
+				rv[5] = (n < nl-1) ? find_res(model, n+1, i, j, n, i, j) : 0.0; /* D	*/
+				for (d = 0; d < 6; d++)
+					st->link_g[k*6+d] = (rv[d] != 0.0) ? 1.0/rv[d] : 0.0;
+				st->inv_cap[k] = model->config.detailed_3D_used
+					? 1.0/find_cap_3D(n, i, j, model)
+					: 1.0/model->layers[n].c;
+			}
+
+	st->inv_sp_y = 1.0 / (model->layers[spidx].ry/2.0 + nc*model->pack.r_sp1_y);
+	st->inv_sp_x = 1.0 / (model->layers[spidx].rx/2.0 + nr*model->pack.r_sp1_x);
+	st->inv_hs_y = 1.0 / (model->layers[hsidx].ry/2.0 + nc*model->pack.r_hs1_y);
+	st->inv_hs_x = 1.0 / (model->layers[hsidx].rx/2.0 + nr*model->pack.r_hs1_x);
+	st->inv_hs_rz = 1.0 / model->layers[hsidx].rz;
+
+	return st;
+}
+
+static void hs_grid_fast_free(void *cache)
+{
+	hs_grid_fast_stencil_t *st = (hs_grid_fast_stencil_t *) cache;
+	if (!st)
+		return;
+	free_dvector(st->link_g);
+	free_dvector(st->inv_cap);
+	free(st);
+}
+
+/* cached-coefficient equivalent of slope_fn_grid() for the grid cells */
+void slope_fn_grid_fast(grid_model_t *model, double *v,
+                        grid_model_vector_t *p, double *dv)
+{
+	const hs_grid_fast_stencil_t *st =
+		(const hs_grid_fast_stencil_t *) model->hs_fast_stencil;
+	int nl = model->n_layers, nr = model->rows, nc = model->cols;
+	int C = nr * nc;
+	int spidx = nl - DEFAULT_PACK_LAYERS + LAYER_SP;
+	int hsidx = nl - DEFAULT_PACK_LAYERS + LAYER_SINK;
+	double *x = v + nl*C;
+	const double *pw = p->cuboid[0][0];
+	const double *lg = st->link_g;
+	const double *ic = st->inv_cap;
+	double amb = model->config.ambient;
+	int n, i, j;
+
+	for (n = 0; n < nl; n++) {
+		int lb = n*C;
+		int is_sp = (n == spidx);
+		int is_hs = (n == hsidx);
+		for (i = 0; i < nr; i++) {
+			int rb = lb + i*nc;
+			for (j = 0; j < nc; j++) {
+				int k = rb + j;
+				double T = v[k];
+				double psum = 0.0;
+
+				if (i > 0)      psum += (v[k-nc] - T) * lg[k*6+0];
+				if (i < nr-1)   psum += (v[k+nc] - T) * lg[k*6+1];
+				if (j < nc-1)   psum += (v[k+1]  - T) * lg[k*6+2];
+				if (j > 0)      psum += (v[k-1]  - T) * lg[k*6+3];
+				if (n > 0)      psum += (v[k-C]  - T) * lg[k*6+4];
+				if (n < nl-1)   psum += (v[k+C]  - T) * lg[k*6+5];
+
+				/* spreader core to its peripheral nodes	*/
+				if (is_sp) {
+					if (i == 0)    psum += (x[SP_N] - T) * st->inv_sp_y;
+					if (i == nr-1) psum += (x[SP_S] - T) * st->inv_sp_y;
+					if (j == nc-1) psum += (x[SP_E] - T) * st->inv_sp_x;
+					if (j == 0)    psum += (x[SP_W] - T) * st->inv_sp_x;
+				} else if (is_hs) {
+					/* sink core cells are tied to ambient	*/
+					psum += (amb - T) * st->inv_hs_rz;
+					if (i == 0)    psum += (x[SINK_C_N] - T) * st->inv_hs_y;
+					if (i == nr-1) psum += (x[SINK_C_S] - T) * st->inv_hs_y;
+					if (j == nc-1) psum += (x[SINK_C_E] - T) * st->inv_hs_x;
+					if (j == 0)    psum += (x[SINK_C_W] - T) * st->inv_hs_x;
+				}
+
+				dv[k] = (pw[k] + psum) * ic[k];
+			}
+		}
+	}
+
+	/* derivatives of the extra package nodes */
+	slope_fn_pack(model, v, p, dv);
+}
+
 /* constructors	*/
 /*BU_3D:
  * - Added parameter do_detailed_3D to this function
@@ -957,6 +1122,11 @@ void populate_R_model_grid(grid_model_t *model, flp_t *flp)
   int model_secondary = model->config.model_secondary;
   int nl = model->n_layers;
 
+  /* R values may be re-populated mid-run (e.g. natural convection);
+   * drop any cached transient stencil so it is rebuilt from scratch */
+  hs_grid_fast_free(model->hs_fast_stencil);
+  model->hs_fast_stencil = NULL;
+
   if(model_secondary){
       if(model->has_lcf){
           base = SEC_PACK_LAYERS;
@@ -1174,6 +1344,7 @@ void delete_grid_model(grid_model_t *model)
 
   free_grid_model_vector(model->last_steady);
   free_grid_model_vector(model->last_trans);
+  hs_grid_fast_free(model->hs_fast_stencil);
   free(model->layers);
   free(model);
 }
@@ -3673,6 +3844,14 @@ void compute_temp_grid(grid_model_t *model, double *power, double *temp, double 
     int rk4_calls = 0;
    #endif
 
+  /* build the one-time cached stencil and use the fast slope for the
+   * supported (non-secondary, non-microchannel) configurations */
+  if (model->hs_fast_stencil == NULL && hs_grid_fast_supported(model))
+    model->hs_fast_stencil = hs_grid_fast_build(model);
+  slope_fn_ptr grid_slope = (model->hs_fast_stencil != NULL)
+      ? (slope_fn_ptr) slope_fn_grid_fast
+      : (slope_fn_ptr) slope_fn_grid;
+
   for (t = 0, new_h = MIN_STEP; t < time_elapsed && new_h >= MIN_STEP*DELTA; t+=h) {
       h = new_h;
       /* pass the entire grid and the tail of package nodes
@@ -3683,7 +3862,7 @@ void compute_temp_grid(grid_model_t *model, double *power, double *temp, double 
                   model->rows * model->cols * model->n_layers + extra_nodes, &h,
                   model->last_trans->cuboid[0][0],
                   /* the slope function callback is typecast accordingly */
-                  (slope_fn_ptr) slope_fn_grid);
+                  grid_slope);
       new_h = MIN(new_h, time_elapsed-t-h);
 
 #if VERBOSE > 1

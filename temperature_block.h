@@ -46,6 +46,12 @@ typedef struct block_model_t_st
 	double *gx_hs, *gy_hs;
 	double *g_amb;
 	double *t_vector;
+	/* sparse row-sorted view of the structurally sparse C matrix,
+	 * built lazily by slope_fn_block (C = inva * B) */
+	int c_nnz;
+	int *c_row_ptr;		/* n_nodes+1 row offsets	*/
+	int *c_col;		/* column index of each nonzero	*/
+	double *c_nz;		/* nonzero values	*/
 	double **len, **g;
 	int **border;
 

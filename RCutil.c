@@ -428,6 +428,33 @@ double backward_euler(SuperMatrix *G, diagonal_matrix_t *C, double *T, double *P
 }
 #endif
 
+/*
+ * Reusable scratch buffers for the adaptive RK4 integrator.
+ *
+ * rk4()/rk4_core() used to allocate and free eight n-vectors on every
+ * single RK step (tens of thousands of allocations per benchmark run,
+ * including ~32 KiB blocks for the grid model).  The library is used
+ * single-threaded and the slope callbacks never re-enter the RK
+ * integrator, so a small fixed pool is safe: rk4() owns slots 0..3
+ * (k1, t1, t2, ytemp) while one rk4_core() call owns slots 4..7
+ * (k2, k3, k4, t).  Buffers grow to the largest n seen and are reused.
+ */
+#define RK_POOL_N	8
+static double *rk_pool[RK_POOL_N] = {NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL};
+static int rk_pool_cap[RK_POOL_N] = {0, 0, 0, 0, 0, 0, 0, 0};
+
+static double *rk_buf(int idx, int n)
+{
+	if (rk_pool_cap[idx] < n) {
+		free(rk_pool[idx]);
+		rk_pool[idx] = (double *) malloc((size_t) n * sizeof(double));
+		if (!rk_pool[idx])
+			fatal("memory allocation error in RK4 scratch pool\n");
+		rk_pool_cap[idx] = n;
+	}
+	return rk_pool[idx];
+}
+
 /* core of the 4th order Runge-Kutta method, where the Euler step
  * (y(n+1) = y(n) + h * k1 where k1 = dydx(n)) is provided as an input.
  * to evaluate dydx at different points, a call back function f (slope
@@ -441,10 +468,11 @@ void rk4_core(void *model, double *y, double *k1, void *p, int n, double h, doub
 {
 	int i;
 	double *t, *k2, *k3, *k4;
-	k2 = dvector(n);
-	k3 = dvector(n);
-	k4 = dvector(n);
-	t = dvector(n);
+	/* slots 4..7 are private to this core call */
+	k2 = rk_buf(4, n);
+	k3 = rk_buf(5, n);
+	k4 = rk_buf(6, n);
+	t = rk_buf(7, n);
 
 	/* k2 is the slope at the trial midpoint (t) found using
 	 * slope k1 (which is at the starting point).
@@ -524,10 +552,7 @@ void rk4_core(void *model, double *y, double *k1, void *p, int n, double h, doub
 		yout[i] = y[i] + h * (k1[i] + 2*k2[i] + 2*k3[i] + k4[i])/6.0;
 	#endif
 
-	free_dvector(k2);
-	free_dvector(k3);
-	free_dvector(k4);
-	free_dvector(t);
+	/* scratch vectors are owned by the RK pool and reused */
 }
 
 /*
@@ -546,10 +571,11 @@ double rk4(void *model, double *y, void *p, int n, double *h, double *yout, slop
 	int i;
 	double *k1, *t1, *t2, *ytemp, max, new_h = (*h);
 
-	k1 = dvector(n);
-	t1 = dvector(n);
-	t2 = dvector(n);
-	ytemp = dvector(n);
+	/* slots 0..3 are owned by this rk4() invocation */
+	k1 = rk_buf(0, n);
+	t1 = rk_buf(1, n);
+	t2 = rk_buf(2, n);
+	ytemp = rk_buf(3, n);
 
 	/* evaluate the slope k1 at the beginning */
 	(*f)(model, y, p, k1);
@@ -629,11 +655,7 @@ double rk4(void *model, double *y, void *p, int n, double *h, double *yout, slop
 	copy_dvector(yout, ytemp, n);
 	#endif
 
-	/* clean up */
-	free_dvector(k1);
-	free_dvector(t1);
-	free_dvector(t2);
-	free_dvector(ytemp);
+	/* scratch vectors are owned by the RK pool and reused */
 
 	/* return the step-size	*/
 	return new_h;

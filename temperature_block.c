@@ -410,6 +410,39 @@ void steady_state_temp_block(block_model_t *model, double *power, double *temp)
 	lusolve(model->lu, model->n_nodes, model->p, power, temp, 1);
 }
 
+/* Build a sparse row-sorted copy of the structurally sparse C matrix
+ * (C = inva * B).  The dense matrix stays for the setup/steady paths;
+ * the transient slope only needs C*y, and iterating the few hundred
+ * nonzeros instead of the full n*n dense matrix is a large win for the
+ * block model (n = NL*n_units + EXTRA). */
+static void block_c_sparse_build(block_model_t *model)
+{
+	int n = model->n_nodes;
+	int i, j, nnz = 0, idx = 0;
+
+	if (model->c_nz != NULL)
+		return;
+	for (i = 0; i < n; i++)
+		for (j = 0; j < n; j++)
+			if (model->c[i][j] != 0.0)
+				nnz++;
+	model->c_nnz = nnz;
+	model->c_row_ptr = ivector(n + 1);
+	model->c_col = ivector(nnz > 0 ? nnz : 1);
+	model->c_nz = dvector(nnz > 0 ? nnz : 1);
+
+	model->c_row_ptr[0] = 0;
+	for (i = 0; i < n; i++) {
+		for (j = 0; j < n; j++)
+			if (model->c[i][j] != 0.0) {
+				model->c_col[idx] = j;
+				model->c_nz[idx] = model->c[i][j];
+				idx++;
+			}
+		model->c_row_ptr[i+1] = idx;
+	}
+}
+
 /* compute the slope vector dy for the transient equation
  * dy + cy = p. useful in the transient solver
  */
@@ -432,12 +465,18 @@ void slope_fn_block(block_model_t *model, double *y, double *p, double *dy)
 	/* dy = dy - c*y = p - c*y */
 	dgemv('T', n, n, -1, c[0], n, y, 1, 1, dy, 1);
 	#else
-	int i;
-	double *t = dvector(n);
-	matvectmult(t, c, y, n);
-	for (i = 0; i < n; i++)
-		dy[i] = p[i]-t[i];
-	free_dvector(t);
+	int i, t;
+	/* sparse C*y: same nonzero terms in the same column order as the
+	 * dense matvectmult loop (the skipped entries are exact zeros) */
+	block_c_sparse_build(model);
+	for (i = 0; i < n; i++) {
+		double s = 0.0;
+		int a = model->c_row_ptr[i];
+		int b = model->c_row_ptr[i+1];
+		for (t = a; t < b; t++)
+			s += model->c_nz[t] * y[model->c_col[t]];
+		dy[i] = p[i] - s;
+	}
 	#endif
 }
 
@@ -519,6 +558,15 @@ void resize_thermal_model_block(block_model_t *model, int n_units)
 	resize_dmatrix(model->b, model->n_nodes, model->n_nodes);
 	resize_dmatrix(model->c, model->n_nodes, model->n_nodes);
 	resize_dmatrix(model->lu, model->n_nodes, model->n_nodes);
+	/* the sparse C view is tied to the old matrix size/pattern;
+	 * drop it so slope_fn_block rebuilds it */
+	free_ivector(model->c_row_ptr);
+	free_ivector(model->c_col);
+	free_dvector(model->c_nz);
+	model->c_row_ptr = NULL;
+	model->c_col = NULL;
+	model->c_nz = NULL;
+	model->c_nnz = 0;
 }
 
 /* sets the temperature of a vector 'temp' allocated using 'hotspot_vector'	*/
@@ -848,6 +896,10 @@ void delete_block_model(block_model_t *model)
 	free_dvector(model->g_amb);
 	free_dvector(model->t_vector);
 	free_ivector(model->p);
+
+	free_ivector(model->c_row_ptr);
+	free_ivector(model->c_col);
+	free_dvector(model->c_nz);
 
 	free_dmatrix(model->len);
 	free_dmatrix(model->g);

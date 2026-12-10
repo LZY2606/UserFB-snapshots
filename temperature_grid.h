@@ -183,6 +183,13 @@ typedef struct grid_model_t_st
   int use_microchannels;
   microchannel_config_t *default_microchannel_config;
 
+  /* cached constant stencil coefficients for the fast transient
+   * slope evaluation (hs_grid_fast_stencil_t *); NULL until built.
+   * The cache is purely a performance optimisation: the coefficients
+   * are derived from the same R/C model used by the generic slope.
+   */
+  void *hs_fast_stencil;
+
   /* Variables used in simulation with SuperLU */
 #if SUPERLU > 0
   SuperMatrix G;
