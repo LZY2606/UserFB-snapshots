@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,12 @@ class Tessellator {
 public:
     // Triangulates every feature of `in` into `out` (previous contents of `out` are discarded).
     void run(const FeatureSet& in, Mesh& out);
+
+private:
+    // Reused extraction/earcut scratch, created on first use. shared_ptr keeps the header free
+    // of earcut internals and the class copyable; the scratch holds no observable state.
+    struct Scratch;
+    std::shared_ptr<Scratch> scratch_;
 };
 
 } // namespace tess

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <type_traits>
@@ -63,6 +64,13 @@ private:
         // previous and next nodes in z-order
         Node* prevZ = nullptr;
         Node* nextZ = nullptr;
+
+        // the node whose outgoing edge is this node's outgoing edge's slit twin: splitPolygon
+        // creates the two edges (a,b) and (b2,a2) over the same geometric segment together, and
+        // they always sit in one index segment with (a,b) first in both ring and index order, so
+        // a crossing tie between them resolves identically in every scan order. Mutual while the
+        // edge is alive; cleared when either side's outgoing edge is rewired or removed.
+        Node* slitTwin = nullptr;
     };
 
     // Cache-optimized Triangle structure for repeated geometric tests
@@ -118,6 +126,8 @@ private:
     void growBlock(Node* head, Node* tail);
     Node* liveBlockHead(std::size_t b);
     Node* liveBlockStop(std::size_t b);
+    Node* findHoleBridgeExact(Node* hole, Node* outerNode);
+    Node* resolveTieExact(Node* hole, Node* outerNode, double targetX);
     bool sectorContainsSector(const Node* m, const Node* p);
     void indexCurve(Node* start);
     Node* sortLinked(Node* list);
@@ -222,23 +232,57 @@ private:
     // reused scratch buffer for sortLinked: materialize the z-linked ring, std::sort, relink
     std::vector<Node*> sortBuffer;
 
-    // Block-bbox index for findHoleBridge (issue #183): one [minX,minY,maxX,maxY] bbox per K
-    // consecutive ring edges, so the leftward-ray scan can skip whole blocks in O(1) instead of
-    // walking the whole merged ring. Grown append-only — the outer ring seeds it, then each merged
-    // hole appends a segment (head node, stop node, K-blocks over head..stop); independent segments,
+    // Block-bbox index for findHoleBridge (issue #183): the indexed nodes are grouped into
+    // blocks of K consecutively indexed nodes, each with a [minX,minY,maxX,maxY] bbox, and
+    // blocks are grouped into super-blocks whose bbox is the union of their members, so the
+    // leftward-ray scan can skip whole super-blocks/blocks in O(1) instead of walking the
+    // whole merged ring. Grown append-only — the outer ring seeds it, then each merged hole
+    // appends a segment (head node, stop node, K-blocks over head..stop); independent segments,
     // not a ring tiling, since splices land mid-ring. Buffers reused/grown across calls.
     //
-    // filterPoints only drops collinear/coincident points, so a stale bbox stays a conservative
-    // superset of its live edges (never a false skip); the scan skips dead nodes (p->prev->next != p)
-    // and lazily advances a dead head/stop. Blocks are scanned in append (not ring) order, so the
-    // chosen bridge can differ from the un-indexed code — a different but equally valid result.
-    static constexpr int32_t K = 16; // edges per block
+    // Each block freezes the list of nodes indexed into it; the scan tests the current edge
+    // (p, p->next) of every listed node that is still live (p->prev->next == p). Freezing the
+    // node list at index time keeps a block's scan bounded by K — walking the live ring from a
+    // block's head instead would traverse everything later spliced into that arc, which made
+    // hole-dense inputs quadratic. filterPoints only drops collinear/coincident points, so a
+    // stale bbox stays a conservative superset of its live edges (never a false skip), and
+    // removeNode keeps bboxes covering healed edges via growBlock. A super-block skip is exact:
+    // its union bbox failing the prune means every member block would fail it too.
+    //
+    // The frozen-list scan visits the same live edges as the historical arc walk but in a
+    // different order, which is observable when the scan's outcome is order-sensitive: a live
+    // vertex exactly at the hole's leftmost point (the equals() early exit), two edges crossing
+    // the ray at exactly the same x, a crossing exactly at hx, or two triangle candidates with
+    // exactly equal tangent. findHoleBridge detects each of these (posHash for the coincident
+    // vertex, exact-equality checks for the rest) and re-runs that hole's scan with
+    // findHoleBridgeExact, a verbatim copy of the historical arc-walk scan over blockHead/
+    // blockStop, so results are bit-identical to the pre-index implementation on every input.
+    static constexpr int32_t K = 16; // nodes per block
+    static constexpr int32_t SG = 32; // blocks per super-block
     std::vector<double> blockBBox;   // [minX,minY,maxX,maxY] per block
-    std::vector<Node*> blockHead;    // first node of each block's segment
+    std::vector<double> superBBox;   // union bbox per SG consecutive blocks
+    std::vector<Node*> blockNodes;   // K node slots per block; blockCount[b] entries are used
+    std::vector<int32_t> blockCount; // nodes stored per block (<= K)
+    std::vector<Node*> blockHead;    // first node of each block's segment (exact-fallback walk)
     std::vector<Node*> blockStop;    // node just past each block's segment (exclusive walk bound)
+    std::vector<int32_t> blockSeg;   // which index segment each block belongs to
     std::size_t numBlocks = 0;
+    int32_t numSegs = 0;
     // true only while eliminateHoles merges holes, so removeNode keeps the block index live (growBlock)
     bool indexActive = false;
+
+    // Insert-only set of live ring vertex positions during eliminateHoles, used by
+    // findHoleBridge to detect a vertex coincident with a hole's leftmost point (the equals()
+    // early exit is order-sensitive). Seeded with the outer ring, extended with each spliced
+    // hole; removals are not tracked, so it is a superset of the live positions — a miss is
+    // exact, a hit may conservatively trigger the exact fallback. Generation-stamped clearing.
+    std::vector<uint64_t> posKeyX;
+    std::vector<uint64_t> posKeyY;
+    std::vector<uint32_t> posStamp;
+    uint32_t posGen = 0;
+    void posHashBegin(std::size_t maxEntries);
+    void posHashAdd(double x, double y);
+    bool posHashContains(double x, double y) const;
 };
 
 template <typename N>
@@ -249,6 +293,10 @@ void Earcut<N>::operator()(const Polygon& points) {
     vertices = 0;
 
     if (points.empty()) return;
+
+    // release the previous call's nodes before this call starts constructing; only matters
+    // when the Earcut object is reused across calls — on a fresh object this is a no-op
+    if (nodes) nodes->clear();
 
     double x;
     double y;
@@ -295,9 +343,6 @@ void Earcut<N>::operator()(const Polygon& points) {
     }
 
     earcutLinked(outerNode);
-
-    nodes->clear();
-    holeQueue.clear();
 }
 
 // create a circular doubly linked list from polygon points in the specified winding order
@@ -575,6 +620,14 @@ typename Earcut<N>::Node* Earcut<N>::eliminateHoles(const Polygon& points, Node*
     buildBlockIndex(vertices, holeQueue.size());
     indexSegment(outerNode, outerNode);
 
+    // seed the live-position set used by findHoleBridge's equals() fallback precheck
+    posHashBegin(vertices + 2 * holeQueue.size());
+    for (Node* p = outerNode;;) {
+        posHashAdd(p->x, p->y);
+        p = p->next;
+        if (p == outerNode) break;
+    }
+
     // process holes from left to right; indexActive lets removeNode keep block bboxes live as
     // filterPoints heals edges during merges (see growBlock)
     indexActive = true;
@@ -604,12 +657,23 @@ typename Earcut<N>::Node* Earcut<N>::eliminateHole(Node* hole, Node* outerNode) 
     Node* bridge2 = bridgeReverse->next;
     indexSegment(bridge, bridge2->next);
 
+    // the spliced-in nodes (hole ring plus the two bridge duplicates) are now live ring vertices
+    for (Node* p = hole;; p = p->next) {
+        posHashAdd(p->x, p->y);
+        if (p == bridge2) break;
+    }
+
     // heal collinear/coincident points around the two new slit edges
     filterPoints(bridgeReverse, bridgeReverse->next);
     return filterPoints(bridge, bridge->next);
 }
 
-// David Eberly's algorithm for finding a bridge between hole and outer polygon
+// David Eberly's algorithm for finding a bridge between hole and outer polygon.
+// Fast path: scans the frozen per-block node lists, pruned by super-block and block bboxes.
+// Any order-sensitive situation (see the index comment above) diverts to findHoleBridgeExact,
+// which reproduces the historical arc-walk scan bit for bit; otherwise the two are equivalent:
+// both then test every crossing edge that can still win (a pruned block's edges cannot beat the
+// running qx), so the same unique maximum crossing and the same bridge endpoint come out.
 template <typename N>
 typename Earcut<N>::Node* Earcut<N>::findHoleBridge(Node* hole, Node* outerNode) {
     Node* p = outerNode;
@@ -623,32 +687,79 @@ typename Earcut<N>::Node* Earcut<N>::findHoleBridge(Node* hole, Node* outerNode)
     // unless they intersect at a vertex, then choose the vertex
     if (equals(hole, p)) return p;
 
-    // scan blocks; skip any whose bbox can't hold a crossing that beats qx and lies left of hx
-    // (the prune Morton order can't express — explicit per-axis [minY,maxY]/[minX,maxX])
-    for (std::size_t b = 0, g = 0; b < numBlocks; b++, g += 4) {
-        if (hy < blockBBox[g + 1] || hy > blockBBox[g + 3] || blockBBox[g] > hx || blockBBox[g + 2] <= qx) continue;
+    // a live vertex exactly at the hole's leftmost point makes the equals() early exit
+    // reachable, and which node it hits is scan-order dependent — use the exact scan
+    if (posHashContains(hx, hy)) return findHoleBridgeExact(hole, outerNode);
 
-        // ensure the walk's exclusive bound is live so we don't overrun into other blocks
-        const Node* stop = liveBlockStop(b);
-        p = liveBlockHead(b);
-        do {
-            if (p->prev->next == p) { // skip nodes removed by filterPoints (stale in the index)
-                if (equals(hole, p->next))
-                    return p->next;
-                else if (hy <= p->y && hy >= p->next->y && p->next->y != p->y) {
-                    double x = p->x + (hy - p->y) * (p->next->x - p->x) / (p->next->y - p->y);
-                    if (x <= hx && x > qx) {
-                        qx = x;
-                        m = p->x < p->next->x ? p : p->next;
-                        if (x == hx) return m; // hole touches outer segment; pick leftmost endpoint
+    // scan blocks under their super-blocks; skip any whose bbox can't hold a crossing that
+    // beats qx and lies left of hx (the prune Morton order can't express — explicit per-axis
+    // [minY,maxY]/[minX,maxX]). A super-block's union bbox failing the prune means every member
+    // block fails it too, so super-block skips never change the set of tested edges. The qx
+    // prune is strict (maxX < qx): blocks that could only tie the running maximum are still
+    // walked so the tie check below sees them. A crossing exactly at hx exits the scan early in
+    // the historical code, and a tie for the maximum crossing makes the winner scan-order
+    // dependent — both divert to the exact scan (the tie only once the scan shows it is at the
+    // final maximum; ties below it are irrelevant).
+    const Node* qxNode = nullptr; // node whose edge set the running maximum (double-indexed
+                                  // bridge nodes are tested twice; that's not a tie)
+    double maxTie = qx;           // largest crossing value seen more than once
+    bool sawHx = false;           // any edge crossing the ray exactly at hx
+    for (std::size_t b = 0; b < numBlocks;) {
+        const std::size_t sg = (b / SG) * 4;
+        const std::size_t bend = std::min<std::size_t>(b + SG, numBlocks);
+        if (hy < superBBox[sg + 1] || hy > superBBox[sg + 3] || superBBox[sg] > hx || superBBox[sg + 2] < qx) {
+            b = bend;
+            continue;
+        }
+        for (; b < bend; b++) {
+            const std::size_t g = b * 4;
+            if (hy < blockBBox[g + 1] || hy > blockBBox[g + 3] || blockBBox[g] > hx || blockBBox[g + 2] < qx)
+                continue;
+
+            Node* const* slot = &blockNodes[b * static_cast<std::size_t>(K)];
+            const int32_t cnt = blockCount[b];
+            for (int32_t j = 0; j < cnt; j++) {
+                Node* q = slot[j];
+                if (q->prev->next != q) continue; // skip nodes removed by filterPoints (stale in the index)
+                if (equals(hole, q->next))
+                    return findHoleBridgeExact(hole, outerNode); // unreachable per the posHash precheck
+                else if (hy <= q->y && hy >= q->next->y && q->next->y != q->y) {
+                    double x = q->x + (hy - q->y) * (q->next->x - q->x) / (q->next->y - q->y);
+                    if (x <= hx) {
+                        if (x > qx) {
+                            qx = x;
+                            m = q->x < q->next->x ? q : q->next;
+                            qxNode = q;
+                            sawHx = sawHx || x == hx;
+                        } else if (x == qx && q != qxNode && q != qxNode->slitTwin) {
+                            // A tie between two edges sharing a vertex exactly at hy (a strict
+                            // local maximum on the ray: both incident edges cross at the vertex's
+                            // x) resolves identically in every scan order iff the shared vertex's
+                            // predecessor does not belong to a later index segment — only then is
+                            // the predecessor's edge tested first in both. Anything else is
+                            // order-sensitive: divert if the tie survives to the final maximum.
+                            bool safeTie = false;
+                            if (q == qxNode->next && q->y == hy)
+                                safeTie = blockSeg[static_cast<std::size_t>(qxNode->z)] <=
+                                          blockSeg[static_cast<std::size_t>(q->z)];
+                            else if (qxNode == q->next && qxNode->y == hy)
+                                safeTie = blockSeg[static_cast<std::size_t>(q->z)] <=
+                                          blockSeg[static_cast<std::size_t>(qxNode->z)];
+                            if (!safeTie) maxTie = x;
+                        }
                     }
                 }
             }
-            p = p->next;
-        } while (p != stop);
+        }
     }
 
     if (!m) return 0;
+    // a crossing exactly at hx exits the historical scan early with that edge's endpoint;
+    // a tie for the final maximum is scan-order dependent. Both are resolved by replaying the
+    // historical sequence to its first edge crossing at the final value — that edge alone
+    // determines the historical result.
+    if (sawHx) return resolveTieExact(hole, outerNode, hx);
+    if (maxTie == qx) m = resolveTieExact(hole, outerNode, qx);
 
     // look for points inside the triangle of hole Vertex, segment intersection and endpoint;
     // if there are no points found, we have a valid connection;
@@ -659,8 +770,132 @@ typename Earcut<N>::Node* Earcut<N>::findHoleBridge(Node* hole, Node* outerNode)
     const double tminY = std::min<double>(hy, my); // the triangle's y span; x span is [mx, hx]
     const double tmaxY = std::max<double>(hy, my);
     double tanMin = std::numeric_limits<double>::max();
+    double tanTie = -1; // tangent value at which two distinct valid candidates tied
 
     // scan the same blocks; skip any whose bbox can't overlap the triangle's [mx,hx]x[tminY,tmaxY] box
+    for (std::size_t b = 0; b < numBlocks;) {
+        const std::size_t sg = (b / SG) * 4;
+        const std::size_t bend = std::min<std::size_t>(b + SG, numBlocks);
+        if (superBBox[sg + 2] < mx || superBBox[sg] > hx || superBBox[sg + 3] < tminY || superBBox[sg + 1] > tmaxY) {
+            b = bend;
+            continue;
+        }
+        for (; b < bend; b++) {
+            const std::size_t g = b * 4;
+            if (blockBBox[g + 2] < mx || blockBBox[g] > hx || blockBBox[g + 3] < tminY || blockBBox[g + 1] > tmaxY)
+                continue;
+
+            Node* const* slot = &blockNodes[b * static_cast<std::size_t>(K)];
+            const int32_t cnt = blockCount[b];
+            for (int32_t j = 0; j < cnt; j++) {
+                Node* q = slot[j];
+                if (q->prev->next != q) continue; // skip dead nodes
+                if (hx >= q->x && q->x >= mx && hx != q->x &&
+                    pointInTriangle(hy < my ? hx : qx, hy, mx, my, hy < my ? qx : hx, hy, q->x, q->y)) {
+                    const double tanCur = std::abs(hy - q->y) / (hx - q->x); // tangential
+
+                    // if hole point sits on q's horizontal edge (T-junction touch): the bridge runs
+                    // along that edge — locallyInside rejects it as collinear, but it's valid
+                    if (locallyInside(q, hole) || (q->y == hy && q->next->y == hy && q->next->x > hx)) {
+                        // two distinct valid candidates with exactly equal tangent: the historical
+                        // tiebreak is scan-order dependent — divert if the tie survives to the end
+                        if (tanCur == tanMin && q != m) tanTie = tanCur;
+                        if (tanCur < tanMin ||
+                            (tanCur == tanMin && (q->x > m->x || (q->x == m->x && sectorContainsSector(m, q))))) {
+                            m = q;
+                            tanMin = tanCur;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (tanTie == tanMin) return findHoleBridgeExact(hole, outerNode);
+
+    return m;
+}
+
+// Replay of the historical scan's first phase, stopping at the first edge that crosses the ray
+// exactly at targetX and returning the bridge endpoint that edge selects. The caller has
+// established that targetX is the final maximum crossing (or hx), so the historical scan's
+// running maximum settles on targetX and its result is the endpoint of the first such edge in
+// its scan sequence — which is what the replay reproduces, prune state included.
+template <typename N>
+typename Earcut<N>::Node* Earcut<N>::resolveTieExact(Node* hole, Node* outerNode, double targetX) {
+    Node* p = outerNode;
+    const double hx = hole->x;
+    const double hy = hole->y;
+    double qx = -std::numeric_limits<double>::max();
+
+    if (equals(hole, p)) return p;
+
+    for (std::size_t b = 0, g = 0; b < numBlocks; b++, g += 4) {
+        if (hy < blockBBox[g + 1] || hy > blockBBox[g + 3] || blockBBox[g] > hx || blockBBox[g + 2] <= qx) continue;
+
+        const Node* stop = liveBlockStop(b);
+        p = liveBlockHead(b);
+        do {
+            if (p->prev->next == p) {
+                if (equals(hole, p->next))
+                    return p->next; // unreachable per the caller's posHash precheck
+                else if (hy <= p->y && hy >= p->next->y && p->next->y != p->y) {
+                    double x = p->x + (hy - p->y) * (p->next->x - p->x) / (p->next->y - p->y);
+                    if (x <= hx && x > qx) qx = x;
+                    if (x == targetX) return p->x < p->next->x ? p : p->next;
+                }
+            }
+            p = p->next;
+        } while (p != stop);
+    }
+
+    assert(false); // targetX is always achieved by some live edge
+    return nullptr;
+}
+
+// Historical block-index scan, kept verbatim (arc walks over blockHead/blockStop, original
+// prune conditions) as the exact fallback for order-sensitive cases the cheaper targeted
+// replays can't cover (coincident-vertex equals exit, tangent ties); see findHoleBridge.
+template <typename N>
+typename Earcut<N>::Node* Earcut<N>::findHoleBridgeExact(Node* hole, Node* outerNode) {
+    Node* p = outerNode;
+    double hx = hole->x;
+    double hy = hole->y;
+    double qx = -std::numeric_limits<double>::max();
+    Node* m = nullptr;
+
+    if (equals(hole, p)) return p;
+
+    for (std::size_t b = 0, g = 0; b < numBlocks; b++, g += 4) {
+        if (hy < blockBBox[g + 1] || hy > blockBBox[g + 3] || blockBBox[g] > hx || blockBBox[g + 2] <= qx) continue;
+
+        const Node* stop = liveBlockStop(b);
+        p = liveBlockHead(b);
+        do {
+            if (p->prev->next == p) {
+                if (equals(hole, p->next))
+                    return p->next;
+                else if (hy <= p->y && hy >= p->next->y && p->next->y != p->y) {
+                    double x = p->x + (hy - p->y) * (p->next->x - p->x) / (p->next->y - p->y);
+                    if (x <= hx && x > qx) {
+                        qx = x;
+                        m = p->x < p->next->x ? p : p->next;
+                        if (x == hx) return m;
+                    }
+                }
+            }
+            p = p->next;
+        } while (p != stop);
+    }
+
+    if (!m) return 0;
+
+    const double mx = m->x;
+    const double my = m->y;
+    const double tminY = std::min<double>(hy, my);
+    const double tmaxY = std::max<double>(hy, my);
+    double tanMin = std::numeric_limits<double>::max();
+
     for (std::size_t b = 0, g = 0; b < numBlocks; b++, g += 4) {
         if (blockBBox[g + 2] < mx || blockBBox[g] > hx || blockBBox[g + 3] < tminY || blockBBox[g + 1] > tmaxY)
             continue;
@@ -668,12 +903,10 @@ typename Earcut<N>::Node* Earcut<N>::findHoleBridge(Node* hole, Node* outerNode)
         const Node* stop = liveBlockStop(b);
         p = liveBlockHead(b);
         do {
-            if (p->prev->next == p && hx >= p->x && p->x >= mx && hx != p->x && // skip dead nodes
+            if (p->prev->next == p && hx >= p->x && p->x >= mx && hx != p->x &&
                 pointInTriangle(hy < my ? hx : qx, hy, mx, my, hy < my ? qx : hx, hy, p->x, p->y)) {
-                const double tanCur = std::abs(hy - p->y) / (hx - p->x); // tangential
+                const double tanCur = std::abs(hy - p->y) / (hx - p->x);
 
-                // if hole point sits on p's horizontal edge (T-junction touch): the bridge runs
-                // along that edge — locallyInside rejects it as collinear, but it's valid
                 if ((locallyInside(p, hole) || (p->y == hy && p->next->y == hy && p->next->x > hx)) &&
                     (tanCur < tanMin ||
                      (tanCur == tanMin && (p->x > m->x || (p->x == m->x && sectorContainsSector(m, p)))))) {
@@ -695,26 +928,37 @@ void Earcut<N>::buildBlockIndex(std::size_t maxNodes, std::size_t numHoles) {
     // trailing block per appended segment (outer ring + one per hole)
     const std::size_t maxBlocks = (maxNodes + 2 * numHoles + K - 1) / K + numHoles + 2;
     if (blockBBox.size() < maxBlocks * 4) blockBBox.resize(maxBlocks * 4);
+    const std::size_t maxSupers = (maxBlocks + SG - 1) / SG;
+    if (superBBox.size() < maxSupers * 4) superBBox.resize(maxSupers * 4);
+    if (blockNodes.size() < maxBlocks * static_cast<std::size_t>(K)) blockNodes.resize(maxBlocks * K);
+    if (blockCount.size() < maxBlocks) blockCount.resize(maxBlocks);
     if (blockHead.size() < maxBlocks) {
         blockHead.resize(maxBlocks);
         blockStop.resize(maxBlocks);
+        blockSeg.resize(maxBlocks);
     }
     numBlocks = 0;
+    numSegs = 0;
 }
 
 // index the ring run head..stop (exclusive) as ceil(len / K) blocks; head == stop means the whole
-// ring. each block's bbox covers both endpoints of every edge it owns.
+// ring. each block stores its nodes and a bbox covering both endpoints of every edge it owns;
+// the bbox is also unioned into the block's super-block.
 template <typename N>
 void Earcut<N>::indexSegment(Node* head, Node* stop) {
+    const int32_t seg = numSegs++;
     Node* p = head;
     do {
         const std::size_t b = numBlocks++;
         blockHead[b] = p;
+        blockSeg[b] = seg;
+        Node** slot = &blockNodes[b * static_cast<std::size_t>(K)];
         double bMinX = p->x, bMinY = p->y, bMaxX = p->x, bMaxY = p->y;
         int32_t k = 0;
         do {
             Node* c = p->next;              // edge p->c; bbox must bound both endpoints
-            p->z = static_cast<int32_t>(b); // reuse z as the owning block during eliminateHoles (see growBlock)
+            slot[k] = p;
+            p->z = static_cast<int32_t>(b); // owning block during eliminateHoles (see growBlock)
             if (c->x < bMinX) bMinX = c->x;
             if (c->x > bMaxX) bMaxX = c->x;
             if (c->y < bMinY) bMinY = c->y;
@@ -722,30 +966,50 @@ void Earcut<N>::indexSegment(Node* head, Node* stop) {
             p = c;
         } while (++k < K && p != stop);
         blockStop[b] = p;
+        blockCount[b] = k;
         const std::size_t g = b * 4;
         blockBBox[g] = bMinX;
         blockBBox[g + 1] = bMinY;
         blockBBox[g + 2] = bMaxX;
         blockBBox[g + 3] = bMaxY;
+        const std::size_t sg = (b / SG) * 4;
+        if (b % SG == 0) {
+            superBBox[sg] = bMinX;
+            superBBox[sg + 1] = bMinY;
+            superBBox[sg + 2] = bMaxX;
+            superBBox[sg + 3] = bMaxY;
+        } else {
+            if (bMinX < superBBox[sg]) superBBox[sg] = bMinX;
+            if (bMinY < superBBox[sg + 1]) superBBox[sg + 1] = bMinY;
+            if (bMaxX > superBBox[sg + 2]) superBBox[sg + 2] = bMaxX;
+            if (bMaxY > superBBox[sg + 3]) superBBox[sg + 3] = bMaxY;
+        }
     } while (p != stop);
 }
 
 // when filterPoints heals an edge head->tail (removing the collinear node between them), the healed
 // edge can extend past head's frozen block bbox if its old far endpoint lived in another block; grow
-// head's block bbox to cover tail so the leftward-ray prune can't false-skip it.
+// head's block bbox (and its super-block's) to cover tail so the leftward-ray prune can't
+// false-skip it.
 template <typename N>
 void Earcut<N>::growBlock(Node* head, Node* tail) {
-    const std::size_t g = static_cast<std::size_t>(head->z) * 4;
+    const std::size_t b = static_cast<std::size_t>(head->z);
+    const std::size_t g = b * 4;
     if (tail->x < blockBBox[g]) blockBBox[g] = tail->x;
     if (tail->y < blockBBox[g + 1]) blockBBox[g + 1] = tail->y;
     if (tail->x > blockBBox[g + 2]) blockBBox[g + 2] = tail->x;
     if (tail->y > blockBBox[g + 3]) blockBBox[g + 3] = tail->y;
+    const std::size_t sg = (b / SG) * 4;
+    if (tail->x < superBBox[sg]) superBBox[sg] = tail->x;
+    if (tail->y < superBBox[sg + 1]) superBBox[sg + 1] = tail->y;
+    if (tail->x > superBBox[sg + 2]) superBBox[sg + 2] = tail->x;
+    if (tail->y > superBBox[sg + 3]) superBBox[sg + 3] = tail->y;
 }
 
 // the block's head node can be removed by filterPoints during merges; advance it to the next live
 // node so the walk doesn't start on (and immediately terminate at) a dead node. For the single
 // full-ring seed block (head == stop) the same forward advance keeps them equal, so the do-while
-// still laps the whole ring instead of collapsing to an empty walk.
+// still laps the whole ring instead of collapsing to an empty walk. Used by findHoleBridgeExact.
 template <typename N>
 typename Earcut<N>::Node* Earcut<N>::liveBlockHead(std::size_t b) {
     Node* head = blockHead[b];
@@ -760,6 +1024,65 @@ typename Earcut<N>::Node* Earcut<N>::liveBlockStop(std::size_t b) {
     while (stop->prev->next != stop) stop = stop->next;
     blockStop[b] = stop;
     return stop;
+}
+
+// position multiset for the equals() fallback precheck; see the member comment. Open addressing,
+// generation-stamped clear, insert-only within one eliminateHoles call.
+template <typename N>
+void Earcut<N>::posHashBegin(std::size_t maxEntries) {
+    std::size_t size = 64;
+    while (size < maxEntries * 2 + maxEntries / 2) size <<= 1; // load factor <= 0.4
+    if (posKeyX.size() < size) {
+        posKeyX.assign(size, 0);
+        posKeyY.assign(size, 0);
+        posStamp.assign(size, 0);
+        posGen = 0; // stamps are all zero after assign; bumping to 1 validates none
+    }
+    posGen++;
+    if (posGen == 0) { // wrapped: reset all stamps
+        std::fill(posStamp.begin(), posStamp.end(), 0u);
+        posGen = 1;
+    }
+}
+
+template <typename N>
+void Earcut<N>::posHashAdd(double x, double y) {
+    x += 0.0; // normalize -0.0 so the bitwise key matches == comparison semantics
+    y += 0.0;
+    uint64_t ux, uy;
+    static_assert(sizeof ux == sizeof x, "");
+    std::memcpy(&ux, &x, sizeof ux);
+    std::memcpy(&uy, &y, sizeof uy);
+    uint64_t z = (ux * 0x9E3779B97F4A7C15ull) ^ (uy * 0xBF58476D1CE4E5B9ull);
+    z ^= z >> 29;
+    const std::size_t mask = posKeyX.size() - 1;
+    std::size_t h = static_cast<std::size_t>(z) & mask;
+    while (posStamp[h] == posGen) {
+        if (posKeyX[h] == ux && posKeyY[h] == uy) return; // already present
+        h = (h + 1) & mask;
+    }
+    posStamp[h] = posGen;
+    posKeyX[h] = ux;
+    posKeyY[h] = uy;
+}
+
+template <typename N>
+bool Earcut<N>::posHashContains(double x, double y) const {
+    if (posKeyX.empty()) return false;
+    x += 0.0;
+    y += 0.0;
+    uint64_t ux, uy;
+    std::memcpy(&ux, &x, sizeof ux);
+    std::memcpy(&uy, &y, sizeof uy);
+    uint64_t z = (ux * 0x9E3779B97F4A7C15ull) ^ (uy * 0xBF58476D1CE4E5B9ull);
+    z ^= z >> 29;
+    const std::size_t mask = posKeyX.size() - 1;
+    std::size_t h = static_cast<std::size_t>(z) & mask;
+    while (posStamp[h] == posGen) {
+        if (posKeyX[h] == ux && posKeyY[h] == uy) return true;
+        h = (h + 1) & mask;
+    }
+    return false;
 }
 
 // whether sector in vertex m contains sector in vertex p in the same coordinates
@@ -964,6 +1287,16 @@ typename Earcut<N>::Node* Earcut<N>::splitPolygon(Node* a, Node* b) {
     Node* an = a->next;
     Node* bp = b->prev;
 
+    // a's and bp's outgoing edges are rewired below; dissolve their previous slit pairs
+    if (a->slitTwin) {
+        a->slitTwin->slitTwin = nullptr;
+        a->slitTwin = nullptr;
+    }
+    if (bp->slitTwin) {
+        bp->slitTwin->slitTwin = nullptr;
+        bp->slitTwin = nullptr;
+    }
+
     a->next = b;
     b->prev = a;
 
@@ -975,6 +1308,10 @@ typename Earcut<N>::Node* Earcut<N>::splitPolygon(Node* a, Node* b) {
 
     bp->next = b2;
     b2->prev = bp;
+
+    // the new edges (a,b) and (b2,a2) are each other's slit twin
+    a->slitTwin = b2;
+    b2->slitTwin = a;
 
     return b2;
 }
@@ -1001,6 +1338,14 @@ typename Earcut<N>::Node* Earcut<N>::insertNode(std::size_t i, const Point& pt, 
 
 template <typename N>
 void Earcut<N>::removeNode(Node* p) {
+    // the healed edge (p->prev, p->next) replaces p->prev's outgoing edge, and p's own outgoing
+    // edge dies with it; dissolve any slit pairs those edges belonged to
+    if (p->prev->slitTwin) {
+        p->prev->slitTwin->slitTwin = nullptr;
+        p->prev->slitTwin = nullptr;
+    }
+    if (p->slitTwin) p->slitTwin->slitTwin = nullptr;
+
     p->next->prev = p->prev;
     p->prev->next = p->next;
 
