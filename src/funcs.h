@@ -181,7 +181,7 @@ void    resistcoeff(Project *, int);
 void    headlosscoeffs(Project *);
 void    matrixcoeffs(Project *);
 void    emitterheadloss(Project *, int, double *, double *);
-void    demandheadloss(Project *, int, double, double, double *, double *);
+void    demandflowandderiv(Project *, int, double *, double *);
 double  pcvlosscoeff(Project *, int, double);
 
 // ------- VALIDATE.C -----------------

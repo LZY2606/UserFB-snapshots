@@ -27,6 +27,7 @@ typedef struct {
     double maxheaderror;
     double maxflowerror;
     double maxflowchange;
+    double maxdemandchange;
     int    maxheadlink;
     int    maxflownode;
     int    maxflowlink;
@@ -52,7 +53,7 @@ static void   newleakageflows(Project *, Hydbalance *, double *, double *);
 
 static void   checkhydbalance(Project *, Hydbalance *);
 static int    hasconverged(Project *, double *, Hydbalance *);
-static int    pdaconverged(Project *);
+static int    pdaconverged(Project *, Hydbalance *);
 static void   reporthydbal(Project *, Hydbalance *);
 
 
@@ -103,6 +104,7 @@ int  hydsolve(Project *pr, int *iter, double *relerr)
     // Initialize convergence criteria and PDA results
     hydbal.maxheaderror = 0.0;
     hydbal.maxflowchange = 0.0;
+    hydbal.maxdemandchange = 0.0;
     hyd->DeficientNodes = 0;
     hyd->DemandReduction = 0.0;
 
@@ -375,6 +377,7 @@ double newflows(Project *pr, Hydbalance *hbal)
     qsum = 0.0;
     dqsum = 0.0;
     hbal->maxflowchange = 0.0;
+    hbal->maxdemandchange = 0.0;
     hbal->maxflowlink = 1;
     hbal->maxflownode = -1;
 
@@ -570,35 +573,39 @@ void newdemandflows(Project *pr, Hydbalance *hbal, double *qsum, double *dqsum)
     Network *net = &pr->network;
     Hydraul *hyd = &pr->hydraul;
 
-    double  dp,         // pressure range over which demand can vary (ft)
-            dq,         // change in demand flow (cfs)
-            n,          // exponent in head loss v. demand  function
-            hloss,      // current head loss through outflow junction (ft)
-            hgrad,      // head loss gradient with respect to flow (ft/cfs)
-            dh;         // new head loss through outflow junction (ft)
+    double  qnew,       // Demand implied by the newly solved head (cfs)
+            dq,         // Change in demand flow (cfs)
+            dqdh,       // Demand derivative (not needed for flow update)
+            oldq;       // Demand flow before this update (cfs)
     int     i;
-    
-    // Get demand function parameters
+
+    // DDA demands are fixed and require no update
     if (hyd->DemandModel == DDA) return;
-    dp = hyd->Preq - hyd->Pmin;
-    n = 1.0 / hyd->Pexp;
 
     // Examine each junction
     for (i = 1; i <= net->Njuncs; i++)
     {
         // Skip junctions with no positive demand
         if (hyd->FullDemand[i] <= 0.0) continue;
-        
-        // Find change in demand flow (see hydcoeffs.c)
-        demandheadloss(pr, i, dp, n, &hloss, &hgrad);
-        dh = hyd->NodeHead[i] - net->Node[i].El - hyd->Pmin;
-        dq = (hloss - dh) / hgrad;
-        dq *= hyd->RelaxFactor;
 
-        // Prevent a flow change greater than full demand
-        if (fabs(dq) > 0.4 * hyd->FullDemand[i])
-            dq = 0.4 * SGN(dq) * hyd->FullDemand[i];
-        hyd->DemandFlow[i] -= dq;
+        // Evaluate the demand directly from the newly solved head
+        demandflowandderiv(pr, i, &qnew, &dqdh);
+        (void)dqdh;   // only the flow value is needed here
+        oldq = hyd->DemandFlow[i];
+
+        // Apply the relaxation factor to the flow change
+        dq = (qnew - oldq) * hyd->RelaxFactor;
+        hyd->DemandFlow[i] = oldq + dq;
+
+        // Keep the demand within its physical bounds [0, FullDemand]
+        if (hyd->DemandFlow[i] < 0.0)
+            hyd->DemandFlow[i] = 0.0;
+        else if (hyd->DemandFlow[i] > hyd->FullDemand[i])
+            hyd->DemandFlow[i] = hyd->FullDemand[i];
+
+        // Track the largest actual demand change for PDA convergence
+        if (ABS(hyd->DemandFlow[i] - oldq) > hbal->maxdemandchange)
+            hbal->maxdemandchange = ABS(hyd->DemandFlow[i] - oldq);
 
         // Update system flow summation
         *qsum += ABS(hyd->DemandFlow[i]);
@@ -686,65 +693,57 @@ int  hasconverged(Project *pr, double *relerr, Hydbalance *hbal)
     if (hyd->HasLeakage && !leakagehasconverged(pr)) return 0;
         
     // Check for pressure driven analysis convergence
-    if (hyd->DemandModel == PDA) return pdaconverged(pr);
+    if (hyd->DemandModel == PDA) return pdaconverged(pr, hbal);
     return 1;
 }
 
 
-int pdaconverged(Project *pr)
+int pdaconverged(Project *pr, Hydbalance *hbal)
 /*
 **--------------------------------------------------------------
-**   Input:   none
+**   Input:   hbal = current hydraulic balance errors
 **   Output:  returns 1 if PDA converged, 0 if not
 **   Purpose: checks if pressure driven analysis has converged
-**            and updates total demand deficit
+**            and updates total demand deficit statistics
+**
+**   Note: Convergence requires that the largest change in any
+**         nodal demand flow between successive trials be no more
+**         than QTOL (0.0001 cfs ~= 0.045 gpm). The delivered
+**         demands are recomputed directly from the solved heads
+**         on every trial, so a stationary demand vector means
+**         the heads and pressures are stationary as well.
 **--------------------------------------------------------------
 */
 {
+    Network *net = &pr->network;
     Hydraul *hyd = &pr->hydraul;
 
-    const double QTOL = 0.0001;  // 0.0001 cfs ~= 0.05 gpm ~= 0.2 lpm)
-    int i, converged = 1;
+    const double QTOL = 0.0001;  // 0.0001 cfs ~= 0.045 gpm ~= 0.2 lpm
+    int i;
 
     double totalDemand = 0.0, totalReduction = 0.0;
-    double p, q, r;
 
     hyd->DeficientNodes = 0;
     hyd->DemandReduction = 0.0;
-       
-    // Examine each network junction
-    for (i = 1; i <= pr->network.Njuncs; i++)
+
+    // Accumulate demand deficient node count and demand deficit
+    for (i = 1; i <= net->Njuncs; i++)
     {
         // Skip nodes whose required demand is non-positive
         if (hyd->FullDemand[i] <= 0.0) continue;
- 
-       // Evaluate demand equation at current pressure solution
-        p = hyd->NodeHead[i] - pr->network.Node[i].El;
-        if (p <= hyd->Pmin)
-            q = 0.0;
-        else if (p >= hyd->Preq)
-            q = hyd->FullDemand[i];
-        else
-        {
-            r = p / hyd->Preq;
-            q = hyd->FullDemand[i] * pow(r, hyd->Pexp);
-        }
-        
-        // Check if demand has not converged
-        if (fabs(q - hyd->DemandFlow[i]) > QTOL)
-            converged = 0;
 
-        // Accumulate demand deficient node count and demand deficit
         if (hyd->DemandFlow[i] + QTOL < hyd->FullDemand[i])
         {
             hyd->DeficientNodes++;
             totalDemand += hyd->FullDemand[i];
             totalReduction += hyd->FullDemand[i] - hyd->DemandFlow[i];
         }
-    }            
+    }
     if (totalDemand > 0.0)
         hyd->DemandReduction = totalReduction / totalDemand * 100.0;
-    return converged;
+
+    // Require the demand flows to have stabilized
+    return (hbal->maxdemandchange <= QTOL);
 }
 
 

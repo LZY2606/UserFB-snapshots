@@ -34,13 +34,17 @@ const double AC = -5.14214965799093883760e-03;  // AA*AB
 const double CSMALL = 1.e-6;
 const double CBIG   = 1.e8;
 
+// Lower bound on the normalized pressure used when regularizing the
+// PDA demand derivative for concave curves near the minimum pressure
+static const double DEMAND_SMIN = 0.05;
+
 // Exported functions
 //void   resistcoeff(Project *, int );
 //double pcvlosscoeff(Project *, int, double);
 //void   headlosscoeffs(Project *);
 //void   matrixcoeffs(Project *);
 //void   emitterheadloss(Project *, int, double *, double *);
-//void   demandheadloss(Project *, int, double, double, double *, double *);
+//void   demandflowandderiv(Project *, int, double *, double *);
 
 // Local functions
 static void    linkcoeffs(Project *pr);
@@ -48,7 +52,6 @@ static void    nodecoeffs(Project *pr);
 static void    valvecoeffs(Project *pr);
 static void    emittercoeffs(Project *pr);
 static void    demandcoeffs(Project *pr);
-
 static void    pipecoeff(Project *pr, int k);
 static void    DWpipecoeff(Project *pr, int k);
 static double  frictionFactor(double q, double e, double s, double *dfdq);
@@ -81,23 +84,6 @@ void addlowerbarrier(double dq, double* hloss, double* hgrad)
     double b = sqrt(a*a + 1.e-6);
     *hloss += (a - b) / 2.;
     *hgrad += (1.e9 / 2.) * ( 1.0 - a / b);
-}
-
-void addupperbarrier(double dq, double* hloss, double* hgrad)
-/*
-**--------------------------------------------------------------------
-**  Input:   dq = difference between current flow and upper flow limit
-**  Output:  hloss = updated head loss value
-**           hgrad = updated head loss gradient value
-**  Purpose: adds a head loss barrier to prevent flow from exceeding
-**           a given upper limit.
-**--------------------------------------------------------------------
-*/
-{
-    double a = 1.e9 * dq;
-    double b = sqrt(a*a + 1.e-6);
-    *hloss += (a + b) / 2.;
-    *hgrad += (1.e9 / 2.) * ( 1.0 + a / b);
 }
 
 
@@ -393,12 +379,23 @@ void  nodecoeffs(Project *pr)
 
     int   i;
 
-    // For junction nodes, subtract demand flow from net
-    // flow excess & add flow excess to RHS array F
+    // For junction nodes, subtract demand flow from the net flow excess
+    // (Xflow is also read by the control-valve coefficient routines) and
+    // add the flow excess to the r.h.s. array F.
     for (i = 1; i <= net->Njuncs; i++)
     {
         hyd->Xflow[i] -= hyd->DemandFlow[i];
-        sm->F[sm->Row[i]] += hyd->Xflow[i];
+        if (hyd->DemandModel == PDA)
+        {
+            // The PDA demand is represented by the self-contained Newton
+            // terms in demandcoeffs(), so cancel its (possibly lagged)
+            // DemandFlow contribution to F and leave only the link
+            // imbalance here. This keeps the matrix and r.h.s. consistent
+            // on the first trial of every time period.
+            sm->F[sm->Row[i]] += hyd->Xflow[i] + hyd->DemandFlow[i];
+        }
+        else
+            sm->F[sm->Row[i]] += hyd->Xflow[i];
     }
 }
 
@@ -547,10 +544,21 @@ void  demandcoeffs(Project *pr)
 **   Purpose: computes coeffs. of the linearized hydraulic eqns.
 **            contributed by pressure dependent demands.
 **
-**   Note: Pressure dependent demands are modelled like emitters
-**         with Hloss = Preq * (D / Dfull)^(1/Pexp)
-**         where D (actual demand) is zero for negative pressure
-**         and is Dfull above pressure Preq.
+**   Note: The actual nodal demand D is a direct function of the
+**         pressure head p = H - El:
+**           D = 0                 for p <= Pmin
+**           D = Dfull*s^Pexp      for Pmin < p < Preq,
+**               where s = (p-Pmin)/(Preq-Pmin)
+**           D = Dfull             for p >= Preq.
+**         Writing the nodal mass balance as a Newton equation in D
+**         gives the self-contained contributions
+**           Aii += dD/dH  and  F += (dD/dH)*H - D(H),
+**         evaluated at the current head. Because both terms are
+**         formed here from the same D(H), they stay consistent even
+**         on the first trial of a new time period (the lagged
+**         DemandFlow used elsewhere is explicitly cancelled in
+**         nodecoeffs()). The saturated branches have a zero
+**         derivative but still carry the -D(H) r.h.s. term.
 **--------------------------------------------------------------
 */
 {
@@ -559,63 +567,93 @@ void  demandcoeffs(Project *pr)
     Smatrix *sm = &hyd->smatrix;
 
     int i, row;
-    double  dp,         // pressure range over which demand can vary (ft)
-            n,          // exponent in head loss v. demand function
-            hloss,      // head loss in supplying demand (ft)
-            hgrad;      // gradient of demand head loss (ft/cfs)
-            
-    // Get demand function parameters
+    double dfull,             // Full (required) demand at node (cfs)
+           dqdh,              // d(demand)/d(head) (cfs/ft)
+           q;                 // Demand implied by current head (cfs)
+
+    // DDA places no pressure-dependent terms in the coefficient matrix
     if (hyd->DemandModel == DDA) return;
-    dp = hyd->Preq - hyd->Pmin;
-    n = 1.0 / hyd->Pexp;
 
     // Examine each junction node
     for (i = 1; i <= net->Njuncs; i++)
     {
         // Skip junctions with non-positive demands
-        if (hyd->FullDemand[i] <= 0.0) continue;
-        
-        // Find head loss for demand outflow at node's elevation
-        demandheadloss(pr, i, dp, n, &hloss, &hgrad);
-                    
-        // Update row of solution matrix A & its r.h.s. F
-        if (hgrad > 0.0)
-        {
-            row = sm->Row[i];
-            sm->Aii[row] += 1.0 / hgrad;
-            sm->F[row] += (hloss + net->Node[i].El + hyd->Pmin) / hgrad;
-        }
+        dfull = hyd->FullDemand[i];
+        if (dfull <= 0.0) continue;
+
+        // Evaluate the demand function and its derivative directly
+        // at the node's current pressure head
+        demandflowandderiv(pr, i, &q, &dqdh);
+
+        // Self-contained Newton terms for the demand outflow
+        row = sm->Row[i];
+        sm->Aii[row] += dqdh;
+        sm->F[row] += dqdh * hyd->NodeHead[i] - q;
     }
 }
 
-void demandheadloss(Project *pr, int i, double dp, double n,
-                    double *hloss, double *hgrad)
+void demandflowandderiv(Project *pr, int i, double *q, double *dqdh)
 /*
 **--------------------------------------------------------------
-**   Input:   i  = junction index
-**            dp = pressure range for demand function (ft)
-**            n  = exponent in head v. demand function
-**   Output:  hloss = pressure dependent demand head loss (ft)
-**            hgrad = gradient of head loss (ft/cfs)
-**  Purpose:  computes head loss and its gradient for delivering
-**            a pressure dependent demand flow.
+**   Input:   i = junction index
+**   Output:  q    = pressure dependent demand flow (cfs)
+**            dqdh = derivative of demand flow w.r.t. nodal head
+**                   (cfs/ft)
+**   Purpose: evaluates the pressure-demand relationship directly
+**            from the current nodal head, using the same shifted
+**            pressure curve employed by the PDA convergence test.
+**
+**   Note: The delivered flow q is always computed from the exact
+**         pressure-demand curve. For concave curves (Pexp < 1) the
+**         exact derivative is unbounded as the pressure approaches
+**         Pmin and then drops to zero on the no-demand branch. That
+**         singular kink makes the GGA iteration oscillate between
+**         the two branches. Only the Jacobian derivative is therefore
+**         continued at a finite value over a narrow band around
+**         Pmin (and on the lower branch). The residual flow q(H) is
+**         never altered, so the converged fixed point is unchanged;
+**         the regularization only keeps the iteration stable.
 **--------------------------------------------------------------
 */
 {
+    Network *net = &pr->network;
     Hydraul *hyd = &pr->hydraul;
-   
-    double d = hyd->DemandFlow[i];
+
     double dfull = hyd->FullDemand[i];
-    double r = d / dfull;
-    
-    // Evaluate inverted demand function
-    r = fabs(d) / dfull;
-    *hgrad = dp * pow(r, n - 1.0) / dfull;
-    *hloss = (*hgrad) * d;
-    
-    // Add barrier functions
-    addlowerbarrier(d, hloss, hgrad);
-    addupperbarrier(d-dfull, hloss, hgrad);
+    double dp = hyd->Preq - hyd->Pmin;
+    double p, s, g0, gmin;
+
+    // Current pressure head above the junction elevation
+    p = hyd->NodeHead[i] - net->Node[i].El;
+
+    // Finite slope continued through the minimum-pressure kink. It is
+    // only needed for concave curves whose slope would diverge there.
+    g0 = dfull / dp;
+    gmin = (hyd->Pexp < 1.0)
+           ? hyd->Pexp * g0 * pow(DEMAND_SMIN, hyd->Pexp - 1.0)
+           : 0.0;
+
+    // Demand is zero at or below the minimum pressure
+    if (p <= hyd->Pmin)
+    {
+        *q = 0.0;
+        *dqdh = gmin;
+        return;
+    }
+
+    // Demand is fully satisfied at or above the required pressure
+    if (p >= hyd->Preq)
+    {
+        *q = dfull;
+        *dqdh = 0.0;
+        return;
+    }
+
+    // Interior of the pressure-demand curve
+    s = (p - hyd->Pmin) / dp;
+    *q = dfull * pow(s, hyd->Pexp);
+    *dqdh = hyd->Pexp * g0 * pow(s, hyd->Pexp - 1.0);
+    if (gmin > 0.0 && s < DEMAND_SMIN) *dqdh = gmin;
 }
 
 

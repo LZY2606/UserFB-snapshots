@@ -526,8 +526,20 @@ void  demands(Project *pr)
         }
         hyd->FullDemand[i] = sum;
 
-        // Initialize pressure dependent demand
-        hyd->DemandFlow[i] = sum;
+        // Initialize nodal demand flow. DDA always uses the full
+        // required demand. For PDA after the first hydraulic period,
+        // retain the previous period's actual delivered demand as a
+        // warm start (clamped to the new full demand) so that pressure
+        // deficient nodes do not restart from an infeasible full demand.
+        if (hyd->DemandModel == PDA && time->Htime > 0)
+        {
+            if (hyd->DemandFlow[i] > sum)
+                hyd->DemandFlow[i] = sum;
+            else if (hyd->DemandFlow[i] < 0.0)
+                hyd->DemandFlow[i] = 0.0;
+        }
+        else
+            hyd->DemandFlow[i] = sum;
     }
 
     // Update head at fixed grade nodes with time patterns
