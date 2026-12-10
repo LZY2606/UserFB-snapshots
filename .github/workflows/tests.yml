@@ -1,0 +1,56 @@
+name: amqp091-go
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-win32:
+    name: build/test on windows-latest
+    runs-on: windows-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        go-version: ['oldstable', 'stable']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go-version }}
+          check-latest: true
+      - name: Cache installers
+        uses: actions/cache@v6
+        with:
+          # Note: the cache path is relative to the workspace directory
+          # https://docs.github.com/en/actions/using-workflows/caching-dependencies-to-speed-up-workflows#using-the-cache-action
+          path: ~/installers
+          key: ${{ runner.os }}-v0-${{ hashFiles('.ci/versions.json') }}
+      - name: Install and start RabbitMQ
+        run: ./.ci/install.ps1
+      - name: Tests
+        run: go test -cpu 1,2 -race -v -tags integration -timeout 20m
+  build-linux:
+    name: build/test on ubuntu-latest
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        go-version: ['oldstable', 'stable']
+    services:
+      rabbitmq:
+        image: rabbitmq:4-management
+        ports:
+          - 5672:5672
+          - 15672:15672
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go-version }}
+          check-latest: true
+      - name: Tests
+        env:
+          RABBITMQ_RABBITMQCTL_PATH: DOCKER:${{ job.services.rabbitmq.id }}
+        run: make check-fmt tests
