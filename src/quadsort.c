@@ -1062,6 +1062,359 @@ void FUNC(rotate_merge)(VAR *array, VAR *swap, size_t swap_size, size_t nmemb, s
 //└─────────────────────────────────────────────────────────────────────────┘//
 ///////////////////////////////////////////////////////////////////////////////
 
+#ifndef cmp
+// Adaptive merge for comparison based sorts (non-primitive variants only).
+//
+// Ingest batches normally arrive nearly ordered by timestamp, with equal
+// keys in runs of a few records. Clock skew leaves a small fraction of
+// records displaced far ahead or behind. Natural runs plus galloping merges
+// handle that shape with roughly one comparison per record, where quadsort's
+// fixed 32 element blocks pay several for every stray.
+//
+// A read-only probe scans for natural runs first and records the boundaries.
+// It only hands over to the adaptive sort when the shape is clearly worth it:
+//   - the number of runs stays well below the random case, and
+//   - one run is much longer than the average (a backbone absorbing strays).
+// Random input has about 0.413 runs per record, so it trips the run limit
+// early and falls back to the regular code path at the cost of a partial
+// scan. Uniformly sized runs (max run about the average) also fall back,
+// because block merges sort those more cheaply than galloping merges would.
+//
+// Runs are never reordered: ascending runs are taken as is, strictly
+// descending runs are reversed, ties therefore keep input order.
+
+// consecutive wins on one side before a merge switches to galloping
+
+#ifndef QUAD_ADAPTIVE_GALLOP
+#define QUAD_ADAPTIVE_GALLOP 7
+#endif
+
+// abort the probe once it finds more than nmemb / this many runs, i.e. once
+// the runs get denser than roughly one per this many records
+
+#ifndef QUAD_ADAPTIVE_RUN_DIV
+#define QUAD_ADAPTIVE_RUN_DIV 96
+#endif
+
+#ifndef QUAD_RUN_DEFINED
+#define QUAD_RUN_DEFINED
+typedef struct { size_t start; size_t len; int desc; } quad_run;
+#endif
+
+// first index in [lo, len) whose element is > key (cmp <= 0 means <= key)
+
+static size_t FUNC(gallop_right)(VAR *array, size_t lo, size_t len, VAR *key, CMPFUNC *cmp)
+{
+	size_t hi = len;
+
+	while (lo < hi)
+	{
+		size_t mid = lo + (hi - lo) / 2;
+
+		if (cmp(array + mid, key) <= 0)
+		{
+			lo = mid + 1;
+		}
+		else
+		{
+			hi = mid;
+		}
+	}
+	return lo;
+}
+
+// first index in [lo, len) whose element is >= key (cmp < 0 means < key)
+
+static size_t FUNC(gallop_left)(VAR *array, size_t lo, size_t len, VAR *key, CMPFUNC *cmp)
+{
+	size_t hi = len;
+
+	while (lo < hi)
+	{
+		size_t mid = lo + (hi - lo) / 2;
+
+		if (cmp(array + mid, key) < 0)
+		{
+			lo = mid + 1;
+		}
+		else
+		{
+			hi = mid;
+		}
+	}
+	return lo;
+}
+
+// stable merge of a[0..la) and b[0..lb) into a, using swap as scratch
+
+static void FUNC(adaptive_merge)(VAR *base, VAR *swap, size_t la, size_t lb, CMPFUNC *cmp)
+{
+	VAR *a = base;
+	VAR *b = base + la;
+	size_t i = 0, j = 0, k = 0;
+	size_t lwin = 0, rwin = 0;
+
+	while (i < la && j < lb)
+	{
+		if (cmp(a + i, b + j) <= 0)
+		{
+			if (lwin < QUAD_ADAPTIVE_GALLOP)
+			{
+				swap[k++] = a[i++];
+				lwin++;
+				rwin = 0;
+			}
+			else
+			{
+				size_t hi = FUNC(gallop_right)(a, i, la, b + j, cmp);
+				size_t count = hi - i;
+
+				memcpy(swap + k, a + i, count * sizeof(VAR));
+				i = hi;
+				k += count;
+				lwin = 0;
+				if (i == la) break;
+
+				hi = FUNC(gallop_left)(b, j, lb, a + i, cmp);
+				count = hi - j;
+				if (count)
+				{
+					memcpy(swap + k, b + j, count * sizeof(VAR));
+					j = hi;
+					k += count;
+				}
+				rwin = 0;
+			}
+		}
+		else
+		{
+			if (rwin < QUAD_ADAPTIVE_GALLOP)
+			{
+				swap[k++] = b[j++];
+				rwin++;
+				lwin = 0;
+			}
+			else
+			{
+				size_t hi = FUNC(gallop_left)(b, j, lb, a + i, cmp);
+				size_t count = hi - j;
+
+				memcpy(swap + k, b + j, count * sizeof(VAR));
+				j = hi;
+				k += count;
+				rwin = 0;
+				if (j == lb) break;
+
+				hi = FUNC(gallop_right)(a, i, la, b + j, cmp);
+				count = hi - i;
+				if (count)
+				{
+					memcpy(swap + k, a + i, count * sizeof(VAR));
+					i = hi;
+					k += count;
+				}
+				lwin = 0;
+			}
+		}
+	}
+	if (i < la)
+	{
+		memcpy(swap + k, a + i, (la - i) * sizeof(VAR));
+	}
+	if (j < lb)
+	{
+		memcpy(swap + k, b + j, (lb - j) * sizeof(VAR));
+	}
+	memcpy(base, swap, (la + lb) * sizeof(VAR));
+}
+
+// Merge runs n and n + 1 on the stack, shift the rest down.
+
+static void FUNC(adaptive_collapse)(VAR *array, VAR *swap, quad_run *runs, size_t *sp, size_t n, CMPFUNC *cmp)
+{
+	size_t la = runs[n].len, lb = runs[n + 1].len;
+	size_t m;
+
+	FUNC(adaptive_merge)(array + runs[n].start, swap, la, lb, cmp);
+
+	runs[n].len = la + lb;
+	for (m = n + 1 ; m + 1 < *sp ; m++)
+	{
+		runs[m] = runs[m + 1];
+	}
+	(*sp)--;
+}
+
+// Read-only probe: find natural runs and record their boundaries in runs[].
+// Ascending runs (cmp <= 0) are left alone; strictly descending runs (cmp > 0)
+// are recorded and reversed later by the adaptive sort. Returns the number of
+// runs found, or 0 when the input is too fragmented, too uniform, or otherwise
+// not clearly a small number of runs dominated by one long backbone.
+//
+// Galloping only pays when a long run absorbs many small runs. Uniform input
+// (e.g. many equalsized runs) would cost extra compared to the regular block
+// merge, so the probe also returns the longest run and the caller requires
+// that it be several times the average run length.
+
+static size_t FUNC(adaptive_probe)(VAR *array, size_t nmemb, quad_run *runs, size_t limit, size_t *longest, CMPFUNC *cmp)
+{
+	size_t pos = 0, sp = 0, max = 0;
+
+	while (pos < nmemb)
+	{
+		size_t run;
+
+		if (pos + 1 == nmemb)
+		{
+			run = 1;
+			runs[sp].desc = 0;
+		}
+		else if (cmp(array + pos, array + pos + 1) <= 0)
+		{
+			run = 2;
+			while (pos + run < nmemb && cmp(array + pos + run - 1, array + pos + run) <= 0)
+			{
+				run++;
+			}
+			runs[sp].desc = 0;
+		}
+		else
+		{
+			run = 2;
+			while (pos + run < nmemb && cmp(array + pos + run - 1, array + pos + run) > 0)
+			{
+				run++;
+			}
+			runs[sp].desc = 1;
+		}
+
+		if (run > max)
+		{
+			max = run;
+		}
+
+		runs[sp].start = pos;
+		runs[sp].len = run;
+		sp++;
+		pos += run;
+
+		if (sp > limit)
+		{
+			return 0;
+		}
+
+		// Early bail for uniform run structure: uniformly sized runs are not
+		// worth adapting and the regular block merge is cheaper. A real
+		// backbone keeps the longest run above the average even early on,
+		// while uniform runs sit at max/average = 1, so a loose bound suffices.
+
+		if (sp >= 16 && 2 * max < 3 * (pos / sp))
+		{
+			return 0;
+		}
+	}
+	*longest = max;
+	return sp;
+}
+
+static int FUNC(adaptive_sort)(VAR *array, size_t nmemb, CMPFUNC *cmp)
+{
+	VAR *swap;
+	quad_run *runs;
+	size_t sp, i, limit, max_runs, longest = 0;
+
+	limit = nmemb / QUAD_ADAPTIVE_RUN_DIV + 8;
+
+	// the probe aborts after limit entries, structured input needs one per run
+
+	max_runs = limit + 2;
+
+	runs = (quad_run *) malloc(max_runs * sizeof(quad_run));
+
+	if (runs == NULL)
+	{
+		return -1;
+	}
+
+	sp = FUNC(adaptive_probe)(array, nmemb, runs, limit, &longest, cmp);
+
+	if (sp == 0)
+	{
+		// too fragmented; regular quadsort will take over
+
+		free(runs);
+		return 1;
+	}
+
+	// Galloping wins only with an unbalanced run structure: one long backbone
+	// absorbing many short runs. Uniform runs (longest about average) merge
+	// cheaper with the regular block merge, so fall back for them. A single run
+	// is already sorted (or a strictly descending run to reverse) and is kept.
+
+	if (sp > 1 && longest < 3 * (nmemb / sp))
+	{
+		free(runs);
+		return 1;
+	}
+
+	swap = (VAR *) malloc(nmemb * sizeof(VAR));
+
+	if (swap == NULL)
+	{
+		free(runs);
+		return -1;
+	}
+
+	// reverse strictly descending runs; equal elements never cross because
+	// a descending run is strictly descending
+
+	for (i = 0 ; i < sp ; i++)
+	{
+		size_t start = runs[i].start, len = runs[i].len, j;
+
+		if (runs[i].desc)
+		{
+			for (j = 0 ; j < len / 2 ; j++)
+			{
+				VAR t = array[start + j];
+				array[start + j] = array[start + len - 1 - j];
+				array[start + len - 1 - j] = t;
+			}
+		}
+	}
+
+	// timsort merge collapse: merge while the run sizes violate the balanced
+	// growth invariant, then drain the remaining runs top down
+
+	while (sp > 2)
+	{
+		if (runs[sp - 3].len <= runs[sp - 2].len + runs[sp - 1].len)
+		{
+			size_t n = (runs[sp - 3].len < runs[sp - 1].len) ? sp - 3 : sp - 2;
+			FUNC(adaptive_collapse)(array, swap, runs, &sp, n, cmp);
+		}
+		else if (runs[sp - 2].len <= runs[sp - 1].len)
+		{
+			FUNC(adaptive_collapse)(array, swap, runs, &sp, sp - 2, cmp);
+		}
+		else
+		{
+			break;
+		}
+	}
+
+	while (sp > 1)
+	{
+		FUNC(adaptive_collapse)(array, swap, runs, &sp, sp - 2, cmp);
+	}
+
+	free(swap);
+	free(runs);
+	return 0;
+}
+
+#endif
+
 void FUNC(quadsort)(void *array, size_t nmemb, CMPFUNC *cmp)
 {
 	VAR *pta = (VAR *) array;
@@ -1071,8 +1424,19 @@ void FUNC(quadsort)(void *array, size_t nmemb, CMPFUNC *cmp)
 		VAR swap[nmemb];
 
 		FUNC(tail_swap)(pta, swap, nmemb, cmp);
+		return;
 	}
-	else if (FUNC(quad_swap)(pta, nmemb, cmp) == 0)
+
+#ifndef cmp
+	// comparison based sorts use the adaptive merge; the cmp macro (primitive)
+	// variants strictly keep the original quadsort code path
+
+	if (FUNC(adaptive_sort)(pta, nmemb, cmp) == 0)
+	{
+		return;
+	}
+#endif
+	if (FUNC(quad_swap)(pta, nmemb, cmp) == 0)
 	{
 		VAR *swap = NULL;
 		size_t block, swap_size = nmemb;
