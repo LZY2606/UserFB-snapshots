@@ -1,0 +1,3 @@
+ImplicitEuler american: 10.1713153981
+Douglas(CN)  american: 10.2192362807
+CrankNicolson american: 10.2192362807

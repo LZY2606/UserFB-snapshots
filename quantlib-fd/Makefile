@@ -36,6 +36,7 @@ SRCS = \
     ql/methods/finitedifferences/solvers/fdm1dimsolver.cpp \
     ql/methods/finitedifferences/solvers/fdmbackwardsolver.cpp \
     ql/methods/finitedifferences/solvers/fdmblackscholessolver.cpp \
+    ql/methods/finitedifferences/solvers/fdmamericanrannechengine.cpp \
     ql/methods/finitedifferences/stepconditions/fdmamericanstepcondition.cpp \
     ql/methods/finitedifferences/stepconditions/fdmbermudanstepcondition.cpp \
     ql/methods/finitedifferences/stepconditions/fdmsnapshotcondition.cpp \

@@ -57,6 +57,17 @@ namespace QuantLib {
 
         std::vector<SparseMatrix> toMatrixDecomp() const override;
 
+        // Read-only accessors used by the specialised one-dimensional
+        // American Rannacher/Richardson engine. They do not change any
+        // existing behaviour.
+        const ext::shared_ptr<FdmMesher>& mesher() const { return mesher_; }
+        const ext::shared_ptr<YieldTermStructure>& riskFreeRate() const { return rTS_; }
+        const ext::shared_ptr<YieldTermStructure>& dividendYield() const { return qTS_; }
+        const ext::shared_ptr<BlackVolTermStructure>& volTS() const { return volTS_; }
+        Real strike() const { return strike_; }
+        bool hasLocalVol() const { return localVol_ != nullptr; }
+        bool hasQuantoHelper() const { return quantoHelper_ != nullptr; }
+
       private:
         const ext::shared_ptr<FdmMesher> mesher_;
         const ext::shared_ptr<YieldTermStructure> rTS_, qTS_;
