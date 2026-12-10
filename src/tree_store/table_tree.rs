@@ -1,10 +1,11 @@
 use crate::db::TransactionGuard;
 use crate::error::{LockResultExt, TableError};
 use crate::sync::Mutex;
-use crate::tree_store::btree::{PagePath, UntypedBtreeMut, btree_stats};
+use crate::tree_store::btree::{PagePath, UntypedBtreeMut, VerifyVisitor, btree_stats};
 use crate::tree_store::btree_base::BtreeHeader;
 use crate::tree_store::multimap_btree::{
     finalize_tree_and_subtree_checksums, verify_tree_and_subtree_checksums,
+    verify_tree_and_subtree_checksums_and_visit,
 };
 use crate::tree_store::{
     Btree, BtreeCursorRange, BtreeMut, InternalTableDefinition, PageAllocator, PageHint,
@@ -132,6 +133,62 @@ impl TableTree {
                         fixed_value_size,
                         self.mem.clone(),
                         self.tree.hint(),
+                    )? {
+                        return Ok(false);
+                    }
+                }
+            }
+        }
+
+        Ok(true)
+    }
+
+    // Like verify_checksums(), but runs `visitor` on each page as it verifies, so that recovery
+    // reads every page once instead of walking the trees twice
+    pub(crate) fn verify_checksums_and_visit(
+        &self,
+        visitor: &mut dyn VerifyVisitor,
+    ) -> Result<bool> {
+        if !self.tree.verify_checksum_and_visit(visitor)? {
+            return Ok(false);
+        }
+
+        for entry in self.tree.range::<RangeFull, &str>(&(..))? {
+            let entry = entry?;
+            let definition = entry.value();
+            match definition {
+                InternalTableDefinition::Normal {
+                    table_root,
+                    fixed_key_size,
+                    fixed_value_size,
+                    ..
+                } => {
+                    if let Some(header) = table_root
+                        && !RawBtree::new(
+                            Some(header),
+                            fixed_key_size,
+                            fixed_value_size,
+                            self.mem.clone(),
+                            self.tree.hint(),
+                        )
+                        .verify_checksum_and_visit(visitor)?
+                    {
+                        return Ok(false);
+                    }
+                }
+                InternalTableDefinition::Multimap {
+                    table_root,
+                    fixed_key_size,
+                    fixed_value_size,
+                    ..
+                } => {
+                    if !verify_tree_and_subtree_checksums_and_visit(
+                        table_root,
+                        fixed_key_size,
+                        fixed_value_size,
+                        self.mem.clone(),
+                        self.tree.hint(),
+                        visitor,
                     )? {
                         return Ok(false);
                     }

@@ -5,7 +5,7 @@ use crate::tree_store::ReadOnlyBackend;
 use crate::tree_store::{
     AllocationPolicy, BtreeHeader, HeaderGuard, InternalTableDefinition, PAGE_SIZE, PageHint,
     PageNumber, PageResolver, SerializedSavepoint, ShrinkPolicy, TableTree, TableType,
-    TransactionalMemory, WriterLock,
+    TransactionalMemory, VerifyVisitor, WriterLock,
 };
 use crate::types::{Key, Value};
 use crate::{
@@ -39,6 +39,62 @@ use crate::transactions::{
 use crate::tree_store::file_backend::FileBackend;
 #[cfg(feature = "logging")]
 use log::{debug, warn};
+
+// The result of the fused verify-and-rebuild walk over the committed trees
+enum RepairWalk {
+    // The trees verified and the allocator state was rebuilt; holds the recounted roots
+    Rebuilt([Option<BtreeHeader>; 2]),
+    // A checksum did not verify: this slot's trees are not trustworthy, but the other
+    // slot's may be
+    Mismatch,
+    // Corruption the checksum walk alone would not find: a page reachable from two places,
+    // or one the allocator rejected. Reported as-is, never by falling back to the other
+    // slot, matching what the separate rebuild walk did with it
+    Failed(StorageError),
+}
+
+// The page visitor for the fused recovery walk. In marking mode it marks each page
+// allocated as the walk reaches it, before the page is read; a page already marked is not
+// read again. The first duplicate or invalid page is remembered rather than reported
+// immediately, so that a checksum mismatch found later in the walk still takes precedence
+// -- it means falling back to the previous commit, which is how the separate
+// verify-then-rebuild walks ordered the two outcomes. In verify-only mode, used for the
+// persistent savepoint trees, pages the current trees already marked are skipped without
+// being read: they were verified with them.
+struct RebuildVisitor<'a> {
+    mem: &'a TransactionalMemory,
+    mark: bool,
+    failed: Option<StorageError>,
+}
+
+impl VerifyVisitor for RebuildVisitor<'_> {
+    fn should_verify(&mut self, page: PageNumber) -> bool {
+        if self.mark {
+            match self.mem.check_and_mark_page_allocated(page) {
+                Ok(newly_marked) => {
+                    if !newly_marked && self.failed.is_none() {
+                        self.failed = Some(StorageError::Corrupted(format!(
+                            "Page {page:?} overlaps a page that is already allocated"
+                        )));
+                    }
+                    newly_marked
+                }
+                Err(err) => {
+                    if self.failed.is_none() {
+                        self.failed = Some(err);
+                    }
+                    false
+                }
+            }
+        } else {
+            !self.mem.is_page_allocated(page)
+        }
+    }
+
+    fn visit(&mut self, _page: PageNumber) -> Result<bool> {
+        Ok(true)
+    }
+}
 
 #[allow(clippy::len_without_is_empty)]
 /// Implements persistent storage for a database.
@@ -1627,43 +1683,176 @@ impl Database {
         }
     }
 
-    fn do_repair(
-        mem: &mut Arc<TransactionalMemory>, // Only &mut to ensure exclusivity
+    // Verifies the committed trees and rebuilds the allocator state from them in a single
+    // walk, so that recovery reads each page from storage once, rather than walking every
+    // tree twice: once to verify checksums and once to mark the pages allocated. The
+    // persistent savepoint trees are verified in the same pass; the pages they share with
+    // the current trees -- verified and marked already -- are not read again.
+    //
+    // Errors from reading the trees propagate as Err; a checksum mismatch is reported as
+    // RepairWalk::Mismatch, and corruption in the allocator structure as RepairWalk::Failed,
+    // so that the caller falls back to the other commit slot for exactly the failures the
+    // separate verify walk reported as "does not verify".
+    fn verify_and_rebuild_allocator_state(
+        mem: &Arc<TransactionalMemory>,
         repair_callback: &(dyn Fn(&mut RepairSession) + 'static),
-    ) -> Result<[Option<BtreeHeader>; 2], DatabaseError> {
-        if !Self::primary_verifies(mem)? {
-            if mem.used_two_phase_commit() {
-                return Err(DatabaseError::Storage(StorageError::Corrupted(
-                    "Primary is corrupted despite 2-phase commit".to_string(),
-                )));
-            }
+    ) -> Result<RepairWalk, DatabaseError> {
+        mem.reset_allocator_state()?;
 
-            // 0.3 because the repair takes 3 full scans and the first is done now
-            let mut handle = RepairSession::new(0.3);
-            repair_callback(&mut handle);
-            if handle.aborted() {
-                return Err(DatabaseError::RepairAborted);
-            }
+        let mut visitor = RebuildVisitor {
+            mem,
+            mark: true,
+            failed: None,
+        };
 
-            let fell_back = mem.repair_primary_corrupted();
-            // We need to invalidate the userspace cache, because walking the tree in verify_primary_checksums() may
-            // have poisoned it with pages that just got rolled back by repair_primary_corrupted(), since
-            // that rolls back a partially committed transaction.
-            mem.clear_read_cache();
-            if !fell_back || !Self::primary_verifies(mem)? {
-                return Err(DatabaseError::Storage(StorageError::Corrupted(
-                    "Failed to repair database. All roots are corrupted".to_string(),
-                )));
-            }
+        let data_root = mem.get_data_root();
+        let untracked = Arc::new(TransactionGuard::untracked());
+        let resolver = PageResolver::new(mem.clone());
+        let tables = TableTree::new(
+            data_root,
+            PageHint::None,
+            untracked.clone(),
+            resolver.clone(),
+        )?;
+        if !tables.verify_checksums_and_visit(&mut visitor)? {
+            return Ok(RepairWalk::Mismatch);
         }
-        // 0.6 because the repair takes 3 full scans and the second is done now
+        let data_root = match tables.count_tables() {
+            Ok(count) => Self::with_recounted_length(data_root, count),
+            Err(err) => return Ok(RepairWalk::Failed(err)),
+        };
+
+        // 0.6 because the repair used to take 3 full scans and the fused walk covers the
+        // first two of them
         let mut handle = RepairSession::new(0.6);
         repair_callback(&mut handle);
         if handle.aborted() {
             return Err(DatabaseError::RepairAborted);
         }
 
-        let [data_root, system_root] = Self::rebuild_allocator_state(mem, repair_callback)?;
+        let system_root = mem.get_system_root();
+        let system_tables =
+            TableTree::new(system_root, PageHint::None, untracked, resolver.clone())?;
+        if !system_tables.verify_checksums_and_visit(&mut visitor)? {
+            return Ok(RepairWalk::Mismatch);
+        }
+        let system_root = match system_tables.count_tables() {
+            Ok(count) => Self::with_recounted_length(system_root, count),
+            Err(err) => return Ok(RepairWalk::Failed(err)),
+        };
+
+        // 0.9 because only the savepoint trees and the freed-page tables are left
+        let mut handle = RepairSession::new(0.9);
+        repair_callback(&mut handle);
+        if handle.aborted() {
+            return Err(DatabaseError::RepairAborted);
+        }
+
+        // The persistent savepoints' trees are part of the committed state, so they verify
+        // like any other. Most of their pages are shared with the current trees and skipped
+        visitor.mark = false;
+        for user_root in Self::persistent_savepoint_roots(&system_tables, resolver)? {
+            let saved_tree = TableTree::new(
+                user_root,
+                PageHint::None,
+                Arc::new(TransactionGuard::untracked()),
+                PageResolver::new(mem.clone()),
+            )?;
+            if !saved_tree.verify_checksums_and_visit(&mut visitor)? {
+                return Ok(RepairWalk::Mismatch);
+            }
+        }
+
+        if let Some(err) = visitor.failed {
+            return Ok(RepairWalk::Failed(err));
+        }
+
+        // The walk is done; what remains is the marking the separate rebuild walk did after
+        // verification, and its failures are reported the same way: as corruption, not as a
+        // slot to fall back from
+        if let Err(err) =
+            Self::visit_freed_tree(system_root, DATA_FREED_TABLE, mem.clone(), |page| {
+                mem.mark_page_allocated(page)
+            })
+        {
+            return Ok(RepairWalk::Failed(err));
+        }
+        if let Err(err) =
+            Self::visit_freed_tree(system_root, SYSTEM_FREED_TABLE, mem.clone(), |page| {
+                mem.mark_page_allocated(page)
+            })
+        {
+            return Ok(RepairWalk::Failed(err));
+        }
+        // Non-durable commits hold their data-freed records in memory rather than in
+        // DATA_FREED_TABLE, so the walk above does not reach those pages. They are still
+        // allocated until a commit processes the records, so mark them like any other
+        // freed-table page.
+        for page in mem.unpersisted_data_freed_pages() {
+            if let Err(err) = mem.mark_page_allocated(page) {
+                return Ok(RepairWalk::Failed(err));
+            }
+        }
+        #[cfg(debug_assertions)]
+        {
+            if let Err(err) = Self::check_repaired_allocated_pages_table(system_root, mem.clone()) {
+                return Ok(RepairWalk::Failed(err));
+            }
+        }
+
+        Ok(RepairWalk::Rebuilt([data_root, system_root]))
+    }
+
+    fn do_repair(
+        mem: &mut Arc<TransactionalMemory>, // Only &mut to ensure exclusivity
+        repair_callback: &(dyn Fn(&mut RepairSession) + 'static),
+    ) -> Result<[Option<BtreeHeader>; 2], DatabaseError> {
+        // A checksum mismatch, or a page reference that cannot be read, means the slot's trees
+        // are not trustworthy: fall back to the other slot, as the separate verify walk did.
+        // Corruption found while marking is reported instead.
+        let attempt = Self::verify_and_rebuild_allocator_state(mem, repair_callback);
+        let roots = match attempt {
+            Ok(RepairWalk::Rebuilt(roots)) => roots,
+            Ok(RepairWalk::Failed(err)) => return Err(err.into()),
+            Ok(RepairWalk::Mismatch) | Err(DatabaseError::Storage(StorageError::Corrupted(_))) => {
+                if mem.used_two_phase_commit() {
+                    return Err(DatabaseError::Storage(StorageError::Corrupted(
+                        "Primary is corrupted despite 2-phase commit".to_string(),
+                    )));
+                }
+
+                // 0.3 because the repair takes 3 full scans and the first is done now
+                let mut handle = RepairSession::new(0.3);
+                repair_callback(&mut handle);
+                if handle.aborted() {
+                    return Err(DatabaseError::RepairAborted);
+                }
+
+                let fell_back = mem.repair_primary_corrupted();
+                // We need to invalidate the userspace cache, because walking the tree may have
+                // poisoned it with pages that just got rolled back by
+                // repair_primary_corrupted(), since that rolls back a partially committed
+                // transaction.
+                mem.clear_read_cache();
+                if !fell_back {
+                    return Err(DatabaseError::Storage(StorageError::Corrupted(
+                        "Failed to repair database. All roots are corrupted".to_string(),
+                    )));
+                }
+                match Self::verify_and_rebuild_allocator_state(mem, repair_callback) {
+                    Ok(RepairWalk::Rebuilt(roots)) => roots,
+                    Ok(RepairWalk::Failed(err)) => return Err(err.into()),
+                    Ok(RepairWalk::Mismatch)
+                    | Err(DatabaseError::Storage(StorageError::Corrupted(_))) => {
+                        return Err(DatabaseError::Storage(StorageError::Corrupted(
+                            "Failed to repair database. All roots are corrupted".to_string(),
+                        )));
+                    }
+                    Err(err) => return Err(err),
+                }
+            }
+            Err(err) => return Err(err),
+        };
 
         mem.clear_recovery_required()?;
 
@@ -1671,7 +1860,7 @@ impl Database {
         // by storing an empty root during the below commit()
         mem.clear_read_cache();
 
-        Ok([data_root, system_root])
+        Ok(roots)
     }
 
     // Rebuilds the in-memory allocator state by marking every page reachable from the current
@@ -1771,15 +1960,19 @@ impl Database {
     // the file. The checksums alone would accept a page that two parents share; the rebuild
     // rejects one, since it finds the page already allocated.
     fn rebuild_verified_allocator_state(mem: &Arc<TransactionalMemory>) -> Result {
-        if !Self::verify_primary_checksums(mem.clone())? {
-            return Err(StorageError::Corrupted(
-                "Committed trees are corrupted".to_string(),
-            ));
-        }
         // Freed-page tables retain the pages that readers and persistent savepoints still
         // reference. Rebuilding must keep those allocated as well as the current trees.
-        let roots = Self::rebuild_allocator_state(mem, &|_| {})
-            .map_err(DatabaseError::into_storage_error_or_corrupted)?;
+        let roots = match Self::verify_and_rebuild_allocator_state(mem, &|_| {})
+            .map_err(DatabaseError::into_storage_error_or_corrupted)?
+        {
+            RepairWalk::Rebuilt(roots) => roots,
+            RepairWalk::Mismatch => {
+                return Err(StorageError::Corrupted(
+                    "Committed trees are corrupted".to_string(),
+                ));
+            }
+            RepairWalk::Failed(err) => return Err(err),
+        };
         if roots != [mem.get_data_root(), mem.get_system_root()] {
             return Err(StorageError::Corrupted(
                 "Committed table counts do not match the database trees".to_string(),

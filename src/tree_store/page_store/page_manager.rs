@@ -1617,6 +1617,21 @@ impl TransactionalMemory {
     // The freed tables name pages that no page walk ever reads, so this is the only place those
     // page numbers are validated.
     pub(crate) fn mark_page_allocated(&self, page_number: PageNumber) -> Result<()> {
+        if self.check_and_mark_page_allocated(page_number)? {
+            Ok(())
+        } else {
+            Err(StorageError::Corrupted(format!(
+                "Page {page_number:?} overlaps a page that is already allocated"
+            )))
+        }
+    }
+
+    // Like mark_page_allocated(), but returns Ok(false) instead of erroring when the page is
+    // already allocated. The fused recovery walk uses it to mark pages as they are reached:
+    // a duplicate is recorded by the caller and reported only once the walk completes, so that
+    // a checksum mismatch -- which means falling back to the previous commit -- keeps the
+    // precedence it had when verification and marking were separate walks.
+    pub(crate) fn check_and_mark_page_allocated(&self, page_number: PageNumber) -> Result<bool> {
         Self::check_page_order(page_number)?;
         let mut state = self.state.lock().or_poisoned()?;
         // Unlike the read path, this is only reached while rebuilding the allocator state, and the
@@ -1640,14 +1655,34 @@ impl TransactionalMemory {
 
         let allocator = state.get_region_mut(page_number.region);
         if !allocator.record_alloc(page_number.page_index, page_number.page_order) {
-            return Err(StorageError::Corrupted(format!(
-                "Page {page_number:?} overlaps a page that is already allocated"
-            )));
+            return Ok(false);
         }
         #[cfg(debug_assertions)]
         assert!(self.allocated_pages.lock().unwrap().insert(page_number));
 
-        Ok(())
+        Ok(true)
+    }
+
+    // Whether the allocator state marks the page allocated. Pages outside the layout, or with an
+    // invalid order, are reported as not allocated. Only meaningful while the state is being
+    // rebuilt: it is the set of pages the rebuild has already visited.
+    pub(crate) fn is_page_allocated(&self, page_number: PageNumber) -> bool {
+        if page_number.page_order > MAX_MAX_PAGE_ORDER {
+            return false;
+        }
+        let state = self.state.lock().unwrap();
+        let layout = state.header.layout();
+        if page_number.region >= layout.num_regions() {
+            return false;
+        }
+        let region_pages = u64::from(layout.region_layout(page_number.region).num_pages());
+        let end_page = (u64::from(page_number.page_index) + 1) << page_number.page_order;
+        if end_page > region_pages {
+            return false;
+        }
+        state
+            .get_region(page_number.region)
+            .is_allocated(page_number.page_index, page_number.page_order)
     }
 
     /// Writes the header under the caller's exclusive header hold, which is what keeps another

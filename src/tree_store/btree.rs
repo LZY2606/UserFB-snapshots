@@ -917,6 +917,19 @@ impl<K: Key + 'static, V: Value + 'static> ReplaceValue<V> for BtreeMut<K, V> {
     }
 }
 
+/// Visitor for the fused recovery walk (`RawBtree::verify_checksum_and_visit`), which verifies
+/// checksums and processes each page in a single depth-first pass, so that recovery reads every
+/// page from storage once instead of walking the trees once to verify and once to visit.
+pub(crate) trait VerifyVisitor {
+    /// Whether the page must be read and verified. Returning false skips the page and its whole
+    /// subtree: the page is known to have been verified already (e.g. a persistent savepoint
+    /// shares it with the current trees).
+    fn should_verify(&mut self, page: PageNumber) -> bool;
+    /// Runs on each page after its checksum verifies. Returning Ok(false) aborts the walk and
+    /// reports a checksum mismatch.
+    fn visit(&mut self, page: PageNumber) -> Result<bool>;
+}
+
 pub(crate) struct RawBtree {
     mem: PageResolver,
     root: Option<BtreeHeader>,
@@ -1024,6 +1037,95 @@ impl RawBtree {
         visited.pop();
         result
     }
+
+    // Like verify_checksum(), but runs `visitor` on each page as it verifies, so that a caller
+    // rebuilding state from the trees reads every page once. Pages the visitor skips are neither
+    // read nor visited, and their subtrees are pruned.
+    pub(crate) fn verify_checksum_and_visit(
+        &self,
+        visitor: &mut dyn VerifyVisitor,
+    ) -> Result<bool> {
+        if let Some(header) = self.root {
+            let mut visited = Vec::new();
+            let mut budget = self.mem.page_capacity()?;
+            self.verify_checksum_and_visit_helper(
+                header.root,
+                header.checksum,
+                &mut visited,
+                &mut budget,
+                visitor,
+            )
+        } else {
+            Ok(true)
+        }
+    }
+
+    fn verify_checksum_and_visit_helper(
+        &self,
+        page_number: PageNumber,
+        expected_checksum: Checksum,
+        visited: &mut Vec<PageNumber>,
+        budget: &mut u64,
+        visitor: &mut dyn VerifyVisitor,
+    ) -> Result<bool> {
+        if visited.len() >= MAX_BTREE_DEPTH || visited.contains(&page_number) || *budget == 0 {
+            return Ok(false);
+        }
+        if !visitor.should_verify(page_number) {
+            return Ok(true);
+        }
+        *budget -= 1;
+        visited.push(page_number);
+
+        let page = self.mem.get_page(page_number, self.hint)?;
+        let node_mem = page.memory();
+        let result = (|| {
+            match node_mem[0] {
+                LEAF => {
+                    if let Ok(computed) =
+                        leaf_checksum(&page, self.fixed_key_size, self.fixed_value_size)
+                    {
+                        if expected_checksum != computed {
+                            return Ok(false);
+                        }
+                    } else {
+                        return Ok(false);
+                    }
+                }
+                BRANCH => {
+                    if let Ok(computed) = branch_checksum(&page, self.fixed_key_size) {
+                        if expected_checksum != computed {
+                            return Ok(false);
+                        }
+                    } else {
+                        return Ok(false);
+                    }
+                }
+                _ => return Ok(false),
+            }
+            if !visitor.visit(page_number)? {
+                return Ok(false);
+            }
+            if node_mem[0] == BRANCH {
+                let accessor = BranchAccessor::new(&page, self.fixed_key_size);
+                for i in 0..accessor.count_children() {
+                    if !self.verify_checksum_and_visit_helper(
+                        accessor.child_page(i).unwrap(),
+                        accessor.child_checksum(i).unwrap(),
+                        visited,
+                        budget,
+                        visitor,
+                    )? {
+                        return Ok(false);
+                    }
+                }
+            }
+            Ok(true)
+        })();
+
+        visited.pop();
+        result
+    }
 }
 
 pub(crate) struct Btree<K: Key + 'static, V: Value + 'static> {
@@ -1087,6 +1189,20 @@ impl<K: Key, V: Value> Btree<K, V> {
             self.hint,
         )
         .verify_checksum()
+    }
+
+    pub(crate) fn verify_checksum_and_visit(
+        &self,
+        visitor: &mut dyn VerifyVisitor,
+    ) -> Result<bool> {
+        RawBtree::new(
+            self.get_root(),
+            K::fixed_width(),
+            V::fixed_width(),
+            self.mem.clone(),
+            self.hint,
+        )
+        .verify_checksum_and_visit(visitor)
     }
 
     pub(crate) fn visit_all_pages<F>(&self, visitor: F) -> Result

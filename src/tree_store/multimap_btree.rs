@@ -1,5 +1,7 @@
 use crate::sync::Mutex;
-use crate::tree_store::btree::{PagePath, UntypedBtree, UntypedBtreeMut, btree_stats};
+use crate::tree_store::btree::{
+    PagePath, UntypedBtree, UntypedBtreeMut, VerifyVisitor, btree_stats,
+};
 use crate::tree_store::btree_base::{
     BRANCH, BranchAccessor, BranchMutator, Checksum, DEFERRED, LEAF, LeafAccessor, LeafPageMut,
     MAX_BTREE_DEPTH, PageType,
@@ -197,6 +199,76 @@ pub(super) fn verify_tree_and_subtree_checksums(
     }
 
     Ok(true)
+}
+
+// Like verify_tree_and_subtree_checksums(), but fused with a page visit: the outer tree is
+// walked once, and each leaf's subtrees are walked as the leaf verifies, instead of re-reading
+// every leaf page in a second pass.
+pub(super) fn verify_tree_and_subtree_checksums_and_visit(
+    root: Option<BtreeHeader>,
+    key_size: Option<usize>,
+    value_size: Option<usize>,
+    mem: PageResolver,
+    hint: PageHint,
+    visitor: &mut dyn VerifyVisitor,
+) -> Result<bool> {
+    let Some(header) = root else {
+        return Ok(true);
+    };
+    let mut outer = SubtreeWalkingVisitor {
+        inner: visitor,
+        mem: mem.clone(),
+        hint,
+        key_size,
+        value_size,
+    };
+    RawBtree::new(
+        Some(header),
+        key_size,
+        DynamicCollection::<()>::fixed_width_with(value_size),
+        mem,
+        hint,
+    )
+    .verify_checksum_and_visit(&mut outer)
+}
+
+// Visits the pages of a multimap table's outer tree, descending into each leaf's subtrees with
+// the inner visitor. A page the inner visitor skips is not read, so its subtrees -- identical
+// copies of the ones the skip says were verified already -- are pruned with it.
+struct SubtreeWalkingVisitor<'a> {
+    inner: &'a mut dyn VerifyVisitor,
+    mem: PageResolver,
+    hint: PageHint,
+    key_size: Option<usize>,
+    value_size: Option<usize>,
+}
+
+impl VerifyVisitor for SubtreeWalkingVisitor<'_> {
+    fn should_verify(&mut self, page: PageNumber) -> bool {
+        self.inner.should_verify(page)
+    }
+
+    fn visit(&mut self, page: PageNumber) -> Result<bool> {
+        if !self.inner.visit(page)? {
+            return Ok(false);
+        }
+        let page_impl = self.mem.get_page(page, self.hint)?;
+        if matches!(PageType::from_page(&page_impl)?, PageType::Leaf) {
+            for header in parse_subtree_roots(&page_impl, self.key_size, self.value_size)? {
+                let subtree = RawBtree::new(
+                    Some(header),
+                    self.value_size,
+                    <() as Value>::fixed_width(),
+                    self.mem.clone(),
+                    self.hint,
+                );
+                if !subtree.verify_checksum_and_visit(self.inner)? {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
 }
 
 // Relocate all subtrees to lower index pages, if possible

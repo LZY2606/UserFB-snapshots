@@ -411,6 +411,30 @@ impl BuddyAllocator {
         true
     }
 
+    // Whether the page is marked allocated: no free block, at any order, covers it. Pages
+    // outside the region, or with an order too large for it, are reported as free. Recovery
+    // uses this to tell pages the current trees already marked -- and therefore verified --
+    // from ones a persistent savepoint's tree is the only remaining reference to.
+    pub(crate) fn is_allocated(&self, page_number: u32, order: u8) -> bool {
+        if order > self.max_order {
+            return false;
+        }
+        // The page's own block must fit in the region, mirroring the check record_alloc() makes
+        if (u64::from(page_number) + 1) << order > u64::from(self.len) {
+            return false;
+        }
+        let mut page = page_number;
+        for o in order..=self.max_order {
+            let allocator = self.get_order_free(o);
+            // An index past the bitmap has no free block covering it at this order
+            if page < allocator.len() && !allocator.get(page) {
+                return false;
+            }
+            page = next_higher_order(page);
+        }
+        true
+    }
+
     /// data must have been initialized by `Self::init_new()`
     ///
     /// Returns the order of the resulting free block, which is `>= order` when buddies merge.
