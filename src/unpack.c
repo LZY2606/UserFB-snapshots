@@ -367,6 +367,38 @@ static inline int template_callback_ext(unpack_user* u, const char* b, const cha
 
 #define COUNTER_SIZE (sizeof(_msgpack_atomic_counter_t))
 
+/* A record that still awaits more than this many bytes reserves the rest of
+ * its payload up front, so a multi-megabyte payload is read straight into one
+ * big enough buffer instead of being copied from a small buffer into
+ * successively larger ones.  Smaller waits are left to the caller's own
+ * reserve_buffer calls, keeping ordinary records free of extra allocations. */
+#ifndef MSGPACK_UNPACKER_PREALLOC_THRESHOLD
+#define MSGPACK_UNPACKER_PREALLOC_THRESHOLD (16*1024)
+#endif
+
+/* A single internal buffer never grows past this.  Real records are at most a
+ * few tens of MiB; a length header claiming hundreds of MiB or several GiB is
+ * either never going to arrive or never going to fit.  Refusing to grow for
+ * such a claim keeps the peak heap bounded, and the record simply stays
+ * incomplete (MSGPACK_UNPACK_CONTINUE) instead of failing. */
+#ifndef MSGPACK_UNPACKER_MAX_BUFFER_SIZE
+#define MSGPACK_UNPACKER_MAX_BUFFER_SIZE (32*1024*1024)
+#endif
+
+/* Extra room reserved along with a large awaited payload, so the appends that
+ * deliver the rest of it all fit without a further grow: one grow per record,
+ * not one per read. */
+#ifndef MSGPACK_UNPACKER_PREALLOC_SLACK
+#define MSGPACK_UNPACKER_PREALLOC_SLACK (64*1024)
+#endif
+
+/* Buffers at least this large that are mostly consumed are released rather
+ * than kept around for the rest of the stream.  Without this, a buffer sized
+ * for one snapshot would stay allocated while the next snapshot needs its own
+ * buffer, doubling the peak.  The move only carries the (small) unparsed tail. */
+#ifndef MSGPACK_UNPACKER_RECLAIM_THRESHOLD
+#define MSGPACK_UNPACKER_RECLAIM_THRESHOLD (1024*1024)
+#endif
 
 static inline void init_count(void* buffer)
 {
@@ -390,6 +422,91 @@ static inline void incr_count(void* buffer)
 static inline _msgpack_atomic_counter_t get_count(void* buffer)
 {
     return *(volatile _msgpack_atomic_counter_t*)buffer;
+}
+
+/* Total bytes the buffer can hold, including the counter header. */
+static inline size_t unpacker_capacity(const msgpack_unpacker* mpac)
+{
+    return mpac->used + mpac->free;
+}
+
+/* Hands the live buffer to the current zone so the bytes already handed out of
+ * it stay valid (and unchanged) for as long as the result is held.  Each pin
+ * takes one reference; the zone's finalizer drops it on destruction.  Called
+ * when a record completes: the buffer is not moved or replaced unless space is
+ * needed later, so nothing is copied at that point. */
+static bool unpacker_pin_buffer(msgpack_unpacker* mpac)
+{
+    if(!msgpack_zone_push_finalizer(mpac->z, decr_count, mpac->buffer)) {
+        return false;
+    }
+    incr_count(mpac->buffer);
+    CTX_REFERENCED(mpac) = false;
+    return true;
+}
+
+/* Replaces the live buffer with a fresh one of `capacity` bytes, moving only
+ * the unparsed tail, and drops the unpacker's reference to the old buffer.
+ * The caller must hold the only reference (a pinned buffer is not reusable). */
+static char* unpacker_rebuffered(msgpack_unpacker* mpac, size_t capacity)
+{
+    size_t not_parsed = mpac->used - mpac->off;
+    char* tmp;
+
+    if(capacity < not_parsed + COUNTER_SIZE) {
+        capacity = not_parsed + COUNTER_SIZE;
+    }
+    if(capacity > SIZE_MAX - COUNTER_SIZE) {
+        return NULL;
+    }
+    tmp = (char*)malloc(capacity);
+    if(tmp == NULL) {
+        return NULL;
+    }
+    init_count(tmp);
+    if(not_parsed != 0) {
+        memcpy(tmp+COUNTER_SIZE, mpac->buffer+mpac->off, not_parsed);
+    }
+    decr_count(mpac->buffer);
+
+    mpac->buffer = tmp;
+    mpac->used = not_parsed + COUNTER_SIZE;
+    mpac->free = capacity - mpac->used;
+    mpac->off = COUNTER_SIZE;
+    return tmp;
+}
+
+/* When parsing paused with everything consumed and the unpacker holds the only
+ * reference, the bytes before mpac->off are dead.  Drop them right away, before
+ * the caller can append more, so the next read never has to move data.  A
+ * buffer far past its useful size is released altogether, which keeps a large
+ * buffer from being carried alongside the next record's. */
+static inline bool unpacker_compact(msgpack_unpacker* mpac)
+{
+    if(mpac->off >= mpac->used && get_count(mpac->buffer) == 1
+            && !CTX_REFERENCED(mpac)) {
+        if(unpacker_capacity(mpac) > MSGPACK_UNPACKER_RECLAIM_THRESHOLD) {
+            return unpacker_rebuffered(mpac, mpac->initial_buffer_size) != NULL;
+        }
+        mpac->free += mpac->used - COUNTER_SIZE;
+        mpac->used = COUNTER_SIZE;
+        mpac->off = COUNTER_SIZE;
+        return true;
+    }
+    return false;
+}
+
+/* Before parsing resumes, release a large, mostly-consumed buffer.  Bytes
+ * already parsed are dead once nothing refers to them; only the unparsed tail
+ * is carried over, so this never copies a delivered payload. */
+static inline void unpacker_reclaim(msgpack_unpacker* mpac)
+{
+    if(get_count(mpac->buffer) == 1 && !CTX_REFERENCED(mpac)
+            && mpac->off > COUNTER_SIZE
+            && unpacker_capacity(mpac) > MSGPACK_UNPACKER_RECLAIM_THRESHOLD
+            && (mpac->off - COUNTER_SIZE) > unpacker_capacity(mpac) / 2) {
+        unpacker_rebuffered(mpac, mpac->initial_buffer_size);
+    }
 }
 
 bool msgpack_unpacker_init(msgpack_unpacker* mpac, size_t initial_buffer_size)
@@ -458,95 +575,194 @@ void msgpack_unpacker_free(msgpack_unpacker* mpac)
     free(mpac);
 }
 
+/* Replaces the buffer with one of `capacity` bytes (including the counter
+ * header), carrying across the unparsed tail only.  Bytes before mpac->off are
+ * either dead or already handed to a zone; a buffer a result still points into
+ * is pinned to its zone first.  `capacity` must be at least what the tail
+ * needs; the caller has already decided the size. */
+static bool unpacker_grow(msgpack_unpacker* mpac, size_t capacity)
+{
+    size_t tail = mpac->used - mpac->off;
+    char* tmp;
+
+    if(capacity < tail + COUNTER_SIZE) {
+        capacity = tail + COUNTER_SIZE;
+    }
+    if(capacity > MSGPACK_UNPACKER_MAX_BUFFER_SIZE + MSGPACK_UNPACKER_PREALLOC_SLACK + COUNTER_SIZE) {
+        return false;
+    }
+
+    tmp = (char*)malloc(capacity);
+    if(tmp == NULL) {
+        return false;
+    }
+    init_count(tmp);
+    if(tail != 0) {
+        memcpy(tmp+COUNTER_SIZE, mpac->buffer+mpac->off, tail);
+    }
+
+    // Keep the old bytes alive for any result that points into them: a zone
+    // already holding the buffer keeps its reference, and the current zone is
+    // given one if its in-progress objects refer to it.
+    if(get_count(mpac->buffer) != 1 || CTX_REFERENCED(mpac)) {
+        if(CTX_REFERENCED(mpac) && !unpacker_pin_buffer(mpac)) {
+            free(tmp);
+            return false;
+        }
+    }
+    decr_count(mpac->buffer);
+
+    mpac->buffer = tmp;
+    mpac->used = tail + COUNTER_SIZE;
+    mpac->off = COUNTER_SIZE;
+    mpac->free = capacity - mpac->used;
+    return true;
+}
+
 bool msgpack_unpacker_expand_buffer(msgpack_unpacker* mpac, size_t size)
 {
+    size_t pending;
+    size_t tail;
+    size_t need;
+    size_t next_size;
+
+    // rewind buffer
     if(mpac->used == mpac->off && get_count(mpac->buffer) == 1
             && !CTX_REFERENCED(mpac)) {
-        // rewind buffer
-        mpac->free += mpac->used - COUNTER_SIZE;
-        mpac->used = COUNTER_SIZE;
-        mpac->off = COUNTER_SIZE;
-
-        if(mpac->free >= size) {
-            return true;
-        }
-    }
-
-    if(mpac->off == COUNTER_SIZE) {
-        char* tmp;
-        size_t next_size;
-        if(size > SIZE_MAX - mpac->used) {
-            return false;
-        }
-        next_size = (mpac->used + mpac->free) * 2;  // include COUNTER_SIZE
-        while(next_size < size + mpac->used) {
-            size_t tmp_next_size = next_size * 2;
-            if (tmp_next_size <= next_size) {
-                next_size = size + mpac->used;
-                break;
-            }
-            next_size = tmp_next_size;
-        }
-
-        tmp = (char*)realloc(mpac->buffer, next_size);
-        if(tmp == NULL) {
-            return false;
-        }
-
-        mpac->buffer = tmp;
-        mpac->free = next_size - mpac->used;
-
-    } else {
-        char* tmp;
-        size_t next_size = mpac->initial_buffer_size;  // include COUNTER_SIZE
-        size_t not_parsed = mpac->used - mpac->off;
-        if(size > SIZE_MAX - not_parsed - COUNTER_SIZE) {
-            return false;
-        }
-        while(next_size < size + not_parsed + COUNTER_SIZE) {
-            size_t tmp_next_size = next_size * 2;
-            if (tmp_next_size <= next_size) {
-                next_size = size + not_parsed + COUNTER_SIZE;
-                break;
-            }
-            next_size = tmp_next_size;
-        }
-
-        tmp = (char*)malloc(next_size);
-        if(tmp == NULL) {
-            return false;
-        }
-
-        init_count(tmp);
-
-        memcpy(tmp+COUNTER_SIZE, mpac->buffer+mpac->off, not_parsed);
-
-        if(CTX_REFERENCED(mpac)) {
-            if(!msgpack_zone_push_finalizer(mpac->z, decr_count, mpac->buffer)) {
-                free(tmp);
+        if(unpacker_capacity(mpac) > MSGPACK_UNPACKER_RECLAIM_THRESHOLD) {
+            if(unpacker_rebuffered(mpac, mpac->initial_buffer_size) == NULL) {
                 return false;
             }
-            CTX_REFERENCED(mpac) = false;
         } else {
-            decr_count(mpac->buffer);
+            mpac->free += mpac->used - COUNTER_SIZE;
+            mpac->used = COUNTER_SIZE;
+            mpac->off = COUNTER_SIZE;
         }
-
-        mpac->buffer = tmp;
-        mpac->used = not_parsed + COUNTER_SIZE;
-        mpac->free = next_size - mpac->used;
-        mpac->off = COUNTER_SIZE;
     }
 
-    return true;
+    if(mpac->free >= size) {
+        return true;
+    }
+    if(size > MSGPACK_UNPACKER_MAX_BUFFER_SIZE) {
+        // A caller cannot ask for more free space than any buffer may hold.
+        return false;
+    }
+
+    pending = CTX_CAST(mpac->ctx)->pending;
+    tail = mpac->used - mpac->off;
+    if(size > SIZE_MAX - tail) {
+        return false;
+    }
+    // `size` is free space wanted after the tail.  Also honour the rest of any
+    // large payload the parser is waiting on, measured from mpac->off (the
+    // first unparsed byte) to the end of that payload.  Take the larger of the
+    // two; never add them, since payload bytes already buffered are part of
+    // both.  A `pending` beyond the cap is an impossible length header and is
+    // left to the caller's requests alone.
+    need = tail + size;
+    if(pending <= MSGPACK_UNPACKER_MAX_BUFFER_SIZE && pending != 0) {
+        if(mpac->off > SIZE_MAX - pending) {
+            return false;
+        }
+        if(mpac->off + pending > need) {
+            need = mpac->off + pending;
+        }
+    }
+    if(need > MSGPACK_UNPACKER_MAX_BUFFER_SIZE) {
+        // Cannot buffer a record this large; leave it incomplete instead of
+        // exhausting memory.
+        return false;
+    }
+    // While a large payload is awaited, leave room for the caller's own request
+    // past the end of that payload, so consecutive appends do not each re-grow
+    // and re-copy the whole record.
+    if(pending > MSGPACK_UNPACKER_PREALLOC_THRESHOLD
+            && pending <= MSGPACK_UNPACKER_MAX_BUFFER_SIZE
+            && size <= MSGPACK_UNPACKER_MAX_BUFFER_SIZE - pending
+            && mpac->off <= MSGPACK_UNPACKER_MAX_BUFFER_SIZE - pending - size) {
+        size_t past = mpac->off + pending + size;
+        if(past > need) {
+            need = past;
+        }
+    }
+    // Double for ordinary appends.  A moderate wait is sized exactly to its
+    // record above (once, when the header is seen), and unpacker_prealloc
+    // reserves a larger one directly, so doubling there would only
+    // over-allocate.  An absurd length header, which is not pre-reserved, is
+    // fed by the caller's appends and must double to stay linear, with the cap
+    // above bounding the peak.
+    if(pending <= MSGPACK_UNPACKER_PREALLOC_THRESHOLD
+            || pending > MSGPACK_UNPACKER_MAX_BUFFER_SIZE) {
+        size_t based = unpacker_capacity(mpac);
+        if(based <= SIZE_MAX / 2) {
+            based *= 2;
+            if(based > MSGPACK_UNPACKER_MAX_BUFFER_SIZE) {
+                based = MSGPACK_UNPACKER_MAX_BUFFER_SIZE;
+            }
+            if(based > need) {
+                need = based;
+            }
+        }
+    }
+    next_size = need + COUNTER_SIZE;
+    return unpacker_grow(mpac, next_size);
+}
+
+/* Parsing stopped mid-record: reserve the rest of a large awaited payload now,
+ * while the buffer still holds only its first bytes, so the payload is read
+ * into one allocation rather than copied as the buffer fills up.  The reserve
+ * includes one read's worth of slack so the appends that deliver the rest of
+ * the payload do not each force another grow.  Best effort; the record stays
+ * incomplete if it cannot be reserved. */
+static inline void unpacker_prealloc(msgpack_unpacker* mpac)
+{
+    size_t pending = CTX_CAST(mpac->ctx)->pending;
+    size_t slack = MSGPACK_UNPACKER_PREALLOC_SLACK;
+    size_t required;
+
+    if(pending <= MSGPACK_UNPACKER_PREALLOC_THRESHOLD
+            || pending > MSGPACK_UNPACKER_MAX_BUFFER_SIZE) {
+        return;
+    }
+    if(pending > MSGPACK_UNPACKER_MAX_BUFFER_SIZE - slack) {
+        return;
+    }
+    if(mpac->off > MSGPACK_UNPACKER_MAX_BUFFER_SIZE - pending - slack) {
+        return;
+    }
+    // Room for the payload and for one more read past it.
+    required = mpac->off + pending + 2 * slack + COUNTER_SIZE;
+    if(required <= unpacker_capacity(mpac)) {
+        return;
+    }
+    // A record that already filled the whole cap is not going to complete; do
+    // not grow for it again on every pause, or arriving bytes would be copied
+    // back and forth forever.
+    if(unpacker_capacity(mpac) >= MSGPACK_UNPACKER_MAX_BUFFER_SIZE + COUNTER_SIZE) {
+        return;
+    }
+    unpacker_grow(mpac, required);
 }
 
 int msgpack_unpacker_execute(msgpack_unpacker* mpac)
 {
     size_t off = mpac->off;
-    int ret = template_execute(CTX_CAST(mpac->ctx),
+    int ret;
+
+    unpacker_reclaim(mpac);
+
+    ret = template_execute(CTX_CAST(mpac->ctx),
             mpac->buffer, mpac->used, &mpac->off);
     if(mpac->off > off) {
         mpac->parsed += mpac->off - off;
+    }
+    /* When parsing pauses, drop the consumed prefix before the caller can
+     * append more data, and reserve the rest of a large payload while the
+     * buffer is still small.  Skipped when a record finished in this call:
+     * msgpack_unpacker_data still reads the buffer. */
+    if(ret == 0) {
+        unpacker_compact(mpac);
+        unpacker_prealloc(mpac);
     }
     return ret;
 }
@@ -568,6 +784,14 @@ msgpack_zone* msgpack_unpacker_release_zone(msgpack_unpacker* mpac)
     mpac->z = NULL;
     CTX_CAST(mpac->ctx)->user.z = &mpac->z;
 
+    // The bytes this zone handed out stay in mpac->buffer.  Once it holds
+    // only the unparsed tail, release it now: the tail is small, and the big
+    // buffer must not linger until the next snapshot needs its own.
+    if(get_count(mpac->buffer) == 1 && mpac->off > COUNTER_SIZE
+            && unpacker_capacity(mpac) > MSGPACK_UNPACKER_RECLAIM_THRESHOLD) {
+        unpacker_rebuffered(mpac, mpac->initial_buffer_size);
+    }
+
     return old;
 }
 
@@ -579,12 +803,16 @@ void msgpack_unpacker_reset_zone(msgpack_unpacker* mpac)
 bool msgpack_unpacker_flush_zone(msgpack_unpacker* mpac)
 {
     if(CTX_REFERENCED(mpac)) {
-        if(!msgpack_zone_push_finalizer(mpac->z, decr_count, mpac->buffer)) {
+        // Everything this zone handed out lives in mpac->buffer, which the
+        // unpacker may overwrite or release once it moves on.  Pin the buffer
+        // to *this* zone so those objects stay valid, and unchanged, for as
+        // long as the caller holds it; the unpacker takes a fresh buffer when
+        // it needs room.  A buffer already held by an earlier result gets an
+        // additional reference, so dropping any one result cannot free it
+        // while another still points into it.
+        if(!unpacker_pin_buffer(mpac)) {
             return false;
         }
-        CTX_REFERENCED(mpac) = false;
-
-        incr_count(mpac->buffer);
     }
 
     return true;

@@ -55,6 +55,10 @@ msgpack_unpack_struct_decl(_context) {
     unsigned int cs;
     size_t trail;
     unsigned int top;
+    /* Bytes still needed past the end of the buffer to make progress, set
+     * when _execute returns 0.  The streaming unpacker uses it to size the
+     * next buffer allocation to exactly what the record needs. */
+    size_t pending;
     /*
     msgpack_unpack_struct(_stack)* stack;
     unsigned int stack_size;
@@ -69,6 +73,7 @@ msgpack_unpack_func(void, _init)(msgpack_unpack_struct(_context)* ctx)
     ctx->cs = MSGPACK_CS_HEADER;
     ctx->trail = 0;
     ctx->top = 0;
+    ctx->pending = 0;
     /*
     ctx->stack = ctx->embed_stack;
     ctx->stack_size = MSGPACK_EMBED_STACK_SIZE;
@@ -433,6 +438,10 @@ msgpack_unpack_func(int, _execute)(msgpack_unpack_struct(_context)* ctx, const c
         stack[0].obj = obj;
         ++p;
         ret = 1;
+        /* A finished record has no outstanding byte requirement; leaving a
+         * value here would mis-size a later reserve made before the next
+         * execute call. */
+        ctx->pending = 0;
         /*printf("-- finish --\n"); */
         goto _end;
 
@@ -442,6 +451,16 @@ msgpack_unpack_func(int, _execute)(msgpack_unpack_struct(_context)* ctx, const c
 
     _out:
         ret = 0;
+        /* How many bytes past the end of the current buffer the record still
+         * needs.  While a value's payload is being awaited, `trail` is exactly
+         * that; at a header, `p` itself has not been consumed and just that one
+         * header byte is needed (`trail` is stale there and must be cleared). */
+        if(cs == MSGPACK_CS_HEADER) {
+            ctx->pending = 1;
+            trail = 0;
+        } else {
+            ctx->pending = trail;
+        }
         goto _end;
 
     _end:
