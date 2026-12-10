@@ -27,7 +27,7 @@ allocate_input()
 #if FPZIP_FP == FPZIP_FP_FAST || FPZIP_FP == FPZIP_FP_SAFE
 // decompress 3D array at specified precision using floating-point arithmetic
 template <typename T, uint bits>
-static void
+static bool
 decompress3d(
   RCdecoder* rd,   // entropy decoder
   T*         data, // flattened 3D array to decompress to
@@ -62,18 +62,24 @@ decompress3d(
               f(1, 1, 1);
         #endif
         T a = fd->decode(p);
+        if (rd->error) {
+          delete fd;
+          delete rm;
+          return false;
+        }
         *data++ = a;
         f.push(a);
       }
 
   delete fd;
   delete rm;
+  return true;
 }
 #elif FPZIP_FP == FPZIP_FP_EMUL
 #include "fpe.h"
 // decompress 3D array at specified precision using floating-point emulation
 template <typename T, uint bits>
-static void
+static bool
 decompress3d(
   RCdecoder* rd,   // entropy encoder
   T*         data, // flattened 3D array to decompress to
@@ -99,17 +105,23 @@ decompress3d(
                   f(0, 0, 1) - f(1, 1, 0) +
                   f(1, 1, 1);
         T a = fd->decode(T(p));
+        if (rd->error) {
+          delete fd;
+          delete rm;
+          return false;
+        }
         *data++ = a;
         f.push(a);
       }
-                                                                                
+
   delete fd;
   delete rm;
+  return true;
 }
 #else // FPZIP_FP_INT
 // decompress 3D array at specified precision using integer arithmetic
 template <typename T, uint bits>
-static void
+static bool
 decompress3d(
   RCdecoder* rd,   // entropy decoder
   T*         data, // flattened 3D array to decompress to
@@ -137,19 +149,26 @@ decompress3d(
               f(0, 0, 1) - f(1, 1, 0) +
               f(1, 1, 1);
         U a = fd->decode(p);
+        if (rd->error) {
+          delete fd;
+          delete rm;
+          return false;
+        }
         *data++ = map.inverse(a);
         f.push(a);
       }
 
   delete fd;
   delete rm;
+  return true;
 }
 #endif
 
 // decompress p-bit float, 2p-bit double
 #define decompress_case(p)\
   case subsize(T, p):\
-    decompress3d<T, subsize(T, p)>(stream->rd, data, stream->nx, stream->ny, stream->nz);\
+    if (!decompress3d<T, subsize(T, p)>(stream->rd, data, stream->nx, stream->ny, stream->nz))\
+      return false;\
     break
 
 // decompress 4D array
@@ -199,7 +218,7 @@ decompress4d(
         fpzip_errno = fpzipErrorBadPrecision;
         return false;
     }
-    data += stream->nx * stream->ny * stream->nz;
+    data += static_cast<size_t>(stream->nx) * stream->ny * stream->nz;
   }
   return true;
 }
@@ -278,6 +297,31 @@ fpzip_read_header(
   stream->nz = rd->decode<uint>(32);
   stream->nf = rd->decode<uint>(32);
 
+  // If the header itself was truncated or the input stream errored while
+  // decoding it, the fields above are not trustworthy.
+  if (rd->error) {
+    fpzip_errno = fpzipErrorReadStream;
+    return 0;
+  }
+
+  // Reject unsupported precision and dimensions that are negative or whose
+  // element/byte counts overflow, before the caller allocates the array.
+  if (!fpzip_validate_header(stream)) {
+    bool precision_valid = true;
+    if (stream->prec != 0) {
+      if (stream->type == FPZIP_TYPE_FLOAT)
+        precision_valid = (stream->prec >= 2 && stream->prec <= 32);
+      else if (stream->type == FPZIP_TYPE_DOUBLE)
+        precision_valid = (stream->prec >= 4 && stream->prec <= 64 &&
+                           (stream->prec & 1) == 0);
+      else
+        precision_valid = false;
+    }
+    fpzip_errno = precision_valid ? fpzipErrorBadFormat
+                                  : fpzipErrorBadPrecision;
+    return 0;
+  }
+
   return 1;
 }
 
@@ -303,6 +347,11 @@ fpzip_read(
       }
       else
         bytes = rd->bytes();
+    }
+    else if (fpzip_errno == fpzipSuccess) {
+      // decompression was aborted because the compressed stream ran out of
+      // data or entered an invalid state
+      fpzip_errno = fpzipErrorReadStream;
     }
   }
   catch (...) {

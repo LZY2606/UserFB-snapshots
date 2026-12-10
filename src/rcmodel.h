@@ -19,6 +19,10 @@ public:
   // divide range r by sum of all frequency counts
   virtual void normalize(uint &r) = 0;
 
+  // total of all symbol frequencies (the scale used by normalize);
+  // a decoded cumulative position l must satisfy 0 <= l < total
+  virtual uint frequency_total() const = 0;
+
   const uint symbols; // number of symbols
 };
 

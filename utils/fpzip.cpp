@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 #include "fpzip.h"
 
 static int
@@ -105,7 +106,15 @@ int main(int argc, char* argv[])
     // allocate memory for uncompressed data
     size_t count = (size_t)nx * ny * nz * nf;
     size_t size = (type == FPZIP_TYPE_FLOAT ? sizeof(float) : sizeof(double));
-    data = (type == FPZIP_TYPE_FLOAT ? static_cast<void*>(new float[count]) : static_cast<void*>(new double[count]));
+    try {
+      data = (type == FPZIP_TYPE_FLOAT ? static_cast<void*>(new float[count])
+                                       : static_cast<void*>(new double[count]));
+    }
+    catch (const std::bad_alloc&) {
+      fprintf(stderr, "cannot allocate %lu bytes for input array\n",
+              (unsigned long)(count * size));
+      return EXIT_FAILURE;
+    }
     if (prec == 0)
       prec = (int)(CHAR_BIT * size);
     else if (prec < 0 || (size_t)prec > CHAR_BIT * size) {
@@ -162,9 +171,12 @@ int main(int argc, char* argv[])
       return EXIT_FAILURE;
     }
     FPZ* fpz = fpzip_read_from_file(file);
-    // read header
+    // read header (the library validates type/precision/dimensions)
     if (!fpzip_read_header(fpz)) {
       fprintf(stderr, "cannot read header: %s\n", fpzip_errstr[fpzip_errno]);
+      fpzip_read_close(fpz);
+      if (file != stdin)
+        fclose(file);
       return EXIT_FAILURE;
     }
     type = fpz->type;
@@ -177,27 +189,69 @@ int main(int argc, char* argv[])
       fprintf(stderr, "type=%s nx=%d ny=%d nz=%d nf=%d prec=%d\n", type == FPZIP_TYPE_FLOAT ? "float" : "double", nx, ny, nz, nf, prec);
 
     size_t count = (size_t)nx * ny * nz * nf;
-    size_t size = (type == FPZIP_TYPE_FLOAT ? sizeof(float) : sizeof(double));
-    data = (type == FPZIP_TYPE_FLOAT ? static_cast<void*>(new float[count]) : static_cast<void*>(new double[count]));
+    size_t elemsize = (type == FPZIP_TYPE_FLOAT ? sizeof(float) : sizeof(double));
+    // Safety valve for headers that pass the library's overflow check but
+    // describe an impossible array; every supported legal data set (including
+    // the multi-million-sample regression files) is far below this limit.
+    const size_t max_decompressed_bytes = (size_t)1 << 32; /* 4 GiB */
+    if (count != 0 && count * elemsize > max_decompressed_bytes) {
+      fprintf(stderr, "decompression failed: %s\n",
+              fpzip_errstr[fpzipErrorBufferOverflow]);
+      fpzip_read_close(fpz);
+      if (file != stdin)
+        fclose(file);
+      return EXIT_FAILURE;
+    }
+    try {
+      data = (type == FPZIP_TYPE_FLOAT ? static_cast<void*>(new float[count])
+                                       : static_cast<void*>(new double[count]));
+    }
+    catch (const std::bad_alloc&) {
+      fprintf(stderr, "cannot allocate %lu bytes for decompressed array: %s\n",
+              (unsigned long)(count * elemsize),
+              fpzip_errstr[fpzipErrorInternal]);
+      fpzip_read_close(fpz);
+      if (file != stdin)
+        fclose(file);
+      return EXIT_FAILURE;
+    }
     // perform actual decompression
     if (!fpzip_read(fpz, data)) {
       fprintf(stderr, "decompression failed: %s\n", fpzip_errstr[fpzip_errno]);
+      fpzip_read_close(fpz);
+      if (file != stdin)
+        fclose(file);
+      if (type == FPZIP_TYPE_FLOAT)
+        delete[] static_cast<float*>(data);
+      else
+        delete[] static_cast<double*>(data);
       return EXIT_FAILURE;
     }
     fpzip_read_close(fpz);
-    fclose(file);
+    if (file != stdin)
+      fclose(file);
 
     // write decompressed data to file
     file = outpath ? fopen(outpath, "wb") : stdout;
     if (!file) {
       fprintf(stderr, "cannot create output file\n");
+      if (type == FPZIP_TYPE_FLOAT)
+        delete[] static_cast<float*>(data);
+      else
+        delete[] static_cast<double*>(data);
       return EXIT_FAILURE;
     }
-    if (fwrite(data, size, count, file) != count) {
+    if (fwrite(data, elemsize, count, file) != count) {
       fprintf(stderr, "cannot write output file\n");
+      fclose(file);
+      if (type == FPZIP_TYPE_FLOAT)
+        delete[] static_cast<float*>(data);
+      else
+        delete[] static_cast<double*>(data);
       return EXIT_FAILURE;
     }
-    fclose(file);
+    if (outpath)
+      fclose(file);
   }
 
   // deallocate buffers

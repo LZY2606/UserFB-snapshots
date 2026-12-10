@@ -14,13 +14,14 @@ public:
   {
     if (index == size) {
       size = fread(buffer, 1, FPZIP_BLOCK_SIZE, file);
-      if (!size) {
-        size = 1;
-        error = true;
-      }
-      else
-        count += size;
       index = 0;
+      if (!size) {
+        // end of input: flag the stream and return a defined byte; the
+        // decoder checks error and aborts instead of reusing stale data
+        error = true;
+        return 0;
+      }
+      count += size;
     }
     return buffer[index++];
   }
@@ -39,11 +40,12 @@ public:
   uint getbyte()
   {
     int byte = fgetc(file);
-    if (byte == EOF)
+    if (byte == EOF) {
       error = true;
-    else
-      count++;
-    return byte;
+      return 0;
+    }
+    count++;
+    return static_cast<uint>(byte);
   }
   size_t bytes() const { return count; }
 private:

@@ -26,6 +26,9 @@ public:
   // normalize range
   void normalize(uint &r);
 
+  // total frequency count (cumf[symbols])
+  uint frequency_total() const;
+
 private:
 
   void update();

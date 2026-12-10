@@ -50,7 +50,13 @@ void RCqsmodel::reset()
 // return symbol corresponding to cumulative frequency l
 uint RCqsmodel::decode(uint& l, uint& r)
 {
+  // The range decoder validates l against frequency_total() before calling
+  // here; clamp the table index anyway so a corrupt stream can never index
+  // the fixed-size search table out of bounds.
   uint i = l >> searchshift;
+  const uint maxi = (1u << TBLSHIFT) - 1;
+  if (i > maxi)
+    i = maxi;
   uint s = search[i];
   uint h = search[i + 1] + 1;
 
@@ -68,6 +74,12 @@ uint RCqsmodel::decode(uint& l, uint& r)
   update(s);
 
   return s;
+}
+
+// total frequency count (full scale of the model)
+uint RCqsmodel::frequency_total() const
+{
+  return cumf[symbols];
 }
 
 // update probability table
