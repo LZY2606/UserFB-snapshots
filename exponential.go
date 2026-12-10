@@ -2,6 +2,7 @@ package backoff
 
 import (
 	"math"
+	"math/bits"
 	"math/rand/v2"
 	"time"
 )
@@ -52,9 +53,14 @@ type ExponentialBackOff struct {
 	MaxInterval         time.Duration
 
 	currentInterval time.Duration
-	attempt         int
+	// interval is the exact nominal retry interval in nanoseconds. Keeping it
+	// as a float means the truncation to currentInterval does not compound:
+	// after k calls it is InitialInterval*Multiplier^(k-1), capped at
+	// MaxInterval, so the k-th mean matches that nominal value even for
+	// intervals of a few nanoseconds.
+	interval float64
+	attempt  int
 }
-
 // Default values for ExponentialBackOff.
 const (
 	DefaultInitialInterval     = 500 * time.Millisecond
@@ -62,6 +68,8 @@ const (
 	DefaultMultiplier          = 1.5
 	DefaultMaxInterval         = 60 * time.Second
 )
+
+const maxDuration = time.Duration(math.MaxInt64)
 
 // NewExponentialBackOff creates an instance of ExponentialBackOff using default values.
 func NewExponentialBackOff() *ExponentialBackOff {
@@ -78,6 +86,7 @@ func NewExponentialBackOff() *ExponentialBackOff {
 func (b *ExponentialBackOff) Reset() {
 	b.attempt = 0
 	b.currentInterval = b.InitialInterval
+	b.interval = float64(b.InitialInterval)
 }
 
 // NextBackOff calculates the next backoff interval using the formula:
@@ -85,44 +94,78 @@ func (b *ExponentialBackOff) Reset() {
 //	Randomized interval = RetryInterval * (1 ± RandomizationFactor)
 func (b *ExponentialBackOff) NextBackOff() time.Duration {
 	if b.currentInterval == 0 {
+		// The zero value of ExponentialBackOff is usable without Reset.
 		b.currentInterval = b.InitialInterval
+		b.interval = float64(b.InitialInterval)
 	}
 
-	next := getRandomValueFromInterval(b.RandomizationFactor, rand.Uint32(), b.currentInterval)
+	next := getRandomValueFromInterval(b.RandomizationFactor, rand.Uint32(), b.interval)
 	b.incrementCurrentInterval()
 	return next
 }
 
-// Computes the interval for the next attempt from the attempt count.
+// Computes the interval for the next attempt.
 func (b *ExponentialBackOff) incrementCurrentInterval() {
 	b.attempt++
-	next := float64(b.InitialInterval) * math.Pow(b.Multiplier, float64(b.attempt))
-	// Cap at the max interval; this also covers overflow of the product.
+	next := b.interval * b.Multiplier
 	if next >= float64(b.MaxInterval) {
-		b.currentInterval = b.MaxInterval
+		// Clamping here also covers any overflow of the product.
+		b.interval = float64(b.MaxInterval)
 	} else {
-		b.currentInterval = time.Duration(next)
+		b.interval = next
 	}
+	b.currentInterval = time.Duration(b.interval)
 }
 
 // Returns a random value from the following interval:
 //
 //	[currentInterval - randomizationFactor * currentInterval, currentInterval + randomizationFactor * currentInterval].
-func getRandomValueFromInterval(randomizationFactor float64, random uint32, currentInterval time.Duration) time.Duration {
+//
+// When the endpoints are whole nanoseconds the random value selects one of
+// (maxInterval - minInterval + 1) equal buckets: the +1 is there because if
+// the minInterval is 1 and the maxInterval is 3 then we want a 33% chance for
+// selecting either 1, 2 or 3. The product is computed at 128 bits so large
+// intervals do not wrap. Otherwise the value is mapped in floating point and
+// rounded to the nearest nanosecond, so that intervals only a few nanoseconds
+// wide are not truncated downward at both ends.
+func getRandomValueFromInterval(randomizationFactor float64, random uint32, currentInterval float64) time.Duration {
 	if randomizationFactor == 0 {
-		return currentInterval // make sure no randomness is used when randomizationFactor is 0.
+		// make sure no randomness is used when randomizationFactor is 0.
+		if currentInterval >= 1<<63 {
+			return maxDuration
+		}
+		return time.Duration(currentInterval)
 	}
-	delta := uint64(randomizationFactor * float64(currentInterval))
-	minInterval := uint64(currentInterval) - delta
 
-	// Map the 32-bit random value onto the range [minInterval, minInterval+2*delta].
-	// The +1 is there because if the minInterval is 1 and the maxInterval is 3 then
-	// we want a 33% chance for selecting either 1, 2 or 3.
-	offset := uint64(random) * (2*delta + 1) >> 32
-	value := minInterval + offset
-	// The sum can exceed the largest Duration when currentInterval is near it.
-	if value > math.MaxInt64 {
-		return math.MaxInt64
+	delta := randomizationFactor * currentInterval
+	minInterval := currentInterval - delta
+	maxInterval := currentInterval + delta
+
+	if minInterval == math.Floor(minInterval) && maxInterval == math.Floor(maxInterval) &&
+		minInterval >= 0 && maxInterval < 1<<53 {
+		// The 53-bit limit keeps the exact bucket index representable as an
+		// integer duration and the multiplication below exact.
+		buckets := uint64(maxInterval-minInterval) + 1
+		hi, lo := bits.Mul64(uint64(random), buckets)
+		offset := hi<<32 | lo>>32
+		value := uint64(minInterval) + offset
+		if value > math.MaxInt64 {
+			return maxDuration
+		}
+		return time.Duration(value)
+	}
+
+	value := minInterval + float64(random)*(maxInterval-minInterval)/(1<<32)
+	// Round to the nearest nanosecond (the conversion truncates toward zero),
+	// so intervals only a few nanoseconds wide are not truncated downward at
+	// both ends. The +0.5 can leave the interval by at most half a nanosecond.
+	value += 0.5
+	// The value can exceed the largest Duration when the interval is near it.
+	if value >= 1<<63 {
+		return maxDuration
+	}
+	if value <= 0 {
+		return 0
 	}
 	return time.Duration(value)
 }
