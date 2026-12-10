@@ -47,6 +47,7 @@
 
 #include "jv_alloc.h"
 #include "jv.h"
+#include "jv_private.h"
 #include "jv_unicode.h"
 #include "util.h"
 
@@ -662,6 +663,65 @@ const char* jv_number_get_literal(jv n) {
 jv jv_number_with_literal(const char * literal) {
   return jvp_literal_number_new(literal);
 }
+
+/*
+ * Build the order-preserving sort payload for an exact decimal literal,
+ * directly from the decNumber digits (no string conversion).  The byte
+ * format is shared with the tokenizer in jv_aux.c:
+ *   zero:      [0x02]
+ * positive:   [0x03][BE64 biased msd exponent][trimmed ASCII digits][0x00]
+ * negative:   [0x01][~BE64 biased msd exponent][~trimmed digits][0xff]
+ * Returns the payload length; writes up to cap bytes into out.  When the
+ * payload is longer than cap, returns the required length without writing.
+ * Returns -1 for NaN/infinite (callers route to the generic path).
+ */
+int jvp_literal_number_sort_key(jv n, unsigned char *out, int cap) {
+  if (!JVP_HAS_FLAGS(n, JVP_FLAGS_NUMBER_LITERAL)) return -1;
+  decNumber *dn = &jvp_literal_number_ptr(n)->num_decimal;
+  if (decNumberIsNaN(dn) || decNumberIsInfinite(dn)) return -1;
+
+  int ndig = dn->digits;
+  unsigned char bcd_stack[160];
+  unsigned char *bcd = ndig <= (int)sizeof(bcd_stack)
+                           ? bcd_stack
+                           : jv_mem_alloc((size_t)ndig);
+  decNumberGetBCD(dn, bcd);
+
+  int li = 0;
+  while (li < ndig - 1 && bcd[li] == 0) li++;
+  int ri = ndig - 1;
+  while (ri > li && bcd[ri] == 0) ri--;
+
+  int payload_len;
+  if (bcd[li] == 0) {
+    payload_len = 1; /* zero class */
+    if (cap >= 1) out[0] = 0x02;
+  } else {
+    int L = ri - li + 1;
+    int64_t E = (int64_t)dn->exponent + ndig - 1 - li; /* msd exponent */
+    payload_len = 1 + 8 + L + 1;
+    if (cap >= payload_len) {
+      int neg = decNumberIsNegative(dn);
+      unsigned char *o = out;
+      *o++ = (unsigned char)(neg ? 0x01 : 0x03);
+      uint64_t eb = (uint64_t)E + 0x8000000000000000ULL;
+      unsigned char be[8];
+      for (int i = 7; i >= 0; i--) { be[i] = (unsigned char)(eb & 0xff); eb >>= 8; }
+      if (!neg) {
+        memcpy(o, be, 8); o += 8;
+        for (int i = li; i <= ri; i++) *o++ = (unsigned char)('0' + bcd[i]);
+        *o++ = 0x00;
+      } else {
+        for (int i = 0; i < 8; i++) *o++ = (unsigned char)~be[i];
+        for (int i = li; i <= ri; i++)
+          *o++ = (unsigned char)(0xff ^ (unsigned char)('0' + bcd[i]));
+        *o++ = 0xff;
+      }
+    }
+  }
+  if (bcd != bcd_stack) jv_mem_free(bcd);
+  return payload_len;
+}
 #endif /* USE_DECNUM */
 
 jv jv_number(double x) {
@@ -855,6 +915,17 @@ static jv* jvp_array_read(jv a, int i) {
   } else {
     return 0;
   }
+}
+
+/* Borrowed raw accessors for the sort tokenizer: no refcount traffic and
+ * no ownership transfer; the returned pointers stay valid while the jv is
+ * alive (the sort entries own their keys and are not mutated). */
+int jvp_array_len_borrowed(jv a) {
+  return jvp_array_length(a);
+}
+
+const jv* jvp_array_slot_borrowed(jv a, int i) {
+  return jvp_array_read(a, i);
 }
 
 static jv* jvp_array_write(jv* a, int i) {
@@ -1334,6 +1405,12 @@ int jv_string_length_bytes(jv j) {
   return r;
 }
 
+/* Borrowed variant: returns the byte length without consuming the jv. */
+int jvp_string_length_borrowed(jv j) {
+  assert(JVP_HAS_KIND(j, JV_KIND_STRING));
+  return (int)jvp_string_length(jvp_string_ptr(j));
+}
+
 int jv_string_length_codepoints(jv j) {
   assert(JVP_HAS_KIND(j, JV_KIND_STRING));
   const char* i = jv_string_value(j);
@@ -1667,6 +1744,24 @@ static struct object_slot* jvp_object_get_slot(jv object, int slot) {
   assert(slot == -1 || (slot >= 0 && slot < jvp_object_size(object)));
   if (slot == -1) return 0;
   else return &jvp_object_ptr(object)->elements[slot];
+}
+
+/* Borrowed raw object-slot accessors for the sort tokenizer. */
+int jvp_object_capacity_borrowed(jv o) {
+  return jvp_object_size(o);
+}
+
+int jvp_object_slot_used_borrowed(jv o, int i) {
+  struct object_slot* s = jvp_object_get_slot(o, i);
+  return s != NULL && jv_get_kind(s->string) == JV_KIND_STRING;
+}
+
+const jv* jvp_object_key_borrowed(jv o, int i) {
+  return &jvp_object_get_slot(o, i)->string;
+}
+
+const jv* jvp_object_value_borrowed(jv o, int i) {
+  return &jvp_object_get_slot(o, i)->value;
 }
 
 static struct object_slot* jvp_object_next_slot(jv object, struct object_slot* slot) {

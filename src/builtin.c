@@ -1216,32 +1216,7 @@ static jv minmax_by(jv values, jv keys, int is_min) {
     jv_free(keys);
     return jv_null();
   }
-  jv ret = jv_array_get(jv_copy(values), 0);
-  jv retkey = jv_array_get(jv_copy(keys), 0);
-  for (int i=1; i<jv_array_length(jv_copy(values)); i++) {
-    jv item = jv_array_get(jv_copy(keys), i);
-    int cmp = jv_cmp(jv_copy(item), jv_copy(retkey));
-    if (cmp == INT_MIN) {
-      jv_free(item);
-      jv_free(values);
-      jv_free(keys);
-      jv_free(retkey);
-      jv_free(ret);
-      return jv_invalid_with_msg(jv_string("Comparison too deep"));
-    }
-    if ((cmp < 0) == (is_min == 1)) {
-      jv_free(retkey);
-      retkey = item;
-      jv_free(ret);
-      ret = jv_array_get(jv_copy(values), i);
-    } else {
-      jv_free(item);
-    }
-  }
-  jv_free(values);
-  jv_free(keys);
-  jv_free(retkey);
-  return ret;
+  return jvp_minmax_by(values, keys, is_min);
 }
 
 static jv f_min(jq_state *jq, jv x) {

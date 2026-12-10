@@ -711,12 +711,17 @@ struct sort_entry {
   jv object;
   jv key;
   int index;
+  /* Compact order-preserving key computed once per entry by tok_encode.
+     NULL when the entry is sorted with the generic jv_cmp comparator. */
+  unsigned char *tok;
+  int toklen;
 };
 
 static void sort_entry_array_free(struct sort_entry* entries, int start, int n) {
   for (int i = start; i < n; i++) {
     jv_free(entries[i].key);
     jv_free(entries[i].object);
+    jv_mem_free(entries[i].tok);
   }
   jv_mem_free(entries);
 }
@@ -733,46 +738,390 @@ static int sort_cmp(const void* pa, const void* pb) {
   return r ? r : (a->index - b->index);
 }
 
-static struct sort_entry* sort_items(jv objects, jv keys, int *too_deep) {
-  assert(jv_get_kind(objects) == JV_KIND_ARRAY);
-  assert(jv_get_kind(keys) == JV_KIND_ARRAY);
-  assert(jv_array_length(jv_copy(objects)) == jv_array_length(jv_copy(keys)));
+/*
+ * Fast ordering path.
+ *
+ * The generic comparator jvp_cmp is exact but expensive: every comparison
+ * copies jv values and, for objects, rebuilds and sorts the key list.  For
+ * the common case where every key is a finite, non-NaN value whose numbers
+ * share one representation class (parsed decimal literals or native
+ * doubles), each key is encoded once into a compact byte token whose
+ * lexicographic order is identical to jv_cmp order.  Sorting then compares
+ * tokens with memcmp and token equality is identical to jv_equal.
+ *
+ * Anything outside that domain (NaN, nesting past MAX_CMP_DEPTH, a mix of
+ * literal and native numbers) discards the tokens and uses the original
+ * qsort + jv_cmp implementation below, so observable results, stderr and
+ * exit codes are unchanged.
+ */
+
+#define TOK_NUM_LITERAL 1
+#define TOK_NUM_NATIVE  2
+
+struct tokbuf {
+  unsigned char *data;
+  int len;
+  int cap;
+};
+
+static void tokbuf_init(struct tokbuf *b) { b->data = NULL; b->len = b->cap = 0; }
+
+static void tokbuf_reserve(struct tokbuf *b, int extra) {
+  if (b->len + extra <= b->cap) return;
+  int cap = b->cap ? b->cap : 64;
+  while (cap < b->len + extra) cap <<= 1;
+  b->data = jv_mem_realloc(b->data, (size_t)cap);
+  b->cap = cap;
+}
+
+static void tokbuf_byte(struct tokbuf *b, unsigned char c) {
+  tokbuf_reserve(b, 1);
+  b->data[b->len++] = c;
+}
+
+static void tokbuf_put(struct tokbuf *b, const void *p, int n) {
+  if (n <= 0) return;
+  tokbuf_reserve(b, n);
+  memcpy(b->data + b->len, p, (size_t)n);
+  b->len += n;
+}
+
+/* Order-preserving escaping for byte strings: 0x00 and 0x01 are escaped
+ * with lead byte 0x01, so encoded content never contains 0x00.  The caller
+ * appends a 0x00 terminator which sorts below every encoded content byte,
+ * giving the usual shorter-prefix-is-smaller rule. */
+static void tok_string_encode(struct tokbuf *tb, const char *s, int len) {
+  for (int i = 0; i < len; i++) {
+    unsigned char c = (unsigned char)s[i];
+    if (c == 0x00) tokbuf_put(tb, "\x01\x01", 2);
+    else if (c == 0x01) tokbuf_put(tb, "\x01\x02", 2);
+    else tokbuf_byte(tb, c);
+  }
+  tokbuf_byte(tb, 0x00);
+}
+
+static void tok_emit_be64(struct tokbuf *tb, uint64_t v) {
+  unsigned char be[8];
+  for (int i = 7; i >= 0; i--) { be[i] = (unsigned char)(v & 0xff); v >>= 8; }
+  tokbuf_put(tb, be, 8);
+}
+
+/* Order-preserving key for a native double; NaN is handled by the caller.
+ * -0 is canonicalized to +0 so the two writings compare equal. */
+static void tok_number_native(struct tokbuf *tb, double d) {
+  uint64_t bits;
+  memcpy(&bits, &d, sizeof(bits));
+  if (d == 0.0) bits = 0;
+  if (bits & 0x8000000000000000ULL) bits = ~bits;
+  else bits |= 0x8000000000000000ULL;
+  tok_emit_be64(tb, bits);
+}
+
+#ifdef USE_DECNUM
+/* Emit the canonical exact-decimal key for a parsed literal number.  The
+ * encoding is built directly from the decNumber digits in jv.c; use a stack
+ * buffer for the common case and heap only for extremely long literals. */
+static void tok_number_literal(struct tokbuf *tb, jv n) {
+  unsigned char nk[160];
+  int kl = jvp_literal_number_sort_key(n, nk, (int)sizeof(nk));
+  if (kl < 0) { tokbuf_byte(tb, 0x02); return; } /* NaN/Inf: caller falls back */
+  if (kl <= (int)sizeof(nk)) {
+    tokbuf_put(tb, nk, kl);
+  } else {
+    unsigned char *big = jv_mem_alloc((size_t)kl);
+    int kl2 = jvp_literal_number_sort_key(n, big, kl);
+    tokbuf_put(tb, big, kl2 > 0 ? kl2 : kl);
+    jv_mem_free(big);
+  }
+}
+#endif /* USE_DECNUM */
+
+#define TOK_ENCODE_OK 0
+#define TOK_ENCODE_DEEP 1
+
+struct tok_kv {
+  const jv *key;
+  const jv *val;
+  int klen;
+};
+
+static int tok_kv_cmp(const void *pa, const void *pb) {
+  const struct tok_kv *a = pa, *b = pb;
+  int m = a->klen < b->klen ? a->klen : b->klen;
+  int r = memcmp(jv_string_value(*a->key), jv_string_value(*b->key), (size_t)m);
+  if (r != 0) return r < 0 ? -1 : 1;
+  return a->klen - b->klen;
+}
+
+/* Encode the borrowed jv *v into tb.  The first byte is always the jv kind
+ * rank, matching the kind-ordering branch of jvp_cmp.  Returns
+ * TOK_ENCODE_DEEP once the comparison depth limit is exceeded. */
+static int tok_encode(const jv *v, struct tokbuf *tb, int depth,
+                      int *nummask, int *has_nan) {
+  if (depth > MAX_CMP_DEPTH) return TOK_ENCODE_DEEP;
+  jv_kind kind = jv_get_kind(*v);
+  tokbuf_byte(tb, (unsigned char)kind);
+  switch (kind) {
+  case JV_KIND_INVALID:
+    break;
+  case JV_KIND_NULL:
+  case JV_KIND_FALSE:
+  case JV_KIND_TRUE:
+    break;
+  case JV_KIND_NUMBER:
+    if (jvp_number_is_nan(*v)) {
+      *has_nan = 1;
+      tok_number_native(tb, 0.0);
+      break;
+    }
+#ifdef USE_DECNUM
+    if (jv_number_has_literal(*v)) {
+      *nummask |= TOK_NUM_LITERAL;
+      tok_number_literal(tb, *v);
+      break;
+    }
+#endif
+    *nummask |= TOK_NUM_NATIVE;
+    tok_number_native(tb, jv_number_value(*v));
+    break;
+  case JV_KIND_STRING: {
+    int len = jvp_string_length_borrowed(*v);
+    tok_string_encode(tb, jv_string_value(*v), len);
+    break;
+  }
+  case JV_KIND_ARRAY: {
+    int n = jvp_array_len_borrowed(*v);
+    for (int i = 0; i < n; i++) {
+      const jv *elem = jvp_array_slot_borrowed(*v, i);
+      if (!elem) return TOK_ENCODE_DEEP;
+      int rc = tok_encode(elem, tb, depth + 1, nummask, has_nan);
+      if (rc != TOK_ENCODE_OK) return rc;
+    }
+    tokbuf_byte(tb, 0x00); /* array end */
+    break;
+  }
+  case JV_KIND_OBJECT: {
+    int cap = jvp_object_capacity_borrowed(*v);
+    int cnt = 0;
+    for (int i = 0; i < cap; i++)
+      if (jvp_object_slot_used_borrowed(*v, i)) cnt++;
+    /* Heap allocation (not an inline stack array) so recursive frames stay
+     * small for the repository's ~10000-deep nesting tests. */
+    struct tok_kv *kvs = jv_mem_alloc((size_t)(cnt ? cnt : 1) * sizeof(*kvs));
+    int w = 0;
+    for (int i = 0; i < cap; i++) {
+      if (!jvp_object_slot_used_borrowed(*v, i)) continue;
+      const jv *k = jvp_object_key_borrowed(*v, i);
+      kvs[w].key = k;
+      kvs[w].val = jvp_object_value_borrowed(*v, i);
+      kvs[w].klen = jvp_string_length_borrowed(*k);
+      w++;
+    }
+    /* jvp_cmp compares the sorted key list first; sort with the same
+     * byte-wise order as string_cmp / jv_keys.  Small key sets use an
+     * insertion sort to avoid a qsort call per object. */
+    if (cnt > 1 && cnt <= 32) {
+      for (int i = 1; i < cnt; i++) {
+        struct tok_kv x = kvs[i];
+        int j = i;
+        while (j > 0 && tok_kv_cmp(&x, &kvs[j - 1]) < 0) {
+          kvs[j] = kvs[j - 1];
+          j--;
+        }
+        kvs[j] = x;
+      }
+    } else if (cnt > 1) {
+      qsort(kvs, (size_t)cnt, sizeof(*kvs), tok_kv_cmp);
+    }
+    /* synthetic sorted-key array (depth+1 in jvp_cmp) */
+    tokbuf_byte(tb, (unsigned char)JV_KIND_ARRAY);
+    for (int i = 0; i < cnt; i++) {
+      int rc = tok_encode(kvs[i].key, tb, depth + 2, nummask, has_nan);
+      if (rc != TOK_ENCODE_OK) {
+        jv_mem_free(kvs);
+        return rc;
+      }
+    }
+    tokbuf_byte(tb, 0x00); /* key array end */
+    /* values in sorted-key order (depth+1 in jvp_cmp) */
+    for (int i = 0; i < cnt; i++) {
+      int rc = tok_encode(kvs[i].val, tb, depth + 1, nummask, has_nan);
+      if (rc != TOK_ENCODE_OK) {
+        jv_mem_free(kvs);
+        return rc;
+      }
+    }
+    jv_mem_free(kvs);
+    tokbuf_byte(tb, 0x00); /* object end */
+    break;
+  }
+  }
+  return TOK_ENCODE_OK;
+}
+
+static int token_cmp(const unsigned char *a, int la,
+                     const unsigned char *b, int lb) {
+  int m = la < lb ? la : lb;
+  int r = memcmp(a, b, (size_t)m);
+  if (r != 0) return r < 0 ? -1 : 1;
+  if (la == lb) return 0;
+  return la < lb ? -1 : 1;
+}
+
+/* Direct, inlinable comparator for the (token, original-index) total order.
+ * Indices are unique, so this never returns 0 for two distinct entries. */
+static inline int token_entry_cmp(const struct sort_entry *a,
+                                  const struct sort_entry *b) {
+  int r = token_cmp(a->tok, a->toklen, b->tok, b->toklen);
+  if (r != 0) return r;
+  return a->index < b->index ? -1 : (a->index > b->index ? 1 : 0);
+}
+
+static inline void token_entry_swap(struct sort_entry *a, int i, int j) {
+  struct sort_entry t = a[i];
+  a[i] = a[j];
+  a[j] = t;
+}
+
+static void token_insertion_sort(struct sort_entry *a, int lo, int hi) {
+  for (int i = lo + 1; i < hi; i++) {
+    struct sort_entry x = a[i];
+    int j = i;
+    while (j > lo && token_entry_cmp(&x, &a[j - 1]) < 0) {
+      a[j] = a[j - 1];
+      j--;
+    }
+    a[j] = x;
+  }
+}
+
+static void token_heap_sift(struct sort_entry *a, int root, int n) {
+  struct sort_entry x = a[root];
+  while (1) {
+    int child = 2 * root + 1;
+    if (child >= n) break;
+    if (child + 1 < n && token_entry_cmp(&a[child + 1], &a[child]) > 0)
+      child++;
+    if (token_entry_cmp(&x, &a[child]) >= 0) break;
+    a[root] = a[child];
+    root = child;
+  }
+  a[root] = x;
+}
+
+static void token_heapsort(struct sort_entry *a, int n) {
+  for (int i = n / 2 - 1; i >= 0; i--) token_heap_sift(a, i, n);
+  for (int i = n - 1; i > 0; i--) {
+    token_entry_swap(a, 0, i);
+    token_heap_sift(a, 0, i);
+  }
+}
+
+/* Introsort with median-of-three pivots and a heapsort fallback once the
+ * recursion budget is exhausted, giving O(n log n) worst case. */
+static void token_introsort(struct sort_entry *a, int lo, int hi, int depth) {
+  int n = hi - lo;
+  if (n <= 16) {
+    token_insertion_sort(a, lo, hi);
+    return;
+  }
+  if (depth == 0) {
+    token_heapsort(a + lo, n);
+    return;
+  }
+  int mid = lo + n / 2;
+  if (token_entry_cmp(&a[lo], &a[mid]) > 0) token_entry_swap(a, lo, mid);
+  if (token_entry_cmp(&a[lo], &a[hi - 1]) > 0) token_entry_swap(a, lo, hi - 1);
+  if (token_entry_cmp(&a[mid], &a[hi - 1]) > 0) token_entry_swap(a, mid, hi - 1);
+  struct sort_entry pivot = a[hi - 1];
+  int i = lo;
+  for (int j = lo; j < hi - 1; j++) {
+    if (token_entry_cmp(&a[j], &pivot) < 0) {
+      token_entry_swap(a, i, j);
+      i++;
+    }
+  }
+  token_entry_swap(a, i, hi - 1);
+  token_introsort(a, lo, i, depth - 1);
+  token_introsort(a, i + 1, hi, depth - 1);
+}
+
+static void token_sort_entries(struct sort_entry *entries, int n) {
+  if (n <= 1) return;
+  int depth = 0;
+  for (int d = n; d > 0; d >>= 1) depth++;
+  token_introsort(entries, 0, n, depth * 2 + 1);
+}
+
+static int tokens_equal(const struct sort_entry *a, const struct sort_entry *b) {
+  return a->toklen == b->toklen &&
+         memcmp(a->tok, b->tok, (size_t)a->toklen) == 0;
+}
+
+/* Extract owned object/key pairs for every index; consumes objects/keys.
+ * Returns NULL for n == 0 (and frees both arrays in that case). */
+static struct sort_entry *sort_entries_build(jv objects, jv keys, int *out_n) {
   int n = jv_array_length(jv_copy(objects));
-  *too_deep = 0;
+  assert(n == jv_array_length(jv_copy(keys)));
+  *out_n = n;
   if (n == 0) {
     jv_free(objects);
     jv_free(keys);
     return NULL;
   }
-  struct sort_entry* entries = jv_mem_calloc(n, sizeof(struct sort_entry));
-  for (int i=0; i<n; i++) {
+  struct sort_entry *entries = jv_mem_calloc((size_t)n, sizeof(*entries));
+  for (int i = 0; i < n; i++) {
     entries[i].object = jv_array_get(jv_copy(objects), i);
     entries[i].key = jv_array_get(jv_copy(keys), i);
     entries[i].index = i;
   }
   jv_free(objects);
   jv_free(keys);
-  sort_cmp_state.too_deep = 0;
-  qsort(entries, n, sizeof(struct sort_entry), sort_cmp);
-  if (sort_cmp_state.too_deep) {
-    sort_entry_array_free(entries, 0, n);
-    *too_deep = 1;
-    return NULL;
-  }
   return entries;
 }
 
-jv jv_sort(jv objects, jv keys) {
-  assert(jv_get_kind(objects) == JV_KIND_ARRAY);
-  assert(jv_get_kind(keys) == JV_KIND_ARRAY);
-  assert(jv_array_length(jv_copy(objects)) == jv_array_length(jv_copy(keys)));
-  int n = jv_array_length(jv_copy(objects));
-  int too_deep = 0;
-  struct sort_entry* entries = sort_items(objects, keys, &too_deep);
-  if (too_deep)
-    return jv_invalid_with_msg(jv_string("Comparison too deep"));
+/* Build tokens for every entry.  Returns 1 when token order can replace
+ * jv_cmp/jv_equal for the whole array; otherwise the tokens are discarded
+ * and the caller uses the legacy comparator path. */
+static int sort_entries_tokenize(struct sort_entry *entries, int n) {
+  int global_mask = 0;
+  int any_nan = 0;
+  int deep = 0;
+  for (int i = 0; i < n; i++) {
+    struct tokbuf tb;
+    tokbuf_init(&tb);
+    int mask = 0, nan = 0;
+    if (tok_encode(&entries[i].key, &tb, 0, &mask, &nan) != TOK_ENCODE_OK)
+      deep = 1;
+    if (nan) any_nan = 1;
+    global_mask |= mask;
+    if (tb.len > 0) {
+      entries[i].tok = tb.data;
+      entries[i].toklen = tb.len;
+    } else {
+      jv_mem_free(tb.data);
+    }
+  }
+  int fast = !deep && !any_nan &&
+             global_mask != (TOK_NUM_LITERAL | TOK_NUM_NATIVE);
+  if (!fast) {
+    for (int i = 0; i < n; i++) {
+      jv_mem_free(entries[i].tok);
+      entries[i].tok = NULL;
+      entries[i].toklen = 0;
+    }
+  }
+  return fast;
+}
+
+static void entries_legacy_qsort(struct sort_entry *entries, int n) {
+  sort_cmp_state.too_deep = 0;
+  qsort(entries, (size_t)n, sizeof(*entries), sort_cmp);
+}
+
+static jv sort_result_legacy(struct sort_entry *entries, int n) {
   jv ret = jv_array();
-  for (int i=0; i<n; i++) {
+  for (int i = 0; i < n; i++) {
     jv_free(entries[i].key);
     ret = jv_array_set(ret, i, entries[i].object);
   }
@@ -780,15 +1129,7 @@ jv jv_sort(jv objects, jv keys) {
   return ret;
 }
 
-jv jv_group(jv objects, jv keys) {
-  assert(jv_get_kind(objects) == JV_KIND_ARRAY);
-  assert(jv_get_kind(keys) == JV_KIND_ARRAY);
-  assert(jv_array_length(jv_copy(objects)) == jv_array_length(jv_copy(keys)));
-  int n = jv_array_length(jv_copy(objects));
-  int too_deep = 0;
-  struct sort_entry* entries = sort_items(objects, keys, &too_deep);
-  if (too_deep)
-    return jv_invalid_with_msg(jv_string("Comparison too deep"));
+static jv group_result_legacy(struct sort_entry *entries, int n) {
   jv ret = jv_array();
   if (n > 0) {
     jv curr_key = entries[0].key;
@@ -819,15 +1160,7 @@ jv jv_group(jv objects, jv keys) {
   return ret;
 }
 
-jv jv_unique(jv objects, jv keys) {
-  assert(jv_get_kind(objects) == JV_KIND_ARRAY);
-  assert(jv_get_kind(keys) == JV_KIND_ARRAY);
-  assert(jv_array_length(jv_copy(objects)) == jv_array_length(jv_copy(keys)));
-  int n = jv_array_length(jv_copy(objects));
-  int too_deep = 0;
-  struct sort_entry* entries = sort_items(objects, keys, &too_deep);
-  if (too_deep)
-    return jv_invalid_with_msg(jv_string("Comparison too deep"));
+static jv unique_result_legacy(struct sort_entry *entries, int n) {
   jv ret = jv_array();
   jv curr_key = jv_invalid();
   for (int i = 0; i < n; i++) {
@@ -848,6 +1181,161 @@ jv jv_unique(jv objects, jv keys) {
     }
   }
   jv_free(curr_key);
+  jv_mem_free(entries);
+  return ret;
+}
+
+/* Fast group_by: token-equal keys form contiguous runs after the token sort. */
+static jv group_result_fast(struct sort_entry *entries, int n) {
+  jv ret = jv_array();
+  int start = 0;
+  while (start < n) {
+    int end = start + 1;
+    while (end < n && tokens_equal(&entries[start], &entries[end])) end++;
+    int runlen = end - start;
+    jv group = jv_array_sized(runlen);
+    for (int i = 0; i < runlen; i++)
+      group = jv_array_set(group, i, entries[start + i].object);
+    ret = jv_array_append(ret, group);
+    for (int i = start; i < end; i++) {
+      jv_free(entries[i].key);
+      jv_mem_free(entries[i].tok);
+    }
+    start = end;
+  }
+  jv_mem_free(entries);
+  return ret;
+}
+
+/* Fast unique: keep the first (index-ordered) object of each token run. */
+static jv unique_result_fast(struct sort_entry *entries, int n) {
+  int nruns = 0;
+  for (int i = 0; i < n; ) {
+    int j = i + 1;
+    while (j < n && tokens_equal(&entries[i], &entries[j])) j++;
+    nruns++;
+    i = j;
+  }
+  jv ret = jv_array_sized(nruns);
+  int out = 0;
+  int start = 0;
+  while (start < n) {
+    int end = start + 1;
+    while (end < n && tokens_equal(&entries[start], &entries[end])) end++;
+    ret = jv_array_set(ret, out++, entries[start].object);
+    jv_free(entries[start].key);
+    jv_mem_free(entries[start].tok);
+    for (int i = start + 1; i < end; i++) {
+      jv_free(entries[i].key);
+      jv_free(entries[i].object);
+      jv_mem_free(entries[i].tok);
+    }
+    start = end;
+  }
+  jv_mem_free(entries);
+  return ret;
+}
+
+jv jv_sort(jv objects, jv keys) {
+  assert(jv_get_kind(objects) == JV_KIND_ARRAY);
+  assert(jv_get_kind(keys) == JV_KIND_ARRAY);
+  int n;
+  struct sort_entry *entries = sort_entries_build(objects, keys, &n);
+  if (n == 0) return jv_array();
+  if (sort_entries_tokenize(entries, n)) {
+    token_sort_entries(entries, n);
+    jv ret = jv_array_sized(n);
+    for (int i = 0; i < n; i++) {
+      ret = jv_array_set(ret, i, entries[i].object);
+      jv_free(entries[i].key);
+      jv_mem_free(entries[i].tok);
+    }
+    jv_mem_free(entries);
+    return ret;
+  }
+  entries_legacy_qsort(entries, n);
+  if (sort_cmp_state.too_deep) {
+    sort_entry_array_free(entries, 0, n);
+    return jv_invalid_with_msg(jv_string("Comparison too deep"));
+  }
+  return sort_result_legacy(entries, n);
+}
+
+jv jv_group(jv objects, jv keys) {
+  assert(jv_get_kind(objects) == JV_KIND_ARRAY);
+  assert(jv_get_kind(keys) == JV_KIND_ARRAY);
+  int n;
+  struct sort_entry *entries = sort_entries_build(objects, keys, &n);
+  if (n == 0) return jv_array();
+  if (sort_entries_tokenize(entries, n)) {
+    token_sort_entries(entries, n);
+    return group_result_fast(entries, n);
+  }
+  entries_legacy_qsort(entries, n);
+  if (sort_cmp_state.too_deep) {
+    sort_entry_array_free(entries, 0, n);
+    return jv_invalid_with_msg(jv_string("Comparison too deep"));
+  }
+  return group_result_legacy(entries, n);
+}
+
+jv jv_unique(jv objects, jv keys) {
+  assert(jv_get_kind(objects) == JV_KIND_ARRAY);
+  assert(jv_get_kind(keys) == JV_KIND_ARRAY);
+  int n;
+  struct sort_entry *entries = sort_entries_build(objects, keys, &n);
+  if (n == 0) return jv_array();
+  if (sort_entries_tokenize(entries, n)) {
+    token_sort_entries(entries, n);
+    return unique_result_fast(entries, n);
+  }
+  entries_legacy_qsort(entries, n);
+  if (sort_cmp_state.too_deep) {
+    sort_entry_array_free(entries, 0, n);
+    return jv_invalid_with_msg(jv_string("Comparison too deep"));
+  }
+  return unique_result_legacy(entries, n);
+}
+
+/* Extremum scan used by min/max and min_by/max_by.  Validates nothing (the
+ * callers check kinds and lengths) and consumes both arrays.  The token path
+ * applies the exact tie rules of the original linear scan: min keeps the
+ * first strict minimum, max replaces on >= so the last maximum wins. */
+jv jvp_minmax_by(jv values, jv keys, int is_min) {
+  int n;
+  struct sort_entry *entries = sort_entries_build(values, keys, &n);
+  if (n == 0) return jv_null();
+  if (sort_entries_tokenize(entries, n)) {
+    int best = 0;
+    for (int i = 1; i < n; i++) {
+      int cmp = token_cmp(entries[i].tok, entries[i].toklen,
+                          entries[best].tok, entries[best].toklen);
+      if ((cmp < 0) == (is_min == 1)) best = i;
+    }
+    jv ret = entries[best].object;
+    for (int i = 0; i < n; i++) {
+      if (i != best) jv_free(entries[i].object);
+      jv_free(entries[i].key);
+      jv_mem_free(entries[i].tok);
+    }
+    jv_mem_free(entries);
+    return ret;
+  }
+  int best = 0;
+  for (int i = 1; i < n; i++) {
+    int cmp = jv_cmp(jv_copy(entries[i].key), jv_copy(entries[best].key));
+    if (cmp == INT_MIN) {
+      sort_entry_array_free(entries, 0, n);
+      return jv_invalid_with_msg(jv_string("Comparison too deep"));
+    }
+    if ((cmp < 0) == (is_min == 1)) best = i;
+  }
+  jv ret = entries[best].object;
+  for (int i = 0; i < n; i++) {
+    if (i != best) jv_free(entries[i].object);
+    jv_free(entries[i].key);
+    jv_mem_free(entries[i].tok);
+  }
   jv_mem_free(entries);
   return ret;
 }
