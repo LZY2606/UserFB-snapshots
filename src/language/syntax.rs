@@ -80,6 +80,23 @@ pub(crate) struct SharedMatchers {
     pub nested_comments: &'static [(&'static str, &'static str)],
     pub string_literals: &'static [(&'static str, &'static str)],
     pub verbatim_string_literals: &'static [(&'static str, &'static str)],
+    /// First bytes of anything the scanner can react to. Offsets whose byte
+    /// isn't in here can't change state, so the scanner skips them in bulk.
+    pub candidates: [bool; 256],
+}
+
+fn mark_first_byte(candidates: &mut [bool; 256], marker: &str) {
+    if let Some(&b) = marker.as_bytes().first() {
+        candidates[b as usize] = true;
+    }
+}
+
+#[inline]
+fn mark_pairs(candidates: &mut [bool; 256], pairs: &[(&str, &str)]) {
+    for (start, end) in pairs {
+        mark_first_byte(candidates, start);
+        mark_first_byte(candidates, end);
+    }
 }
 
 impl SharedMatchers {
@@ -104,13 +121,60 @@ impl SharedMatchers {
                 .unwrap()
         }
 
+        let mut candidates = [false; 256];
+        candidates[b'\\' as usize] = true;
+        // Rust's embedded-markdown detector trims leading whitespace before
+        // looking for `///`, so whitespace positions can start a child block.
+        if language == LanguageType::Rust {
+            for b in b'\t'..=b'\r' {
+                candidates[b as usize] = true;
+            }
+            candidates[b' ' as usize] = true;
+        }
+
+        let doc_quotes = language.doc_quotes();
+        mark_pairs(&mut candidates, doc_quotes);
+        mark_pairs(&mut candidates, language.verbatim_quotes());
+        mark_pairs(&mut candidates, language.quotes());
+        mark_pairs(&mut candidates, language.multi_line_comments());
+        mark_pairs(&mut candidates, language.nested_comments());
+        for comment in language.line_comments() {
+            mark_first_byte(&mut candidates, comment);
+        }
+        for syntax in language.important_syntax() {
+            mark_first_byte(&mut candidates, syntax);
+        }
+        // The embedding regexes for a language can only begin at a byte that
+        // belongs to that family; include those so the scanner never skips
+        // over the start of an embedded block.
+        match language {
+            LanguageType::Markdown | LanguageType::UnrealDeveloperMarkdown => {
+                candidates[b'`' as usize] = true;
+            }
+            LanguageType::Rust => {
+                candidates[b'/' as usize] = true;
+            }
+            LanguageType::LinguaFranca => {
+                candidates[b'{' as usize] = true;
+            }
+            LanguageType::Html
+            | LanguageType::RubyHtml
+            | LanguageType::Svelte
+            | LanguageType::Vue
+            | LanguageType::GlimmerJs
+            | LanguageType::GlimmerTs => {
+                candidates[b'<' as usize] = true;
+            }
+            _ => {}
+        }
+
         Self {
             language,
             allows_nested: language.allows_nested(),
-            doc_quotes: language.doc_quotes(),
+            doc_quotes,
+            important_syntax: init_corasick(language.important_syntax()),
             is_fortran: language.is_fortran(),
             is_literate: language.is_literate(),
-            important_syntax: init_corasick(language.important_syntax()),
             any_comments: language.any_comments(),
             line_comments: language.line_comments(),
             multi_line_comments: language.multi_line_comments(),
@@ -118,6 +182,7 @@ impl SharedMatchers {
             nested_comments: language.nested_comments(),
             string_literals: language.quotes(),
             verbatim_string_literals: language.verbatim_quotes(),
+            candidates,
         }
     }
 }
@@ -167,13 +232,12 @@ impl SyntaxCounter {
     pub(crate) fn parse_line_comment(&self, window: &[u8]) -> bool {
         if self.quote.is_some() || !self.stack.is_empty() {
             false
-        } else if let Some(comment) = self
+        } else if self
             .shared
             .line_comments
             .iter()
-            .find(|c| window.starts_with(c.as_bytes()))
+            .any(|c| window.starts_with(c.as_bytes()))
         {
-            trace!("Start {:?}", comment);
             true
         } else {
             false
@@ -221,29 +285,43 @@ impl SyntaxCounter {
         lines: &[u8],
         start: usize,
         end: usize,
+        last_content: Option<usize>,
         config: &Config,
     ) -> AnalysisReport {
         let mut ended_with_comments = false;
         let mut skip = 0;
-        macro_rules! skip {
-            ($skip:expr) => {{
-                skip = $skip - 1;
-            }};
-        }
 
         let regex_cache = RegexCache::build(self.shared.language, lines, start, end);
 
-        for i in start..end {
+        let mut i = start;
+        while i < end {
             if skip != 0 {
                 skip -= 1;
+                i += 1;
                 continue;
             }
 
-            let window = &lines[i..];
-
-            if window.trim().is_empty() {
-                break;
+            match last_content {
+                Some(last) if i <= last => {}
+                _ => break,
             }
+
+            // Every check below begins by comparing the bytes at `i` with a
+            // marker. Locations whose byte can't begin any marker cannot
+            // change state, so jump straight to the next possible one.
+            let next = lines[i..]
+                .iter()
+                .position(|&c| self.shared.candidates[c as usize]);
+            match next {
+                None => break,
+                Some(0) => {}
+                Some(p) => {
+                    i += p;
+                    continue;
+                }
+            }
+
+            let window = &lines[i..];
 
             ended_with_comments = false;
             let is_end_of_quote_or_multi_line = self
@@ -252,9 +330,10 @@ impl SyntaxCounter {
 
             if let Some(skip_amount) = is_end_of_quote_or_multi_line {
                 ended_with_comments = true;
-                skip!(skip_amount);
+                i += skip_amount;
                 continue;
             } else if self.quote.is_some() {
+                i += 1;
                 continue;
             }
 
@@ -267,7 +346,7 @@ impl SyntaxCounter {
                 .or_else(|| self.parse_multi_line_comment(window));
 
             if let Some(skip_amount) = is_quote_or_multi_line {
-                skip!(skip_amount);
+                i += skip_amount;
                 continue;
             }
 
@@ -275,6 +354,8 @@ impl SyntaxCounter {
                 ended_with_comments = true;
                 break;
             }
+
+            i += 1;
         }
 
         AnalysisReport::Normal(ended_with_comments)
@@ -340,12 +421,12 @@ impl SyntaxCounter {
             } else {
                 false
             }
-        } else if self
-            .shared
-            .doc_quotes
-            .iter()
-            .any(|(_, e)| line.contains_slice(e.as_bytes()))
-            && started_in_comments
+        } else if started_in_comments
+            && self
+                .shared
+                .doc_quotes
+                .iter()
+                .any(|(_, e)| line.contains_slice(e.as_bytes()))
         {
             true
         } else if (whole_line_is_comment)() {
@@ -603,7 +684,7 @@ impl SyntaxCounter {
     #[inline]
     pub(crate) fn parse_end_of_quote(&mut self, window: &[u8]) -> Option<usize> {
         #[allow(clippy::if_same_then_else)]
-        if self._is_string_mode() && window.starts_with(self.quote?.as_bytes()) {
+        if self.quote.is_some() && window.starts_with(self.quote.unwrap().as_bytes()) {
             let quote = self.quote.take().unwrap();
             trace!("End {:?}", quote);
             Some(quote.len())

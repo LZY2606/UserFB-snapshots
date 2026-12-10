@@ -1,0 +1,10 @@
+/Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/humantime/4f6393b56e4942cf/out/humantime-4f6393b56e4942cf.d: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/humantime-2.1.0/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/humantime-2.1.0/src/duration.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/humantime-2.1.0/src/wrapper.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/humantime-2.1.0/src/date.rs
+
+/Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/humantime/4f6393b56e4942cf/out/libhumantime-4f6393b56e4942cf.rlib: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/humantime-2.1.0/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/humantime-2.1.0/src/duration.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/humantime-2.1.0/src/wrapper.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/humantime-2.1.0/src/date.rs
+
+/Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/humantime/4f6393b56e4942cf/out/libhumantime-4f6393b56e4942cf.rmeta: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/humantime-2.1.0/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/humantime-2.1.0/src/duration.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/humantime-2.1.0/src/wrapper.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/humantime-2.1.0/src/date.rs
+
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/humantime-2.1.0/src/lib.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/humantime-2.1.0/src/duration.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/humantime-2.1.0/src/wrapper.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/humantime-2.1.0/src/date.rs:

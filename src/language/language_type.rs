@@ -11,7 +11,10 @@ use crate::{
     config::Config,
     language::syntax::{FileContext, LanguageContext, SyntaxCounter},
     stats::{CodeStats, Report},
-    utils::{ext::SliceExt, fs as fsutils},
+    utils::{
+        ext::{AsciiExt, SliceExt},
+        fs as fsutils,
+    },
 };
 
 use encoding_rs_io::DecodeReaderBytesBuilder;
@@ -99,29 +102,28 @@ impl LanguageType {
                 "Using Simple Parse on {:?}",
                 String::from_utf8_lossy(skippable_text)
             );
-            let parse_lines = move || self.parse_lines(config, rest, CodeStats::new(), syntax);
-            let simple_parse = move || {
-                LineIter::new(b'\n', skippable_text)
-                    .par_bridge()
-                    .map(|line| {
-                        // FORTRAN has a rule where it only counts as a comment if it's the
-                        // first character in the column, so removing starting whitespace
-                        // could cause a miscount.
-                        let line = if is_fortran { line } else { line.trim() };
-                        if line.trim().is_empty() {
-                            (1, 0, 0)
-                        } else if is_literate
-                            || comments.iter().any(|c| line.starts_with(c.as_bytes()))
-                        {
-                            (0, 0, 1)
-                        } else {
-                            (0, 1, 0)
-                        }
-                    })
-                    .reduce(|| (0, 0, 0), |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2))
-            };
-
-            let (mut stats, (blanks, code, comments)) = rayon::join(parse_lines, simple_parse);
+            // The files tokei is typically run over are small; spawning a
+            // rayon task per file (and bridging a line iterator into the pool)
+            // costs far more than the scan of the skipped prefix. Do both
+            // halves on the calling thread.
+            let mut stats = self.parse_lines(config, rest, CodeStats::new(), syntax);
+            let (blanks, code, comments) = LineIter::new(b'\n', skippable_text)
+                .map(|line| {
+                    // FORTRAN has a rule where it only counts as a comment if it's the
+                    // first character in the column, so removing starting whitespace
+                    // could cause a miscount.
+                    let line = if is_fortran { line } else { line.trim() };
+                    if line.trim().is_empty() {
+                        (1, 0, 0)
+                    } else if is_literate
+                        || comments.iter().any(|c| line.starts_with(c.as_bytes()))
+                    {
+                        (0, 0, 1)
+                    } else {
+                        (0, 1, 0)
+                    }
+                })
+                .fold((0, 0, 0), |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2));
 
             stats.blanks += blanks;
             stats.code += code;
@@ -141,6 +143,13 @@ impl LanguageType {
         mut syntax: SyntaxCounter,
     ) -> CodeStats {
         let mut stepper = LineStep::new(b'\n', 0, lines.len());
+
+        // `perform_multi_line_analysis` stops at the first position with no
+        // non-whitespace byte after it. That is the same for every line of the
+        // input, so locate it once instead of rescanning each line's tail.
+        let last_content = lines
+            .iter()
+            .rposition(|&c| !c.is_whitespace());
 
         while let Some((start, end)) = stepper.next(lines) {
             let line = &lines[start..end];
@@ -163,7 +172,7 @@ impl LanguageType {
                     && syntax.quote.is_some()
                     && syntax.quote_is_doc_quote);
             let ended_with_comments =
-                match syntax.perform_multi_line_analysis(lines, start, end, config) {
+                match syntax.perform_multi_line_analysis(lines, start, end, last_content, config) {
                     crate::language::syntax::AnalysisReport::Normal(end) => end,
                     crate::language::syntax::AnalysisReport::ChildLanguage(FileContext {
                         language,

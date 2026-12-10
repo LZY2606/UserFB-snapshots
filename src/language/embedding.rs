@@ -162,15 +162,27 @@ impl<'a> RegexCache<'a> {
     /// for the given language. Any `Capture` values eventually recovered will use the same
     /// zero for their start as the given `start` argument.
     pub(crate) fn build(lang: LanguageType, lines: &'a [u8], start: usize, end: usize) -> Self {
+        // The embedding regexes all need a specific byte in the line; running
+        // them on lines that lack it can never produce a match, so skip the
+        // regex engines entirely for the common case.
+        let line = &lines[start..end];
         let inner = match lang {
             LanguageType::Markdown | LanguageType::UnrealDeveloperMarkdown => {
-                SimpleCapture::make_capture(&STARTING_MARKDOWN_REGEX, lines, start, end)
-                    .map(RegexFamily::Markdown)
+                if line.contains(&b'`') {
+                    SimpleCapture::make_capture(&STARTING_MARKDOWN_REGEX, lines, start, end)
+                        .map(RegexFamily::Markdown)
+                } else {
+                    None
+                }
             }
             LanguageType::Rust => Some(RegexFamily::Rust),
             LanguageType::LinguaFranca => {
-                SimpleCapture::make_capture(&STARTING_LF_BLOCK_REGEX, lines, start, end)
-                    .map(RegexFamily::LinguaFranca)
+                if line.contains(&b'{') {
+                    SimpleCapture::make_capture(&STARTING_LF_BLOCK_REGEX, lines, start, end)
+                        .map(RegexFamily::LinguaFranca)
+                } else {
+                    None
+                }
             }
             LanguageType::Html
             | LanguageType::RubyHtml
@@ -178,6 +190,9 @@ impl<'a> RegexCache<'a> {
             | LanguageType::Vue
             | LanguageType::GlimmerJs
             | LanguageType::GlimmerTs => {
+                if !line.contains(&b'<') {
+                    return Self { inner: None };
+                }
                 let html = HtmlLike {
                     start_script: save_captures(&START_SCRIPT, lines, start, end),
                     start_style: save_captures(&START_STYLE, lines, start, end),

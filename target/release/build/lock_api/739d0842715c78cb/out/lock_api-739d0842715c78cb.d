@@ -1,0 +1,10 @@
+/Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/lock_api/739d0842715c78cb/out/lock_api-739d0842715c78cb.d: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/lock_api-0.4.12/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/lock_api-0.4.12/src/mutex.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/lock_api-0.4.12/src/remutex.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/lock_api-0.4.12/src/rwlock.rs
+
+/Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/lock_api/739d0842715c78cb/out/liblock_api-739d0842715c78cb.rlib: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/lock_api-0.4.12/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/lock_api-0.4.12/src/mutex.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/lock_api-0.4.12/src/remutex.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/lock_api-0.4.12/src/rwlock.rs
+
+/Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/lock_api/739d0842715c78cb/out/liblock_api-739d0842715c78cb.rmeta: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/lock_api-0.4.12/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/lock_api-0.4.12/src/mutex.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/lock_api-0.4.12/src/remutex.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/lock_api-0.4.12/src/rwlock.rs
+
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/lock_api-0.4.12/src/lib.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/lock_api-0.4.12/src/mutex.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/lock_api-0.4.12/src/remutex.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/lock_api-0.4.12/src/rwlock.rs:

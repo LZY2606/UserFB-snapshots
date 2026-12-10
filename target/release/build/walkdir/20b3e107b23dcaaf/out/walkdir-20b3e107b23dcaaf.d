@@ -1,0 +1,10 @@
+/Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/walkdir/20b3e107b23dcaaf/out/walkdir-20b3e107b23dcaaf.d: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/walkdir-2.5.0/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/walkdir-2.5.0/src/dent.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/walkdir-2.5.0/src/error.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/walkdir-2.5.0/src/util.rs
+
+/Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/walkdir/20b3e107b23dcaaf/out/libwalkdir-20b3e107b23dcaaf.rlib: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/walkdir-2.5.0/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/walkdir-2.5.0/src/dent.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/walkdir-2.5.0/src/error.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/walkdir-2.5.0/src/util.rs
+
+/Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/walkdir/20b3e107b23dcaaf/out/libwalkdir-20b3e107b23dcaaf.rmeta: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/walkdir-2.5.0/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/walkdir-2.5.0/src/dent.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/walkdir-2.5.0/src/error.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/walkdir-2.5.0/src/util.rs
+
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/walkdir-2.5.0/src/lib.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/walkdir-2.5.0/src/dent.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/walkdir-2.5.0/src/error.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/walkdir-2.5.0/src/util.rs:

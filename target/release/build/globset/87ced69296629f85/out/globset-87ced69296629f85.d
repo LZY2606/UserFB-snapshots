@@ -1,0 +1,10 @@
+/Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/globset/87ced69296629f85/out/globset-87ced69296629f85.d: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/globset-0.4.14/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/globset-0.4.14/src/fnv.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/globset-0.4.14/src/glob.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/globset-0.4.14/src/pathutil.rs
+
+/Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/globset/87ced69296629f85/out/libglobset-87ced69296629f85.rlib: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/globset-0.4.14/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/globset-0.4.14/src/fnv.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/globset-0.4.14/src/glob.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/globset-0.4.14/src/pathutil.rs
+
+/Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/globset/87ced69296629f85/out/libglobset-87ced69296629f85.rmeta: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/globset-0.4.14/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/globset-0.4.14/src/fnv.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/globset-0.4.14/src/glob.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/globset-0.4.14/src/pathutil.rs
+
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/globset-0.4.14/src/lib.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/globset-0.4.14/src/fnv.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/globset-0.4.14/src/glob.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/globset-0.4.14/src/pathutil.rs:

@@ -1,0 +1,6 @@
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-cHy0dSIA' (errno=Operation not permitted)
+cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-mrSv25pQ' (errno=Operation not permitted)
+src/smoke.c:4:10: warning: cast to smaller integer type 'int' from 'uLong (*)(uLong, const Bytef *, uInt)' (aka 'unsigned long (*)(unsigned long, const unsigned char *, unsigned int)') [-Wpointer-to-int-cast]
+    4 |   return (int) adler32;
+      |          ^~~~~~~~~~~~~
+1 warning generated.

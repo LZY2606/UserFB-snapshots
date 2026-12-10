@@ -1,0 +1,803 @@
+cargo:rerun-if-env-changed=LIBGIT2_NO_VENDOR
+cargo:rerun-if-env-changed=LIBGIT2_NO_PKG_CONFIG
+cargo:rerun-if-env-changed=PKG_CONFIG_aarch64-apple-darwin
+cargo:rerun-if-env-changed=PKG_CONFIG_aarch64_apple_darwin
+cargo:rerun-if-env-changed=HOST_PKG_CONFIG
+cargo:rerun-if-env-changed=PKG_CONFIG
+cargo:rerun-if-env-changed=LIBGIT2_STATIC
+cargo:rerun-if-env-changed=LIBGIT2_DYNAMIC
+cargo:rerun-if-env-changed=PKG_CONFIG_ALL_STATIC
+cargo:rerun-if-env-changed=PKG_CONFIG_ALL_DYNAMIC
+cargo:rerun-if-env-changed=PKG_CONFIG_PATH_aarch64-apple-darwin
+cargo:rerun-if-env-changed=PKG_CONFIG_PATH_aarch64_apple_darwin
+cargo:rerun-if-env-changed=HOST_PKG_CONFIG_PATH
+cargo:rerun-if-env-changed=PKG_CONFIG_PATH
+cargo:rerun-if-env-changed=PKG_CONFIG_LIBDIR_aarch64-apple-darwin
+cargo:rerun-if-env-changed=PKG_CONFIG_LIBDIR_aarch64_apple_darwin
+cargo:rerun-if-env-changed=HOST_PKG_CONFIG_LIBDIR
+cargo:rerun-if-env-changed=PKG_CONFIG_LIBDIR
+cargo:rerun-if-env-changed=PKG_CONFIG_SYSROOT_DIR_aarch64-apple-darwin
+cargo:rerun-if-env-changed=PKG_CONFIG_SYSROOT_DIR_aarch64_apple_darwin
+cargo:rerun-if-env-changed=HOST_PKG_CONFIG_SYSROOT_DIR
+cargo:rerun-if-env-changed=PKG_CONFIG_SYSROOT_DIR
+cargo:warning=failed to probe system libgit2: 
+pkg-config exited with status code 1
+> PKG_CONFIG_ALLOW_SYSTEM_LIBS=1 PKG_CONFIG_ALLOW_SYSTEM_CFLAGS=1 pkg-config --libs --cflags libgit2 libgit2 >= 1.8.1 libgit2 < 1.9.0
+
+The system library `libgit2` required by crate `libgit2-sys` was not found.
+The file `libgit2.pc` needs to be installed and the PKG_CONFIG_PATH environment variable must contain its parent directory.
+The PKG_CONFIG_PATH environment variable is not set.
+
+HINT: if you have installed the library, try setting PKG_CONFIG_PATH to the directory containing `libgit2.pc`.
+
+cargo:rustc-cfg=libgit2_vendored
+libgit2/include/git2.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2.h
+libgit2/include/git2/signature.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/signature.h
+libgit2/include/git2/oid.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/oid.h
+libgit2/include/git2/index.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/index.h
+libgit2/include/git2/email.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/email.h
+libgit2/include/git2/ignore.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/ignore.h
+libgit2/include/git2/attr.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/attr.h
+libgit2/include/git2/blame.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/blame.h
+libgit2/include/git2/oidarray.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/oidarray.h
+libgit2/include/git2/pack.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/pack.h
+libgit2/include/git2/revert.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/revert.h
+libgit2/include/git2/version.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/version.h
+libgit2/include/git2/odb.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/odb.h
+libgit2/include/git2/status.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/status.h
+libgit2/include/git2/net.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/net.h
+libgit2/include/git2/tag.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/tag.h
+libgit2/include/git2/annotated_commit.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/annotated_commit.h
+libgit2/include/git2/config.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/config.h
+libgit2/include/git2/branch.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/branch.h
+libgit2/include/git2/types.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/types.h
+libgit2/include/git2/repository.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/repository.h
+libgit2/include/git2/clone.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/clone.h
+libgit2/include/git2/global.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/global.h
+libgit2/include/git2/blob.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/blob.h
+libgit2/include/git2/cherrypick.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/cherrypick.h
+libgit2/include/git2/mailmap.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/mailmap.h
+libgit2/include/git2/submodule.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/submodule.h
+libgit2/include/git2/errors.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/errors.h
+libgit2/include/git2/message.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/message.h
+libgit2/include/git2/merge.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/merge.h
+libgit2/include/git2/pathspec.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/pathspec.h
+libgit2/include/git2/tree.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/tree.h
+libgit2/include/git2/odb_backend.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/odb_backend.h
+libgit2/include/git2/graph.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/graph.h
+libgit2/include/git2/describe.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/describe.h
+libgit2/include/git2/rebase.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/rebase.h
+libgit2/include/git2/worktree.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/worktree.h
+libgit2/include/git2/stash.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/stash.h
+libgit2/include/git2/remote.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/remote.h
+libgit2/include/git2/strarray.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/strarray.h
+libgit2/include/git2/reflog.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/reflog.h
+libgit2/include/git2/cred_helpers.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/cred_helpers.h
+libgit2/include/git2/buffer.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/buffer.h
+libgit2/include/git2/diff.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/diff.h
+libgit2/include/git2/sys/index.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/index.h
+libgit2/include/git2/sys/email.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/email.h
+libgit2/include/git2/sys/config.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/config.h
+libgit2/include/git2/sys/path.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/path.h
+libgit2/include/git2/sys/repository.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/repository.h
+libgit2/include/git2/sys/openssl.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/openssl.h
+libgit2/include/git2/sys/midx.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/midx.h
+libgit2/include/git2/sys/cred.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/cred.h
+libgit2/include/git2/sys/errors.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/errors.h
+libgit2/include/git2/sys/merge.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/merge.h
+libgit2/include/git2/sys/stream.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/stream.h
+libgit2/include/git2/sys/odb_backend.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/odb_backend.h
+libgit2/include/git2/sys/remote.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/remote.h
+libgit2/include/git2/sys/reflog.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/reflog.h
+libgit2/include/git2/sys/diff.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/diff.h
+libgit2/include/git2/sys/commit_graph.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/commit_graph.h
+libgit2/include/git2/sys/transport.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/transport.h
+libgit2/include/git2/sys/hashsig.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/hashsig.h
+libgit2/include/git2/sys/credential.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/credential.h
+libgit2/include/git2/sys/refs.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/refs.h
+libgit2/include/git2/sys/filter.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/filter.h
+libgit2/include/git2/sys/alloc.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/alloc.h
+libgit2/include/git2/sys/mempack.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/mempack.h
+libgit2/include/git2/sys/commit.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/commit.h
+libgit2/include/git2/sys/refdb_backend.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/sys/refdb_backend.h
+libgit2/include/git2/trace.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/trace.h
+libgit2/include/git2/common.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/common.h
+libgit2/include/git2/proxy.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/proxy.h
+libgit2/include/git2/indexer.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/indexer.h
+libgit2/include/git2/refspec.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/refspec.h
+libgit2/include/git2/notes.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/notes.h
+libgit2/include/git2/cert.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/cert.h
+libgit2/include/git2/deprecated.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/deprecated.h
+libgit2/include/git2/transport.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/transport.h
+libgit2/include/git2/revwalk.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/revwalk.h
+libgit2/include/git2/patch.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/patch.h
+libgit2/include/git2/object.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/object.h
+libgit2/include/git2/checkout.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/checkout.h
+libgit2/include/git2/apply.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/apply.h
+libgit2/include/git2/revparse.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/revparse.h
+libgit2/include/git2/credential_helpers.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/credential_helpers.h
+libgit2/include/git2/credential.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/credential.h
+libgit2/include/git2/refs.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/refs.h
+libgit2/include/git2/reset.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/reset.h
+libgit2/include/git2/filter.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/filter.h
+libgit2/include/git2/transaction.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/transaction.h
+libgit2/include/git2/experimental.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/experimental.h
+libgit2/include/git2/stdint.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/stdint.h
+libgit2/include/git2/commit.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/commit.h
+libgit2/include/git2/refdb.h => /Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/include/git2/refdb.h
+TARGET = Some(aarch64-apple-darwin)
+OPT_LEVEL = Some(3)
+HOST = Some(aarch64-apple-darwin)
+cargo:rerun-if-env-changed=CC_aarch64-apple-darwin
+CC_aarch64-apple-darwin = None
+cargo:rerun-if-env-changed=CC_aarch64_apple_darwin
+CC_aarch64_apple_darwin = None
+cargo:rerun-if-env-changed=HOST_CC
+HOST_CC = None
+cargo:rerun-if-env-changed=CC
+CC = None
+cargo:rerun-if-env-changed=CC_ENABLE_DEBUG_OUTPUT
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-tuA2zlSj' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-u8PLqzbH' (errno=Operation not permitted)
+RUSTC_WRAPPER = None
+cargo:rerun-if-env-changed=CRATE_CC_NO_DEFAULTS
+CRATE_CC_NO_DEFAULTS = None
+DEBUG = Some(false)
+cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET
+MACOSX_DEPLOYMENT_TARGET = None
+cargo:warning=2026-12-10 12:24:23.915 xcodebuild[78591:4797688]  DVTFilePathFSEvents: Failed to start fs event stream.
+cargo:warning=xcrun: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-0C1hVWfc' (errno=Operation not permitted)
+cargo:warning=2026-12-10 12:24:24.276 xcodebuild[78603:4797699]  DVTFilePathFSEvents: Failed to start fs event stream.
+cargo:warning=xcrun: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-87NsmJvP' (errno=Operation not permitted)
+cargo:warning=2026-12-10 12:24:24.625 xcodebuild[78606:4797761]  DVTFilePathFSEvents: Failed to start fs event stream.
+cargo:warning=xcrun: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-6QF3LWk1' (errno=Operation not permitted)
+cargo:warning=xcrun: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-zMV8anx8' (errno=Operation not permitted)
+cargo:warning=2026-12-10 12:24:24.989 xcodebuild[78608:4797768]  DVTFilePathFSEvents: Failed to start fs event stream.
+cargo:warning=xcrun: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-4Ph473PF' (errno=Operation not permitted)
+cargo:rerun-if-env-changed=CFLAGS_aarch64-apple-darwin
+CFLAGS_aarch64-apple-darwin = None
+cargo:rerun-if-env-changed=CFLAGS_aarch64_apple_darwin
+CFLAGS_aarch64_apple_darwin = None
+cargo:rerun-if-env-changed=HOST_CFLAGS
+HOST_CFLAGS = None
+cargo:rerun-if-env-changed=CFLAGS
+CFLAGS = None
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Dqybj07d' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-JQDVJz4d' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-q6TpIbCi' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-7eaeGZkG' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-QN0K8ta4' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-QgZ6rTCV' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Ej2E0il9' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-aF5xTxnB' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Wrd3Vrjl' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-RmiAcSaV' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-4oqw4VIa' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-SGX96EOv' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-3kM0x9zz' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Cm3D9u3W' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-syuAujNB' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-TgL3ZrmB' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Zv7kHwHQ' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-VPTfzpTt' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-u0vhm45B' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-PpG2Tj09' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-QfQRKRxW' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-IkNQcvIM' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-zkBVfqnD' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-okfQ7keI' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-hl9V9aZL' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-JlaHi7OX' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-MWOEDMhg' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-U8bhkF1J' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-bkRTmoqG' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-pkBOR6zl' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-PfYP1LTp' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-hqjiTV87' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Dj6umNBy' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-WZPZx4FF' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-WtfafyBe' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-sqJupMUo' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-N7oemtZ1' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-yOveAZNR' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-4FQgvOwj' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-29mWA9SD' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ycu3bC18' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Nr6seiR5' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ghDJjw6s' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-thF1HVNN' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ToB03JgT' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-8CCk5hjD' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-sHpzu75D' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-bRRMDW9w' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ekxKCK9a' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-r0BSYk11' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-LI3pv5lQ' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Uaa05tKa' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-4gLSYPXq' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-J1cfp0Uj' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-W0IpkEno' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Kv1HwKto' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-h4DaRTLE' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-nycXPWCo' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-jwn5V2u2' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Uj6twWK4' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-rdJ0pAB4' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-A0ee3CR7' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-9CDHBBPa' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-IApAa27Y' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-2zcDCiSe' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Lx3cqc4E' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-NSrAo4za' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-06J6ZC2n' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-KtQlVVj8' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-vsES8nGY' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-GPxkfOJm' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-UuQUT8Qe' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-8xwxJTlr' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-PApvvV5z' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-eI3M8lXf' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-XapA4jeW' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-WZSChGAO' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-jwXdmyD8' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-owx15O0z' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-kurfI7hm' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ypfq8SiK' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-kmGxDDCy' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-nP38jfYp' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-HpFey65u' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-oxqBGQzM' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-bqPieSxY' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-xd1TxPsr' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-wXtcCiXf' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-83QwEUR5' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-tZYMekmb' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-DwCIszhi' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-7YuZ7H86' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-UgSKI0TM' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-c7GX7qNs' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-pcVhupAo' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-XbUn27NP' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-C7OFvLLD' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-pLO1odoF' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-e0zgE4aS' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-AjaS9Fxc' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ouLgub78' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-d25RTgZZ' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-a7Of1gSx' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-7GYLK2dH' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-D2VRiR5V' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-m7tKDqtd' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-1zTP3d8r' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-78oru11u' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-h3DSs2Bp' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-QGQ1pJym' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Db5MW4R9' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-MmvgkRgM' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-2HgMFrmG' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-T0Z0i1kH' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-IOjNslE9' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-2RDqc3Lr' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-WYc1lIU2' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-XYemOB7U' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-hBZwYlSa' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-B2hYmXPL' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-s3DrpqAZ' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-KhxcvT1A' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-u3SbyonW' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-79COWv37' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-feZAivCe' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-By3txZVN' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-c8eM2F4s' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-fE0bNGrs' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-dd9p8gC9' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-DqmtHA0k' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-alzMc1KC' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-eEwUEXe8' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-a089QtPk' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Gj7KrVcf' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-WpdvEAYR' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-2wl1QI3B' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-YfjmSvZH' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-rED0c1oJ' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Lva6HhEa' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-3uJJQXuU' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-vpqZMw6C' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-MI1rE06x' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-HSSyb4Jd' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-pe6fMPzN' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-L0JzEFK0' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-y6eccQHV' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-bMCpDY3y' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-laOwoi8b' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Hd6p26V5' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-WdoLm7TS' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-PkLQkn7o' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-6TIeweIB' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-m0jucfE5' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-kVD9DCQa' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-0ZK5bFOP' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-bCE43yuf' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-lQdGbnrx' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-idgVjXEL' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-8Uyyv7VX' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-c32i7dv8' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-uTOLKTls' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-d7tJ2VlA' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-LlgL3p2q' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-cTp8Rp20' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-q68UEZRi' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-EjyjotAP' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-fBH506hi' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-4jSDLaNl' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ZKEBq0mG' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-EElECIAu' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-5Rcakyfk' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Owsxr4Rj' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-eMMDi6Rm' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-dVyJnflO' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-T94fLUSy' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-NdC1R7nG' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-gWrojJHT' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-hjPHTxOA' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-xBgCpcWN' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-dhsmN8yn' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-HFURxycs' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-mlKDvpCv' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-u7eITOu8' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-KYbL3mat' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-9wLAXYP6' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-dfhq6eNx' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-oPfw2uN1' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-gk61OsBW' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-PXOWdhiX' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-h2M1jpOt' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-NOqYJg6S' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-vCPJDIdb' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-zBinRrLi' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-JF6Ef4aU' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-gy8JEzYK' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-5gBbrCxc' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-iM3MrF0y' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-q7ZHSCRU' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-x1k4Zfi8' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-AFohUISt' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-mR5ccpWZ' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-o6GGIeIA' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-JIuRBYMn' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-osA2bjIc' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Aqck79Np' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-8I9dcCqr' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-wvO9uBQ3' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-rqfmlk4I' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-u55wHhRY' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-aoIk316O' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-RgiZWU2F' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-A6Ti2ol7' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Ik8ajKhf' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-vuPtc9U3' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-xCB6lm3B' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-4AcsokS1' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-o4oDJZSM' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-bKhl1vZ2' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Q368ZGwy' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-vnNJm7AC' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-HRurhA4V' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-VN5XD6b8' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-an4gF31N' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-oerzV0xi' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-vVB7EcA2' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Sjb6zX0G' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-GRbpwQoF' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-s80MedqW' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-yMDplZ9r' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-lq6ZNCpj' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-0G5Mreqy' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-b8rNPxcO' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-SlQ22TUu' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-OHhCzFRT' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-zFZffpCK' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-BKXdFRnG' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-f2QZ5tuf' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qxCuJuBb' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-yM1vh3ge' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-FMu15uPn' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-UGfu40uy' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-LR4HKpym' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-WjqwtS0l' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-m4OfLrlm' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-OZAxjvK2' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-zZBPSBpt' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Oo4eYx8Y' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-3DVblpVY' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-f9SGBZiD' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-VIweZhZd' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-dVkiC4JS' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-WUp4bSRT' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ibUmVXUs' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-56l7Tz1U' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Yps52aEL' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-8iL77QuV' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-FooxGAeu' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-u4yUV4Xm' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-YlLTZrA7' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-q2WMcyTZ' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Sy0JAPtd' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ThaATCdx' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-agNf46gU' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-XEDU8P42' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ArjQYy6e' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-hfFyCePG' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-9EEutAL6' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-cPb1Z1we' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-V1CJyK0H' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-2mUxaVaG' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-6HUTo4OS' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-h0XCg6uC' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-1VxCXUpQ' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-TJwiNYMc' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-pzBgbULg' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-2PPnWYIt' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-DpmzQ7E2' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-pS88fNat' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-azEy6dmA' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-O0gIC4BJ' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-NmOKo6r1' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-bMrVSXQC' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ZQ10dR4H' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-UVwI6qjk' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-O4KxAvVC' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-9FviA6nP' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-3vtObQPz' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ZptJQ9gI' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-5vtPywZD' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-zoh7o1O2' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-4nXpPGQy' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-wgOXsDEW' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-2J5R8Pyx' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-uOzjbcgJ' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-BS06fP63' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-e3X7UnH3' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ztBafi0N' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ua0iZOkk' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-E6noJjuA' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-HZNWxdfN' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-5VrUJjuB' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Wt5caPKr' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qQ0ORPES' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-NZUTWEyI' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-UYSzCoRn' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-84rn9EUt' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-YTJU8KmW' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-EMMWGbeq' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-8co43J3T' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-uyFvAyNX' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-t4quv8Aj' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-pRZhGqVz' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-J0AXrFqA' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-lGElNZOE' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-VaT2jhZd' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Zd9o5rft' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-32GnYMnG' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Tl3jkDhP' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-wPQJvNrB' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qTH7dU0b' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-6YZb8PFr' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-mPPGv5Fh' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-gZsE7WMa' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-P4o1VUWl' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-HMcRPN4R' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-6IDNeP6w' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-UjgElK3U' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-IKPkPmhj' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-BpZOwPjD' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-YenaFj6i' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-BjTkCHfV' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-rKDSPBKh' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-WX9PO6X4' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-c82kRAp5' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-IIMvm0wv' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-E0UYz76i' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-E7J3Ru8S' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-BVrA0qJ9' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-DqN5cObd' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-omsdJo6O' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-f7oTgSCk' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-7CwM2qHI' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-jHfX8VAS' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-853PcPhx' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qJ9BNivj' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-bHLafc3H' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-bpytvoJO' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qvEsOYD4' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-brcbi4sV' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-oAsN6Ws6' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-vPfkYsUo' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-zrAh8b4u' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-isLsGqzg' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-dWJGv5tP' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-UOgRlwPj' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-PS4QhEjc' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-s2AVLcLv' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-aeriPWLT' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-TJa3KLTf' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-LfNMOO43' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-OkyxmlHM' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-d5zFByMh' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ksLevLSY' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-tUokf4DC' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-0PgLJAZl' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-eCbiwDmp' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ReK0ofa8' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qgY9hhJU' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-WEncAtmI' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-xu2lBBoT' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-TLnLwaYa' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-asA1fhEK' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-14JxwDmq' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-5mtfDN5O' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-mWn0PkvK' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-1Dd7iqQF' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Toa2nAOU' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-zXwdzgds' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-VIuLwRH8' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-wHurrn9F' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-0d0AEAmY' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-U62ImQXE' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Chx7xmt1' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-55RUpohD' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-LWzF7GG3' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-opA9jhsc' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-ecC3l2kQ' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-hC9ugICk' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-g63TWevO' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-XsJoVtOj' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-IG0KhgBA' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-TkeMxxPK' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-0xwJh3WS' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-icijWGNg' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Fgxj9227' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-6CN9XqpK' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-QYARNjGH' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-fhpfSQQx' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-4iJV0746' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qC3PG8A7' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-lQarUKhx' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-zTzVgetJ' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-YKXMxcXX' (errno=Operation not permitted)
+cargo:warning=cc: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-N9dCnlo0' (errno=Operation not permitted)
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+exit status: 0
+cargo:rerun-if-env-changed=AR_aarch64-apple-darwin
+AR_aarch64-apple-darwin = None
+cargo:rerun-if-env-changed=AR_aarch64_apple_darwin
+AR_aarch64_apple_darwin = None
+cargo:rerun-if-env-changed=HOST_AR
+HOST_AR = None
+cargo:rerun-if-env-changed=AR
+AR = None
+cargo:rerun-if-env-changed=ARFLAGS_aarch64-apple-darwin
+ARFLAGS_aarch64-apple-darwin = None
+cargo:rerun-if-env-changed=ARFLAGS_aarch64_apple_darwin
+ARFLAGS_aarch64_apple_darwin = None
+cargo:rerun-if-env-changed=HOST_ARFLAGS
+HOST_ARFLAGS = None
+cargo:rerun-if-env-changed=ARFLAGS
+ARFLAGS = None
+cargo:warning=ar: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-Nrhr1Nll' (errno=Operation not permitted)
+cargo:warning=ar: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-qc1N8D9Y' (errno=Operation not permitted)
+cargo:warning=ar: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-4mVbQoqC' (errno=Operation not permitted)
+cargo:warning=ar: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-By02XrWp' (errno=Operation not permitted)
+cargo:warning=ar: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-cuEidQK5' (errno=Operation not permitted)
+cargo:warning=ar: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-r85eSPUx' (errno=Operation not permitted)
+cargo:warning=ar: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-xE7BlxZ1' (errno=Operation not permitted)
+cargo:warning=ar: error: couldn't create cache file '/var/folders/k2/jtf6q13n6db9sx4x0cgn73_m0000gn/T/xcrun_db-1qNfSTOl' (errno=Operation not permitted)
+cargo:rustc-link-lib=static=git2
+cargo:rustc-link-search=native=/Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out/build
+cargo:root=/Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/libgit2-sys/5aaebd833015cea7/out
+cargo:rustc-link-lib=iconv
+cargo:rustc-link-lib=framework=Security
+cargo:rustc-link-lib=framework=CoreFoundation
+cargo:rerun-if-changed=libgit2/include
+cargo:rerun-if-changed=libgit2/src
+cargo:rerun-if-changed=libgit2/deps

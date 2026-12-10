@@ -1,0 +1,10 @@
+/Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/ppv-lite86/c5dfbbaf8f7acf8f/out/ppv_lite86-c5dfbbaf8f7acf8f.d: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.20/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.20/src/soft.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.20/src/types.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.20/src/generic.rs
+
+/Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/ppv-lite86/c5dfbbaf8f7acf8f/out/libppv_lite86-c5dfbbaf8f7acf8f.rlib: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.20/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.20/src/soft.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.20/src/types.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.20/src/generic.rs
+
+/Users/lzy/pro/UserFB/workspace/C01016/attempts/20261209T232938202758Z/repo/target/release/build/ppv-lite86/c5dfbbaf8f7acf8f/out/libppv_lite86-c5dfbbaf8f7acf8f.rmeta: /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.20/src/lib.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.20/src/soft.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.20/src/types.rs /tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.20/src/generic.rs
+
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.20/src/lib.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.20/src/soft.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.20/src/types.rs:
+/tmp/claude-501/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/ppv-lite86-0.2.20/src/generic.rs:
