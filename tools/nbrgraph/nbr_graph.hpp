@@ -52,6 +52,12 @@ class GraphBuilder
 
    private:
     Params p_;
+
+    // Query scratch reused across points and frames. Resized as needed and
+    // never touched per point, so the hot loop performs no heap allocation.
+    std::vector<uint32_t> knn_idx_;   //!< kNN result indices (capacity >= k+1)
+    std::vector<float>    knn_dist_;  //!< kNN squared distances (fallback path)
+    std::vector<float>    near_best_; //!< smallest in-radius squared dists (cap = max(max_nbrs, k))
 };
 
 }  // namespace nbrgraph
