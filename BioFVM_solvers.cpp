@@ -74,243 +74,191 @@ void diffusion_decay_solver__constant_coefficients_explicit_uniform_mesh( Microe
 }
 
 
+// ---------------------------------------------------------------------------
+//  Anisotropic implicit LOD solver with Thomas sweeps.
+//
+//  Each of the three directional sub-steps solves
+//      ( 1 - (dt/3) D d^2/dh^2 - (dt/3) lambda ) u = rhs
+//  along its own axis, with a zero-flux (Neumann) condition on the outer
+//  boundary and exact pinning of Dirichlet voxels.  dx, dy and dz may all
+//  differ, and any direction may have a single voxel (which reduces to decay).
+// ---------------------------------------------------------------------------
+
 void diffusion_decay_solver__constant_coefficients_LOD_3D( Microenvironment& M, double dt )
 {
 	if( M.mesh.Cartesian_mesh == false )
 	{
-		std::cout << "Error: This algorithm is written for Cartesian meshes. Try: other solvers!" << std::endl << std::endl; 
-	return; 
+		std::cout << "Error: This algorithm is written for Cartesian meshes. Try: other solvers!" << std::endl << std::endl;
+		return;
 	}
 
-	// define constants and pre-computed quantities 
-	
-	if( !M.diffusion_solver_setup_done )
+	static bool banner_printed = false;
+	if( !banner_printed )
 	{
-		std::cout << std::endl << "Using method " << __FUNCTION__ << " (implicit 3-D LOD with Thomas Algorithm) ... " 
-		<< std::endl << std::endl;  
-		
-		M.thomas_denomx.resize( M.mesh.x_coordinates.size() , M.zero );
-		M.thomas_cx.resize( M.mesh.x_coordinates.size() , M.zero );
-
-		M.thomas_denomy.resize( M.mesh.y_coordinates.size() , M.zero );
-		M.thomas_cy.resize( M.mesh.y_coordinates.size() , M.zero );
-		
-		M.thomas_denomz.resize( M.mesh.z_coordinates.size() , M.zero );
-		M.thomas_cz.resize( M.mesh.z_coordinates.size() , M.zero );
-
-		M.thomas_i_jump = 1; 
-		M.thomas_j_jump = M.mesh.x_coordinates.size(); 
-		M.thomas_k_jump = M.thomas_j_jump * M.mesh.y_coordinates.size(); 
-
-		// per-direction dt*D/dh^2 (dx, dy, dz may differ) 
-		M.thomas_constant1x = M.diffusion_coefficients; 
-		M.thomas_constant1x *= dt; 
-		M.thomas_constant1x /= M.mesh.dx; 
-		M.thomas_constant1x /= M.mesh.dx; 
-
-		M.thomas_constant1y = M.diffusion_coefficients; 
-		M.thomas_constant1y *= dt; 
-		M.thomas_constant1y /= M.mesh.dy; 
-		M.thomas_constant1y /= M.mesh.dy; 
-
-		M.thomas_constant1z = M.diffusion_coefficients; 
-		M.thomas_constant1z *= dt; 
-		M.thomas_constant1z /= M.mesh.dz; 
-		M.thomas_constant1z /= M.mesh.dz; 
-
-		M.thomas_neg_constant1x = M.thomas_constant1x; 
-		M.thomas_neg_constant1x *= -1.0; 
-		M.thomas_neg_constant1y = M.thomas_constant1y; 
-		M.thomas_neg_constant1y *= -1.0; 
-		M.thomas_neg_constant1z = M.thomas_constant1z; 
-		M.thomas_neg_constant1z *= -1.0; 
-
-		M.thomas_constant1 = M.thomas_constant1x; // dt*D/dx^2 
-		M.thomas_constant1a = M.thomas_neg_constant1x; // -dt*D/dx^2; 
-
-		M.thomas_constant2 =  M.decay_rates; // (1/3)* dt*lambda 
-		M.thomas_constant2 *= dt; 
-		M.thomas_constant2 /= 3.0; // for the LOD splitting of the source 
-
-		// Thomas solver coefficients, x 
-
-		M.thomas_constant3 = M.one; // 1 + 2*constant1 + constant2; 
-		M.thomas_constant3 += M.thomas_constant1x; 
-		M.thomas_constant3 += M.thomas_constant1x; 
-		M.thomas_constant3 += M.thomas_constant2; 
-		M.thomas_constant3a = M.one; // 1 + constant1 + constant2; 		
-		M.thomas_constant3a += M.thomas_constant1x; 
-		M.thomas_constant3a += M.thomas_constant2; 
-
-		M.thomas_cx.assign( M.mesh.x_coordinates.size() , M.thomas_neg_constant1x ); 
-		M.thomas_denomx.assign( M.mesh.x_coordinates.size()  , M.thomas_constant3 ); 
-		M.thomas_denomx[0] = M.thomas_constant3a; 
-		M.thomas_denomx[ M.mesh.x_coordinates.size()-1 ] = M.thomas_constant3a; 
-		if( M.mesh.x_coordinates.size() == 1 )
-		{ M.thomas_denomx[0] = M.one; M.thomas_denomx[0] += M.thomas_constant2; } 
-
-		M.thomas_cx[0] /= M.thomas_denomx[0]; 
-		for( int i=1 ; i <= M.mesh.x_coordinates.size()-1 ; i++ )
-		{ 
-			axpy( &M.thomas_denomx[i] , M.thomas_constant1x , M.thomas_cx[i-1] ); 
-			M.thomas_cx[i] /= M.thomas_denomx[i]; // the value at  size-1 is not actually used  
-		}
-
-		// Thomas solver coefficients, y 
-
-		M.thomas_constant3 = M.one; 
-		M.thomas_constant3 += M.thomas_constant1y; 
-		M.thomas_constant3 += M.thomas_constant1y; 
-		M.thomas_constant3 += M.thomas_constant2; 
-		M.thomas_constant3a = M.one; 
-		M.thomas_constant3a += M.thomas_constant1y; 
-		M.thomas_constant3a += M.thomas_constant2; 
-
-		M.thomas_cy.assign( M.mesh.y_coordinates.size() , M.thomas_neg_constant1y ); 
-		M.thomas_denomy.assign( M.mesh.y_coordinates.size()  , M.thomas_constant3 ); 
-		M.thomas_denomy[0] = M.thomas_constant3a; 
-		M.thomas_denomy[ M.mesh.y_coordinates.size()-1 ] = M.thomas_constant3a; 
-		if( M.mesh.y_coordinates.size() == 1 )
-		{ M.thomas_denomy[0] = M.one; M.thomas_denomy[0] += M.thomas_constant2; } 
-
-		M.thomas_cy[0] /= M.thomas_denomy[0]; 
-		for( int i=1 ; i <= M.mesh.y_coordinates.size()-1 ; i++ )
-		{ 
-			axpy( &M.thomas_denomy[i] , M.thomas_constant1y , M.thomas_cy[i-1] ); 
-			M.thomas_cy[i] /= M.thomas_denomy[i]; // the value at  size-1 is not actually used  
-		}
-
-		// Thomas solver coefficients, z 
-
-		M.thomas_constant3 = M.one; 
-		M.thomas_constant3 += M.thomas_constant1z; 
-		M.thomas_constant3 += M.thomas_constant1z; 
-		M.thomas_constant3 += M.thomas_constant2; 
-		M.thomas_constant3a = M.one; 
-		M.thomas_constant3a += M.thomas_constant1z; 
-		M.thomas_constant3a += M.thomas_constant2; 
-
-		M.thomas_cz.assign( M.mesh.z_coordinates.size() , M.thomas_neg_constant1z ); 
-		M.thomas_denomz.assign( M.mesh.z_coordinates.size()  , M.thomas_constant3 ); 
-		M.thomas_denomz[0] = M.thomas_constant3a; 
-		M.thomas_denomz[ M.mesh.z_coordinates.size()-1 ] = M.thomas_constant3a; 
-		if( M.mesh.z_coordinates.size() == 1 )
-		{ M.thomas_denomz[0] = M.one; M.thomas_denomz[0] += M.thomas_constant2; } 
-
-		M.thomas_cz[0] /= M.thomas_denomz[0]; 
-		for( int i=1 ; i <= M.mesh.z_coordinates.size()-1 ; i++ )
-		{ 
-			axpy( &M.thomas_denomz[i] , M.thomas_constant1z , M.thomas_cz[i-1] ); 
-			M.thomas_cz[i] /= M.thomas_denomz[i]; // the value at  size-1 is not actually used  
-		}	
-
-		M.diffusion_solver_setup_done = true; 
+		std::cout << std::endl << "Using method " << __FUNCTION__ << " (implicit 3-D LOD with Thomas Algorithm) ... "
+		<< std::endl << std::endl;
+		banner_printed = true;
 	}
 
-	// x-diffusion 
-	
-	M.apply_dirichlet_conditions();
-	#pragma omp parallel for 
-	for( int k=0; k < M.mesh.z_coordinates.size() ; k++ )
+	M.lod3d_precompute( dt );
+
+	const int nx = (int) M.mesh.x_coordinates.size();
+	const int ny = (int) M.mesh.y_coordinates.size();
+	const int nz = (int) M.mesh.z_coordinates.size();
+	const int ns = M.number_of_densities();
+	const int N  = (int) M.mesh.voxels.size();
+	const int plane = nx * ny;
+
+	std::vector<double>& W = M.lod3d_work;
+	double* const w = &W[0];
+
+	// gather the current state into the flat, voxel-major work buffer
 	{
-		for( int j=0; j < M.mesh.y_coordinates.size() ; j++ )
+		std::vector< std::vector<double> >& src = *M.p_density_vectors;
+		for( int n=0 ; n < N ; n++ )
 		{
-			// Thomas solver, x-direction
+			double* dst = w + (size_t) n * ns;
+			const std::vector<double>& in = src[n];
+			int c = (int) in.size();
+			if( c > ns ) { c = ns; }
+			for( int s=0 ; s < c ; s++ ) { dst[s] = in[s]; }
+			for( int s=c ; s < ns ; s++ ) { dst[s] = 0.0; }
+		}
+		// make sure the prescribed values are in place for the very first sweep
+		M.lod3d_apply_dirichlet();
+	}
 
-			// remaining part of forward elimination, using pre-computed quantities 
-			int n = M.voxel_index(0,j,k);
-			(*M.p_density_vectors)[n] /= M.thomas_denomx[0]; 
+	const double* ax = &M.lod3d_ax[0];
+	const double* ay = &M.lod3d_ay[0];
+	const double* az = &M.lod3d_az[0];
+	const double* dx_ = &M.lod3d_denomx[0];
+	const double* cx_ = &M.lod3d_cx[0];
+	const double* dy_ = &M.lod3d_denomy[0];
+	const double* cy_ = &M.lod3d_cy[0];
+	const double* dz_ = &M.lod3d_denomz[0];
+	const double* cz_ = &M.lod3d_cz[0];
 
-			for( int i=1; i < M.mesh.x_coordinates.size() ; i++ )
-			{
-				n = M.voxel_index(i,j,k); 
-				axpy( &(*M.p_density_vectors)[n] , M.thomas_constant1 , (*M.p_density_vectors)[n-M.thomas_i_jump] ); 
-				(*M.p_density_vectors)[n] /= M.thomas_denomx[i]; 
-			}
-
-			for( int i = M.mesh.x_coordinates.size()-2 ; i >= 0 ; i-- )
-			{
-				n = M.voxel_index(i,j,k); 
-				naxpy( &(*M.p_density_vectors)[n] , M.thomas_cx[i] , (*M.p_density_vectors)[n+M.thomas_i_jump] ); 
-			}
-
+	// ---- x sweep: per (k,j) line, contiguous, small enough for cache ----
+	#pragma omp parallel for schedule(static)
+	for( int kj=0 ; kj < nz*ny ; kj++ )
+	{
+		double* base = w + (size_t) kj * nx * ns; // (k*ny+j)*nx*ns
+		{
+			double* u = base;
+			for( int s=0 ; s < ns ; s++ ) { u[s] /= dx_[s]; }
+		}
+		for( int i=1 ; i < nx ; i++ )
+		{
+			double* u = base + (size_t) i * ns;
+			const double* p = u - ns;
+			const double* den = dx_ + (size_t) i * ns;
+			for( int s=0 ; s < ns ; s++ ) { u[s] = ( u[s] + ax[s]*p[s] ) / den[s]; }
+		}
+		for( int i=nx-2 ; i >= 0 ; i-- )
+		{
+			double* u = base + (size_t) i * ns;
+			const double* q = u + ns;
+			const double* cc = cx_ + (size_t) i * ns;
+			for( int s=0 ; s < ns ; s++ ) { u[s] -= cc[s]*q[s]; }
 		}
 	}
 
-	// y-diffusion 
+	M.lod3d_apply_dirichlet();
 
-	M.apply_dirichlet_conditions();
-	#pragma omp parallel for 
-	for( int k=0; k < M.mesh.z_coordinates.size() ; k++ )
+	// ---- y sweep: outer j (Thomas order), inner i.  The full (k,i) plane is
+	//      much larger than cache, and every j pass rewrites it, so walk a
+	//      cache-sized block of x at a time: each block stays resident while
+	//      all ny rows are visited.
 	{
-		for( int i=0; i < M.mesh.x_coordinates.size() ; i++ )
+		// aim for roughly 256 KB of working set per block
+		const long target = 256*1024;
+		int bx = (int) ( target / ( (long) ny * ns * (long) sizeof(double) ) );
+		if( bx < 1 ) { bx = 1; }
+		if( bx > nx ) { bx = nx; }
+		const int nbx = ( nx + bx - 1 ) / bx;
+
+		#pragma omp parallel for schedule(static)
+		for( int kb=0 ; kb < nz*nbx ; kb++ )
 		{
-   // Thomas solver, y-direction
+			int k = kb / nbx;
+			int ib = kb - k*nbx;
+			int i0 = ib * bx;
+			int i1 = i0 + bx; if( i1 > nx ) { i1 = nx; }
+			double* kplane = w + (size_t) k * plane * ns;
 
-	// remaining part of forward elimination, using pre-computed quantities 
+			for( int i=i0 ; i < i1 ; i++ )
+				for( int s=0 ; s < ns ; s++ ) { kplane[i*ns+s] /= dy_[s]; }
 
-	int n = M.voxel_index(i,0,k);
-	(*M.p_density_vectors)[n] /= M.thomas_denomy[0]; 
-
-	for( int j=1; j < M.mesh.y_coordinates.size() ; j++ )
-	{
-		n = M.voxel_index(i,j,k); 
-		axpy( &(*M.p_density_vectors)[n] , M.thomas_constant1 , (*M.p_density_vectors)[n-M.thomas_j_jump] ); 
-		(*M.p_density_vectors)[n] /= M.thomas_denomy[j]; 
+			for( int j=1 ; j < ny ; j++ )
+			{
+				double* u = kplane + (size_t) j * nx * ns;
+				const double* p = u - (size_t) nx * ns;
+				const double* den = dy_ + (size_t) j * ns;
+				for( int i=i0 ; i < i1 ; i++ )
+					for( int s=0 ; s < ns ; s++ )
+					{ u[i*ns+s] = ( u[i*ns+s] + ay[s]*p[i*ns+s] ) / den[s]; }
+			}
+			for( int j=ny-2 ; j >= 0 ; j-- )
+			{
+				double* u = kplane + (size_t) j * nx * ns;
+				const double* q = u + (size_t) nx * ns;
+				const double* cc = cy_ + (size_t) j * ns;
+				for( int i=i0 ; i < i1 ; i++ )
+					for( int s=0 ; s < ns ; s++ )
+					{ u[i*ns+s] -= cc[s]*q[i*ns+s]; }
+			}
+		}
 	}
 
-	// back substitution 
-	// n = voxel_index( mesh.x_coordinates.size()-2 ,j,k); 
+	M.lod3d_apply_dirichlet();
 
-	for( int j = M.mesh.y_coordinates.size()-2 ; j >= 0 ; j-- )
+	// ---- z sweep: outer k, inner full plane contiguous and parallel ----
+	for( int k=0 ; k < nz ; k++ )
 	{
-		n = M.voxel_index(i,j,k); 
-		naxpy( &(*M.p_density_vectors)[n] , M.thomas_cy[j] , (*M.p_density_vectors)[n+M.thomas_j_jump] ); 
+		double* u = w + (size_t) k * plane * ns;
+		const double* den = dz_ + (size_t) k * ns;
+		if( k == 0 )
+		{
+			#pragma omp parallel for schedule(static)
+			for( int m=0 ; m < plane ; m++ )
+				for( int s=0 ; s < ns ; s++ ) { u[m*ns+s] /= dz_[s]; }
+		}
+		else
+		{
+			const double* p = u - (size_t) plane * ns;
+			#pragma omp parallel for schedule(static)
+			for( int m=0 ; m < plane ; m++ )
+				for( int s=0 ; s < ns ; s++ )
+				{ u[m*ns+s] = ( u[m*ns+s] + az[s]*p[m*ns+s] ) / den[s]; }
+		}
+	}
+	for( int k=nz-2 ; k >= 0 ; k-- )
+	{
+		double* u = w + (size_t) k * plane * ns;
+		const double* q = u + (size_t) plane * ns;
+		const double* cc = cz_ + (size_t) k * ns;
+		#pragma omp parallel for schedule(static)
+		for( int m=0 ; m < plane ; m++ )
+			for( int s=0 ; s < ns ; s++ )
+			{ u[m*ns+s] -= cc[s]*q[m*ns+s]; }
 	}
 
-  }
- }
+	M.lod3d_apply_dirichlet();
 
- // z-diffusion (single-layer meshes have nothing to diffuse along z) 
-
-	if( M.mesh.z_coordinates.size() < 2 )
-	{ return; }
-
-	M.apply_dirichlet_conditions();
- #pragma omp parallel for 
- for( int j=0; j < M.mesh.y_coordinates.size() ; j++ )
- {
-	 
-  for( int i=0; i < M.mesh.x_coordinates.size() ; i++ )
-  {
-   // Thomas solver, y-direction
-
-	// remaining part of forward elimination, using pre-computed quantities 
-
-	int n = M.voxel_index(i,j,0);
-	(*M.p_density_vectors)[n] /= M.thomas_denomz[0]; 
-
-	// should be an empty loop if mesh.z_coordinates.size() < 2  
-	for( int k=1; k < M.mesh.z_coordinates.size() ; k++ )
+	// scatter back into the public density vectors
 	{
-		n = M.voxel_index(i,j,k); 
-		axpy( &(*M.p_density_vectors)[n] , M.thomas_constant1 , (*M.p_density_vectors)[n-M.thomas_k_jump] ); 
-		(*M.p_density_vectors)[n] /= M.thomas_denomz[k]; 
+		std::vector< std::vector<double> >& dst = *M.p_density_vectors;
+		for( int n=0 ; n < N ; n++ )
+		{
+			const double* srcp = w + (size_t) n * ns;
+			std::vector<double>& out = dst[n];
+			int c = (int) out.size();
+			if( c > ns ) { c = ns; }
+			for( int s=0 ; s < c ; s++ ) { out[s] = srcp[s]; }
+		}
 	}
 
-	// back substitution 
-
-	// should be an empty loop if mesh.z_coordinates.size() < 2 
-	for( int k = M.mesh.z_coordinates.size()-2 ; k >= 0 ; k-- )
-	{
-		n = M.voxel_index(i,j,k); 
-		naxpy( &(*M.p_density_vectors)[n] , M.thomas_cz[k] , (*M.p_density_vectors)[n+M.thomas_k_jump] ); 
-		// n -= i_jump; 
-	}
-  }
- }
-
- return; 
+	return;
 }
 
 void diffusion_decay_solver__constant_coefficients_LOD_2D( Microenvironment& M, double dt )

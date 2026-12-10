@@ -96,12 +96,53 @@ class Microenvironment
 	std::vector< std::vector<double> > thomas_cy;
 	std::vector< std::vector<double> > thomas_denomz;
 	std::vector< std::vector<double> > thomas_cz;
-	bool diffusion_solver_setup_done; 
-	
-	// on "resize density" type operations, need to extend all of these 
-	std::vector<int> dirichlet_indices; 
-	std::vector< std::vector<double> > dirichlet_value_vectors; 
-		
+	bool diffusion_solver_setup_done;
+
+	/*! Precomputed state for the anisotropic 3-D LOD solver.  These are kept
+	    separate from the legacy thomas_* members above so that the other
+	    solvers are unaffected. */
+	bool lod3d_setup_done;
+	int lod3d_nx;
+	int lod3d_ny;
+	int lod3d_nz;
+	int lod3d_ns;
+	double lod3d_dt;
+	double lod3d_dx;
+	double lod3d_dy;
+	double lod3d_dz;
+	std::vector<double> lod3d_D;
+	std::vector<double> lod3d_lambda;
+	std::vector<double> lod3d_ax;
+	std::vector<double> lod3d_ay;
+	std::vector<double> lod3d_az;
+	std::vector<double> lod3d_decay;
+	/*! Thomas factors, substrate-major: for direction q, entry [ i*ns + s ]
+	    is the elimination diagonal at node i for substrate s, and c holds the
+	    back-substitution coefficient ( c = -a / diag ). */
+	std::vector<double> lod3d_denomx;
+	std::vector<double> lod3d_cx;
+	std::vector<double> lod3d_denomy;
+	std::vector<double> lod3d_cy;
+	std::vector<double> lod3d_denomz;
+	std::vector<double> lod3d_cz;
+	/*! flat working buffer, voxel-major: entry [ n*ns + s ] */
+	std::vector<double> lod3d_work;
+
+	// on "resize density" type operations, need to extend all of these
+	std::vector<int> dirichlet_indices;
+	std::vector< std::vector<double> > dirichlet_value_vectors;
+	/*! slot of each voxel in the two vectors above; -1 if not Dirichlet.
+	    This makes the add/update/remove operations O(1) and bounds-safe. */
+	std::vector<int> dirichlet_slot;
+
+	/*! (re)build the LOD3D precomputed coefficients for the current mesh,
+	    coefficients, and dt. */
+	void lod3d_precompute( double dt );
+	/*! copy the prescribed values into the flat LOD3D working buffer */
+	void lod3d_apply_dirichlet( void );
+	/*! rebuild dirichlet_slot after the mesh changed, dropping stale nodes */
+	void rebuild_dirichlet_slot( void );
+
  public:
 	/*! The mesh for the diffusing quantities */ 
 	Cartesian_Mesh mesh;

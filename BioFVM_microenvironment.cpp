@@ -92,8 +92,9 @@ Microenvironment::Microenvironment()
 	time_units = "none";
 	
 	bulk_source_sink_solver_setup_done = false; 
-	thomas_setup_done = false; 
-	diffusion_solver_setup_done = false; 
+	thomas_setup_done = false;
+	diffusion_solver_setup_done = false;
+	lod3d_setup_done = false;
 
 	diffusion_decay_solver = empty_diffusion_solver;
 	diffusion_decay_solver = diffusion_decay_solver__constant_coefficients_LOD_3D; 
@@ -132,8 +133,16 @@ Microenvironment::Microenvironment()
 	one_third /= 3.0;
 
 	dirichlet_indices.clear();
-	dirichlet_value_vectors.clear();	
-	
+	dirichlet_value_vectors.clear();
+	dirichlet_slot.assign( mesh.voxels.size() , -1 );
+
+	lod3d_setup_done = false;
+	lod3d_nx = 0;
+	lod3d_ny = 0;
+	lod3d_nz = 0;
+	lod3d_ns = 0;
+	lod3d_dt = 0.0;
+
 	if(default_microenvironment==NULL)
 		default_microenvironment=this;
 }
@@ -143,57 +152,252 @@ Microenvironment::Microenvironment(std::string name)
 	Microenvironment();
 	this->name=name;
 }
+void Microenvironment::rebuild_dirichlet_slot( void )
+{
+	// drop any node that no longer refers to a voxel of the current mesh
+	dirichlet_slot.assign( mesh.voxels.size() , -1 );
+
+	int keep = 0;
+	for( int i=0 ; i < (int) dirichlet_indices.size() ; i++ )
+	{
+		int voxel = dirichlet_indices[i];
+		if( voxel < 0 || voxel >= (int) mesh.voxels.size() )
+		{ continue; }
+		if( dirichlet_slot[voxel] >= 0 )
+		{ continue; } // duplicate entry; keep the first
+		dirichlet_slot[voxel] = keep;
+		dirichlet_indices[keep] = voxel;
+		dirichlet_value_vectors[keep] = dirichlet_value_vectors[i];
+		keep++;
+	}
+	dirichlet_indices.resize( keep );
+	dirichlet_value_vectors.resize( keep );
+
+	// re-mark the voxels, clearing any stale flags from the old mesh
+	for( int i=0 ; i < (int) mesh.voxels.size() ; i++ )
+	{ mesh.voxels[i].is_Dirichlet = ( dirichlet_slot[i] >= 0 ); }
+
+	return;
+}
+
 void Microenvironment::add_dirichlet_node( int voxel_index, std::vector<double>& value )
 {
-	mesh.voxels[voxel_index].is_Dirichlet=true;
+	if( voxel_index < 0 || voxel_index >= (int) mesh.voxels.size() )
+	{
+		std::cout << "BioFVM Warning: Dirichlet voxel " << voxel_index << " is outside the mesh; ignoring." << std::endl;
+		return;
+	}
+	if( (int) dirichlet_slot.size() != (int) mesh.voxels.size() )
+	{ dirichlet_slot.assign( mesh.voxels.size() , -1 ); }
+
+	mesh.voxels[voxel_index].is_Dirichlet = true;
+
+	// adding a node that already exists simply updates its prescribed value
+	if( dirichlet_slot[voxel_index] >= 0 )
+	{
+		dirichlet_value_vectors[ dirichlet_slot[voxel_index] ] = value;
+		return;
+	}
+
+	dirichlet_slot[voxel_index] = (int) dirichlet_indices.size();
 	dirichlet_indices.push_back( voxel_index );
-	dirichlet_value_vectors.push_back( value ); 
+	dirichlet_value_vectors.push_back( value );
 }
 
 void Microenvironment::update_dirichlet_node( int voxel_index , std::vector<double>& new_value )
 {
-	int n = 0; 
-	while( dirichlet_indices[n] != voxel_index && n < dirichlet_indices.size() )
-	{ n++; }
-		
-	if( n == dirichlet_indices.size() )
-	{ 
-		std::cout << "BioFVM Warning: No Dirichlet condition previously specified at voxel " << voxel_index << "! Creating a new one now ... " << std::endl; 
-		add_dirichlet_node( voxel_index , new_value ); 
-		return; 
+	if( voxel_index < 0 || voxel_index >= (int) mesh.voxels.size() )
+	{
+		std::cout << "BioFVM Warning: Dirichlet voxel " << voxel_index << " is outside the mesh; ignoring." << std::endl;
+		return;
 	}
-	
-	dirichlet_value_vectors[n] = new_value; 
+	if( (int) dirichlet_slot.size() != (int) mesh.voxels.size() )
+	{ dirichlet_slot.assign( mesh.voxels.size() , -1 ); }
+
+	int slot = dirichlet_slot[voxel_index];
+	if( slot < 0 )
+	{
+		std::cout << "BioFVM Warning: No Dirichlet condition previously specified at voxel " << voxel_index << "! Creating a new one now ... " << std::endl;
+		add_dirichlet_node( voxel_index , new_value );
+		return;
+	}
+
+	dirichlet_value_vectors[slot] = new_value;
 }
 
 void Microenvironment::remove_dirichlet_node( int voxel_index )
 {
-	int n = 0; 
-	mesh.voxels[voxel_index].is_Dirichlet=false;
-	while( dirichlet_indices[n] != voxel_index && n < dirichlet_indices.size() )
-	{  n++; }
-	
-	if( n == dirichlet_indices.size() )
-	{ 
-		std::cout << "BioFVM Warning: No Dirichlet condition previously specified at voxel " << voxel_index << "! Nothing to remove!" << std::endl; 
-		return; 
+	if( voxel_index < 0 || voxel_index >= (int) mesh.voxels.size() )
+	{
+		std::cout << "BioFVM Warning: Dirichlet voxel " << voxel_index << " is outside the mesh; ignoring." << std::endl;
+		return;
 	}
-	
-	// swap with the final node and then remove it 	
-	dirichlet_indices[n] = dirichlet_indices[ dirichlet_indices.size()-1 ]; 
-	dirichlet_value_vectors[n] = dirichlet_value_vectors[ dirichlet_value_vectors.size()-1 ]; 
-	
+	if( (int) dirichlet_slot.size() != (int) mesh.voxels.size() )
+	{ dirichlet_slot.assign( mesh.voxels.size() , -1 ); }
+
+	int slot = dirichlet_slot[voxel_index];
+	mesh.voxels[voxel_index].is_Dirichlet = false;
+	if( slot < 0 )
+	{
+		std::cout << "BioFVM Warning: No Dirichlet condition previously specified at voxel " << voxel_index << "! Nothing to remove!" << std::endl;
+		return;
+	}
+
+	// move the final entry into the vacated slot
+	int last = (int) dirichlet_indices.size() - 1;
+	int moved_voxel = dirichlet_indices[last];
+	dirichlet_indices[slot] = moved_voxel;
+	dirichlet_value_vectors[slot] = dirichlet_value_vectors[last];
+	dirichlet_slot[moved_voxel] = slot;
+
+	dirichlet_indices.pop_back();
 	dirichlet_value_vectors.pop_back();
-	dirichlet_value_vectors.pop_back();
-	return; 
+	dirichlet_slot[voxel_index] = -1;
 }
 
 
 void Microenvironment::apply_dirichlet_conditions( void )
 {
-	#pragma omp parallel for 
-	for( int i=0 ; i < dirichlet_indices.size() ; i++ )
-	{ density_vector( dirichlet_indices[i] ) = dirichlet_value_vectors[i]; }
+	int ns = number_of_densities();
+	#pragma omp parallel for
+	for( int i=0 ; i < (int) dirichlet_indices.size() ; i++ )
+	{
+		std::vector<double>& dst = density_vector( dirichlet_indices[i] );
+		const std::vector<double>& src = dirichlet_value_vectors[i];
+		int c = (int) dst.size();
+		if( (int) src.size() < c ) { c = (int) src.size(); }
+		if( c > ns ) { c = ns; }
+		for( int s=0 ; s < c ; s++ ) { dst[s] = src[s]; }
+	}
+}
+
+/* Build the (precomputed) Thomas factors for one spatial direction.
+
+   The implicit sweep solves, independently for each substrate,
+       ( 1 + 2 a + d ) u_i - a u_{i-1} - a u_{i+1} = rhs_i
+   at interior nodes, and
+       ( 1 + a + d ) u_i - a u_neighbour = rhs_i
+   at the two ends (zero-flux Neumann).  Here a = D dt / h^2 and
+   d = (dt/3) lambda.  The arrays are substrate-major: entry [ i*ns + s ].
+   `diag` holds the forward-elimination diagonal and `c` the back-substitution
+   coefficient ( c = -a / diag ). */
+static void lod3d_build_thomas_line( int n , const std::vector<double>& a ,
+	const std::vector<double>& d , std::vector<double>& diag , std::vector<double>& c )
+{
+	int ns = (int) a.size();
+	diag.assign( (size_t) n * ns , 1.0 );
+	c.assign( (size_t) n * ns , 0.0 );
+
+	for( int s=0 ; s < ns ; s++ )
+	{
+		double as = a[s];
+		double ds = d[s];
+
+		if( n <= 1 )
+		{
+			diag[s] = 1.0 + ds;
+			c[s] = 0.0;
+			continue;
+		}
+
+		double b_end = 1.0 + as + ds;
+		double b_mid = 1.0 + 2.0 * as + ds;
+
+		double bd = b_end;
+		diag[s] = bd;
+		c[s] = -as / bd;
+		for( int i=1 ; i < n ; i++ )
+		{
+			double b = ( i == n-1 ) ? b_end : b_mid;
+			bd = b + as * c[ (size_t) (i-1)*ns + s ];
+			diag[ (size_t) i*ns + s ] = bd;
+			c[ (size_t) i*ns + s ] = -as / bd;
+		}
+	}
+	return;
+}
+
+void Microenvironment::lod3d_precompute( double dt )
+{
+	int nx = (int) mesh.x_coordinates.size();
+	int ny = (int) mesh.y_coordinates.size();
+	int nz = (int) mesh.z_coordinates.size();
+	int ns = number_of_densities();
+
+	// Re-use the cached factors when nothing that affects them has changed.
+	bool up_to_date =
+		lod3d_setup_done &&
+		lod3d_nx == nx && lod3d_ny == ny && lod3d_nz == nz && lod3d_ns == ns &&
+		lod3d_dt == dt && lod3d_dx == mesh.dx && lod3d_dy == mesh.dy && lod3d_dz == mesh.dz &&
+		(int) lod3d_D.size() == ns && (int) lod3d_lambda.size() == ns;
+
+	if( up_to_date )
+	{
+		for( int s=0 ; s < ns ; s++ )
+		{
+			if( lod3d_D[s] != diffusion_coefficients[s] ||
+				lod3d_lambda[s] != decay_rates[s] )
+			{ up_to_date = false; break; }
+		}
+	}
+	if( up_to_date )
+	{ return; }
+
+	lod3d_nx = nx;
+	lod3d_ny = ny;
+	lod3d_nz = nz;
+	lod3d_ns = ns;
+	lod3d_dt = dt;
+	lod3d_dx = mesh.dx;
+	lod3d_dy = mesh.dy;
+	lod3d_dz = mesh.dz;
+
+	lod3d_D = diffusion_coefficients;
+	lod3d_D.resize( ns , 0.0 );
+	lod3d_lambda = decay_rates;
+	lod3d_lambda.resize( ns , 0.0 );
+
+	lod3d_ax.assign( ns , 0.0 );
+	lod3d_ay.assign( ns , 0.0 );
+	lod3d_az.assign( ns , 0.0 );
+	lod3d_decay.assign( ns , 0.0 );
+
+	double inv_dx2 = 1.0 / ( mesh.dx * mesh.dx );
+	double inv_dy2 = 1.0 / ( mesh.dy * mesh.dy );
+	double inv_dz2 = 1.0 / ( mesh.dz * mesh.dz );
+
+	for( int s=0 ; s < ns ; s++ )
+	{
+		lod3d_ax[s] = lod3d_D[s] * dt * inv_dx2;
+		lod3d_ay[s] = lod3d_D[s] * dt * inv_dy2;
+		lod3d_az[s] = lod3d_D[s] * dt * inv_dz2;
+		lod3d_decay[s] = dt * lod3d_lambda[s] / 3.0;
+	}
+
+	lod3d_build_thomas_line( nx , lod3d_ax , lod3d_decay , lod3d_denomx , lod3d_cx );
+	lod3d_build_thomas_line( ny , lod3d_ay , lod3d_decay , lod3d_denomy , lod3d_cy );
+	lod3d_build_thomas_line( nz , lod3d_az , lod3d_decay , lod3d_denomz , lod3d_cz );
+
+	lod3d_work.assign( (size_t) mesh.voxels.size() * ns , 0.0 );
+
+	lod3d_setup_done = true;
+	return;
+}
+
+void Microenvironment::lod3d_apply_dirichlet( void )
+{
+	int ns = number_of_densities();
+	for( int i=0 ; i < (int) dirichlet_indices.size() ; i++ )
+	{
+		double* dst = &lod3d_work[ (size_t) dirichlet_indices[i] * ns ];
+		const std::vector<double>& src = dirichlet_value_vectors[i];
+		int c = (int) src.size();
+		if( c > ns ) { c = ns; }
+		for( int s=0 ; s < c ; s++ )
+		{ dst[s] = src[s]; }
+		// any substrate without a prescribed value is left untouched
+	}
+	return;
 }
 
 void Microenvironment::resize_voxels( int new_number_of_voxes )
@@ -219,7 +423,9 @@ void Microenvironment::resize_voxels( int new_number_of_voxes )
 			(gradient_vectors[k])[i].resize( 3, 0.0 );
 		}
 	}
-	gradient_vector_computed.resize( mesh.voxels.size() , false ); 	
+	gradient_vector_computed.resize( mesh.voxels.size() , false );
+	rebuild_dirichlet_slot( );
+	lod3d_setup_done = false;
 }
 
 
@@ -239,13 +445,15 @@ void Microenvironment::resize_space( int x_nodes, int y_nodes, int z_nodes )
 			(gradient_vectors[k])[i].resize( 3, 0.0 );
 		}
 	}
-	gradient_vector_computed.resize( mesh.voxels.size() , false ); 	
-	return;  
+	gradient_vector_computed.resize( mesh.voxels.size() , false );
+	rebuild_dirichlet_slot( );
+	lod3d_setup_done = false;
+	return;
 }
 
 void Microenvironment::resize_space( double x_start, double x_end, double y_start, double y_end, double z_start, double z_end , int x_nodes, int y_nodes, int z_nodes )
 {
-	mesh.resize( x_start, x_end, y_start, y_end, z_start, z_end, x_nodes, y_nodes , z_nodes  ); 
+	mesh.resize( x_start, x_end, y_start, y_end, z_start, z_end, x_nodes, y_nodes , z_nodes  );
 
 	temporary_density_vectors1.assign( mesh.voxels.size() , zero ); 
 	temporary_density_vectors2.assign( mesh.voxels.size() , zero ); 
@@ -259,9 +467,11 @@ void Microenvironment::resize_space( double x_start, double x_end, double y_star
 			(gradient_vectors[k])[i].resize( 3, 0.0 );
 		}
 	}
-	gradient_vector_computed.resize( mesh.voxels.size() , false ); 	
-	
-	return;  
+	gradient_vector_computed.resize( mesh.voxels.size() , false );
+
+	rebuild_dirichlet_slot( );
+	lod3d_setup_done = false;
+	return;
 }
 
 void Microenvironment::resize_space( double x_start, double x_end, double y_start, double y_end, double z_start, double z_end , double dx_new , double dy_new , double dz_new )
@@ -280,8 +490,10 @@ void Microenvironment::resize_space( double x_start, double x_end, double y_star
 			(gradient_vectors[k])[i].resize( 3, 0.0 );
 		}
 	}
-	gradient_vector_computed.resize( mesh.voxels.size() , false ); 	
-	return;  
+	gradient_vector_computed.resize( mesh.voxels.size() , false );
+	rebuild_dirichlet_slot( );
+	lod3d_setup_done = false;
+	return;
 }
 
 void Microenvironment::resize_space_uniform( double x_start, double x_end, double y_start, double y_end, double z_start, double z_end , double dx_new )
