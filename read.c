@@ -87,6 +87,9 @@ static void __redisReaderSetError(redisReader *r, int type, const char *str) {
     /* Reset task stack. */
     r->ridx = -1;
 
+    /* Reset incremental line scan state. */
+    r->scan_start = r->scan_pos = 0;
+
     /* Set error. */
     r->err = type;
     len = strlen(str);
@@ -244,17 +247,50 @@ static int string2ll(const char *s, size_t slen, long long *value) {
 }
 
 static char *readLine(redisReader *r, int *_len) {
-    char *p, *s;
-    int len;
+    char *base, *s;
+    size_t i, avail;
 
-    p = r->buf+r->pos;
-    s = seekNewline(p,(r->len-r->pos));
-    if (s != NULL) {
-        len = s-(r->buf+r->pos);
-        r->pos += len+2; /* skip \r\n */
-        if (_len) *_len = len;
-        return p;
+    base = r->buf+r->pos;
+    avail = r->len-r->pos;
+
+    /* We need at least two bytes to find \r\n. */
+    if (avail < 2) {
+        if (r->scan_start != r->pos) {
+            r->scan_start = r->pos;
+            r->scan_pos = 0;
+        }
+        return NULL;
     }
+
+    /* Resume from where the previous (partial) scan stopped when the buffer
+     * prefix has not changed since; otherwise start over. This keeps feeding a
+     * long line in tiny chunks linear instead of rescanning it every time. */
+    if (r->scan_start == r->pos && r->scan_pos < avail) {
+        i = r->scan_pos;
+    } else {
+        r->scan_start = r->pos;
+        i = r->scan_pos = 0;
+    }
+
+    /* Only indices [i, avail-2] can hold a \r that is followed by \n. */
+    while (i + 1 < avail) {
+        s = memchr(base+i, '\r', avail-1-i);
+        if (s == NULL) {
+            /* No \r in the searched range; the last byte may still be one. */
+            break;
+        }
+        i = (size_t)(s-base);
+        if (base[i+1] == '\n') {
+            r->scan_start = r->scan_pos = 0;
+            r->pos += i+2; /* skip \r\n */
+            if (_len) *_len = (int)i;
+            return base;
+        }
+        i++;
+    }
+
+    /* Remember the first position that a future byte could complete. */
+    r->scan_pos = avail-1;
     return NULL;
 }
 
@@ -802,6 +838,7 @@ int redisReaderFeed(redisReader *r, const char *buf, size_t len) {
             if (r->buf == 0) goto oom;
 
             r->pos = 0;
+            r->scan_start = r->scan_pos = 0;
         }
 
         newbuf = sdscatlen(r->buf,buf,len);
@@ -850,10 +887,19 @@ int redisReaderGetReply(redisReader *r, void **reply) {
     if (r->err)
         return REDIS_ERR;
 
-    /* Discard part of the buffer when we've consumed at least 1k, to avoid
-     * doing unnecessary calls to memmove() in sds.c. */
-    if (r->pos >= 1024) {
+    /* Discard the consumed prefix once it is worth it. Compacting after every
+     * reply (the old "pos >= 1024" rule) makes draining a large multi-MB
+     * pipeline quadratic: each reply memmoves the whole remaining buffer.
+     * Requiring the consumed part to dominate the live tail bounds the total
+     * copying to amortized O(buffer size): after each compaction the tail is
+     * at most half the buffer, so the move distances form a geometric series. */
+    if (r->pos >= 1024 && r->pos >= r->len - r->pos) {
         if (sdsrange(r->buf,r->pos,-1) < 0) return REDIS_ERR;
+        /* A partial-line scan offset is relative to the (unchanged) line
+         * start; only its absolute origin moved. If it did not describe the
+         * current position it must not be resurrected as valid state. */
+        if (r->scan_start != r->pos) r->scan_pos = 0;
+        r->scan_start = 0;
         r->pos = 0;
         r->len = sdslen(r->buf);
     }

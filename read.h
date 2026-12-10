@@ -115,6 +115,16 @@ typedef struct redisReader {
     void *privdata;
 
     int maxdepth; /* Max nested aggregate reply depth */
+
+    /* Internal incremental line-scan state. A "line" here is any segment that
+     * ends in \r\n (reply type lines, multi-bulk counts, simple strings,
+     * errors, bignums, ...). When such a segment only partially arrives, we
+     * remember how far into it we already searched so the next feed resumes
+     * there instead of rescanning the whole prefix. Both offsets are relative
+     * to the start of the current buffer and are only meaningful while
+     * scan_start == pos. */
+    size_t scan_start;
+    size_t scan_pos;
 } redisReader;
 
 /* Public API for the protocol parser. */
