@@ -1040,6 +1040,238 @@ run_interpreter_const(NumExprObject *self, char *output, int *pc_error)
     return 0;
 }
 
+/* The cache-friendly reduction engine is deliberately included only after the
+ * last interp_body.cpp instantiation above.  Disable FP contraction for it so
+ * the per-op separate rounding of the virtual machine is reproduced exactly
+ * (no fused multiply-add), then restore the default for any code below.  Being
+ * placed here keeps these pragmas from altering the VM's own arithmetic. */
+#if defined(__clang__)
+#pragma clang fp contract(off)
+#endif
+#include "fast_reduce.hpp"
+#if defined(__clang__)
+#pragma clang fp contract(on)
+#endif
+
+/*
+ * NPY_LONG and NPY_LONGLONG (likewise NPY_INT) are distinct type numbers that
+ * alias the same storage on a given platform (e.g. int64 is NPY_LONG on LP64).
+ * Match by the VM signature character's numeric kind and item size instead of
+ * an exact type-number comparison.
+ */
+static bool
+fast_reduce_type_matches(int typenum, fast_reduce::Kind kind)
+{
+    switch (kind) {
+        case fast_reduce::K_I:
+            return typenum == NPY_INT;
+        case fast_reduce::K_L:
+            return typenum == NPY_LONG || typenum == NPY_LONGLONG;
+        case fast_reduce::K_F:
+            return typenum == NPY_FLOAT;
+        case fast_reduce::K_D:
+            return typenum == NPY_DOUBLE;
+    }
+    return false;
+}
+
+/*
+ * Try to run an axis reduction with the cache-friendly engine in
+ * fast_reduce.hpp.  Returns true and stores a new reference to the result in
+ * *result_out when it handled the expression; returns false (without setting
+ * any Python error) whenever the classic virtual machine must be used, so the
+ * caller can transparently fall back and preserve every existing behaviour.
+ */
+static bool
+try_fast_reduction(NumExprObject *self, PyArrayObject *operands[],
+                   int n_inputs, int reduction_axis, char retsig,
+                   NPY_ORDER order, PyArrayObject **result_out)
+{
+    using namespace fast_reduce;
+    *result_out = NULL;
+
+    /* The fast engine is a single-threaded path; leave other configs alone. */
+    if (gs.nthreads != 1)
+        return false;
+    /* An axis reduction always operates on at least one array operand. */
+    if (n_inputs < 1 || operands[1] == NULL)
+        return false;
+
+    Py_ssize_t prog_len = PyBytes_Size(self->program);
+    const unsigned char *program =
+        (const unsigned char *)PyBytes_AS_STRING(self->program);
+    const char *fullsig = PyBytes_AS_STRING(self->fullsig);
+    int r_end = (int)PyBytes_Size(self->fullsig);
+
+    Shape sh;
+    if (!analyze(program, (int)prog_len, fullsig, r_end,
+                 n_inputs, self->n_constants, sh))
+        return false;
+
+    /* The reduction's output kind must match its uniform operand kind. */
+    char kc = kind_char(sh.kind);
+    if (retsig != kc)
+        return false;
+
+    int ndim = PyArray_NDIM(operands[1]);
+    if (ndim < 2 || reduction_axis < 0 || reduction_axis >= ndim)
+        return false;
+
+    int alloc_typenum;
+    switch (sh.kind) {
+        case K_I: alloc_typenum = NPY_INT; break;
+        case K_L: alloc_typenum = NPY_LONGLONG; break;
+        case K_F: alloc_typenum = NPY_FLOAT; break;
+        case K_D: alloc_typenum = NPY_DOUBLE; break;
+        default: return false;
+    }
+
+    /* All operands must share shape, numeric kind, byte order and layout. */
+    npy_intp in_dims[NPY_MAXDIMS];
+    memcpy(in_dims, PyArray_DIMS(operands[1]), sizeof(npy_intp) * ndim);
+    bool all_c = true, all_f = true;
+    for (int i = 1; i <= n_inputs; ++i) {
+        PyArrayObject *a = operands[i];
+        if (PyArray_NDIM(a) != ndim)
+            return false;
+        if (!fast_reduce_type_matches(PyArray_TYPE(a), sh.kind))
+            return false;
+        if (!PyArray_ISNBO(PyArray_DESCR(a)->byteorder))
+            return false;
+        if (!PyArray_CHKFLAGS(a, NPY_ARRAY_ALIGNED))
+            return false;
+        for (int d = 0; d < ndim; ++d) {
+            if (PyArray_DIM(a, d) != in_dims[d])
+                return false;  // broadcasting -> classic engine
+        }
+        if (!PyArray_CHKFLAGS(a, NPY_ARRAY_C_CONTIGUOUS))
+            all_c = false;
+        if (!PyArray_CHKFLAGS(a, NPY_ARRAY_F_CONTIGUOUS))
+            all_f = false;
+    }
+    if (!all_c && !all_f)
+        return false;  // strided/negative-step view -> classic engine
+    bool fortran = all_f && !all_c;
+
+    /* The output layout chosen by the classic engine depends on the request
+     * order (and on the input layout for KEEP/ANYORDER).  Only proceed when our
+     * single contiguous kernel would produce that same layout; otherwise the
+     * virtual machine handles it.  One-dimensional outputs are both orders. */
+    if (ndim - 1 >= 2) {
+        bool want_fortran;
+        switch (order) {
+            case NPY_FORTRANORDER:
+                want_fortran = true; break;
+            case NPY_CORDER:
+                want_fortran = false; break;
+            case NPY_KEEPORDER:
+            case NPY_ANYORDER:
+                want_fortran = fortran; break;
+            default:
+                return false;
+        }
+        if (want_fortran != fortran)
+            return false;
+    }
+
+    /* The classic VM already streams efficiently along the contiguous
+     * (innermost) axis and for full reductions, so only take the tiled path
+     * when the reduction axis is a non-contiguous axis -- exactly the
+     * columnwise-C / row-wise-F / middle-axis cases that were slow. */
+    int contiguous_axis = fortran ? 0 : (ndim - 1);
+    if (reduction_axis == contiguous_axis)
+        return false;
+
+    /* Width of the contiguous run reduced together per output group.  When it
+     * is very small (e.g. a tall, few-column matrix) the VM's streamed blocks
+     * already win, so defer to it -- this also keeps those cases bit-identical
+     * and avoids any regression. */
+    npy_intp contig_width = 1;
+    if (fortran) {
+        for (int d = 0; d < reduction_axis; ++d)
+            contig_width *= in_dims[d];
+    } else {
+        for (int d = reduction_axis + 1; d < ndim; ++d)
+            contig_width *= in_dims[d];
+    }
+    const npy_intp MIN_CONTIG_WIDTH = 16;
+    if (contig_width < MIN_CONTIG_WIDTH)
+        return false;
+    /* A tile that spans the whole contiguous run lets each reduction axis be
+     * walked exactly once.  The accumulator tile stays hot in L2 for widths up
+     * to a few thousand elements (the common matrix shapes), so cap there and
+     * fall back to multi-tile processing only for exceptionally wide arrays. */
+    const npy_intp MAX_TILE = 4096;
+    int tile = (int)(contig_width < MAX_TILE ? contig_width : MAX_TILE);
+
+    /* Build the output shape (reduction axis removed). */
+    npy_intp out_dims[NPY_MAXDIMS];
+    int out_ndim = 0;
+    for (int d = 0; d < ndim; ++d) {
+        if (d != reduction_axis)
+            out_dims[out_ndim++] = in_dims[d];
+    }
+    npy_intp out_size = 1;
+    for (int d = 0; d < out_ndim; ++d)
+        out_size *= out_dims[d];
+
+    PyArrayObject *out = operands[0];
+    bool out_allocated_here = (out == NULL);
+    if (out != NULL) {
+        /* Validate a user-supplied out= exactly; otherwise let the VM handle
+         * it (including its error messages and writeback-if-copy). */
+        if (!fast_reduce_type_matches(PyArray_TYPE(out), sh.kind) ||
+            PyArray_NDIM(out) != out_ndim ||
+            PyArray_SIZE(out) != out_size ||
+            !PyArray_ISWRITEABLE(out) ||
+            !PyArray_ISNBO(PyArray_DESCR(out)->byteorder) ||
+            !PyArray_CHKFLAGS(out, NPY_ARRAY_ALIGNED))
+            return false;
+        for (int d = 0; d < out_ndim; ++d) {
+            if (PyArray_DIM(out, d) != out_dims[d])
+                return false;
+        }
+        if (fortran) {
+            if (!PyArray_CHKFLAGS(out, NPY_ARRAY_F_CONTIGUOUS))
+                return false;
+        } else {
+            if (!PyArray_CHKFLAGS(out, NPY_ARRAY_C_CONTIGUOUS))
+                return false;
+        }
+        /* If out= aliases an input, the VM buffers the output to avoid
+         * clobbering operands; defer to it to keep that exact behaviour. */
+        for (int i = 1; i <= n_inputs; ++i) {
+            if (PyArray_DATA(out) == PyArray_DATA(operands[i]))
+                return false;
+        }
+        /* operands[0] already owns a reference to this out= array. */
+    } else {
+        out = (PyArrayObject *)PyArray_EMPTY(out_ndim, out_dims,
+                                             alloc_typenum, fortran ? 1 : 0);
+        if (out == NULL)
+            return false;
+    }
+
+    char *input_base[NE_MAXARGS];
+    for (int i = 1; i <= n_inputs; ++i)
+        input_base[i] = (char *)PyArray_DATA(operands[i]);
+
+    bool ok = fast_reduce::run(sh, fortran, ndim, in_dims, reduction_axis,
+                               input_base, self->mem,
+                               PyArray_DATA(out), tile);
+    if (!ok) {
+        /* Only release an output we allocated; a user out= keeps its own ref. */
+        if (out_allocated_here)
+            Py_DECREF(out);
+        return false;
+    }
+
+    /* Hand ownership to operands[0] so the shared cleanup path decrefs it. */
+    operands[0] = out;
+    *result_out = out;
+    return true;
+}
+
 PyObject *
 NumExpr_run(NumExprObject *self, PyObject *args, PyObject *kwds)
 {
@@ -1372,6 +1604,22 @@ NumExpr_run(NumExprObject *self, PyObject *args, PyObject *kwds)
         goto cleanup_and_exit;
     }
 
+
+    /* Fast path for cache-unfriendly axis reductions.  Only eligible,
+     * single-threaded reductions are taken; everything else (including any
+     * failure with no result) falls through to the virtual machine. */
+    if (is_reduction && !full_reduction) {
+        PyArrayObject *fast_result = NULL;
+        char fast_retsig = get_return_sig(self->program);
+        if (try_fast_reduction(self, operands, n_inputs, reduction_axis,
+                               fast_retsig, order, &fast_result)) {
+            ret = (PyObject *)fast_result;
+            Py_INCREF(ret);
+            goto cleanup_and_exit;
+        }
+        if (PyErr_Occurred())
+            goto fail;
+    }
 
     /* Allocate the iterator or nested iterators */
     if (reduction_size < 0 || full_reduction) {
