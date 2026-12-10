@@ -51,6 +51,18 @@ func main() {
 		fmt.Printf("mean: reported %.4f\n", h.Mean())
 	}
 
+	fmt.Println("== weighted histogram, alpha=1, arrival order")
+	w := gohistogram.NewWeightedHistogram(*bins, 1)
+	for _, v := range lat {
+		w.Add(v)
+	}
+	fmt.Printf("%8s %14s %14s %12s\n", "q", "reported", "exact", "rank@report")
+	for _, q := range []float64{0.5, 0.9, 0.99, 0.999} {
+		est := w.Quantile(q)
+		fmt.Printf("%8.3f %14.4f %14.4f %12.4f\n", q, est, sorted[int(q*float64(*n))], rank(sorted, est))
+	}
+	fmt.Printf("CDF(100 ms): reported %.4f exact %.4f\n", w.CDF(100), rank(sorted, 100))
+
 	fmt.Println("== same samples recorded in a unit 2^600 times smaller")
 	func() {
 		defer func() {

@@ -5,11 +5,13 @@
 This package provides [Streaming Approximate Histograms](https://vividcortex.com/blog/2013/07/08/streaming-approximate-histograms/)
 for efficient quantile approximations.
 
-The histograms in this package are based on the algorithms found in
-Ben-Haim & Yom-Tov's *A Streaming Parallel Decision Tree Algorithm*
-([PDF](http://jmlr.org/papers/volume11/ben-haim10a/ben-haim10a.pdf)).
-Histogram bins do not have a preset size. As values stream into
-the histogram, bins are dynamically added and merged.
+The histograms in this package use a deterministic rank-error-bounded
+quantile summary in the style of Greenwald & Khanna's *Space-efficient
+online computation of quantile summaries*. Samples are buffered and merged
+into an ordered list of weighted entries whose rank uncertainty is bounded
+by a small constant. Answers therefore do not depend on the order in which
+samples arrive, duplicate values are preserved exactly, and results scale
+exactly when the input is multiplied by a power of two.
 
 Another implementation can be found in the Apache Hive project (see
 [NumericHistogram](http://hive.apache.org/docs/r0.11.0/api/org/apache/hadoop/hive/ql/udf/generic/NumericHistogram.html)).
@@ -23,12 +25,13 @@ data to be sorted. Streaming histograms make it possible to approximate
 quantiles without sorting (or even individually storing) values.
 
 NumericHistogram is the more basic implementation of a streaming
-histogram. WeightedHistogram implements bin values as exponentially-weighted
-moving averages.
+histogram. WeightedHistogram applies exponential decay to sample weights,
+giving recent samples more influence. Passing an alpha of 1 disables decay
+and yields the same accuracy as NumericHistogram.
 
-A maximum bin size is passed as an argument to the constructor methods. A
-larger bin size yields more accurate approximations at the cost of increased
-memory utilization and performance.
+A maximum bin size is passed as the constructor's first argument. It is a
+hint for how much memory to reserve; the accuracy of the answers is governed
+by an internal rank-error bound rather than by the bin count.
 
 A picture of kittens:
 
