@@ -190,7 +190,7 @@ int stoda(struct lsoda_context_t * ctx, double *y, int jstart)
 			if (corflag == 2) {
 				kflag = -2;
 				_C(hold) = _C(h);
-				jstart = 1;
+				_C(jstart) = 1;
 				return kflag;
 			}
 		}		/* end inner while ( corrector loop )   */
@@ -308,7 +308,6 @@ int stoda(struct lsoda_context_t * ctx, double *y, int jstart)
 			if (fabs(_C(h)) <= hmin * 1.00001) {
 				kflag = -1;
 				_C(hold) = _C(h);
-				jstart = 1;
 				break;
 			}
 			if (kflag > -3) {
@@ -340,7 +339,6 @@ int stoda(struct lsoda_context_t * ctx, double *y, int jstart)
 				if (kflag == -10) {
 					kflag = -1;
 					_C(hold) = _C(h);
-					jstart = 1;
 					break;
 				} else {
 					rh = 0.1;
@@ -364,5 +362,11 @@ int stoda(struct lsoda_context_t * ctx, double *y, int jstart)
 		}		/* end error failure handling   */
 	}			/* end outer while   */
 
+	/* All returns (except the early corrector-failure return above)
+	   pass through here.  As in the Fortran original, jstart is reset
+	   to 1 on return to facilitate continuation; it is persistent
+	   solver state, so a pending method switch (jstart = -1) set by
+	   lsoda() survives the return to the caller. */
+	_C(jstart) = 1;
 	return kflag;
 }				/* end stoda   */

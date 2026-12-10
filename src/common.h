@@ -43,5 +43,11 @@ struct lsoda_common_t {
 	int      illin, nhnil, nslast,
 					jcur, meth, mused, nq, nst,
 					ncf, nfe, nje, nqu, miter;
+
+	/* jstart is persistent across lsoda() calls, as in the Fortran
+	   original where it lives in a common block: a pending method
+	   switch (jstart = -1) or a pending step-size change (jstart = -2)
+	   must survive a return to the caller. */
+	int      jstart;
 };
 #define _C(x) (ctx->common->x)
