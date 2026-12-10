@@ -31,11 +31,16 @@ endif
 clean:
 	rm -rf $(TEST) */*.o $(PYLIB) $(PYLIB).dSYM
 
+# The shared library loaded by the dedupe service is performance-critical, so
+# it is always built optimized (with assertions disabled) even while the rest
+# of the tree keeps the debug $(OPT) above.
+PYLIB_OPT = -O3 -DNDEBUG
+
 # shared library loaded by python/cuckoo.py
 pylib: $(PYLIB)
 
 $(PYLIB): python/cfshim.cc $(HEADERS) Makefile
-	$(CC) --std=c++11 -fno-strict-aliasing -Wall -fPIC -shared -I./src/ -I$(OPENSSL_PREFIX)/include $(OPT) python/cfshim.cc -o $@
+	$(CC) --std=c++11 -fno-strict-aliasing -Wall -fPIC -shared -I./src/ -I$(OPENSSL_PREFIX)/include $(PYLIB_OPT) python/cfshim.cc -o $@
 
 test: example/test.o $(LIBOBJECTS) 
 	$(CC) example/test.o $(LIBOBJECTS) $(LDFLAGS) -o $@

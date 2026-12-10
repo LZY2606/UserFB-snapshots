@@ -11,7 +11,7 @@ import numpy as np
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _LIBNAME = "libcfshim.dylib" if sys.platform == "darwin" else "libcfshim.so"
-_CHUNK = 4096
+_MASK64 = 0xFFFFFFFFFFFFFFFF
 
 
 class FilterFull(RuntimeError):
@@ -39,9 +39,36 @@ def _load():
 _lib = _load()
 
 
-def _chunks(keys):
-    for start in range(0, len(keys), _CHUNK):
-        yield keys[start:start + _CHUNK]
+def _as_u64(keys):
+    """Return a contiguous uint64 array with the same per-key value as
+    ``int(key) & 0xFFFFFFFFFFFFFFFF``.
+
+    The common cases (uint64/int64 numpy arrays, contiguous or not, and lists
+    of Python ints) are converted without a per-element Python loop.
+    """
+    arr = np.asarray(keys)
+    kind = arr.dtype.kind
+    if kind == "u":
+        if arr.dtype != np.uint64:
+            arr = arr.astype(np.uint64)
+        return np.ascontiguousarray(arr)
+    if kind == "i":
+        if arr.dtype != np.int64:
+            arr = arr.astype(np.int64)
+        # Bit pattern is the two's-complement representation, which is exactly
+        # what masking a negative Python int produces.
+        return np.ascontiguousarray(arr).view(np.uint64)
+    # Object arrays (e.g. Python ints outside the int64/uint64 range) and any
+    # other scalar type need the exact int()-and-mask semantics.
+    arr = np.asarray(arr).reshape(-1)
+    return np.fromiter(
+        (int(k) & _MASK64 for k in arr), dtype=np.uint64, count=arr.size)
+
+
+def _out_buffer(n):
+    """Uninitialised byte array plus a bool view sharing its memory."""
+    raw = np.empty(n, dtype=np.uint8)
+    return raw, raw.view(np.bool_)
 
 
 class CuckooFilter:
@@ -77,27 +104,28 @@ class CuckooFilter:
     def check_and_add(self, keys):
         """Return a bool array: True where the id was already reported by the
         filter, False where it was new (and has now been inserted)."""
-        keys = np.asarray(keys)
-        out = []
-        rejected = 0
-        for chunk in _chunks(keys):
-            vals = [int(k) & 0xFFFFFFFFFFFFFFFF for k in chunk]
-            buf = (ctypes.c_uint64 * len(vals))(*vals)
-            res = (ctypes.c_uint8 * len(vals))()
-            rejected += _lib.cf_check_and_add(self._h, buf, len(vals), res)
-            out.extend(bool(r) for r in res)
+        vals = _as_u64(keys)
+        n = vals.size
+        raw, out = _out_buffer(n)
+        rejected = _lib.cf_check_and_add(
+            self._h,
+            vals.ctypes.data_as(ctypes.POINTER(ctypes.c_uint64)),
+            n,
+            raw.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
+        )
         if rejected:
             raise FilterFull("%d ids rejected: filter is full" % rejected)
-        return np.array(out, dtype=bool)
+        return out
 
     def contains_many(self, keys):
         """Return a bool array with the membership answer for every id."""
-        keys = np.asarray(keys)
-        out = []
-        for chunk in _chunks(keys):
-            vals = [int(k) & 0xFFFFFFFFFFFFFFFF for k in chunk]
-            buf = (ctypes.c_uint64 * len(vals))(*vals)
-            res = (ctypes.c_uint8 * len(vals))()
-            _lib.cf_contains_many(self._h, buf, len(vals), res)
-            out.extend(bool(r) for r in res)
-        return np.array(out, dtype=bool)
+        vals = _as_u64(keys)
+        n = vals.size
+        raw, out = _out_buffer(n)
+        _lib.cf_contains_many(
+            self._h,
+            vals.ctypes.data_as(ctypes.POINTER(ctypes.c_uint64)),
+            n,
+            raw.ctypes.data_as(ctypes.POINTER(ctypes.c_uint8)),
+        )
+        return out

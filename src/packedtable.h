@@ -309,42 +309,44 @@ class PackedTable {
 
   bool FindTagInBuckets(const size_t i1, const size_t i2,
                         const uint32_t tag) const {
-    //            DPRINTF(DEBUG_TABLE, "PackedTable::FindTagInBucket %zu\n", i);
+    // The bit positions within a bucket depend on bits_per_tag, so this must
+    // stay in sync with ReadBucket/WriteBucket. 17-bit tags are the hot width
+    // (64 bits per bucket, 13 direct bits per tag). The 13 direct bits of a
+    // tag dominate the 12 permutation-coded low bits, so first screen the
+    // direct bits of all 8 slots, and only consult the permutation table when
+    // one of them matches. This yields exactly the same answer as decoding
+    // both buckets.
+    if (bits_per_tag == 17) {
+      const uint64_t w1 = *((const uint64_t *)(buckets_ + (i1 << 3)));
+      const uint64_t w2 = *((const uint64_t *)(buckets_ + (i2 << 3)));
+      const uint32_t direct = tag & kDirBitsMask;
+      if ((((w1 >> 8) & kDirBitsMask) != direct) &&
+          (((w1 >> 21) & kDirBitsMask) != direct) &&
+          (((w1 >> 34) & kDirBitsMask) != direct) &&
+          (((w1 >> 47) & kDirBitsMask) != direct) &&
+          (((w2 >> 8) & kDirBitsMask) != direct) &&
+          (((w2 >> 21) & kDirBitsMask) != direct) &&
+          (((w2 >> 34) & kDirBitsMask) != direct) &&
+          (((w2 >> 47) & kDirBitsMask) != direct)) {
+        return false;
+      }
+      const uint16_t v1 = perm_.dec_table[w1 & 0x0fff];
+      const uint16_t v2 = perm_.dec_table[w2 & 0x0fff];
+      return (tag == (((w1 >> 8) & kDirBitsMask) | (v1 & 0x000f))) ||
+             (tag == (((w1 >> 21) & kDirBitsMask) | ((v1 >> 8) & 0x000f))) ||
+             (tag == (((w1 >> 34) & kDirBitsMask) | ((v1 >> 4) & 0x000f))) ||
+             (tag == (((w1 >> 47) & kDirBitsMask) | ((v1 >> 12) & 0x000f))) ||
+             (tag == (((w2 >> 8) & kDirBitsMask) | (v2 & 0x000f))) ||
+             (tag == (((w2 >> 21) & kDirBitsMask) | ((v2 >> 8) & 0x000f))) ||
+             (tag == (((w2 >> 34) & kDirBitsMask) | ((v2 >> 4) & 0x000f))) ||
+             (tag == (((w2 >> 47) & kDirBitsMask) | ((v2 >> 12) & 0x000f)));
+    }
+    // Other widths: decode with ReadBucket so the layout always matches
+    // WriteBucket.
     uint32_t tags1[4];
     uint32_t tags2[4];
-
-    // disable for now
-    // _mm_prefetch( buckets_ + (i1 * kBitsPerBucket) / 8,  _MM_HINT_NTA);
-    // _mm_prefetch( buckets_ + (i2 * kBitsPerBucket) / 8,  _MM_HINT_NTA);
-
-    // ReadBucket(i1, tags1);
-    // ReadBucket(i2, tags2);
-
-    uint16_t v;
-    uint64_t bucketbits1 = *((uint64_t *)(buckets_ + kBitsPerBucket * i1 / 8));
-    uint64_t bucketbits2 = *((uint64_t *)(buckets_ + kBitsPerBucket * i2 / 8));
-
-    tags1[0] = (bucketbits1 >> 8) & kDirBitsMask;
-    tags1[1] = (bucketbits1 >> 17) & kDirBitsMask;
-    tags1[2] = (bucketbits1 >> 26) & kDirBitsMask;
-    tags1[3] = (bucketbits1 >> 35) & kDirBitsMask;
-    v = perm_.dec_table[(bucketbits1)&0x0fff];
-    // the order 0 2 1 3 is not a bug
-    tags1[0] |= (v & 0x000f);
-    tags1[2] |= ((v >> 4) & 0x000f);
-    tags1[1] |= ((v >> 8) & 0x000f);
-    tags1[3] |= ((v >> 12) & 0x000f);
-
-    tags2[0] = (bucketbits2 >> 8) & kDirBitsMask;
-    tags2[1] = (bucketbits2 >> 17) & kDirBitsMask;
-    tags2[2] = (bucketbits2 >> 26) & kDirBitsMask;
-    tags2[3] = (bucketbits2 >> 35) & kDirBitsMask;
-    v = perm_.dec_table[(bucketbits2)&0x0fff];
-    tags2[0] |= (v & 0x000f);
-    tags2[2] |= ((v >> 4) & 0x000f);
-    tags2[1] |= ((v >> 8) & 0x000f);
-    tags2[3] |= ((v >> 12) & 0x000f);
-
+    ReadBucket(i1, tags1);
+    ReadBucket(i2, tags2);
     return (tags1[0] == tag) || (tags1[1] == tag) || (tags1[2] == tag) ||
            (tags1[3] == tag) || (tags2[0] == tag) || (tags2[1] == tag) ||
            (tags2[2] == tag) || (tags2[3] == tag);
