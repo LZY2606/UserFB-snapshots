@@ -572,6 +572,7 @@ func newHistogram(desc *Desc, opts HistogramOpts, labelValues ...string) Histogr
 		opts.afterFunc = time.AfterFunc
 	}
 
+	startTime := opts.now()
 	h := &histogram{
 		desc:                            desc,
 		upperBounds:                     opts.Buckets,
@@ -579,7 +580,8 @@ func newHistogram(desc *Desc, opts HistogramOpts, labelValues ...string) Histogr
 		nativeHistogramMaxBuckets:       opts.NativeHistogramMaxBucketNumber,
 		nativeHistogramMaxZeroThreshold: opts.NativeHistogramMaxZeroThreshold,
 		nativeHistogramMinResetDuration: opts.NativeHistogramMinResetDuration,
-		lastResetTime:                   opts.now(),
+		lastResetTime:                   startTime,
+		createdTimestamp:                timestamppb.New(startTime),
 		now:                             opts.now,
 		afterFunc:                       opts.afterFunc,
 	}
@@ -667,6 +669,11 @@ type histogramCounts struct {
 	// index of the bucket according to the used
 	// nativeHistogramSchema. Index 0 is for an upper bound of 1.
 	nativeHistogramBucketsPositive, nativeHistogramBucketsNegative sync.Map
+
+	// Reusable scratch for encoding the respective map during Write. It is
+	// only accessed while holding histogram.mtx (Write and the bucket
+	// management paths are serialized by it).
+	sparsePositiveScratch, sparseNegativeScratch sparseScratch
 }
 
 // observe manages the parts of observe that only affects
@@ -766,6 +773,11 @@ type histogram struct {
 	nativeHistogramMinResetDuration time.Duration
 	// lastResetTime is protected by mtx. It is also used as created timestamp.
 	lastResetTime time.Time
+	// createdTimestamp is the dto timestamp corresponding to lastResetTime.
+	// It is immutable between resets and shared by all Write outputs, which
+	// saves one allocation per scrape. The proto message is only read by
+	// the exposition encoder.
+	createdTimestamp *timestamppb.Timestamp
 	// resetScheduled is protected by mtx. It is true if a reset is
 	// scheduled for a later time (when nativeHistogramMinResetDuration has
 	// passed).
@@ -828,11 +840,53 @@ func (h *histogram) Write(out *dto.Metric) error {
 		addAndResetCounts(hotCounts, coldCounts)
 	}()
 
+	var (
+		sampleCountPtr   *uint64
+		sampleSumPtr     *float64
+		schemaPtr        *int32
+		zeroThresholdPtr *float64
+		zeroCountPtr     *uint64
+		nativeArena      *nativeWriteArena
+		posLayout        sparseLayout
+		negLayout        sparseLayout
+		hasNative        = h.nativeHistogramSchema > math.MinInt32
+	)
+	sumValue := math.Float64frombits(atomic.LoadUint64(&coldCounts.sumBits))
+	if hasNative {
+		// Build the sorted layouts for both signs first (reusing scratch
+		// owned by coldCounts), then allocate one arena for all scalar
+		// pointer targets and delta storage. This keeps the number of heap
+		// allocations per Write independent of the number of buckets and
+		// avoids the per-span/per-field allocations of the former encoder.
+		posLayout = buildSparseLayout(
+			&coldCounts.nativeHistogramBucketsPositive, &coldCounts.sparsePositiveScratch)
+		negLayout = buildSparseLayout(
+			&coldCounts.nativeHistogramBucketsNegative, &coldCounts.sparseNegativeScratch)
+		nativeArena = newNativeWriteArena(nativeWriteArenaSize(posLayout, negLayout))
+
+		// Carve scalar targets in the same order nativeWriteArenaSize
+		// accounts for them.
+		schemaPtr = nativeArena.int32Ptr()
+		*schemaPtr = atomic.LoadInt32(&coldCounts.nativeHistogramSchema)
+		zeroThresholdPtr = nativeArena.float64Ptr()
+		*zeroThresholdPtr = math.Float64frombits(atomic.LoadUint64(
+			&coldCounts.nativeHistogramZeroThresholdBits))
+		zeroCountPtr = nativeArena.uint64Ptr()
+		*zeroCountPtr = atomic.LoadUint64(&coldCounts.nativeHistogramZeroBucket)
+		sampleCountPtr = nativeArena.uint64Ptr()
+		*sampleCountPtr = count
+		sampleSumPtr = nativeArena.float64Ptr()
+		*sampleSumPtr = sumValue
+	} else {
+		sampleCountPtr = new(count)
+		sampleSumPtr = new(sumValue)
+	}
+
 	his := &dto.Histogram{
 		Bucket:           make([]*dto.Bucket, len(h.upperBounds)),
-		SampleCount:      new(count),
-		SampleSum:        new(math.Float64frombits(atomic.LoadUint64(&coldCounts.sumBits))),
-		CreatedTimestamp: timestamppb.New(h.lastResetTime),
+		SampleCount:      sampleCountPtr,
+		SampleSum:        sampleSumPtr,
+		CreatedTimestamp: h.createdTimestamp,
 	}
 	out.Histogram = his
 	out.Label = h.labelPairs
@@ -871,14 +925,14 @@ func (h *histogram) Write(out *dto.Metric) error {
 		}
 		his.Bucket = append(his.Bucket, b)
 	}
-	if h.nativeHistogramSchema > math.MinInt32 {
-		his.ZeroThreshold = new(math.Float64frombits(atomic.LoadUint64(&coldCounts.nativeHistogramZeroThresholdBits)))
-		his.Schema = new(atomic.LoadInt32(&coldCounts.nativeHistogramSchema))
-		zeroBucket := atomic.LoadUint64(&coldCounts.nativeHistogramZeroBucket)
-
-		his.ZeroCount = new(zeroBucket)
-		his.NegativeSpan, his.NegativeDelta = makeBuckets(&coldCounts.nativeHistogramBucketsNegative)
-		his.PositiveSpan, his.PositiveDelta = makeBuckets(&coldCounts.nativeHistogramBucketsPositive)
+	if hasNative {
+		his.Schema = schemaPtr
+		his.ZeroThreshold = zeroThresholdPtr
+		his.ZeroCount = zeroCountPtr
+		// Fill positive first, then negative, matching the carve order
+		// accounted for by nativeWriteArenaSize.
+		his.PositiveSpan, his.PositiveDelta = fillSparseSide(nativeArena, posLayout)
+		his.NegativeSpan, his.NegativeDelta = fillSparseSide(nativeArena, negLayout)
 
 		// Add a no-op span to a histogram without observations and with
 		// a zero threshold of zero. Otherwise, a native histogram would
@@ -1019,7 +1073,9 @@ func (h *histogram) maybeReset(
 	waitForCooldown(count, hot)
 	// Finally, reset the formerly hot counts, too.
 	h.resetCounts(hot)
-	h.lastResetTime = h.now()
+	resetTime := h.now()
+	h.lastResetTime = resetTime
+	h.createdTimestamp = timestamppb.New(resetTime)
 	return true
 }
 
@@ -1042,7 +1098,9 @@ func (h *histogram) reset() {
 	waitForCooldown(count, hot)
 	// Finally, reset the formerly hot counts, too.
 	h.resetCounts(hot)
-	h.lastResetTime = h.now()
+	resetTime := h.now()
+	h.lastResetTime = resetTime
+	h.createdTimestamp = timestamppb.New(resetTime)
 	h.resetScheduled = false
 }
 
@@ -1096,8 +1154,10 @@ func (h *histogram) maybeWidenZeroBucket(hot, cold *histogramCounts) bool {
 		return func(k, v any) bool {
 			key := k.(int)
 			bucket := v.(*int64)
-			if key == smallestKey {
-				// Merge into hot zero bucket...
+			if key <= smallestKey {
+				// Merge into hot zero bucket, including buckets created by
+				// concurrent observations after finding smallestKey but before
+				// swapping hot and cold counts.
 				atomic.AddUint64(&hot.nativeHistogramZeroBucket, uint64(atomic.LoadInt64(bucket)))
 				// ...and delete from cold counts.
 				coldBuckets.Delete(key)
@@ -1150,8 +1210,20 @@ func (h *histogram) doubleBucketWidth(hot, cold *histogramCounts) {
 		return func(k, v any) bool {
 			key := k.(int)
 			bucket := v.(*int64)
-			// Adjust key to match the bucket to merge into.
-			key = (key + 1) / 2
+			// Adjust key to match the bucket to merge into. Decrementing
+			// the schema by one doubles the bucket width, so each new
+			// bucket is the union of two adjacent old buckets and the new
+			// key is ceil(oldKey/2). Keys are signed: observations with
+			// absolute value below 1 use negative keys, and Go's integer
+			// division truncates toward zero. Incrementing positive keys
+			// before the truncating division implements ceil(key/2) for
+			// every integer key (for example -2 -> -1 and -1 -> 0),
+			// whereas the naive (key+1)/2 moves negative even keys one
+			// bucket too high and biases quantiles upward.
+			if key > 0 {
+				key++
+			}
+			key /= 2
 			// Add to corresponding hot bucket.
 			if addToBucket(hotBuckets, key, atomic.LoadInt64(bucket)) {
 				atomic.AddUint32(&hot.nativeHistogramBucketsNumber, 1)
@@ -1520,61 +1592,6 @@ func pickSchema(bucketFactor float64) int32 {
 	default:
 		return -int32(floor)
 	}
-}
-
-func makeBuckets(buckets *sync.Map) ([]*dto.BucketSpan, []int64) {
-	var ii []int
-	buckets.Range(func(k, _ any) bool {
-		ii = append(ii, k.(int))
-		return true
-	})
-	sort.Ints(ii)
-
-	if len(ii) == 0 {
-		return nil, nil
-	}
-
-	var (
-		spans     []*dto.BucketSpan
-		deltas    []int64
-		prevCount int64
-		nextI     int
-	)
-
-	appendDelta := func(count int64) {
-		*spans[len(spans)-1].Length++
-		deltas = append(deltas, count-prevCount)
-		prevCount = count
-	}
-
-	for n, i := range ii {
-		v, _ := buckets.Load(i)
-		count := atomic.LoadInt64(v.(*int64))
-		// Multiple spans with only small gaps in between are probably
-		// encoded more efficiently as one larger span with a few empty
-		// buckets. Needs some research to find the sweet spot. For now,
-		// we assume that gaps of one or two buckets should not create
-		// a new span.
-		iDelta := int32(i - nextI)
-		if n == 0 || iDelta > 2 {
-			// We have to create a new span, either because we are
-			// at the very beginning, or because we have found a gap
-			// of more than two buckets.
-			spans = append(spans, &dto.BucketSpan{
-				Offset: new(iDelta),
-				Length: proto.Uint32(0),
-			})
-		} else {
-			// We have found a small gap (or no gap at all).
-			// Insert empty buckets as needed.
-			for range iDelta {
-				appendDelta(0)
-			}
-		}
-		appendDelta(count)
-		nextI = i + 1
-	}
-	return spans, deltas
 }
 
 // addToBucket increments the sparse bucket at key by the provided amount. It
