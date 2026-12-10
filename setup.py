@@ -7,6 +7,7 @@ ext_modules = [
             "src/ruptures/detection/_detection/ekcpd.pyx",
             "src/ruptures/detection/_detection/ekcpd_computation.c",
             "src/ruptures/detection/_detection/ekcpd_pelt_computation.c",
+            "src/ruptures/detection/_detection/ekcpd_linear.c",
             "src/ruptures/detection/_detection/kernels.c",
         ],
     ),

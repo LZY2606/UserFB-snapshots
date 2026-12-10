@@ -19,6 +19,10 @@ cdef extern from "ekcpd_computation.h":
 cdef extern from "ekcpd_pelt_computation.h":
     void ekcpd_pelt_compute(double *signal, int n_samples, int n_dims, double beta, int min_size, void *kernelDescObj, int *M_path)
 
+cdef extern from "ekcpd_linear.h":
+    void ekcpd_linear_compute(double *signal, int n_samples, int n_dims, int n_bkps, int min_size, int *M_path)
+    void ekcpd_linear_pelt_compute(double *signal, int n_samples, int n_dims, double beta, int min_size, int *M_path)
+
 
 
 

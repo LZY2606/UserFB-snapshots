@@ -6,25 +6,37 @@ cimport cython
 import numpy as np
 
 cpdef ekcpd_L2(double[:,:] signal, int n_bkps, int min_size):
+    # Dedicated numerically stable linear-kernel (L2) dynamic program.
+    # The generic kernel path below stays in use for the Gaussian and
+    # cosine kernels and is intentionally left unchanged.
+    cdef:
+        int n_samples = signal.shape[0]
+        int n_dims = signal.shape[1]
+        int[::1] path_matrix_flat = np.empty((n_bkps+1)*(n_samples+1), dtype=np.dtype("i"))
+        double[:, ::1] signal_arr = np.ascontiguousarray(signal)
 
-    # Allocate and initialize kernel description
-    cdef ekcpd.KernelLinear kernelLinearDesc
-    cdef ekcpd.KernelGeneric kernelDesc
-    kernelDesc.name = LINEAR_KERNEL_NAME
-    kernelLinearDesc.pBaseObj = &kernelDesc
+    ekcpd.ekcpd_linear_compute(
+        &signal_arr[0, 0], n_samples, n_dims, n_bkps, min_size,
+        &path_matrix_flat[0],
+    )
 
-    return ekcpd_core(signal, n_bkps, min_size, &kernelLinearDesc)
+    return np.asarray(path_matrix_flat)
 
 
 cpdef ekcpd_pelt_L2(double[:,:] signal, double beta, int min_size):
+    # Dedicated numerically stable linear-kernel (L2) PELT dynamic program.
+    cdef:
+        int n_samples = signal.shape[0]
+        int n_dims = signal.shape[1]
+        int[::1] path_matrix_flat = np.empty((n_samples+1), dtype=np.dtype("i"))
+        double[:, ::1] signal_arr = np.ascontiguousarray(signal)
 
-    # Allocate and initialize kernel description
-    cdef ekcpd.KernelLinear kernelLinearDesc
-    cdef ekcpd.KernelGeneric kernelDesc
-    kernelDesc.name = LINEAR_KERNEL_NAME
-    kernelLinearDesc.pBaseObj = &kernelDesc
+    ekcpd.ekcpd_linear_pelt_compute(
+        &signal_arr[0, 0], n_samples, n_dims, beta, min_size,
+        &path_matrix_flat[0],
+    )
 
-    return ekcpd_pelt_core(signal, beta, min_size, &kernelLinearDesc)
+    return np.asarray(path_matrix_flat)
 
 
 cpdef ekcpd_Gaussian(double[:,:] signal, int n_bkps, int min_size, double gamma):
