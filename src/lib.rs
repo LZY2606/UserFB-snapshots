@@ -119,6 +119,9 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         while i != bytes.len() {
             match self.state {
                 State::Ground => i += self.advance_ground(performer, &bytes[i..]),
+                // OSC strings are handled separately since long payloads can be
+                // buffered in bulk instead of dispatching one byte at a time.
+                State::OscString => i += self.advance_osc(performer, &bytes[i..]),
                 _ => {
                     // Inlining it results in worse codegen.
                     let byte = bytes[i];
@@ -154,6 +157,9 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         while i != bytes.len() && !performer.terminated() {
             match self.state {
                 State::Ground => i += self.advance_ground(performer, &bytes[i..]),
+                // OSC strings never set `terminated`, so they can be consumed in
+                // bulk like in `advance` without changing the stop position.
+                State::OscString => i += self.advance_osc(performer, &bytes[i..]),
                 _ => {
                     // Inlining it results in worse codegen.
                     let byte = bytes[i];
@@ -445,6 +451,85 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
         }
     }
 
+    /// Bulk variant of [`Self::advance_osc_string`].
+    ///
+    /// Ordinary OSC payload bytes (anything that would simply be appended via
+    /// [`Self::action_osc_put`]) are copied into the raw OSC buffer in a single
+    /// operation instead of one push per byte. Only bytes which change the
+    /// parser state or delimit OSC parameters are handled individually, so the
+    /// resulting [`Perform`] calls and parser state are identical to feeding the
+    /// same bytes through [`Self::advance_osc_string`] one at a time.
+    ///
+    /// Returns the number of bytes consumed. If the OSC string is terminated,
+    /// processing stops on the terminator so the outer driver can continue in
+    /// the new state.
+    #[inline]
+    fn advance_osc<P: Perform>(&mut self, performer: &mut P, bytes: &[u8]) -> usize {
+        let mut i = 0;
+
+        while i < bytes.len() {
+            let rest = &bytes[i..];
+
+            // Ordinary payload bytes are at least `0x20` and not the parameter
+            // separator `;`. Everything else (C0 controls, ESC, BEL and `;`)
+            // requires per-byte handling.
+            let mut run = 0;
+            while run < rest.len() {
+                let byte = rest[run];
+                if byte < 0x20 || byte == 0x3B {
+                    break;
+                }
+                run += 1;
+            }
+
+            if run != 0 {
+                self.action_osc_put_bulk(&rest[..run]);
+                i += run;
+                if i == bytes.len() {
+                    return i;
+                }
+            }
+
+            let byte = bytes[i];
+            match byte {
+                0x00..=0x06 | 0x08..=0x17 | 0x19 | 0x1C..=0x1F => (),
+                0x07 => {
+                    self.osc_end(performer, byte);
+                    self.state = State::Ground;
+                    return i + 1;
+                },
+                0x18 | 0x1A => {
+                    self.osc_end(performer, byte);
+                    performer.execute(byte);
+                    self.state = State::Ground;
+                    return i + 1;
+                },
+                0x1B => {
+                    self.osc_end(performer, byte);
+                    self.reset_params();
+                    self.state = State::Escape;
+                    return i + 1;
+                },
+                0x3B => {
+                    #[cfg(not(feature = "std"))]
+                    {
+                        if self.osc_raw.is_full() {
+                            i += 1;
+                            continue;
+                        }
+                    }
+                    self.action_osc_put_param();
+                },
+                // The run scan guarantees only control bytes and `;` reach here.
+                _ => unreachable!(),
+            }
+
+            i += 1;
+        }
+
+        i
+    }
+
     #[inline(always)]
     fn anywhere<P: Perform>(&mut self, performer: &mut P, byte: u8) {
         match byte {
@@ -560,6 +645,25 @@ impl<const OSC_RAW_BUF_SIZE: usize> Parser<OSC_RAW_BUF_SIZE> {
             }
         }
         self.osc_raw.push(byte);
+    }
+
+    /// Append a run of ordinary OSC payload bytes.
+    ///
+    /// Equivalent to calling [`Self::action_osc_put`] for every byte, but the
+    /// copy is done in one operation. Without `std` the fixed-capacity buffer
+    /// truncates the run, matching the per-byte no-op once it is full.
+    #[inline]
+    fn action_osc_put_bulk(&mut self, bytes: &[u8]) {
+        #[cfg(not(feature = "std"))]
+        {
+            let remaining = self.osc_raw.capacity().saturating_sub(self.osc_raw.len());
+            let bytes = &bytes[..bytes.len().min(remaining)];
+            // The slice already fits into the remaining capacity.
+            let _ = self.osc_raw.try_extend_from_slice(bytes);
+        }
+
+        #[cfg(feature = "std")]
+        self.osc_raw.extend_from_slice(bytes);
     }
 
     fn osc_end<P: Perform>(&mut self, performer: &mut P, byte: u8) {

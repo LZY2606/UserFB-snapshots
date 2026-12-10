@@ -41,11 +41,11 @@ const SYNC_BUFFER_SIZE: usize = 0x20_0000;
 /// Number of bytes in the BSU/ESU CSI sequences.
 const SYNC_ESCAPE_LEN: usize = 8;
 
-/// BSU CSI sequence for beginning or extending synchronized updates.
-const BSU_CSI: [u8; SYNC_ESCAPE_LEN] = *b"\x1b[?2026h";
-
-/// ESU CSI sequence for terminating synchronized updates.
-const ESU_CSI: [u8; SYNC_ESCAPE_LEN] = *b"\x1b[?2026l";
+/// Shared prefix of the BSU (`\x1b[?2026h`) and ESU (`\x1b[?2026l`) escapes.
+///
+/// Both sequences are exactly [`SYNC_ESCAPE_LEN`] bytes and only differ in
+/// their final byte.
+const SYNC_PREFIX: [u8; SYNC_ESCAPE_LEN - 1] = *b"\x1b[?2026";
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub struct Hyperlink {
@@ -256,11 +256,25 @@ struct SyncState<T: Timeout> {
 
     /// Bytes read during the synchronized update.
     buffer: Vec<u8>,
+
+    /// Length of the BSU/ESU prefix currently matched at the tail of
+    /// [`Self::buffer`].
+    ///
+    /// The BSU and ESU escape sequences share the 7-byte prefix
+    /// `\x1b[?2026` and only differ in their final byte. Tracking the matched
+    /// prefix across reads makes marker detection independent of how the input
+    /// is split into reads, while only holding an integer instead of scanning
+    /// previously buffered bytes.
+    marker_match: usize,
 }
 
 impl<T: Timeout> Default for SyncState<T> {
     fn default() -> Self {
-        Self { buffer: Vec::with_capacity(SYNC_BUFFER_SIZE), timeout: Default::default() }
+        Self {
+            buffer: Vec::with_capacity(SYNC_BUFFER_SIZE),
+            timeout: Default::default(),
+            marker_match: 0,
+        }
     }
 }
 
@@ -312,49 +326,15 @@ impl<T: Timeout> Processor<T> {
     }
 
     /// End a synchronized update.
+    ///
+    /// All bytes buffered for the current synchronized update are dispatched to
+    /// the handler, followed by the report that the synchronized update mode has
+    /// been turned off.
     pub fn stop_sync<H>(&mut self, handler: &mut H)
     where
         H: Handler,
     {
-        self.stop_sync_internal(handler, None);
-    }
-
-    /// End a synchronized update.
-    ///
-    /// The `bsu_offset` parameter should be passed if the sync buffer contains
-    /// a new BSU escape that is not part of the current synchronized
-    /// update.
-    fn stop_sync_internal<H>(&mut self, handler: &mut H, bsu_offset: Option<usize>)
-    where
-        H: Handler,
-    {
-        // Process all synchronized bytes.
-        //
-        // NOTE: We do not use `advance_until_terminated` here since BSU
-        // sequences are processed automatically during the synchronized update.
-        let buffer = mem::take(&mut self.state.sync_state.buffer);
-        let offset = bsu_offset.unwrap_or(buffer.len());
-        let mut performer = Performer::new(&mut self.state, handler);
-        self.parser.advance(&mut performer, &buffer[..offset]);
-        self.state.sync_state.buffer = buffer;
-
-        match bsu_offset {
-            // Just clear processed bytes if there is a new BSU.
-            //
-            // NOTE: We do not need to re-process for a new ESU since the
-            // `advance_sync` function checks for BSUs in reverse.
-            Some(bsu_offset) => {
-                let new_len = self.state.sync_state.buffer.len() - bsu_offset;
-                self.state.sync_state.buffer.copy_within(bsu_offset.., 0);
-                self.state.sync_state.buffer.truncate(new_len);
-            },
-            // Report mode and clear state if no new BSU is present.
-            None => {
-                handler.unset_private_mode(NamedPrivateMode::SyncUpdate.into());
-                self.state.sync_state.timeout.clear_timeout();
-                self.state.sync_state.buffer.clear();
-            },
-        }
+        self.flush_sync(handler);
     }
 
     /// Number of bytes in the synchronization buffer.
@@ -363,7 +343,41 @@ impl<T: Timeout> Processor<T> {
         self.state.sync_state.buffer.len()
     }
 
-    /// Process a new byte during a synchronized update.
+    /// Replay every byte buffered for the current synchronized update.
+    ///
+    /// The buffered bytes are fed through the [`crate::Parser`] in order, which
+    /// is what makes the dispatched calls independent of how the PTY reads were
+    /// split. Extension BSU escapes emit their own mode report while the ESU
+    /// that ends the update emits the first `unset_private_mode`; the explicit
+    /// report below is the second one, matching the byte-by-byte behavior.
+    fn flush_sync<H>(&mut self, handler: &mut H)
+    where
+        H: Handler,
+    {
+        // Take the buffer so the parser can borrow it while `self` stays usable.
+        let buffer = mem::take(&mut self.state.sync_state.buffer);
+
+        let mut performer = Performer::new(&mut self.state, handler);
+        self.parser.advance(&mut performer, &buffer);
+
+        // Restore the allocation and drop the consumed bytes.
+        self.state.sync_state.buffer = buffer;
+        self.state.sync_state.buffer.clear();
+        self.state.sync_state.marker_match = 0;
+
+        handler.unset_private_mode(NamedPrivateMode::SyncUpdate.into());
+        self.state.sync_state.timeout.clear_timeout();
+    }
+
+    /// Process new bytes while a synchronized update is active.
+    ///
+    /// Bytes are buffered without reaching the handler. The only sequences
+    /// recognized while buffering are the exact BSU (`\x1b[?2026h`) and ESU
+    /// (`\x1b[?2026l`) escapes. A marker can only begin with an escape byte, so
+    /// runs without one are appended in bulk via a SIMD search for ESC, and only
+    /// the at-most-seven-byte marker prefix is inspected byte by byte. The
+    /// matched prefix length is carried across reads, which makes recognition
+    /// independent of how the input is split into reads.
     ///
     /// Returns the number of bytes processed.
     #[cold]
@@ -371,52 +385,83 @@ impl<T: Timeout> Processor<T> {
     where
         H: Handler,
     {
-        // Advance sync parser or stop sync if we'd exceed the maximum buffer
-        // size.
+        // Respect the maximum synchronization buffer size. When adding the
+        // incoming bytes would overflow it, the buffered update is finished
+        // first. No bytes are consumed, so the outer driver re-processes them
+        // through the normal path now that the update has ended.
         if self.state.sync_state.buffer.len() + bytes.len() >= SYNC_BUFFER_SIZE - 1 {
-            // Terminate the synchronized update.
-            self.stop_sync_internal(handler, None);
-
-            // Just parse the bytes normally.
-            let mut performer = Performer::new(&mut self.state, handler);
-            self.parser.advance_until_terminated(&mut performer, bytes)
-        } else {
-            self.state.sync_state.buffer.extend(bytes);
-            self.advance_sync_csi(handler, bytes.len());
-            bytes.len()
+            self.flush_sync(handler);
+            return 0;
         }
-    }
 
-    /// Handle BSU/ESU CSI sequences during synchronized update.
-    fn advance_sync_csi<H>(&mut self, handler: &mut H, new_bytes: usize)
-    where
-        H: Handler,
-    {
-        // Get constraints within which a new escape character might be
-        // relevant.
-        let buffer_len = self.state.sync_state.buffer.len();
-        let start_offset = (buffer_len - new_bytes).saturating_sub(SYNC_ESCAPE_LEN - 1);
-        let end_offset = buffer_len.saturating_sub(SYNC_ESCAPE_LEN - 1);
-        let search_buffer = &self.state.sync_state.buffer[start_offset..end_offset];
+        let sync = &mut self.state.sync_state;
+        let mut i = 0;
 
-        // Search for termination/extension escapes in the added bytes.
-        //
-        // NOTE: It is technically legal to specify multiple private modes in
-        // the same escape, but we only allow EXACTLY `\e[?2026h`/`\e[? 2026l`
-        // to keep the parser more simple.
-        let mut bsu_offset = None;
-        for index in memchr::memchr_iter(0x1B, search_buffer).rev() {
-            let offset = start_offset + index;
-            let escape = &self.state.sync_state.buffer[offset..offset + SYNC_ESCAPE_LEN];
+        while i < bytes.len() {
+            // The full seven-byte prefix was already matched, so this byte is
+            // the marker's final one.
+            if sync.marker_match == SYNC_PREFIX.len() {
+                let byte = bytes[i];
+                // A new escape can itself start the next marker, so an ESC here
+                // restarts a one-byte candidate instead of dropping it.
+                sync.marker_match = if byte == SYNC_PREFIX[0] { 1 } else { 0 };
+                sync.buffer.push(byte);
 
-            if escape == BSU_CSI {
-                self.state.sync_state.timeout.set_timeout(SYNC_UPDATE_TIMEOUT);
-                bsu_offset = Some(offset);
-            } else if escape == ESU_CSI {
-                self.stop_sync_internal(handler, bsu_offset);
-                break;
+                match byte {
+                    // Extension BSU: refresh the timeout but keep buffering. The
+                    // mode report itself is delivered when the buffer is replayed.
+                    b'h' => sync.timeout.set_timeout(SYNC_UPDATE_TIMEOUT),
+                    // ESU: replay the whole buffered update and leave sync mode.
+                    // Bytes after the ESU in this same read are returned to the
+                    // outer driver, which now processes them outside the update.
+                    b'l' => {
+                        self.flush_sync(handler);
+                        return i + 1;
+                    },
+                    // Any other final byte is ordinary buffered content.
+                    _ => (),
+                }
+
+                i += 1;
+                continue;
+            }
+
+            if sync.marker_match == 0 {
+                // No partial marker: skip straight to the next escape, copying
+                // everything before it in one go.
+                match memchr::memchr(SYNC_PREFIX[0], &bytes[i..]) {
+                    None => {
+                        sync.buffer.extend_from_slice(&bytes[i..]);
+                        return bytes.len();
+                    },
+                    Some(rel) => {
+                        if rel != 0 {
+                            sync.buffer.extend_from_slice(&bytes[i..i + rel]);
+                        }
+                        sync.marker_match = 1;
+                        sync.buffer.push(bytes[i + rel]);
+                        i += rel + 1;
+                    },
+                }
+            } else {
+                // Continue or abandon a partially matched prefix. This runs at
+                // most a handful of times per marker before the match completes
+                // or resets to zero.
+                let byte = bytes[i];
+                let matched = sync.marker_match;
+                if byte == SYNC_PREFIX[matched] {
+                    sync.marker_match = matched + 1;
+                } else if byte == SYNC_PREFIX[0] {
+                    sync.marker_match = 1;
+                } else {
+                    sync.marker_match = 0;
+                }
+                sync.buffer.push(byte);
+                i += 1;
             }
         }
+
+        bytes.len()
     }
 }
 
@@ -1337,6 +1382,13 @@ where
         let terminator = if bell_terminated { "\x07" } else { "\x1b\\" };
 
         fn unhandled(params: &[&[u8]]) {
+            // The payload can be very large (e.g. inline images), so avoid the
+            // per-byte formatting entirely unless debug logging is enabled.
+            // The recorded message is unchanged when logging is turned on.
+            if !log::log_enabled!(log::Level::Debug) {
+                return;
+            }
+
             let mut buf = String::new();
             for items in params {
                 buf.push('[');
@@ -2456,13 +2508,84 @@ mod tests {
 
         // Terminate synchronized update, but immediately start a new one.
         parser.advance(&mut handler, b"\x1b[?2026l\x1b[?2026h\x1b[4m");
-        assert_eq!(parser.state.sync_state.timeout.is_sync, 2);
+        // The ESU clears the timeout before the following BSU starts a new
+        // update, so the counter is one rather than two. This matches feeding
+        // the same bytes one at a time.
+        assert_eq!(parser.state.sync_state.timeout.is_sync, 1);
         assert_eq!(handler.attr.take(), Some(Attr::Bold));
 
         // Terminate again, expecting one buffered SGR.
         parser.advance(&mut handler, b"\x1b[?2026l");
         assert_eq!(parser.state.sync_state.timeout.is_sync, 0);
         assert_eq!(handler.attr.take(), Some(Attr::Underline));
+    }
+
+    /// Handler recording the synchronized-update reports and SGR attributes, so
+    /// different read patterns can be compared call-by-call.
+    #[derive(Default, PartialEq, Eq, Debug)]
+    struct SyncLog {
+        events: Vec<&'static str>,
+    }
+
+    impl Handler for SyncLog {
+        fn set_private_mode(&mut self, mode: PrivateMode) {
+            if mode.raw() == NamedPrivateMode::SyncUpdate as u16 {
+                self.events.push("set");
+            }
+        }
+
+        fn unset_private_mode(&mut self, mode: PrivateMode) {
+            if mode.raw() == NamedPrivateMode::SyncUpdate as u16 {
+                self.events.push("unset");
+            }
+        }
+
+        fn terminal_attribute(&mut self, attr: Attr) {
+            self.events.push(match attr {
+                Attr::Bold => "bold",
+                Attr::Underline => "underline",
+                _ => "attr",
+            });
+        }
+    }
+
+    #[test]
+    fn sync_output_is_independent_of_read_size() {
+        const STREAMS: &[&[u8]] = &[
+            // Simple buffered update.
+            b"\x1b[?2026h\x1b[1mabc\x1b[?2026l",
+            // ESU immediately followed by a new BSU in the same region.
+            b"\x1b[?2026h\x1b[1m\x1b[?2026l\x1b[?2026h\x1b[4m\x1b[?2026l",
+            // Two ESUs back to back (the second one is parsed out of sync).
+            b"\x1b[?2026habc\x1b[?2026l\x1b[?2026l",
+            // Extension BSU nested inside the update.
+            b"\x1b[?2026hx\x1b[?2026hy\x1b[?2026l",
+            // A full marker prefix left dangling before an ESU whose ESC starts
+            // the next marker.
+            b"\x1b[?2026hx\x1b[?2026\x1b[?2026l",
+        ];
+
+        for stream in STREAMS {
+            // Reference: feed one byte at a time.
+            let mut reference = Processor::<TestSyncHandler>::new();
+            let mut reference_handler = SyncLog::default();
+            for byte in *stream {
+                reference.advance(&mut reference_handler, &[*byte]);
+            }
+
+            // Every fixed chunk size, including ones that split markers.
+            for chunk in 1..=stream.len() {
+                let mut parser = Processor::<TestSyncHandler>::new();
+                let mut handler = SyncLog::default();
+                for read in stream.chunks(chunk) {
+                    parser.advance(&mut handler, read);
+                }
+                assert_eq!(
+                    handler.events, reference_handler.events,
+                    "stream {stream:?} differs with chunk size {chunk}",
+                );
+            }
+        }
     }
 
     #[test]
