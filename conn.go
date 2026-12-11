@@ -6,6 +6,7 @@ package ntp
 
 import (
 	"net"
+	"sync"
 	"time"
 
 	"golang.org/x/net/ipv4"
@@ -15,6 +16,40 @@ const (
 	msgBufSize = 8192
 	oobBufSize = 128
 )
+
+// Connection read buffers are pooled because a high-frequency gateway polls
+// the NTP server repeatedly and each query creates a connection. The buffers
+// are returned to the pool when the connection closes; callers that retain
+// slices into a read buffer must copy the data first (the Response does so
+// for the reference-ID filter values).
+var (
+	msgBufPool = sync.Pool{
+		New: func() any { return make([]byte, msgBufSize) },
+	}
+	oobBufPool = sync.Pool{
+		New: func() any { return make([]byte, oobBufSize) },
+	}
+)
+
+func acquireMsgBuf() []byte {
+	return msgBufPool.Get().([]byte)
+}
+
+func releaseMsgBuf(b []byte) {
+	if b != nil && cap(b) == msgBufSize {
+		msgBufPool.Put(b[:msgBufSize])
+	}
+}
+
+func acquireOobBuf() []byte {
+	return oobBufPool.Get().([]byte)
+}
+
+func releaseOobBuf(b []byte) {
+	if b != nil && cap(b) == oobBufSize {
+		oobBufPool.Put(b[:oobBufSize])
+	}
+}
 
 // conn is a wrapper for an underlying net.Conn type. It provides
 // platform-specific support for reading kernel timestamps when available.
@@ -61,14 +96,17 @@ func newConnFallback(base net.Conn, opt *QueryOptions) (conn, error) {
 
 	conn := &connFallback{
 		base:          base,
-		msgBuf:        make([]byte, msgBufSize),
+		msgBuf:        acquireMsgBuf(),
 		getSystemTime: opt.GetSystemTime,
 	}
 	return conn, nil
 }
 
 func (c *connFallback) Close() error {
-	return c.base.Close()
+	err := c.base.Close()
+	releaseMsgBuf(c.msgBuf)
+	c.msgBuf = nil
+	return err
 }
 
 func (c *connFallback) Read() (b []byte, recvTime time.Time, err error) {

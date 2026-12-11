@@ -52,15 +52,20 @@ func newConn(base net.Conn, opt *QueryOptions, useKernelTime bool) (conn, error)
 	conn := &connDarwin{
 		base:          base,
 		udpConn:       udpConn,
-		msgBuf:        make([]byte, msgBufSize),
-		oobBuf:        make([]byte, oobBufSize),
+		msgBuf:        acquireMsgBuf(),
+		oobBuf:        acquireOobBuf(),
 		getSystemTime: opt.GetSystemTime,
 	}
 	return conn, nil
 }
 
 func (c *connDarwin) Close() error {
-	return c.base.Close()
+	err := c.base.Close()
+	releaseMsgBuf(c.msgBuf)
+	releaseOobBuf(c.oobBuf)
+	c.msgBuf = nil
+	c.oobBuf = nil
+	return err
 }
 
 func (c *connDarwin) Read() (b []byte, recvTime time.Time, err error) {
