@@ -79,56 +79,40 @@ mcmc::internal::hmc_impl(
     }
 #endif
     
-    // lambda function for box constraints
+    // lambda function for the (possibly transformed) target kernel and its gradient
 
     std::function<fp_t (const ColVec_t& vals_inp, ColVec_t* grad_out, void* box_data)> box_log_kernel \
     = [target_log_kernel, vals_bound, bounds_type, lower_bounds, upper_bounds] (const ColVec_t& vals_inp, ColVec_t* grad_out, void* target_data) \
-    -> fp_t 
+    -> fp_t
     {
         if (vals_bound) {
             ColVec_t vals_inv_trans = inv_transform(vals_inp, bounds_type, lower_bounds, upper_bounds);
 
-            return target_log_kernel(vals_inv_trans, nullptr, target_data) + log_jacobian(vals_inp, bounds_type, lower_bounds, upper_bounds);
-        } else {
-            return target_log_kernel(vals_inp, nullptr, target_data);
-        }
-    };
+            fp_t lp;
 
-    // momentum update function
-    
-    std::function<ColVec_t (const ColVec_t& pos_inp, const ColVec_t& mntm_inp, void* target_data, const fp_t step_size, Mat_t* jacob_matrix_out)> mntm_update_fn \
-    = [target_log_kernel, vals_bound, bounds_type, lower_bounds, upper_bounds] (const ColVec_t& pos_inp, const ColVec_t& mntm_inp, void* target_data, const fp_t step_size, Mat_t* jacob_matrix_out) \
-    -> ColVec_t 
-    {
-        const size_t n_vals = BMO_MATOPS_SIZE(pos_inp);
+            if (grad_out) {
+                ColVec_t grad_obj(BMO_MATOPS_SIZE(vals_inp));
 
-        ColVec_t grad_obj(n_vals);
+                lp = target_log_kernel(vals_inv_trans, &grad_obj, target_data);
 
-        if (vals_bound) {
-            ColVec_t pos_inv_trans = inv_transform(pos_inp, bounds_type, lower_bounds, upper_bounds);
+                // chain rule: d/d phi = (d theta / d phi) * (d/ d theta) + d log|d theta / d phi| / d phi
 
-            target_log_kernel(pos_inv_trans, &grad_obj, target_data);
+                const ColVec_t jacob_diag = forward_jacobian_diag(vals_inp, bounds_type, lower_bounds, upper_bounds);
+                const ColVec_t log_j_grad = log_jacobian_grad(vals_inp, bounds_type, lower_bounds, upper_bounds);
 
-            //
-
-            Mat_t jacob_matrix = inv_jacobian_adjust(pos_inp, bounds_type, lower_bounds, upper_bounds);
-
-            if (jacob_matrix_out) {
-                *jacob_matrix_out = jacob_matrix;
+                *grad_out = BMO_MATOPS_HADAMARD_PROD(jacob_diag, grad_obj) + log_j_grad;
+            } else {
+                lp = target_log_kernel(vals_inv_trans, nullptr, target_data);
             }
 
-            //
-
-            return mntm_inp + step_size * jacob_matrix * grad_obj / fp_t(2);
+            return lp + log_jacobian(vals_inp, bounds_type, lower_bounds, upper_bounds);
         } else {
-            target_log_kernel(pos_inp,&grad_obj,target_data);
-
-            return mntm_inp + step_size * grad_obj / fp_t(2);
+            return target_log_kernel(vals_inp, grad_out, target_data);
         }
     };
 
     // setup
-    
+
     ColVec_t first_draw = initial_vals;
 
     if (vals_bound) { // should we transform the parameters?
@@ -137,61 +121,79 @@ mcmc::internal::hmc_impl(
 
     BMO_MATOPS_SET_SIZE(draws_out, n_keep_draws, n_vals);
 
-    fp_t prev_U = - box_log_kernel(first_draw, nullptr, target_data);
-    fp_t prop_U = prev_U;
+    ColVec_t prev_grad(n_vals);
 
-    fp_t prop_K, prev_K;
-    
+    fp_t prev_lp = box_log_kernel(first_draw, &prev_grad, target_data);
+    fp_t prev_U  = - prev_lp;
+
     ColVec_t prev_draw = first_draw;
     ColVec_t new_draw  = first_draw;
 
     ColVec_t new_mntm(n_vals);
+    ColVec_t new_grad(n_vals);
 
     //
 
     size_t n_accept = 0;
     ColVec_t rand_vec(n_vals);
-    
+
     for (size_t draw_ind = 0; draw_ind < n_total_draws; ++draw_ind) {
         bmo::stats::internal::rnorm_vec_inplace<fp_t>(n_vals, rand_engine, rand_vec);
 
         new_mntm = sqrt_precond_matrix * rand_vec;
 
-        prev_K = BMO_MATOPS_DOT_PROD(new_mntm, inv_precond_matrix * new_mntm) / fp_t(2);
+        const fp_t prev_K = BMO_MATOPS_DOT_PROD(new_mntm, inv_precond_matrix * new_mntm) / fp_t(2);
 
         new_draw = prev_draw;
 
+        fp_t new_lp = prev_lp;
+        fp_t prop_U = posinf;
+        fp_t prop_K = prev_K;
+
+        bool diverged = false;
+
+        // begin leap-frog steps
+
+        new_mntm += (step_size / 2) * prev_grad; // initial half-step for the momentum
+
         for (size_t k = 0; k < n_leap_steps; ++k) {
-            // begin leap-frog steps
+            new_draw += step_size * (inv_precond_matrix * new_mntm);
 
-            new_mntm = mntm_update_fn(new_draw, new_mntm, target_data, step_size, nullptr); // first half-step
+            new_lp = box_log_kernel(new_draw, &new_grad, target_data);
 
-            //
+            if (!std::isfinite(new_lp)) {
+                diverged = true;
+            }
 
-            new_draw += step_size * inv_precond_matrix * new_mntm;
-
-            //
-
-            new_mntm = mntm_update_fn(new_draw, new_mntm, target_data, step_size, nullptr); // second half-step
+            if (k + 1 < n_leap_steps) {
+                new_mntm += step_size * new_grad; // full step for the momentum
+            } else {
+                new_mntm += (step_size / 2) * new_grad; // final half-step for the momentum
+            }
         }
 
-        prop_U = - box_log_kernel(new_draw, nullptr, target_data);
-        
-        if (!std::isfinite(prop_U)) {
-            prop_U = posinf;
+        if (!diverged) {
+            prop_U = - new_lp;
+            prop_K = BMO_MATOPS_DOT_PROD(new_mntm, inv_precond_matrix * new_mntm) / fp_t(2);
         }
-
-        prop_K = BMO_MATOPS_DOT_PROD(new_mntm, inv_precond_matrix * new_mntm) / fp_t(2);
 
         //
 
-        const fp_t comp_val = std::min(fp_t(0.01), - (prop_U + prop_K) + (prev_U + prev_K));
+        fp_t comp_val = - (prop_U + prop_K) + (prev_U + prev_K);
+
+        if (std::isnan(comp_val)) {
+            comp_val = neginf;
+        }
+
+        comp_val = std::min(fp_t(0.0), comp_val);
+
         const fp_t z = bmo::stats::runif<fp_t>(rand_engine);
 
         if (z < std::exp(comp_val)) {
             prev_draw = new_draw;
-            prev_U = prop_U;
-            prev_K = prop_K;
+            prev_lp   = new_lp;
+            prev_grad = new_grad;
+            prev_U    = prop_U;
 
             if (draw_ind >= n_burnin_draws) {
                 draws_out.row(draw_ind - n_burnin_draws) = BMO_MATOPS_TRANSPOSE(new_draw);

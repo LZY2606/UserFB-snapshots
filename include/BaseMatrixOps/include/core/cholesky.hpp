@@ -33,8 +33,9 @@
 
 #ifdef BMO_ENABLE_EIGEN_WRAPPERS
     // returns a lower triangular matrix
-    // #define BMO_MATOPS_CHOL_LOWER(A) (A).llt().matrixL()
-    #define BMO_MATOPS_CHOL_LOWER(A) (A).llt().matrixLLT()
+    // note: matrixLLT() would return the internal storage of the decomposition,
+    //       whose upper triangle still holds the input matrix entries
+    #define BMO_MATOPS_CHOL_LOWER(A) (A).llt().matrixL().toDenseMatrix()
 #endif
 
 //

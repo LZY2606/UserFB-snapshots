@@ -56,3 +56,82 @@ log_jacobian(
     
     return ret_val;
 }
+
+//
+// diagonal of the forward (inverse-transform) Jacobian: d theta_i / d phi_i,
+// where theta denotes the bounded values and phi the transformed (unbounded) values
+
+inline
+ColVec_t
+forward_jacobian_diag(
+    const ColVec_t& vals_trans_inp,
+    const ColVecInt_t& bounds_type,
+    const ColVec_t& lower_bounds,
+    const ColVec_t& upper_bounds
+)
+{
+    const size_t n_vals = BMO_MATOPS_SIZE(bounds_type);
+
+    ColVec_t ret_vec(n_vals);
+
+    for (size_t i = 0; i < n_vals; ++i) {
+        switch (bounds_type(i)) {
+            case 1: // no bounds
+                ret_vec(i) = 1.0;
+                break;
+            case 2: // lower bound only
+                ret_vec(i) = std::exp(vals_trans_inp(i));
+                break;
+            case 3: // upper bound only
+                ret_vec(i) = std::exp(-vals_trans_inp(i));
+                break;
+            case 4: { // upper and lower bounds
+                // d theta / d phi = (upper - lower) / (4 cosh^2(phi/2))
+                const fp_t cosh_half = std::cosh(vals_trans_inp(i) / fp_t(2));
+                ret_vec(i) = (upper_bounds(i) - lower_bounds(i)) / (4 * cosh_half * cosh_half);
+                break;
+            }
+        }
+    }
+
+    //
+
+    return ret_vec;
+}
+
+//
+// gradient of the log Jacobian adjustment with respect to the transformed values
+
+inline
+ColVec_t
+log_jacobian_grad(
+    const ColVec_t& vals_trans_inp,
+    const ColVecInt_t& bounds_type,
+    const ColVec_t& lower_bounds,
+    const ColVec_t& upper_bounds
+)
+{
+    const size_t n_vals = BMO_MATOPS_SIZE(bounds_type);
+
+    ColVec_t ret_vec(n_vals);
+
+    BMO_MATOPS_SET_VALUES_SCALAR(ret_vec, 0); // base case: no bounds imposed
+
+    for (size_t i = 0; i < n_vals; ++i) {
+        switch (bounds_type(i)) {
+            case 2: // lower bound only
+                ret_vec(i) = 1.0;
+                break;
+            case 3: // upper bound only
+                ret_vec(i) = -1.0;
+                break;
+            case 4: // upper and lower bounds
+                ret_vec(i) = - std::tanh(vals_trans_inp(i) / fp_t(2));
+                break;
+        }
+    }
+
+    //
+
+    return ret_vec;
+}
