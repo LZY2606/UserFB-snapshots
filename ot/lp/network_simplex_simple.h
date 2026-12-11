@@ -232,7 +232,8 @@ namespace lemon {
         enum class CostMode {
             StoredArray,
             DenseMatrix,
-            LazyGeometry
+            LazyGeometry,
+            StridedMatrix
         };
 
         enum class CostStorageMode {
@@ -285,6 +286,8 @@ namespace lemon {
         _state_storage_mode(options.state_storage_mode),
         _coords_a(nullptr), _coords_b(nullptr), _dim(0), _metric(0), _n1(0), _n2(0),
         _D_ptr(nullptr), _D_n2(0),
+        _D_strided_data(nullptr), _D_strided_dtype(0),
+        _D_stride_row(1), _D_stride_col(0),
         _warmstart_provided(false), _warmstart_tree_built(false),
         _max_cost(0), _has_max_cost(false)
         {
@@ -457,6 +460,13 @@ namespace lemon {
         const double* _D_ptr;  // pointer to row-major cost matrix
         int _D_n2;             // number of columns in D (original n2)
 
+        // Strided cost matrix support (e.g. float32 transposed/sliced views).
+        // Strides are expressed in elements and may be negative.
+        const void* _D_strided_data;
+        int _D_strided_dtype;   // 0: double, 1: float
+        int64_t _D_stride_row;
+        int64_t _D_stride_col;
+
     private:
         // Sparse real-flow mode is used by lazy full-bipartite solves:
         // real arcs use _real_flow, artificial arcs use _artificial_flow.
@@ -535,6 +545,10 @@ namespace lemon {
 
         inline bool usesDenseCost() const {
             return _cost_mode == CostMode::DenseMatrix;
+        }
+
+        inline bool usesStridedCost() const {
+            return _cost_mode == CostMode::StridedMatrix;
         }
 
         inline bool usesLazyCost() const {
@@ -936,6 +950,57 @@ namespace lemon {
             return *this;
         }
 
+        /// \brief Read one cost from a strided (possibly float32/transposed) matrix.
+        ///
+        /// The data pointer addresses element (0, 0) of the logical matrix and
+        /// strides are given in elements (negative strides are supported).
+        inline Cost readStridedCost(int i, int j) const {
+            const int itemsize = (_D_strided_dtype == 1) ? 4 : 8;
+            const char* base = static_cast<const char*>(_D_strided_data);
+            const ptrdiff_t offset =
+                static_cast<ptrdiff_t>(i) * _D_stride_row * itemsize +
+                static_cast<ptrdiff_t>(j) * _D_stride_col * itemsize;
+            if (_D_strided_dtype == 1) {
+                float value;
+                std::memcpy(&value, base + offset, sizeof(float));
+                return static_cast<Cost>(value);
+            } else {
+                double value;
+                std::memcpy(&value, base + offset, sizeof(double));
+                return static_cast<Cost>(value);
+            }
+        }
+
+        /// \brief Set a strided cost matrix pointer for direct, copy-free access.
+        ///
+        /// Supports float32 (dtype_code == 1) and float64 (dtype_code == 0)
+        /// matrices with arbitrary element strides, including transposed views
+        /// and reversed slices. The solver Cost type stays double so all pivot
+        /// arithmetic matches the float64 path exactly.
+        NetworkSimplexSimple& setStridedCostMatrix(const void* data, int dtype_code,
+                                                    int64_t stride_row,
+                                                    int64_t stride_col,
+                                                    int n1, int n2) {
+            _cost_mode = CostMode::StridedMatrix;
+            _D_strided_data = data;
+            _D_strided_dtype = dtype_code;
+            _D_stride_row = stride_row;
+            _D_stride_col = stride_col;
+            _D_n2 = n2;
+            _n1 = n1;
+            _n2 = n2;
+            // Precompute max cost once for reuse in init()
+            _has_max_cost = true;
+            _max_cost = readStridedCost(0, 0);
+            for (int i = 0; i < n1; ++i) {
+                for (int j = 0; j < n2; ++j) {
+                    const Cost c = readStridedCost(i, j);
+                    if (c > _max_cost) _max_cost = c;
+                }
+            }
+            return *this;
+        }
+
         /// \brief Compute cost lazily from coordinates.
         ///
         /// Computes the distance between source node i and target node j
@@ -993,6 +1058,16 @@ namespace lemon {
                 // graph arc g encodes source i = g / m, target j = g % m
                 // cost = D[i * _D_n2 + j] = D[g] (since m == _D_n2)
                 return _D_ptr[_arc_num - arc_id - 1];
+            } else if (usesStridedCost()) {
+                if (arc_id >= _arc_num) {
+                    return storesArtificialArcCosts() ?
+                        _cost[arc_id - _arc_num] : _cost[arc_id];
+                }
+                // Same internal->graph arc mapping as the dense pointer mode.
+                const ArcsType g = _arc_num - arc_id - 1;
+                const int i = static_cast<int>(g / _D_n2);
+                const int j = static_cast<int>(g % _D_n2);
+                return readStridedCost(i, j);
             } else if (usesStoredCost()) {
                 return storesArtificialArcCosts() ?
                     _cost[arc_id - _arc_num] : _cost[arc_id];

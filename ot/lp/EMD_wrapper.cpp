@@ -574,3 +574,93 @@ int EMD_wrap_lazy(int n1, int n2, double *X, double *Y, double *coords_a, double
 
     return ret;
 }
+
+
+// ============================================================================
+// LEAN DENSE VERSION: copy-free strided cost matrix + memory-frugal solver
+// storage (packed arc states, sparse real flows, computed arc endpoints).
+// Used for large dense problems where the regular EMD_wrap path would allocate
+// several O(n1*n2) double/int arrays and a float64 copy of a float32 matrix.
+// ============================================================================
+int EMD_wrap_lean_dense(
+    int n1,
+    int n2,
+    double *X,
+    double *Y,
+    const void *D,
+    int D_dtype,
+    int64_t D_stride_row,
+    int64_t D_stride_col,
+    uint64_t *flow_sources_out,
+    uint64_t *flow_targets_out,
+    double *flow_values_out,
+    uint64_t *n_flows_out,
+    uint64_t max_flows_out,
+    double *alpha,
+    double *beta,
+    double *cost,
+    uint64_t maxIter,
+    double *alpha_init,
+    double *beta_init
+) {
+    using namespace lemon;
+    typedef FullBipartiteDigraph Digraph;
+    DIGRAPH_TYPEDEFS(Digraph);
+
+    // The Python fast path only routes strictly positive marginals here so
+    // that the graph support is exactly n1 x n2 (identity index mapping).
+    for (int i = 0; i < n1; ++i) {
+        if (X[i] < 0) return INFEASIBLE;
+    }
+    for (int j = 0; j < n2; ++j) {
+        if (Y[j] < 0) return INFEASIBLE;
+    }
+
+    Digraph di(n1, n2);
+
+    typedef NetworkSimplexSimple<Digraph, double, double, node_id_type> Simplex;
+    Simplex::SimplexOptions simplex_options(false);
+    simplex_options.cost_storage_mode = Simplex::CostStorageMode::ArtificialArcCosts;
+    simplex_options.flow_storage_mode = Simplex::FlowStorageMode::SparseArcFlows;
+    simplex_options.endpoint_storage_mode = Simplex::EndpointStorageMode::ArcEndpoints;
+    simplex_options.state_storage_mode = Simplex::StateStorageMode::PackedArcStates;
+
+    Simplex net(di, simplex_options, (int)(n1 + n2),
+                (uint64_t)n1 * (uint64_t)n2, maxIter);
+
+    std::vector<double> weights1(n1);
+    std::vector<double> weights2(n2);
+    for (int i = 0; i < n1; ++i) weights1[i] = X[i];
+    for (int j = 0; j < n2; ++j) weights2[j] = -Y[j];  // demand is negative supply
+
+    net.supplyMap(&weights1[0], (int)n1, &weights2[0], (int)n2);
+    net.setStridedCostMatrix(D, D_dtype, D_stride_row, D_stride_col, n1, n2);
+
+    if (alpha_init != nullptr && beta_init != nullptr) {
+        net.setWarmstartPotentials(alpha_init, beta_init, n1, n2);
+    }
+
+    int ret = net.run();
+
+    if (ret == (int)net.OPTIMAL || ret == (int)net.MAX_ITER_REACHED) {
+        *cost = 0;
+        *n_flows_out = 0;
+
+        std::vector<uint64_t> idx_a(n1);
+        std::vector<uint64_t> idx_b(n2);
+        for (int i = 0; i < n1; ++i) idx_a[i] = static_cast<uint64_t>(i);
+        for (int j = 0; j < n2; ++j) idx_b[j] = static_cast<uint64_t>(j);
+
+        auto strided_cost = [&net](Arc, int i, int j) {
+            return net.readStridedCost(i, j);
+        };
+
+        if (!extract_sparse_solution(
+                net, di, INVALID, idx_a, idx_b, alpha, beta, cost,
+                flow_sources_out, flow_targets_out, flow_values_out,
+                n_flows_out, max_flows_out, strided_cost, 0.0)) {
+            return (int)net.MAX_ITER_REACHED;
+        }
+    }
+    return ret;
+}

@@ -74,5 +74,31 @@ int EMD_wrap_lazy(
     double *beta_init            // Initial dual variables for targets (warmstart)
 );
 
+// Memory-lean dense solver for large cost matrices. The cost matrix is read
+// directly from a strided float32/float64 buffer (no float64 copy); the
+// simplex uses packed states, sparse flows and computed endpoints so the
+// per-arc memory footprint is O(n1*n2/4) plus O(n1+n2).
+int EMD_wrap_lean_dense(
+    int n1,                      // Number of source points
+    int n2,                      // Number of target points
+    double *X,                   // Source weights (n1), strictly positive on the fast path
+    double *Y,                   // Target weights (n2)
+    const void *D,               // Cost matrix data (logical n1 x n2)
+    int D_dtype,                 // 0: float64, 1: float32
+    int64_t D_stride_row,        // Row stride in elements (may be negative)
+    int64_t D_stride_col,        // Column stride in elements (may be negative)
+    uint64_t *flow_sources_out,  // Output: source indices of positive flows
+    uint64_t *flow_targets_out,   // Output: target indices of positive flows
+    double *flow_values_out,      // Output: flow values
+    uint64_t *n_flows_out,
+    uint64_t max_flows_out,
+    double *alpha,               // Output: dual variables for sources (n1)
+    double *beta,                // Output: dual variables for targets (n2)
+    double *cost,                // Output: total transportation cost
+    uint64_t maxIter,            // Maximum iterations for solver
+    double *alpha_init,          // Initial dual variables for sources (warmstart)
+    double *beta_init            // Initial dual variables for targets (warmstart)
+);
+
 
 #endif

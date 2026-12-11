@@ -13,7 +13,7 @@ import warnings
 
 from ..utils import list_to_array, check_number_threads
 from ..backend import get_backend
-from .emd_wrap import emd_c, emd_c_sparse, emd_c_lazy, check_result
+from .emd_wrap import emd_c, emd_c_sparse, emd_c_lazy, emd_c_lean, check_result
 
 
 def center_ot_dual(alpha0, beta0, a=None, b=None):
@@ -214,6 +214,148 @@ def _prepare_warmstart(potentials_init, need_filter, row_mask, col_mask):
     return alpha_init, beta_init
 
 
+# Sentinel returned by the dense numpy cost-only fast path when the call is
+# not eligible and the generic backend-aware implementation must run.
+_FAST_PATH_NOT_HANDLED = object()
+
+# Above this number of cost entries the memory-lean C++ entry is used. It
+# reads float32/float64 strided matrices without a float64 copy and keeps
+# O(n*m/4 + n + m) solver storage instead of several O(n*m) arrays.
+_LEAN_COST_MATRIX_AREA = 1_000_000
+
+# NumPy's ``np.testing.assert_almost_equal(..., decimal=6)`` accepts
+# ``abs(actual - desired) < 1.5 * 10**(-6)``; the 1-D marginal sums are
+# scalars so the check can be done directly without the testing machinery.
+_MASS_SUM_TOLERANCE = 1.5e-6
+
+
+def _check_marginal_sums_close(a_sum, b_sum):
+    return abs(float(a_sum) - float(b_sum)) < _MASS_SUM_TOLERANCE
+
+
+def _emd2_dense_cost_fast(
+    a,
+    b,
+    M,
+    numItermax=100000,
+    check_marginals=True,
+    potentials_init=None,
+    numThreads=1,
+):
+    """Fast implementation of plain ``ot.emd2`` for dense NumPy 1-D inputs.
+
+    It reproduces the exact front-end preprocessing of :func:`emd2` (float64
+    promotion, the decimal-6 mass check, the ``b`` rescaling and the
+    zero-weight active-subset filtering) and calls the same C++ solver, so
+    the returned transportation cost is bit-identical to the generic path.
+    Post-processing of duals/gradients is skipped because a cost-only call
+    does not expose them; solver warnings are still emitted.
+
+    Returns ``_FAST_PATH_NOT_HANDLED`` for any input outside its narrow scope
+    (other backends, sparse matrices, 2-D targets, ...).
+    """
+    if not (
+        isinstance(a, np.ndarray)
+        and isinstance(b, np.ndarray)
+        and isinstance(M, np.ndarray)
+    ):
+        return _FAST_PATH_NOT_HANDLED
+    if a.ndim != 1 or b.ndim != 1 or M.ndim != 2:
+        return _FAST_PATH_NOT_HANDLED
+
+    n1, n2 = M.shape
+    if a.shape[0] != n1 or b.shape[0] != n2:
+        # Let the generic path raise the canonical dimension AssertionError.
+        return _FAST_PATH_NOT_HANDLED
+
+    # Keep the same validation/deprecation behaviour as the generic path.
+    numThreads = check_number_threads(numThreads)
+    if numThreads != 1:
+        warnings.warn(
+            "The 'numThreads' parameter is deprecated and will be removed in a "
+            "future version. The network simplex solver no longer uses OpenMP, "
+            "so this parameter is ignored.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
+
+    # The generic emd2 path warns when the marginal dtype is integer (the
+    # returned plan would be cast to that dtype); the scalar cost itself is
+    # still computed in float64.
+    type_as = a if a.size > 0 else b
+    if not np.issubdtype(type_as.dtype, np.floating):
+        warnings.warn(
+            "Input histogram consists of integer. The transport plan will be "
+            "casted accordingly, possibly resulting in a loss of precision. "
+            "If this behaviour is unwanted, please make sure your input "
+            "histogram consists of floating point elements.",
+            stacklevel=2,
+        )
+
+    # Float64 C-contiguous marginals: this also fixes non-contiguous weight
+    # views (histogram columns, reversed slices, ...) that the typed Cython
+    # entry would reject with ValueError.
+    a64 = np.ascontiguousarray(np.asarray(a, dtype=np.float64))
+    b64 = np.ascontiguousarray(np.asarray(b, dtype=np.float64))
+
+    # One reduction per marginal, shared by the mass check and the rescale.
+    sa = a64.sum()
+    sb = b64.sum()
+    if check_marginals and not _check_marginal_sums_close(sa, sb):
+        raise AssertionError("a and b vector must have the same sum")
+
+    # Same mass rescaling as the generic emd2 path: (b * a_sum) / b_sum,
+    # with the same evaluation order; the scalar sums are bit-identical to
+    # the axis-0 / keepdims reductions used by the generic implementation.
+    b64 = b64 * sa / sb
+
+    asel = a64 != 0
+    bsel = b64 != 0
+
+    use_lean = (
+        M.dtype in (np.float32, np.float64)
+        and n1 * n2 >= _LEAN_COST_MATRIX_AREA
+        and bool(np.all(asel))
+        and bool(np.all(bsel))
+    )
+
+    if use_lean:
+        alpha_init = beta_init = None
+        if potentials_init is not None:
+            alpha_init, beta_init = potentials_init
+            alpha_init = np.ascontiguousarray(np.asarray(alpha_init, dtype=np.float64))
+            beta_init = np.ascontiguousarray(np.asarray(beta_init, dtype=np.float64))
+
+        _flow_s, _flow_t, _flow_v, cost, _u, _v, result_code = emd_c_lean(
+            a64, b64, M, numItermax, alpha_init, beta_init
+        )
+        check_result(result_code)
+        return float(cost)
+
+    # Small/medium problems: keep the exact generic pipeline, including the
+    # Python active-subset filtering, so the solver trajectory (and hence the
+    # cost bits) is unchanged.
+    M64 = np.asarray(M, dtype=np.float64, order="C")
+    (
+        need_filter,
+        row_idx,
+        col_idx,
+        a_solver,
+        b_solver,
+        M_solver,
+    ) = _compute_active_subset(a64, b64, M64, asel, bsel)
+
+    alpha_init, beta_init = _prepare_warmstart(
+        potentials_init, need_filter, asel, bsel
+    )
+
+    _G, cost, _u, _v, result_code = emd_c(
+        a_solver, b_solver, M_solver, numItermax, 1, alpha_init, beta_init
+    )
+    check_result(result_code)
+    return float(cost)
+
+
 def emd(
     a,
     b,
@@ -399,8 +541,8 @@ def emd(
         M, a, b = nx.to_numpy(M, a, b)
         M = np.asarray(M, dtype=np.float64, order="C")
 
-    a = np.asarray(a, dtype=np.float64)
-    b = np.asarray(b, dtype=np.float64)
+    a = np.ascontiguousarray(np.asarray(a, dtype=np.float64))
+    b = np.ascontiguousarray(np.asarray(b, dtype=np.float64))
 
     assert (
         a.shape[0] == n1 and b.shape[0] == n2
@@ -657,7 +799,37 @@ def emd2(
 
     n1, n2 = None, None
 
+    # Fast path for dense NumPy arrays: dispatch before list_to_array /
+    # backend detection since the lean pipeline only needs plain ndarrays.
+    if not log and not return_matrix:
+        fast_cost = _emd2_dense_cost_fast(
+            a,
+            b,
+            M,
+            numItermax=numItermax,
+            check_marginals=check_marginals,
+            potentials_init=potentials_init,
+            numThreads=numThreads,
+        )
+        if fast_cost is not _FAST_PATH_NOT_HANDLED:
+            return fast_cost
+
     a, b, M = list_to_array(a, b, M)
+
+    # List / array-like inputs may have been converted to ndarrays above.
+    if not log and not return_matrix:
+        fast_cost = _emd2_dense_cost_fast(
+            a,
+            b,
+            M,
+            numItermax=numItermax,
+            check_marginals=check_marginals,
+            potentials_init=potentials_init,
+            numThreads=numThreads,
+        )
+        if fast_cost is not _FAST_PATH_NOT_HANDLED:
+            return fast_cost
+
     nx = get_backend(a, b, M)
 
     # Check if M is sparse using backend's issparse method
@@ -719,8 +891,8 @@ def emd2(
         M, a, b = nx.to_numpy(*nx.detach(M, a, b))
         M = np.asarray(M, dtype=np.float64, order="C")
 
-    a = np.asarray(a, dtype=np.float64)
-    b = np.asarray(b, dtype=np.float64)
+    a = np.ascontiguousarray(np.asarray(a, dtype=np.float64))
+    b = np.ascontiguousarray(np.asarray(b, dtype=np.float64))
 
     assert (
         a.shape[0] == n1 and b.shape[0] == n2
@@ -1028,8 +1200,8 @@ def emd2_lazy(
 
     X_a_np = np.asarray(X_a_np, dtype=np.float64, order="C")
     X_b_np = np.asarray(X_b_np, dtype=np.float64, order="C")
-    a_np = np.asarray(a_np, dtype=np.float64)
-    b_np = np.asarray(b_np, dtype=np.float64)
+    a_np = np.ascontiguousarray(np.asarray(a_np, dtype=np.float64))
+    b_np = np.ascontiguousarray(np.asarray(b_np, dtype=np.float64))
 
     assert (
         a_np.shape[0] == n1 and b_np.shape[0] == n2

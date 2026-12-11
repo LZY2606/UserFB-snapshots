@@ -14,7 +14,7 @@ from ..utils import dist
 
 cimport cython
 cimport libc.math as math
-from libc.stdint cimport uint64_t, int64_t
+from libc.stdint cimport uint64_t, int64_t, uintptr_t
 
 import warnings
 
@@ -23,6 +23,7 @@ cdef extern from "EMD.h":
     int EMD_wrap(int n1,int n2, double *X, double *Y,double *D, double *G, double* alpha, double* beta, double *cost, uint64_t maxIter, double* alpha_init, double* beta_init) nogil
     int EMD_wrap_sparse(int n1, int n2, double *X, double *Y, uint64_t n_edges, uint64_t *edge_sources, uint64_t *edge_targets, double *edge_costs, uint64_t *flow_sources_out, uint64_t *flow_targets_out, double *flow_values_out, uint64_t *n_flows_out, uint64_t max_flows_out, double *alpha, double *beta, double *cost, uint64_t maxIter, double* alpha_init, double* beta_init) nogil
     int EMD_wrap_lazy(int n1, int n2, double *X, double *Y, double *coords_a, double *coords_b, int dim, int metric, uint64_t *flow_sources_out, uint64_t *flow_targets_out, double *flow_values_out, uint64_t *n_flows_out, uint64_t max_flows_out, double* alpha, double* beta, double *cost, uint64_t maxIter, double* alpha_init, double* beta_init) nogil
+    int EMD_wrap_lean_dense(int n1, int n2, double *X, double *Y, const void *D, int D_dtype, int64_t D_stride_row, int64_t D_stride_col, uint64_t *flow_sources_out, uint64_t *flow_targets_out, double *flow_values_out, uint64_t *n_flows_out, uint64_t max_flows_out, double* alpha, double* beta, double *cost, uint64_t maxIter, double* alpha_init, double* beta_init) nogil
     cdef enum ProblemType: INFEASIBLE, OPTIMAL, UNBOUNDED, MAX_ITER_REACHED
 
 
@@ -131,6 +132,85 @@ def emd_c(np.ndarray[double, ndim=1, mode="c"] a, np.ndarray[double, ndim=1, mod
     with nogil:
         result_code = EMD_wrap(n1, n2, <double*> a.data, <double*> b.data, <double*> M.data, <double*> G.data, <double*> alpha.data, <double*> beta.data, <double*> &cost, max_iter, alpha_init_ptr, beta_init_ptr)
     return G, cost, alpha, beta, result_code
+
+
+@cython.boundscheck(False)
+@cython.wraparound(False)
+def emd_c_lean(np.ndarray[double, ndim=1, mode="c"] a,
+                np.ndarray[double, ndim=1, mode="c"] b,
+                M, uint64_t max_iter, alpha_init=None, beta_init=None):
+    """Memory-lean dense EMD for large float32/float64 cost matrices.
+
+    Unlike :func:`emd_c`, the cost matrix ``M`` is not required to be
+    C-contiguous or float64: arbitrary strides (transposed views, reversed
+    slices) and float32 buffers are read directly by the C++ solver, which
+    uses packed arc states and sparse flows to keep extra memory O(n*m/4).
+
+    Returns
+    -------
+    flow_sources : (n_flows,) uint64
+    flow_targets : (n_flows,) uint64
+    flow_values : (n_flows,) float64
+    cost : float
+    alpha : (n1,) float64
+    beta : (n2,) float64
+    result_code : int
+    """
+    cdef int n1 = a.shape[0]
+    cdef int n2 = b.shape[0]
+    cdef uint64_t max_flows_out = <uint64_t>(n1 + n2)
+    cdef uint64_t n_flows_out = 0
+    cdef int result_code = 0
+    cdef double cost = 0.0
+    cdef int dtype_code
+    cdef int64_t stride_row
+    cdef int64_t stride_col
+    cdef void* M_data
+
+    if M.dtype == np.float32:
+        dtype_code = 1
+    elif M.dtype == np.float64:
+        dtype_code = 0
+    else:
+        raise ValueError("emd_c_lean only supports float32 or float64 cost matrices")
+    if M.ndim != 2:
+        raise ValueError("cost matrix M must be 2-dimensional")
+
+    stride_row = <int64_t>(M.strides[0] // M.dtype.itemsize)
+    stride_col = <int64_t>(M.strides[1] // M.dtype.itemsize)
+    M_data = <void*><uintptr_t>M.ctypes.data
+
+    cdef np.ndarray[uint64_t, ndim=1, mode="c"] flow_sources = np.zeros(max_flows_out, dtype=np.uint64)
+    cdef np.ndarray[uint64_t, ndim=1, mode="c"] flow_targets = np.zeros(max_flows_out, dtype=np.uint64)
+    cdef np.ndarray[double, ndim=1, mode="c"] flow_values = np.zeros(max_flows_out, dtype=np.float64)
+    cdef np.ndarray[double, ndim=1, mode="c"] alpha = np.zeros(n1)
+    cdef np.ndarray[double, ndim=1, mode="c"] beta = np.zeros(n2)
+
+    cdef double* alpha_init_ptr = NULL
+    cdef double* beta_init_ptr = NULL
+    cdef np.ndarray[double, ndim=1, mode="c"] alpha_init_c
+    cdef np.ndarray[double, ndim=1, mode="c"] beta_init_c
+    if alpha_init is not None and beta_init is not None:
+        alpha_init_c = np.ascontiguousarray(alpha_init, dtype=np.float64)
+        beta_init_c = np.ascontiguousarray(beta_init, dtype=np.float64)
+        alpha_init_ptr = <double*> alpha_init_c.data
+        beta_init_ptr = <double*> beta_init_c.data
+
+    with nogil:
+        result_code = EMD_wrap_lean_dense(
+            n1, n2,
+            <double*> a.data, <double*> b.data,
+            M_data, dtype_code, stride_row, stride_col,
+            <uint64_t*> flow_sources.data, <uint64_t*> flow_targets.data, <double*> flow_values.data,
+            &n_flows_out, max_flows_out,
+            <double*> alpha.data, <double*> beta.data, <double*>&cost,
+            max_iter, alpha_init_ptr, beta_init_ptr)
+
+    flow_sources = flow_sources[:n_flows_out]
+    flow_targets = flow_targets[:n_flows_out]
+    flow_values = flow_values[:n_flows_out]
+
+    return flow_sources, flow_targets, flow_values, cost, alpha, beta, result_code
 
 
 @cython.boundscheck(False)
