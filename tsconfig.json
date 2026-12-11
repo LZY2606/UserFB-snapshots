@@ -1,0 +1,9 @@
+{
+  "extends": "@zakodium/tsconfig",
+  "compilerOptions": {
+    "types": ["node"],
+    "outDir": "lib",
+    "noUncheckedIndexedAccess": false
+  },
+  "include": ["src", "benchmarks", "vite*.ts"]
+}
