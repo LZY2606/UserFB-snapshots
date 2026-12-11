@@ -1,0 +1,9 @@
+wheelhouse
+dist/
+build/
+/.mesonpy-*
+mahotas.egg-info/
+*.pyc
+*.so
+*.pyd
+.pytest_cache/
