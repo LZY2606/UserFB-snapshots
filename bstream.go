@@ -12,13 +12,21 @@ type bstream struct {
 	stream []byte
 
 	// how many bits are valid in current byte
+	//
+	// For the writer this is the number of unused bits in the last byte.
+	// For the reader it is the number of unread bits in stream[pos].
 	count uint8
+
+	// pos is the reader's current byte offset into stream.  Readers never
+	// modify stream; the unread bits of the current byte are its low
+	// `count` bits.
+	pos int
 }
 
 func newBReader(b []byte) *bstream {
-	d := make([]byte, len(b))
-	copy(d, b)
-	return &bstream{stream: d, count: 8}
+	// No copy: the reader is strictly read-only, so the caller's buffer is
+	// never modified and decoding allocates O(1) regardless of block size.
+	return &bstream{stream: b, count: 8}
 }
 
 func newBWriter(size int) *bstream {
@@ -93,55 +101,52 @@ func (b *bstream) writeBits(u uint64, nbits int) {
 
 func (b *bstream) readBit() (bit, error) {
 
-	if len(b.stream) == 0 {
+	if b.pos >= len(b.stream) {
 		return false, io.EOF
 	}
 
 	if b.count == 0 {
-		b.stream = b.stream[1:]
-		// did we just run out of stuff to read?
-		if len(b.stream) == 0 {
+		b.pos++
+		b.count = 8
+		if b.pos >= len(b.stream) {
 			return false, io.EOF
 		}
-		b.count = 8
 	}
 
 	b.count--
-	d := b.stream[0] & 0x80
-	b.stream[0] <<= 1
-	return d != 0, nil
+	return b.stream[b.pos]>>b.count&1 != 0, nil
 }
 
+// readByte reads 8 bits, advancing to the next byte if needed.  A partially
+// consumed current byte keeps its remaining count: the returned byte is the
+// unread bits followed by the high bits of the next byte.
 func (b *bstream) readByte() (byte, error) {
 
-	if len(b.stream) == 0 {
+	if b.pos >= len(b.stream) {
 		return 0, io.EOF
 	}
 
 	if b.count == 0 {
-		b.stream = b.stream[1:]
-
-		if len(b.stream) == 0 {
+		b.pos++
+		b.count = 8
+		if b.pos >= len(b.stream) {
 			return 0, io.EOF
 		}
-
-		b.count = 8
 	}
 
 	if b.count == 8 {
 		b.count = 0
-		return b.stream[0], nil
+		return b.stream[b.pos], nil
 	}
 
-	byt := b.stream[0]
-	b.stream = b.stream[1:]
-
-	if len(b.stream) == 0 {
+	if b.pos+1 >= len(b.stream) {
+		b.pos++
 		return 0, io.EOF
 	}
 
-	byt |= b.stream[0] >> b.count
-	b.stream[0] <<= (8 - b.count)
+	byt := b.stream[b.pos] << (8 - b.count)
+	byt |= b.stream[b.pos+1] >> b.count
+	b.pos++
 
 	return byt, nil
 }
@@ -164,21 +169,73 @@ func (b *bstream) readBits(nbits int) (uint64, error) {
 		return u, nil
 	}
 
-	if nbits > int(b.count) {
-		u = (u << uint(b.count)) | uint64(b.stream[0]>>(8-b.count))
-		nbits -= int(b.count)
-		b.stream = b.stream[1:]
+	if b.pos >= len(b.stream) {
+		return 0, io.EOF
+	}
 
-		if len(b.stream) == 0 {
+	if b.count == 0 {
+		b.pos++
+		b.count = 8
+		if b.pos >= len(b.stream) {
+			return 0, io.EOF
+		}
+	}
+
+	if nbits > int(b.count) {
+		// take all the bits left in the current byte
+		u = (u << uint(b.count)) | uint64(b.stream[b.pos]&byte(uint64(1)<<b.count-1))
+		nbits -= int(b.count)
+		b.pos++
+		if b.pos >= len(b.stream) {
 			return 0, io.EOF
 		}
 		b.count = 8
 	}
 
-	u = (u << uint(nbits)) | uint64(b.stream[0]>>(8-uint(nbits)))
-	b.stream[0] <<= uint(nbits)
+	// nbits is now in [1, b.count]
+	shift := b.count - uint8(nbits)
+	mask := byte(uint64(1)<<uint(nbits) - 1)
+	u = (u << uint(nbits)) | uint64(b.stream[b.pos]>>shift&mask)
 	b.count -= uint8(nbits)
 	return u, nil
+}
+
+// bitsRemaining returns how many unread bits are left.
+func (b *bstream) bitsRemaining() int {
+	if b.pos >= len(b.stream) {
+		return 0
+	}
+	return (len(b.stream)-b.pos-1)*8 + int(b.count)
+}
+
+// peekOnesThenZero reports whether the unread bits are n one-bits followed by
+// zeros for the rest of the input.  It does not advance the reader.
+func (b *bstream) peekOnesThenZero(n int) bool {
+	tmp := *b
+	for i := 0; i < n; i++ {
+		bit, err := tmp.readBit()
+		if err != nil || bit != one {
+			return false
+		}
+	}
+	return tmp.restIsZero()
+}
+
+// restIsZero reports whether every unread bit, including any whole bytes
+// after the current one, is zero.  It does not advance the reader.
+func (b *bstream) restIsZero() bool {
+	if b.pos >= len(b.stream) {
+		return true
+	}
+	if b.count != 0 && b.stream[b.pos]&byte(uint64(1)<<b.count-1) != 0 {
+		return false
+	}
+	for _, byt := range b.stream[b.pos+1:] {
+		if byt != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // MarshalBinary implements the encoding.BinaryMarshaler interface

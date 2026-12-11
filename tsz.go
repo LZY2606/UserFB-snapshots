@@ -9,11 +9,16 @@ package tsz
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"io"
 	"math"
 	"math/bits"
 	"sync"
 )
+
+// ErrCorrupt is returned when a block contains a bit sequence the encoder
+// could never have produced.
+var ErrCorrupt = errors.New("tsz: corrupt block")
 
 // Series is the basic series primitive
 // you can concurrently put values, finish the stream, and create iterators
@@ -150,9 +155,11 @@ func (s *Series) Push(t uint32, v float64) {
 func (s *Series) Iter() *Iter {
 	s.Lock()
 	w := s.bw.clone()
+	if !s.finished {
+		finish(w)
+	}
 	s.Unlock()
 
-	finish(w)
 	iter, _ := bstreamIterator(w)
 	return iter
 }
@@ -167,6 +174,7 @@ type Iter struct {
 	br       bstream
 	leading  uint8
 	trailing uint8
+	haveSigs bool
 
 	finished bool
 
@@ -177,16 +185,27 @@ type Iter struct {
 func bstreamIterator(br *bstream) (*Iter, error) {
 
 	br.count = 8
+	br.pos = 0
 
 	t0, err := br.readBits(32)
 	if err != nil {
-		return nil, err
+		return nil, truncErr(err)
 	}
 
 	return &Iter{
 		T0: uint32(t0),
 		br: *br,
 	}, nil
+}
+
+// truncErr normalizes a read failure at the end of the input to
+// io.ErrUnexpectedEOF: the block ended before its end-of-stream record,
+// which means it was truncated rather than cleanly finished.
+func truncErr(err error) error {
+	if err == io.EOF {
+		return io.ErrUnexpectedEOF
+	}
+	return err
 }
 
 // NewIterator for the series
@@ -202,20 +221,30 @@ func (it *Iter) Next() bool {
 	}
 
 	if it.t == 0 {
-		// read first t and v
-		tDelta, err := it.br.readBits(14)
-		if err != nil {
-			it.err = err
-			return false
-		}
-		it.tDelta = uint32(tDelta)
-		it.t = it.T0 + it.tDelta
-		v, err := it.br.readBits(64)
-		if err != nil {
-			it.err = err
+		// A block with no points at all contains just the end-of-stream
+		// marker: 36 one-bits (0x0f + 0xffffffff) and at most 8 bits of
+		// zero padding, so at most 44 bits in total.  A block with a point
+		// needs at least 78 bits for the first timestamp/value pair, so
+		// this case is unambiguous.
+		if it.br.bitsRemaining() <= 44 && it.br.peekOnesThenZero(36) {
+			it.finished = true
 			return false
 		}
 
+		// read first t and v
+		tDelta, err := it.br.readBits(14)
+		if err != nil {
+			it.err = truncErr(err)
+			return false
+		}
+		v, err := it.br.readBits(64)
+		if err != nil {
+			it.err = truncErr(err)
+			return false
+		}
+
+		it.tDelta = uint32(tDelta)
+		it.t = it.T0 + it.tDelta
 		it.val = math.Float64frombits(v)
 
 		return true
@@ -227,7 +256,7 @@ func (it *Iter) Next() bool {
 		d <<= 1
 		bit, err := it.br.readBit()
 		if err != nil {
-			it.err = err
+			it.err = truncErr(err)
 			return false
 		}
 		if bit == zero {
@@ -250,66 +279,115 @@ func (it *Iter) Next() bool {
 	case 0x0f:
 		bits, err := it.br.readBits(32)
 		if err != nil {
-			it.err = err
+			it.err = truncErr(err)
 			return false
 		}
 
-		// end of stream
+		// The encoder writes 0xffffffff only as the end-of-stream marker,
+		// followed by one explicit zero bit and zero padding to the end of
+		// the final byte.  (A data delta-of-delta of 0xffffffff would be
+		// -1, which the encoder writes in a narrower form.)
 		if bits == 0xffffffff {
+			if it.br.bitsRemaining() == 0 {
+				// Even the marker's trailing zero bit is missing: the
+				// block was cut before the record was complete.
+				it.err = io.ErrUnexpectedEOF
+				return false
+			}
+			if !it.br.restIsZero() {
+				it.err = ErrCorrupt
+				return false
+			}
 			it.finished = true
 			return false
 		}
 
 		dod = int32(bits)
+		// The encoder picks the smallest form for every delta-of-delta, so
+		// a value that fits a narrower form is impossible here.  (This also
+		// rules out -1, hence 0xffffffff above must be the terminator.)
+		if -2047 <= dod && dod <= 2048 {
+			it.err = ErrCorrupt
+			return false
+		}
+	default:
+		// The encoder emits 0, 10, 110, 1110 or 1111; anything else is
+		// an invalid prefix.
+		it.err = ErrCorrupt
+		return false
 	}
 
 	if sz != 0 {
 		bits, err := it.br.readBits(int(sz))
 		if err != nil {
-			it.err = err
+			it.err = truncErr(err)
 			return false
 		}
 		if bits > (1 << (sz - 1)) {
-			// or something
 			bits = bits - (1 << sz)
 		}
 		dod = int32(bits)
+
+		// Reject the ranges the encoder would have written in a narrower
+		// form.  A 7-bit dod covers [-63,64] exhaustively, a 9-bit one
+		// [-255,256] outside that, and a 12-bit one [-2047,2048] outside
+		// the 9-bit range.
+		var lo, hi int32
+		switch sz {
+		case 9:
+			lo, hi = -63, 64
+		case 12:
+			lo, hi = -255, 256
+		}
+		if lo != 0 || hi != 0 {
+			if lo <= dod && dod <= hi {
+				it.err = ErrCorrupt
+				return false
+			}
+		}
 	}
 
+	// commit the new timestamp only after the whole point has been read:
+	// see the value section below.
 	tDelta := it.tDelta + uint32(dod)
-
-	it.tDelta = tDelta
-	it.t = it.t + it.tDelta
+	newT := it.t + tDelta
 
 	// read compressed value
 	bit, err := it.br.readBit()
 	if err != nil {
-		it.err = err
+		it.err = truncErr(err)
 		return false
 	}
 
-	if bit == zero {
-		// it.val = it.val
-	} else {
-		bit, itErr := it.br.readBit()
-		if itErr != nil {
-			it.err = err
+	newVal := it.val
+	if bit == one {
+		bit, err = it.br.readBit()
+		if err != nil {
+			it.err = truncErr(err)
 			return false
 		}
+		freshHeader := false
 		if bit == zero {
 			// reuse leading/trailing zero bits
-			// it.leading, it.trailing = it.leading, it.trailing
+			if !it.haveSigs {
+				// Nothing to reuse; the encoder never emits this
+				// control bit before the first significant-bits header.
+				it.err = ErrCorrupt
+				return false
+			}
 		} else {
 			bits, err := it.br.readBits(5)
 			if err != nil {
-				it.err = err
+				it.err = truncErr(err)
 				return false
 			}
-			it.leading = uint8(bits)
+			leading := uint8(bits)
+			// The encoder clamps leading zeros to 31, so the 5-bit field
+			// can be anything in 0..31; no additional check is needed.
 
 			bits, err = it.br.readBits(6)
 			if err != nil {
-				it.err = err
+				it.err = truncErr(err)
 				return false
 			}
 			mbits := uint8(bits)
@@ -317,19 +395,49 @@ func (it *Iter) Next() bool {
 			if mbits == 0 {
 				mbits = 64
 			}
-			it.trailing = 64 - it.leading - mbits
+			if uint16(leading)+uint16(mbits) > 64 {
+				// Would leave a negative number of trailing bits.
+				it.err = ErrCorrupt
+				return false
+			}
+			it.leading = leading
+			it.trailing = 64 - leading - mbits
+			it.haveSigs = true
+			freshHeader = true
 		}
 
 		mbits := int(64 - it.leading - it.trailing)
 		bits, err := it.br.readBits(mbits)
 		if err != nil {
-			it.err = err
+			it.err = truncErr(err)
 			return false
 		}
+
+		if freshHeader && mbits > 0 {
+			// A freshly written header records the exact leading and
+			// trailing zero counts of the delta, so both ends of the
+			// significant field must be set.  (When leading was clamped
+			// to 31 the true count may be higher, so only the low bit is
+			// guaranteed.)
+			if bits&1 == 0 {
+				it.err = ErrCorrupt
+				return false
+			}
+			if it.leading < 31 && (bits>>uint(mbits-1))&1 == 0 {
+				it.err = ErrCorrupt
+				return false
+			}
+		}
+
 		vbits := math.Float64bits(it.val)
 		vbits ^= (bits << it.trailing)
-		it.val = math.Float64frombits(vbits)
+		newVal = math.Float64frombits(vbits)
 	}
+
+	// The point decodes cleanly: commit it.
+	it.tDelta = tDelta
+	it.t = newT
+	it.val = newVal
 
 	return true
 }
