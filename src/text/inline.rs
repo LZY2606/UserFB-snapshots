@@ -4,6 +4,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
+use crate::algorithms::IdentifyDistinct;
 use crate::deadline_support::Instant;
 use crate::text::{DiffableStr, TextDiff};
 use crate::types::{Algorithm, Change, ChangeTag, DiffOp, DiffTag};
@@ -436,6 +437,29 @@ fn merge_inline_ops(ops: &mut Vec<DiffOp>) {
     *ops = merged;
 }
 
+/// Re-canonicalizes the neighborhood around the triple edited by
+/// [`cleanup_semantic_lossless`].
+///
+/// The op vector is fully merged on entry to every scan iteration and only the
+/// three slots at `pointer - 1 ..= pointer + 1` are mutated.  Rebuilding the
+/// whole vector with [`merge_inline_ops`] after every changed triple is
+/// O(ops.len()) per change, which turned the cleanup of one enormous
+/// replacement block into a quadratic pass.  Merging the bounded window that
+/// covers the edited triple plus its immediate neighbors produces the same
+/// vector as the global merge: all adjacencies outside the window were
+/// already canonical and a boundary merge cannot cascade past the unchanged
+/// neighbor because its start coordinates are untouched.
+fn merge_inline_ops_around(ops: &mut Vec<DiffOp>, pointer: usize) {
+    let lo = pointer.saturating_sub(2);
+    let hi = (pointer + 3).min(ops.len());
+    if hi <= lo {
+        return;
+    }
+    let mut window = ops[lo..hi].to_vec();
+    merge_inline_ops(&mut window);
+    ops.splice(lo..hi, window);
+}
+
 fn common_prefix_len_lookup<Old, New, T>(
     old: &Old,
     old_start: usize,
@@ -695,7 +719,7 @@ where
         };
 
         if changed {
-            merge_inline_ops(ops);
+            merge_inline_ops_around(ops, pointer);
             if pointer > 1 {
                 pointer -= 1;
             }
@@ -831,8 +855,6 @@ where
             as Box<dyn Iterator<Item = _>>;
     }
 
-    let mut old_index = old_range.start;
-    let mut new_index = new_range.start;
     let old_slices = old_range
         .clone()
         .map(|idx| diff.old_slice(idx).expect("slice out of bounds"))
@@ -841,6 +863,8 @@ where
         .clone()
         .map(|idx| diff.new_slice(idx).expect("slice out of bounds"))
         .collect::<Vec<_>>();
+    let mut old_index = old_range.start;
+    let mut new_index = new_range.start;
     let min_ratio = options.minimum_ratio();
 
     if upper_seq_ratio(&old_slices, &new_slices) < min_ratio {
@@ -851,12 +875,25 @@ where
     let old_lookup = MultiLookup::new(&old_slices, options.refinement_mode());
     let new_lookup = MultiLookup::new(&new_slices, options.refinement_mode());
 
-    let mut ops = capture_diff_deadline(
-        options.refinement_algorithm(),
+    // The refinement runs over the flattened token sequence.  Token values are
+    // short string slices that get hashed and compared repeatedly by the
+    // algorithm's uniqueness and preflight passes.  Intern the tokens once into
+    // dense equality-preserving ids and run the same algorithm on the id
+    // sequences: id position `i` is flat token index `i`, so every emitted
+    // op keeps the exact coordinate space of the token lookup below.
+    let token_ids = IdentifyDistinct::<u32>::new(
         &old_lookup,
         0..old_lookup.len(),
         &new_lookup,
         0..new_lookup.len(),
+    );
+
+    let mut ops = capture_diff_deadline(
+        options.refinement_algorithm(),
+        token_ids.old_lookup(),
+        token_ids.old_range(),
+        token_ids.new_lookup(),
+        token_ids.new_range(),
         deadline,
     );
 
