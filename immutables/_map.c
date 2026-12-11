@@ -1,4 +1,5 @@
 #include <stddef.h> /* For offsetof */
+#include <string.h> /* For memcpy/memset */
 #include "pythoncapi_compat.h"
 #include "_map.h"
 
@@ -484,6 +485,39 @@ map_bitindex(uint32_t bitmap, uint32_t bit)
 }
 
 
+/* Cached per-key hashes for Bitmap nodes.
+
+   Every Bitmap node stores its entries as (key, val) pointer pairs in
+   b_array (Py_SIZE(node) is the number of PyObject* slots, i.e. twice
+   the number of entries).  The reduced 32-bit hash of each entry's key
+   is stored packed in an int32_t array placed immediately after the
+   pointer array; map_node_bitmap_new() over-allocates the GC object to
+   make room for it.  Keeping the hashes lets the tree reuse the hash
+   already computed when a key was inserted instead of invoking the
+   key's __hash__ again while splitting nodes or converting a Bitmap
+   node into an Array node.  The extra bytes are plain integers (no
+   object references), so GC traversal/deallocation is unaffected.
+*/
+static inline int32_t *
+map_node_bitmap_hashes(MapNode_Bitmap *node)
+{
+    return (int32_t *)(node->b_array + Py_SIZE(node));
+}
+
+static inline int32_t
+map_node_bitmap_entry_hash(MapNode_Bitmap *node, Py_ssize_t entry)
+{
+    return map_node_bitmap_hashes(node)[entry];
+}
+
+static inline void
+map_node_bitmap_set_entry_hash(MapNode_Bitmap *node, Py_ssize_t entry,
+                               int32_t hash)
+{
+    map_node_bitmap_hashes(node)[entry] = hash;
+}
+
+
 /////////////////////////////////// Dump Helpers
 
 static int
@@ -552,10 +586,18 @@ _map_dump_format(_PyUnicodeWriter *writer, const char *format, ...)
 static MapNode *
 map_node_bitmap_new(Py_ssize_t size, uint64_t mutid)
 {
-    /* Create a new bitmap node of size 'size' */
+    /* Create a new bitmap node of size 'size' (number of PyObject*
+       slots, i.e. twice the number of key/value entries). */
 
     MapNode_Bitmap *node;
     Py_ssize_t i;
+    Py_ssize_t entry_count = size / 2;
+    Py_ssize_t hash_bytes = entry_count * (Py_ssize_t)sizeof(int32_t);
+    /* The cached-hash array is packed after the pointer array; round
+       its size up to whole PyObject* items for GC_NewVar. */
+    Py_ssize_t extra_slots =
+        (hash_bytes + (Py_ssize_t)sizeof(PyObject *) - 1) /
+        (Py_ssize_t)sizeof(PyObject *);
 
     assert(size >= 0);
     assert(size % 2 == 0);
@@ -565,18 +607,22 @@ map_node_bitmap_new(Py_ssize_t size, uint64_t mutid)
         return (MapNode *)_empty_bitmap_node;
     }
 
-    /* No freelist; allocate a new bitmap node */
+    /* No freelist; allocate a new bitmap node, including the trailing
+       cached-hash array. */
     node = PyObject_GC_NewVar(
-        MapNode_Bitmap, &_Map_BitmapNode_Type, size);
+        MapNode_Bitmap, &_Map_BitmapNode_Type, size + extra_slots);
     if (node == NULL) {
         return NULL;
     }
 
+    /* GC_NewVar set ob_size to the oversized item count; restore the
+       logical pointer-slot count used by the rest of the code. */
     Py_SET_SIZE(node, size);
 
     for (i = 0; i < size; i++) {
         node->b_array[i] = NULL;
     }
+    memset(map_node_bitmap_hashes(node), 0, (size_t)hash_bytes);
 
     node->b_bitmap = 0;
     node->b_mutid = mutid;
@@ -619,6 +665,10 @@ map_node_bitmap_clone(MapNode_Bitmap *node, uint64_t mutid)
         clone->b_array[i] = node->b_array[i];
     }
 
+    memcpy(map_node_bitmap_hashes(clone),
+           map_node_bitmap_hashes(node),
+           (size_t)(Py_SIZE(node) / 2) * sizeof(int32_t));
+
     clone->b_bitmap = node->b_bitmap;
     return clone;
 }
@@ -639,6 +689,8 @@ map_node_bitmap_clone_without(MapNode_Bitmap *o, uint32_t bit, uint64_t mutid)
     uint32_t key_idx = 2 * idx;
     uint32_t val_idx = key_idx + 1;
     uint32_t i;
+    Py_ssize_t entry_count = map_node_bitmap_count(o);
+    Py_ssize_t e;
 
     for (i = 0; i < key_idx; i++) {
         Py_XINCREF(o->b_array[i]);
@@ -651,6 +703,16 @@ map_node_bitmap_clone_without(MapNode_Bitmap *o, uint32_t bit, uint64_t mutid)
         new->b_array[i - 2] = o->b_array[i];
     }
 
+    /* Compact the per-entry hash array, dropping the deleted entry. */
+    for (e = 0; e < (Py_ssize_t)idx; e++) {
+        map_node_bitmap_set_entry_hash(
+            new, e, map_node_bitmap_entry_hash(o, e));
+    }
+    for (e = (Py_ssize_t)idx + 1; e < entry_count; e++) {
+        map_node_bitmap_set_entry_hash(
+            new, e - 1, map_node_bitmap_entry_hash(o, e));
+    }
+
     new->b_bitmap = o->b_bitmap & ~bit;
     return new;
 }
@@ -658,6 +720,7 @@ map_node_bitmap_clone_without(MapNode_Bitmap *o, uint32_t bit, uint64_t mutid)
 static MapNode *
 map_node_new_bitmap_or_collision(uint32_t shift,
                                  PyObject *key1, PyObject *val1,
+                                 int32_t key1_hash,
                                  int32_t key2_hash,
                                  PyObject *key2, PyObject *val2,
                                  uint64_t mutid)
@@ -668,12 +731,11 @@ map_node_new_bitmap_or_collision(uint32_t shift,
        If key1 hash is equal to the hash of key2, a Collision node
        will be created.  If they are not equal, a Bitmap node is
        created.
-    */
 
-    int32_t key1_hash = map_hash(key1);
-    if (key1_hash == -1) {
-        return NULL;
-    }
+       key1_hash is the already-computed (and cached, where applicable)
+       reduced hash of key1; it must not be recomputed via the key's
+       __hash__ callback.
+    */
 
     if (key1_hash == key2_hash) {
         MapNode_Collision *n;
@@ -801,9 +863,20 @@ map_node_bitmap_assoc(MapNode_Bitmap *self,
         /* key is not NULL.  This means that we have only one other
            key in this collection that matches our hash for this shift. */
 
-        int comp_err = PyObject_RichCompareBool(key, key_or_null, Py_EQ);
-        if (comp_err < 0) {  /* exception in __eq__ */
-            return NULL;
+        int32_t existing_hash = map_node_bitmap_entry_hash(self, (Py_ssize_t)idx);
+        int comp_err;
+
+        if (hash != existing_hash) {
+            /* The full reduced hashes differ.  Equal Python keys are
+               guaranteed to have equal hashes, so the keys cannot be
+               equal and we can skip the __eq__ callback entirely. */
+            comp_err = 0;
+        }
+        else {
+            comp_err = PyObject_RichCompareBool(key, key_or_null, Py_EQ);
+            if (comp_err < 0) {  /* exception in __eq__ */
+                return NULL;
+            }
         }
         if (comp_err == 1) {  /* key == key_or_null */
             if (val == val_or_node) {
@@ -844,7 +917,8 @@ map_node_bitmap_assoc(MapNode_Bitmap *self,
         MapNode *sub_node = map_node_new_bitmap_or_collision(
             shift + 5,
             key_or_null, val_or_node,  /* existing key/val */
-            hash,
+            existing_hash,             /* cached hash of existing key */
+            hash,                      /* hash of the new key */
             key, val,  /* new key/val */
             self->b_mutid
         );
@@ -939,10 +1013,10 @@ map_node_bitmap_assoc(MapNode_Bitmap *self,
                         Py_INCREF(new_node->a_array[i]);
                     }
                     else {
-                        int32_t rehash = map_hash(self->b_array[j]);
-                        if (rehash == -1) {
-                            goto fin;
-                        }
+                        /* Reuse the hash cached for this stored key
+                           instead of invoking its __hash__ again. */
+                        int32_t rehash =
+                            map_node_bitmap_entry_hash(self, (Py_ssize_t)(j / 2));
 
                         new_node->a_array[i] = map_node_assoc(
                             empty, shift + 5,
@@ -1011,6 +1085,19 @@ map_node_bitmap_assoc(MapNode_Bitmap *self,
                 Py_XINCREF(self->b_array[i]);
                 new_node->b_array[i + 2] = self->b_array[i];
             }
+
+            /* Shift the cached hashes to match the inserted entry and
+               store the hash of the new key. */
+            Py_ssize_t e;
+            for (e = 0; e < (Py_ssize_t)idx; e++) {
+                map_node_bitmap_set_entry_hash(
+                    new_node, e, map_node_bitmap_entry_hash(self, e));
+            }
+            for (e = (Py_ssize_t)idx; e < (Py_ssize_t)n; e++) {
+                map_node_bitmap_set_entry_hash(
+                    new_node, e + 1, map_node_bitmap_entry_hash(self, e));
+            }
+            map_node_bitmap_set_entry_hash(new_node, (Py_ssize_t)idx, hash);
 
             new_node->b_bitmap = self->b_bitmap | bit;
             return (MapNode *)new_node;
@@ -1096,13 +1183,19 @@ map_node_bitmap_without(MapNode_Bitmap *self,
                             }
                         }
 
-                        PyObject *key = sub_tree->b_array[0];
-                        PyObject *val = sub_tree->b_array[1];
+                        PyObject *inlined_key = sub_tree->b_array[0];
+                        PyObject *inlined_val = sub_tree->b_array[1];
 
-                        Py_INCREF(key);
-                        Py_XSETREF(target->b_array[key_idx], key);
-                        Py_INCREF(val);
-                        Py_SETREF(target->b_array[val_idx], val);
+                        Py_INCREF(inlined_key);
+                        Py_XSETREF(target->b_array[key_idx], inlined_key);
+                        Py_INCREF(inlined_val);
+                        Py_SETREF(target->b_array[val_idx], inlined_val);
+
+                        /* Carry the cached hash of the inlined key into
+                           the slot it now occupies in this node. */
+                        map_node_bitmap_set_entry_hash(
+                            target, (Py_ssize_t)idx,
+                            map_node_bitmap_entry_hash(sub_tree, 0));
 
                         Py_DECREF(sub_tree);
 
@@ -1150,6 +1243,12 @@ map_node_bitmap_without(MapNode_Bitmap *self,
     }
     else {
         /* We have a regular key/value pair */
+
+        if (hash != map_node_bitmap_entry_hash(self, (Py_ssize_t)idx)) {
+            /* Different reduced hashes imply the keys are not equal;
+               no need to invoke __eq__. */
+            return W_NOT_FOUND;
+        }
 
         int cmp = PyObject_RichCompareBool(key_or_null, key, Py_EQ);
         if (cmp < 0) {
@@ -1209,9 +1308,14 @@ map_node_bitmap_find(MapNode_Bitmap *self,
                              shift + 5, hash, key, val);
     }
 
-    /* We have only one key -- a potential match.  Let's compare if the
-       key we are looking at is equal to the key we are looking for. */
+    /* We have only one key -- a potential match.  If the cached
+       reduced hash differs from the lookup hash, the keys cannot be
+       equal and there is no need to call __eq__. */
     assert(key != NULL);
+    if (hash != map_node_bitmap_entry_hash(self, (Py_ssize_t)idx)) {
+        return F_NOT_FOUND;
+    }
+
     comp_err = PyObject_RichCompareBool(key, key_or_null, Py_EQ);
     if (comp_err < 0) {  /* exception in __eq__ */
         return F_ERROR;
@@ -1368,13 +1472,19 @@ map_node_collision_new(int32_t hash, Py_ssize_t size, uint64_t mutid)
 
 static map_find_t
 map_node_collision_find_index(MapNode_Collision *self, PyObject *key,
-                              Py_ssize_t *idx)
+                              int32_t hash, Py_ssize_t *idx)
 {
     /* Lookup `key` in the Collision node `self`.  Set the index of the
        found key to 'idx'. */
 
     Py_ssize_t i;
     PyObject *el;
+
+    /* Every key in a Collision node shares the node's reduced hash.
+       A different reduced hash means the key cannot be equal. */
+    if (hash != self->c_hash) {
+        return F_NOT_FOUND;
+    }
 
     for (i = 0; i < Py_SIZE(self); i += 2) {
         el = self->c_array[i];
@@ -1412,7 +1522,7 @@ map_node_collision_assoc(MapNode_Collision *self,
         Py_ssize_t i;
 
         /* Let's try to lookup the new 'key', maybe we already have it. */
-        found = map_node_collision_find_index(self, key, &key_idx);
+        found = map_node_collision_find_index(self, key, hash, &key_idx);
         switch (found) {
             case F_ERROR:
                 /* Exception. */
@@ -1532,7 +1642,8 @@ map_node_collision_without(MapNode_Collision *self,
     }
 
     Py_ssize_t key_idx = -1;
-    map_find_t found = map_node_collision_find_index(self, key, &key_idx);
+    map_find_t found = map_node_collision_find_index(
+        self, key, hash, &key_idx);
 
     switch (found) {
         case F_ERROR:
@@ -1581,6 +1692,9 @@ map_node_collision_without(MapNode_Collision *self,
                     node->b_array[1] = self->c_array[1];
                 }
 
+                /* The surviving key shares the Collision node's hash. */
+                map_node_bitmap_set_entry_hash(node, 0, self->c_hash);
+
                 node->b_bitmap = map_bitpos(hash, shift);
 
                 *new_node = (MapNode *)node;
@@ -1626,7 +1740,7 @@ map_node_collision_find(MapNode_Collision *self,
     Py_ssize_t idx = -1;
     map_find_t res;
 
-    res = map_node_collision_find_index(self, key, &idx);
+    res = map_node_collision_find_index(self, key, hash, &idx);
     if (res == F_ERROR || res == F_NOT_FOUND) {
         return res;
     }
@@ -2001,6 +2115,11 @@ map_node_array_without(MapNode_Array *self,
                         new->b_array[new_i] = key;
                         Py_INCREF(val);
                         new->b_array[new_i + 1] = val;
+
+                        /* Carry the cached hash of the inlined key. */
+                        map_node_bitmap_set_entry_hash(
+                            new, new_i / 2,
+                            map_node_bitmap_entry_hash(child, 0));
                     }
                     else {
                         new->b_array[new_i] = NULL;
@@ -3521,11 +3640,6 @@ map_node_update_from_dict(uint64_t mutid,
 {
     assert(PyDict_Check(dct));
 
-    PyObject *it = PyObject_GetIter(dct);
-    if (it == NULL) {
-        return -1;
-    }
-
     MapNode *last_root;
     Py_ssize_t last_count;
 
@@ -3533,22 +3647,22 @@ map_node_update_from_dict(uint64_t mutid,
     last_root = root;
     last_count = count;
 
+    /* PyDict_Next yields both key and value without re-hashing the
+       key (the old code iterated keys and then called
+       PyDict_GetItemWithError, which invoked the key's __hash__ a
+       second time per imported key).  The returned references are
+       borrowed; map_node_assoc increments the references of anything
+       it stores. */
+    Py_ssize_t pos = 0;
     PyObject *key;
+    PyObject *val;
 
-    while ((key = PyIter_Next(it))) {
-        PyObject *val;
+    while (PyDict_Next(dct, &pos, &key, &val)) {
         int added_leaf;
         int32_t key_hash;
 
         key_hash = map_hash(key);
         if (key_hash == -1) {
-            Py_DECREF(key);
-            goto err;
-        }
-
-        val = PyDict_GetItemWithError(dct, key);
-        if (val == NULL) {
-            Py_DECREF(key);
             goto err;
         }
 
@@ -3556,8 +3670,6 @@ map_node_update_from_dict(uint64_t mutid,
             last_root,
             0, key_hash, key, val, &added_leaf,
             mutid);
-
-        Py_DECREF(key);
 
         if (iter_root == NULL) {
             goto err;
@@ -3570,11 +3682,11 @@ map_node_update_from_dict(uint64_t mutid,
         Py_SETREF(last_root, iter_root);
     }
 
-    if (key == NULL && PyErr_Occurred()) {
+    if (PyErr_Occurred()) {
+        /* PyDict_Next can fail if the dict was mutated during
+           iteration (e.g. from a key __eq__ callback). */
         goto err;
     }
-
-    Py_DECREF(it);
 
     *new_root = last_root;
     *new_count = last_count;
@@ -3582,7 +3694,6 @@ map_node_update_from_dict(uint64_t mutid,
     return 0;
 
 err:
-    Py_DECREF(it);
     Py_DECREF(last_root);
     return -1;
 }
