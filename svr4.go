@@ -15,10 +15,21 @@ const (
 
 var svr4Magic = []byte{0x30, 0x37, 0x30, 0x37, 0x30, 0x31} // 070701
 
-func readHex(s string) int64 {
-	// errors are ignored and 0 returned
-	i, _ := strconv.ParseInt(s, 16, 64)
-	return i
+// validSVR4Magic reports whether magic is an acceptable "newc" (070701) or
+// "crc" (070702) magic value.
+func validSVR4Magic(magic []byte) bool {
+	if len(magic) != len(svr4Magic) || !bytes.Equal(magic[:5], svr4Magic[:5]) {
+		return false
+	}
+	return magic[5] == '1' || magic[5] == '2'
+}
+
+func readHex(s string) (int64, bool) {
+	i, err := strconv.ParseUint(s, 16, 64)
+	if err != nil || i > svr4MaxFileSize {
+		return 0, false
+	}
+	return int64(i), true
 }
 
 func writeHex(b []byte, i int64) {
@@ -26,10 +37,31 @@ func writeHex(b []byte, i int64) {
 	copy(b, fmt.Sprintf("%08X", i))
 }
 
+// readName reads a NUL-terminated name field of nameSize bytes. A name that is
+// empty, unterminated, or contains an embedded NUL is rejected.
+func readName(r io.Reader, nameSize int64) (string, error) {
+	if nameSize < 2 || nameSize > svr4MaxNameSize {
+		return "", ErrHeader
+	}
+	name := make([]byte, nameSize)
+	if err := readFull(r, name); err != nil {
+		return "", err
+	}
+	if name[nameSize-1] != 0 {
+		return "", ErrHeader
+	}
+	for _, b := range name[:nameSize-1] {
+		if b == 0 {
+			return "", ErrHeader
+		}
+	}
+	return string(name[:nameSize-1]), nil
+}
+
 func readSVR4Header(r io.Reader, magic []byte) (*Header, error) {
 	var buf [110]byte
 	copy(buf[:], magic)
-	if _, err := io.ReadFull(r, buf[len(magic):]); err != nil {
+	if err := readFull(r, buf[len(magic):]); err != nil {
 		return nil, err
 	}
 
@@ -47,33 +79,55 @@ func readSVR4Header(r io.Reader, magic []byte) (*Header, error) {
 	}
 
 	asc := string(buf[:])
+	var vals [9]int64
+	for i, s := range [...]string{
+		asc[6:14],    // inode
+		asc[14:22],   // mode
+		asc[22:30],   // uid
+		asc[30:38],   // gid
+		asc[38:46],   // nlink
+		asc[46:54],   // mtime
+		asc[54:62],   // filesize
+		asc[94:102],  // namesize
+		asc[102:110], // check
+	} {
+		v, ok := readHex(s)
+		if !ok {
+			return nil, ErrHeader
+		}
+		vals[i] = v
+	}
+	inode, mode := vals[0], vals[1]
+	uid, gid := vals[2], vals[3]
+	links, mtime := vals[4], vals[5]
+	size, nameSize, checksum := vals[6], vals[7], vals[8]
+
 	hdr := &Header{
-		Inode:   readHex(asc[6:14]),
-		Mode:    FileMode(readHex(asc[14:22])),
-		Uid:     int(readHex(asc[22:30])),
-		Guid:    int(readHex(asc[30:38])),
-		Links:   int(readHex(asc[38:46])),
-		ModTime: time.Unix(readHex(asc[46:54]), 0),
-		Size:    readHex(asc[54:62]),
+		Inode:   inode,
+		Mode:    FileMode(mode),
+		Uid:     int(uid),
+		Guid:    int(gid),
+		Links:   int(links),
+		ModTime: time.Unix(mtime, 0),
+		Size:    size,
 		hasCRC:  hasCRC,
 	}
 	if hdr.Size > svr4MaxFileSize {
 		return nil, ErrHeader
 	}
-	nameSize := readHex(asc[94:102])
 	if nameSize < 1 || nameSize > svr4MaxNameSize {
 		return nil, ErrHeader
 	}
-	hdr.Checksum = uint32(readHex(asc[102:110]))
+	hdr.Checksum = uint32(checksum)
 	if !hasCRC && hdr.Checksum != 0 {
 		return nil, ErrHeader
 	}
 
-	name := make([]byte, nameSize)
-	if _, err := io.ReadFull(r, name); err != nil {
+	name, err := readName(r, nameSize)
+	if err != nil {
 		return nil, err
 	}
-	hdr.Name = string(name[:nameSize-1])
+	hdr.Name = name
 	if hdr.Name == headerEOF {
 		return nil, io.EOF
 	}
@@ -82,9 +136,9 @@ func readSVR4Header(r io.Reader, magic []byte) (*Header, error) {
 	hdr.pad = (4 - (hdr.Size % 4)) % 4
 
 	// skip to end of header/start of file
-	pad := (4 - (len(buf)+len(name))%4) % 4
+	pad := (4 - (len(buf)+len(name)+1)%4) % 4
 	if pad > 0 {
-		if _, err := io.ReadFull(r, buf[:pad]); err != nil {
+		if err := readFull(r, buf[:pad]); err != nil {
 			return nil, err
 		}
 	}
@@ -95,7 +149,7 @@ func readSVR4Header(r io.Reader, magic []byte) (*Header, error) {
 			return nil, ErrHeader
 		}
 		b := make([]byte, hdr.Size)
-		if _, err := io.ReadFull(r, b); err != nil {
+		if err := readFull(r, b); err != nil {
 			return nil, err
 		}
 		hdr.Linkname = string(b)
@@ -110,7 +164,7 @@ func writeSVR4Header(w io.Writer, hdr *Header) (pad int64, err error) {
 	for i := 0; i < len(hdrBuf); i++ {
 		hdrBuf[i] = '0'
 	}
-	magic := svr4Magic
+	magic := append([]byte(nil), svr4Magic...)
 	if hdr.Checksum != 0 {
 		magic[5] = 0x32
 	}
