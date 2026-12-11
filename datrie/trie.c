@@ -35,6 +35,7 @@
 #include "darray.h"
 #include "tail.h"
 #include "trie-string.h"
+#include "bulk.h"
 
 /**
  * @brief Trie structure
@@ -675,6 +676,221 @@ trie_enumerate (const Trie *trie, TrieEnumFunc enum_func, void *user_data)
 exit_root_created:
     trie_state_free (root);
     return FALSE;
+}
+
+
+/*------------------------------*
+ *   BULK LIST OPERATIONS       *
+ *------------------------------*/
+
+struct BulkCollect {
+    TrieBulkEntry *entries;
+    int            n;
+    int            cap;
+};
+
+static Bool
+bulk_collect_cb (const AlphaChar *key, TrieData data, void *user_data)
+{
+    struct BulkCollect *c = (struct BulkCollect *) user_data;
+    int                 len = alpha_char_strlen (key);
+    AlphaChar          *dup;
+
+    if (c->n == c->cap) {
+        int            nc = c->cap ? c->cap * 2 : 512;
+        TrieBulkEntry *ne = (TrieBulkEntry *) realloc (
+                                c->entries,
+                                (size_t) nc * sizeof (TrieBulkEntry));
+        if (UNLIKELY (!ne))
+            return FALSE;
+        c->entries = ne;
+        c->cap = nc;
+    }
+
+    /* copy only up to the first NUL: iterator keys for prefix entries may
+     * carry an internal terminator followed by the tail terminator */
+    dup = (AlphaChar *) malloc ((size_t) (len + 1) * sizeof (AlphaChar));
+    if (UNLIKELY (!dup))
+        return FALSE;
+    memcpy (dup, key, (size_t) (len + 1) * sizeof (AlphaChar));
+
+    c->entries[c->n].key  = dup;
+    c->entries[c->n].data = data;
+    ++c->n;
+
+    return TRUE;
+}
+
+static void
+bulk_collect_free (struct BulkCollect *c)
+{
+    int i;
+
+    for (i = 0; i < c->n; i++)
+        free ((void *) c->entries[i].key);
+    free (c->entries);
+    c->entries = NULL;
+    c->n = 0;
+    c->cap = 0;
+}
+
+/* Rebuild trie->da/tail from @a entries and replace the old structures. */
+static Bool
+trie_replace_bulk (Trie *trie, const TrieBulkEntry *entries, int n)
+{
+    DArray *new_da   = NULL;
+    Tail   *new_tail = NULL;
+
+    if (!bulk_build (trie->alpha_map, entries, n, &new_da, &new_tail))
+        return FALSE;
+
+    da_free (trie->da);
+    tail_free (trie->tail);
+    trie->da   = new_da;
+    trie->tail = new_tail;
+    trie->is_dirty = TRUE;
+
+    return TRUE;
+}
+
+/**
+ * @brief Batch-store a list of entries (fast rebuild path)
+ *
+ * Existing trie entries form the base layer; @a entries are applied after
+ * them in array order, so overlaps resolve with the batch value and
+ * repeated batch keys with the last occurrence -- matching repeated
+ * trie_store() calls on the same Trie.
+ */
+Bool
+trie_bulk_store (Trie *trie, const TrieBulkEntry *entries, int n)
+{
+    struct BulkCollect c = { NULL, 0, 0 };
+    TrieBulkEntry     *combined;
+    Bool               ret;
+    int                i, total;
+
+    if (UNLIKELY (!trie))
+        return FALSE;
+    if (n < 0)
+        return FALSE;
+
+    if (!trie_enumerate (trie, bulk_collect_cb, &c)) {
+        bulk_collect_free (&c);
+        return FALSE;
+    }
+
+    total = c.n + n;
+    combined = (TrieBulkEntry *) malloc (
+                   (size_t) (total + 1) * sizeof (TrieBulkEntry));
+    if (UNLIKELY (!combined)) {
+        bulk_collect_free (&c);
+        return FALSE;
+    }
+
+    for (i = 0; i < c.n; i++)
+        combined[i] = c.entries[i];
+    for (i = 0; i < n; i++)
+        combined[c.n + i] = entries[i];
+
+    ret = trie_replace_bulk (trie, combined, total);
+
+    free (combined);
+    bulk_collect_free (&c);
+
+    return ret;
+}
+
+static int
+bulk_alpha_ptr_cmp (const void *a, const void *b)
+{
+    const AlphaChar *x = *(const AlphaChar *const *) a;
+    const AlphaChar *y = *(const AlphaChar *const *) b;
+
+    return alpha_char_strcmp (x, y);
+}
+
+static Bool
+bulk_sorted_contains (const AlphaChar *const *sorted, int n,
+                       const AlphaChar *key)
+{    int lo = 0, hi = n;
+
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        int cmp = alpha_char_strcmp (key, sorted[mid]);
+
+        if (cmp == 0)
+            return TRUE;
+        if (cmp < 0)
+            hi = mid;
+        else
+            lo = mid + 1;
+    }
+    return FALSE;
+}
+
+/**
+ * @brief Batch-delete a list of keys (fast rebuild path)
+ *
+ * The trie is enumerated once; entries whose key appears in @a keys are
+ * dropped and the survivors are rebuilt in bulk. Returns the number of
+ * distinct existing entries removed (equivalently, the number of listed
+ * keys that were present).
+ */
+int
+trie_bulk_delete (Trie *trie, const AlphaChar **keys, int n)
+{
+    struct BulkCollect  c = { NULL, 0, 0 };
+    const AlphaChar   **sorted_keys = NULL;
+    TrieBulkEntry      *surv = NULL;
+    int                 ns = 0, removed = 0, i;
+    Bool                ok;
+
+    if (UNLIKELY (!trie) || n < 0)
+        return 0;
+
+    if (!trie_enumerate (trie, bulk_collect_cb, &c)) {
+        bulk_collect_free (&c);
+        return 0;
+    }
+
+    if (n > 0 && keys) {
+        sorted_keys = (const AlphaChar **) malloc (
+                          (size_t) n * sizeof (const AlphaChar *));
+        if (UNLIKELY (!sorted_keys))
+            goto fail;
+        for (i = 0; i < n; i++)
+            sorted_keys[i] = keys[i];
+        qsort (sorted_keys, (size_t) n, sizeof (const AlphaChar *),
+              bulk_alpha_ptr_cmp);
+    }
+
+    surv = (TrieBulkEntry *) malloc (
+               (size_t) (c.n + 1) * sizeof (TrieBulkEntry));
+    if (UNLIKELY (!surv))
+        goto fail;
+
+    for (i = 0; i < c.n; i++) {
+        if (sorted_keys &&
+            bulk_sorted_contains (sorted_keys, n, c.entries[i].key)) {
+            ++removed;
+        } else {
+            surv[ns++] = c.entries[i];
+        }
+    }
+
+    ok = trie_replace_bulk (trie, surv, ns);
+
+    free (surv);
+    free (sorted_keys);
+    bulk_collect_free (&c);
+
+    return ok ? removed : 0;
+
+fail:
+    free (surv);
+    free (sorted_keys);
+    bulk_collect_free (&c);
+    return 0;
 }
 
 

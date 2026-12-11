@@ -352,7 +352,10 @@ command_add_list (int argc, char *argv[], ProgEnv *env)
     int         opt_idx;
     iconv_t     saved_conv;
     FILE       *input;
-    char        line[256];
+    char       *line = NULL;
+    size_t      line_cap = 0;
+    TrieBulkEntry *entries = NULL;
+    int         n_entries = 0, cap_entries = 0;
 
     enc_name = 0;
     opt_idx = 0;
@@ -392,10 +395,15 @@ command_add_list (int argc, char *argv[], ProgEnv *env)
         goto exit_iconv_openned;
     }
 
-    while (fgets (line, sizeof line, input)) {
+    /* Read the whole list and convert keys up front, then let the library
+     * build the trie in one bulk pass.  The parsing rules (trim, TAB/','
+     * key/data separator, atoi data, missing data == TRIE_DATA_ERROR)
+     * are identical to the per-line path. */
+    while (getline (&line, &line_cap, input) >= 0) {
         char       *key, *data;
-        AlphaChar   key_alpha[256];
-        TrieData    data_val;
+        AlphaChar  *key_alpha;
+        size_t      key_chars;
+        size_t      conv_res;
 
         key = string_trim (line);
         if ('\0' != *key) {
@@ -408,18 +416,58 @@ command_add_list (int argc, char *argv[], ProgEnv *env)
                 while (isspace ((unsigned char)*data))
                     ++data;
             }
-            /* decode data */
-            data_val = ('\0' != *data) ? atoi (data) : TRIE_DATA_ERROR;
 
-            /* store the key */
-            conv_to_alpha (env, key, key_alpha, N_ELEMENTS (key_alpha));
-            if (!trie_store (env->trie, key_alpha, data_val))
-                fprintf (stderr, "Failed to add key '%s' with data %d.\n",
-                         key, data_val);
+            key_chars = strlen (key);
+            key_alpha = (AlphaChar *) malloc (
+                            (key_chars + 1) * sizeof (AlphaChar));
+            if (!key_alpha)
+                break;
+
+            conv_res = conv_to_alpha (env, key, key_alpha, key_chars + 1);
+            if (conv_res == (size_t) -1) {
+                fprintf (stderr, "Failed to convert key '%s'.\n", key);
+                free (key_alpha);
+                continue;
+            }
+
+            if (n_entries == cap_entries) {
+                int nc = cap_entries ? cap_entries * 2 : 1024;
+                TrieBulkEntry *ne = (TrieBulkEntry *) realloc (
+                                        entries,
+                                        (size_t) nc * sizeof (TrieBulkEntry));
+                if (!ne) {
+                    fprintf (stderr, "Out of memory reading \"%s\"\n",
+                             input_name);
+                    free (key_alpha);
+                    break;
+                }
+                entries = ne;
+                cap_entries = nc;
+            }
+
+            entries[n_entries].key  = key_alpha;
+            entries[n_entries].data = ('\0' != *data)
+                                        ? atoi (data)
+                                        : TRIE_DATA_ERROR;
+            ++n_entries;
         }
     }
 
     fclose (input);
+    free (line);
+
+    if (n_entries > 0 &&
+        !trie_bulk_store (env->trie, entries, n_entries)) {
+        fprintf (stderr, "Failed to add %d entries from \"%s\"\n",
+                 n_entries, input_name);
+    }
+
+    {
+        int i;
+        for (i = 0; i < n_entries; i++)
+            free ((void *) entries[i].key);
+        free (entries);
+    }
 
 exit_iconv_openned:
     if (enc_name) {
@@ -453,8 +501,11 @@ command_delete_list (int argc, char *argv[], ProgEnv *env)
     const char *enc_name, *input_name;
     int         opt_idx;
     iconv_t     saved_conv;
-    FILE   *input;
-    char    line[256];
+    FILE       *input;
+    char       *line = NULL;
+    size_t      line_cap = 0;
+    AlphaChar  **keys = NULL;
+    int         n_keys = 0, cap_keys = 0;
 
     enc_name = 0;
     opt_idx = 0;
@@ -494,21 +545,55 @@ command_delete_list (int argc, char *argv[], ProgEnv *env)
         goto exit_iconv_openned;
     }
 
-    while (fgets (line, sizeof line, input)) {
-        char   *p;
+    /* Collect all keys, then remove the whole batch in one bulk rebuild. */
+    while (getline (&line, &line_cap, input) >= 0) {
+        char       *p;
+        AlphaChar  *key_alpha;
+        size_t      key_chars;
 
         p = string_trim (line);
-        if ('\0' != *p) {
-            AlphaChar   key_alpha[256];
+        if ('\0' == *p)
+            continue;
 
-            conv_to_alpha (env, p, key_alpha, N_ELEMENTS (key_alpha));
-            if (!trie_delete (env->trie, key_alpha)) {
-                fprintf (stderr, "No entry '%s'. Not deleted.\n", p);
-            }
+        key_chars = strlen (p);
+        key_alpha = (AlphaChar *) malloc (
+                        (key_chars + 1) * sizeof (AlphaChar));
+        if (!key_alpha)
+            break;
+
+        if (conv_to_alpha (env, p, key_alpha, key_chars + 1) == (size_t) -1) {
+            fprintf (stderr, "Failed to convert key '%s'.\n", p);
+            free (key_alpha);
+            continue;
         }
+
+        if (n_keys == cap_keys) {
+            int nc = cap_keys ? cap_keys * 2 : 1024;
+            AlphaChar **nk = (AlphaChar **) realloc (keys,
+                                      (size_t) nc * sizeof (AlphaChar *));
+            if (!nk) {
+                fprintf (stderr, "Out of memory reading \"%s\"\n",
+                         input_name);
+                free (key_alpha);
+                break;
+            }
+            keys = nk;
+            cap_keys = nc;
+        }
+        keys[n_keys++] = key_alpha;
     }
 
     fclose (input);
+    free (line);
+
+    trie_bulk_delete (env->trie, (const AlphaChar **) keys, n_keys);
+
+    {
+        int i;
+        for (i = 0; i < n_keys; i++)
+            free (keys[i]);
+        free (keys);
+    }
 
 exit_iconv_openned:
     if (enc_name) {

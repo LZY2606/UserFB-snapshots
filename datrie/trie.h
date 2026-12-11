@@ -150,6 +150,58 @@ Bool    trie_store_if_absent (Trie *trie, const AlphaChar *key, TrieData data);
 
 Bool    trie_delete (Trie *trie, const AlphaChar *key);
 
+/**
+ * @brief One key/data record for bulk list operations
+ */
+typedef struct {
+    const AlphaChar *key;   /**< NUL-terminated key in the trie alphabet */
+    TrieData         data;  /**< data associated with the key */
+} TrieBulkEntry;
+
+/**
+ * @brief Batch-store a list of entries (fast rebuild path for list imports)
+ *
+ * Apply a whole list of key/data pairs to an existing trie in one pass.
+ * Entries already in the trie are preserved; a key appearing in @a entries
+ * overrides its previous data, and repeated keys within @a entries are
+ * resolved with last occurrence winning -- exactly the same final state as
+ * calling trie_store() for every entry in array order. Keys containing
+ * characters outside the trie's AlphaMap are skipped, as a failed
+ * trie_store() would be.
+ *
+ * The operation rebuilds the internal double-array and tail structures in
+ * bulk, so it is dramatically faster than per-entry trie_store() for large
+ * shuffled lists. The resulting trie is a standard .tri structure readable
+ * and writable by the same library and by older libdatrie versions.
+ *
+ * @param trie    : the trie to update
+ * @param entries : array of @a n key/data records
+ * @param n       : number of records
+ *
+ * @return TRUE on success, FALSE on allocation failure
+ *
+ * Available since: 0.2.14 (performance batch API)
+ */
+Bool    trie_bulk_store (Trie *trie, const TrieBulkEntry *entries, int n);
+
+/**
+ * @brief Batch-delete a list of keys (fast rebuild path for retire lists)
+ *
+ * Remove all listed keys from the trie in one pass. Keys that are absent
+ * are ignored, matching the final state of repeated trie_delete() calls.
+ * The internal structures are rebuilt compactly from the surviving
+ * entries.
+ *
+ * @param trie : the trie to update
+ * @param keys : array of @a n NUL-terminated AlphaChar keys
+ * @param n    : number of keys
+ *
+ * @return the number of distinct listed keys that were present and removed
+ *
+ * Available since: 0.2.14 (performance batch API)
+ */
+int     trie_bulk_delete (Trie *trie, const AlphaChar **keys, int n);
+
 Bool    trie_enumerate (const Trie     *trie,
                         TrieEnumFunc    enum_func,
                         void           *user_data);

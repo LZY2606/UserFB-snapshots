@@ -27,6 +27,8 @@ libdatrie_la_SOURCES =	\
 	darray.c	\
 	tail.h		\
 	tail.c		\
+	bulk.h		\
+	bulk.c		\
 	trie.h		\
 	trie.c		\
 	alpha-map.h	\

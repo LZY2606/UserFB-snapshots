@@ -277,6 +277,32 @@ da_free (DArray *d)
 }
 
 /**
+ * @brief Resize the cell pool for a bulk-built array
+ *
+ * Unlike da_extend_pool(), this does not link the new cells into the free
+ * list; the bulk builder fills every cell itself and constructs the free
+ * list for unused cells afterwards.
+ */
+Bool
+da_bulk_resize (DArray *d, TrieIndex num_cells)
+{
+    void       *new_block;
+
+    if (num_cells <= d->num_cells)
+        return TRUE;
+    if (UNLIKELY (num_cells > TRIE_INDEX_MAX))
+        return FALSE;
+
+    new_block = realloc (d->cells, (size_t) num_cells * sizeof (DACell));
+    if (UNLIKELY (!new_block))
+        return FALSE;
+
+    d->cells = (DACell *) new_block;
+    d->num_cells = num_cells;
+    return TRUE;
+}
+
+/**
  * @brief Write double-array data
  *
  * @param d     : the double-array data

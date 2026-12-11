@@ -49,3 +49,8 @@ DATRIE_0.2.13 {
   trie_get_serialized_size;
   trie_serialize;
 } DATRIE_0.2.7;
+
+DATRIE_0.2.14 {
+  trie_bulk_store;
+  trie_bulk_delete;
+} DATRIE_0.2.13;

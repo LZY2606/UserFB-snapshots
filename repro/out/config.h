@@ -1,0 +1,2 @@
+#define HAVE_LANGINFO_CODESET 1
+#define VERSION "0.2.14"

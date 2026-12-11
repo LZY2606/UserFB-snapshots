@@ -98,6 +98,15 @@ Bool       da_is_walkable (DArray *d, TrieIndex s, TrieChar c);
 
 TrieIndex  da_insert_branch (DArray *d, TrieIndex s, TrieChar c);
 
+/**
+ * @brief Grow the cell pool to exactly @a num_cells cells for bulk building
+ *
+ * Used by the bulk trie builder to allocate the full cell array up front;
+ * existing cells (including the header cells 0..2) are preserved. New cells
+ * are left uninitialized and must all be filled by the caller.
+ */
+Bool       da_bulk_resize   (DArray *d, TrieIndex num_cells);
+
 void       da_prune (DArray *d, TrieIndex s);
 
 void       da_prune_upto (DArray *d, TrieIndex p, TrieIndex s);
