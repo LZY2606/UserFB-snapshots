@@ -1,0 +1,9 @@
+[package]
+name = "ubx-replay"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Replay a recorded receiver capture through ublox::Parser with different read sizes"
+
+[dependencies]
+ublox = { path = "../../ublox" }
