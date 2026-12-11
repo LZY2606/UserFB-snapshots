@@ -1,0 +1,15 @@
+[package]
+name = "big_serde"
+version = "0.0.0"
+edition = "2018"
+rust-version = "1.60"
+publish = false
+
+[dependencies]
+num-traits = "0.2.11"
+serde = "1.0"
+serde_test = "1.0"
+
+[dependencies.num-bigint]
+features = ["serde"]
+path = "../.."
