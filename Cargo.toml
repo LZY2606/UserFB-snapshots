@@ -29,6 +29,12 @@ name = "ks_f64"
 [[bin]]
 name = "ks_i64"
 
+[[bin]]
+name = "cmp_bench"
+
+[[bin]]
+name = "ks_dump"
+
 [dependencies]
 rand = "0.3.12"
 

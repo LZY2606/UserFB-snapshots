@@ -39,8 +39,8 @@ the 95% confidence level.
     $ cargo run -q --bin ks_f64 dat/normal_0_1.tsv dat/normal_0_1.1.tsv
     Samples are from the same distribution.
     test statistic = 0.0399169921875
-    critical value = 0.08550809323787689
-    reject probability = 0.18365715210599798
+    critical value = 0.08550808651490424
+    reject probability = 0.18365715210653838
 
     $ cargo run -q --bin ks_f64 dat/normal_0_1.tsv dat/normal_1_1.1.tsv
     Samples are from different distributions.

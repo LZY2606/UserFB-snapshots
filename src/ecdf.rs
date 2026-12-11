@@ -58,26 +58,11 @@ impl<T: Ord + Clone> Ecdf<T> {
     /// assert_eq!(ecdf.value(4), 0.5);
     /// ```
     pub fn value(&self, t: T) -> f64 {
-        let num_samples_leq_t = match self.samples.binary_search(&t) {
-            Ok(mut index) => {
-                // At least one sample is a t and we have the index of it. Need
-                // to walk down the sorted samples until at last that == t.
-                while index + 1 < self.length && self.samples[index + 1] == t {
-                    index += 1;
-                }
-
-                // Compensate for 0-based indexing.
-                index + 1
-            }
-            Err(index) => {
-                // No sample is a t but if we had to put one in it would go at
-                // index. This means all indices to the left have samples < t
-                // and should be counted in the cdf proportion. We must take one
-                // from index to get the last included sample but then we just
-                // have to add one again to account for 0-based indexing.
-                index
-            }
-        };
+        // Locate the first sample strictly greater than t in one binary search.
+        // The previous implementation combined binary_search with a linear walk
+        // over equal elements, which degenerated to O(n) per query on samples
+        // with many repeated values.
+        let num_samples_leq_t = self.samples.partition_point(|sample| sample <= &t);
 
         num_samples_leq_t as f64 / self.length as f64
     }
