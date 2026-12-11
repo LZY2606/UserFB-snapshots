@@ -144,11 +144,25 @@ pub trait CollapsePrivate: Send + Sized {
     /// Sets the number of threads to use.
     fn set_nthreads(&mut self, n: usize);
 
+    /// Writes the aggregated stack counts to the output writer.
+    ///
+    /// Most collapsters aggregate directly into the shared [`Occurrences`]
+    /// map and use the default implementation. Collapsters that keep their own
+    /// aggregation state can override this to materialise their output
+    /// themselves.
+    fn write_output(
+        &mut self,
+        occurrences: &mut Occurrences,
+        writer: &mut dyn io::Write,
+    ) -> io::Result<()> {
+        occurrences.write_and_clear(writer)
+    }
+
     // *********************************************************** //
     // ******************** PROVIDED METHODS ********************* //
     // *********************************************************** //
 
-    fn collapse<R, W>(&mut self, mut reader: R, writer: W) -> io::Result<()>
+    fn collapse<R, W>(&mut self, mut reader: R, mut writer: W) -> io::Result<()>
     where
         R: io::BufRead,
         W: io::Write,
@@ -167,7 +181,7 @@ pub trait CollapsePrivate: Send + Sized {
         }
 
         // Write results.
-        occurrences.write_and_clear(writer)
+        self.write_output(&mut occurrences, &mut writer)
     }
 
     #[cfg(not(feature = "multithreaded"))]

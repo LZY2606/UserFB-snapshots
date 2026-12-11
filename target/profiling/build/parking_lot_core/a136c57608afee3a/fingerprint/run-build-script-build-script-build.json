@@ -1,0 +1,1 @@
+{"rustc":13383937098559836816,"features":"","declared_features":"","target":0,"profile":0,"path":0,"deps":[[6545091685033313457,"build_script_build",false,10953364148199083156]],"local":[{"RerunIfChanged":{"output":"profiling/build/parking_lot_core/a136c57608afee3a/run/stdout","paths":["build.rs"]}}],"rustflags":[],"config":0,"compile_kind":0}

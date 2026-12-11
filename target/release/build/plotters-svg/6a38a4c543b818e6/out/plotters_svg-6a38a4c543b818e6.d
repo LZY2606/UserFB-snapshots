@@ -1,0 +1,6 @@
+/Users/lzy/pro/UserFB/workspace/C01013/attempts/20261210T224357509430Z/repo/target/release/build/plotters-svg/6a38a4c543b818e6/out/plotters_svg-6a38a4c543b818e6.d: /Users/lzy/pro/UserFB/workspace/C01013/attempts/20261210T224357509430Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/plotters-svg-0.3.7/src/lib.rs /Users/lzy/pro/UserFB/workspace/C01013/attempts/20261210T224357509430Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/plotters-svg-0.3.7/src/svg.rs
+
+/Users/lzy/pro/UserFB/workspace/C01013/attempts/20261210T224357509430Z/repo/target/release/build/plotters-svg/6a38a4c543b818e6/out/libplotters_svg-6a38a4c543b818e6.rmeta: /Users/lzy/pro/UserFB/workspace/C01013/attempts/20261210T224357509430Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/plotters-svg-0.3.7/src/lib.rs /Users/lzy/pro/UserFB/workspace/C01013/attempts/20261210T224357509430Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/plotters-svg-0.3.7/src/svg.rs
+
+/Users/lzy/pro/UserFB/workspace/C01013/attempts/20261210T224357509430Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/plotters-svg-0.3.7/src/lib.rs:
+/Users/lzy/pro/UserFB/workspace/C01013/attempts/20261210T224357509430Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/plotters-svg-0.3.7/src/svg.rs:

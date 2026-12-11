@@ -1,0 +1,1 @@
+{"$message_type":"unused_extern","lint_level":"force-warn","unused_extern_names":["ahash","assert_cmd","clap","crossbeam_channel","crossbeam_utils","dashmap","env_logger","flate2","indexmap","itoa","log","maplit","num_format","once_cell","pretty_assertions","quick_xml","rand","rgb","serde","str_stack","testing_logger"]}

@@ -1,0 +1,8 @@
+/Users/lzy/pro/UserFB/workspace/C01013/attempts/20261210T224357509430Z/repo/target/release/build/clap_lex/024378161c5b6a49/out/clap_lex-024378161c5b6a49.d: /Users/lzy/pro/UserFB/workspace/C01013/attempts/20261210T224357509430Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/clap_lex-1.1.0/src/lib.rs /Users/lzy/pro/UserFB/workspace/C01013/attempts/20261210T224357509430Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/clap_lex-1.1.0/src/ext.rs
+
+/Users/lzy/pro/UserFB/workspace/C01013/attempts/20261210T224357509430Z/repo/target/release/build/clap_lex/024378161c5b6a49/out/libclap_lex-024378161c5b6a49.rlib: /Users/lzy/pro/UserFB/workspace/C01013/attempts/20261210T224357509430Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/clap_lex-1.1.0/src/lib.rs /Users/lzy/pro/UserFB/workspace/C01013/attempts/20261210T224357509430Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/clap_lex-1.1.0/src/ext.rs
+
+/Users/lzy/pro/UserFB/workspace/C01013/attempts/20261210T224357509430Z/repo/target/release/build/clap_lex/024378161c5b6a49/out/libclap_lex-024378161c5b6a49.rmeta: /Users/lzy/pro/UserFB/workspace/C01013/attempts/20261210T224357509430Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/clap_lex-1.1.0/src/lib.rs /Users/lzy/pro/UserFB/workspace/C01013/attempts/20261210T224357509430Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/clap_lex-1.1.0/src/ext.rs
+
+/Users/lzy/pro/UserFB/workspace/C01013/attempts/20261210T224357509430Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/clap_lex-1.1.0/src/lib.rs:
+/Users/lzy/pro/UserFB/workspace/C01013/attempts/20261210T224357509430Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/clap_lex-1.1.0/src/ext.rs:
