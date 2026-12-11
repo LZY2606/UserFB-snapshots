@@ -38,14 +38,6 @@ impl UbxChecksumCalc {
         calc
     }
 
-    /// Fold the checksum of the byte run that directly follows this one
-    pub(crate) const fn combine(self, next: Self) -> Self {
-        Self {
-            ck_a: self.ck_a.wrapping_add(next.ck_a),
-            ck_b: self.ck_b.wrapping_add(next.ck_b),
-        }
-    }
-
     /// Get the current checksum result
     pub(crate) const fn result(self) -> (u8, u8) {
         (self.ck_a, self.ck_b)
@@ -82,8 +74,12 @@ impl UbxChecksumCalc {
             buf[UBX_HEADER_LEN + pack_len + 1],
         );
 
-        // Calculate checksum over class, message ID, length, and payload
-        let calc = Self::over(class_msg_bytes).combine(Self::over(payload_and_checksum));
+        // Calculate checksum over class, message ID, length, and payload. The
+        // two slices are directly adjacent, so feed them through one running
+        // calculator; folding two independently-started Fletcher sums is not
+        // valid when the first slice is non-empty.
+        let mut calc = Self::over(class_msg_bytes);
+        calc.update(payload_and_checksum);
 
         calc.validate_result(received_ck_a, received_ck_b)
     }

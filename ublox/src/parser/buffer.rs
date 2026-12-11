@@ -355,14 +355,19 @@ impl<'a, T: UnderlyingBuffer> DualBuffer<'a, T> {
         let b = if range.end <= split {
             &[]
         } else {
-            &self.new_buf[self.new_buf_offset + range.start.saturating_sub(split)
-                ..range.end - split + self.new_buf_offset]
+            // Start of the requested range within the new buffer. When the range
+            // starts in the stored bytes this must be relative to `split`, since
+            // the returned range is contiguous with those stored bytes.
+            let new_start = self.new_buf_offset + range.start.saturating_sub(split);
+            let new_end = self.new_buf_offset + range.end - split;
+            &self.new_buf[new_start..new_end]
         };
         (a, b)
     }
 
     /// Position and value of the first byte contained in `set`.
     pub(crate) fn find_any(&self, set: &[u8]) -> Option<(usize, u8)> {
+        let stored_len = self.buf.len() - self.off;
         let stored = &self.buf[self.off..self.buf.len()];
         if let Some(i) = stored.iter().position(|b| set.contains(b)) {
             return Some((i, stored[i]));
@@ -371,7 +376,7 @@ impl<'a, T: UnderlyingBuffer> DualBuffer<'a, T> {
         fresh
             .iter()
             .position(|b| set.contains(b))
-            .map(|i| (i + self.buf.len(), fresh[i]))
+            .map(|i| (stored_len + i, fresh[i]))
     }
 
     /// Provide a view of the next count elements, moving data if necessary.
@@ -412,12 +417,15 @@ impl<'a, T: UnderlyingBuffer> DualBuffer<'a, T> {
             });
         }
 
-        if new_bytes < self.buf.max_capacity() - self.buf.len() {
-            // Underlying has enough space to extend from new
-            let bytes_not_moved = self
-                .buf
-                .extend_from_slice(&self.new_buf[self.new_buf_offset..]);
-            self.new_buf_offset += self.new_buf.len() - self.new_buf_offset - bytes_not_moved;
+        if new_bytes <= self.buf.max_capacity() - self.buf.len() {
+            // Underlying has enough space to extend with the bytes this packet
+            // needs. Copy only those bytes, not the remainder of the new chunk:
+            // the iterator may stop before consuming it, and the underlying
+            // buffer must not grow with the size of the incoming read.
+            let bytes_not_moved = self.buf.extend_from_slice(
+                &self.new_buf[self.new_buf_offset..self.new_buf_offset + new_bytes],
+            );
+            self.new_buf_offset += new_bytes - bytes_not_moved;
             let off = self.off;
             self.off += count;
             return Ok(&self.buf[off..off + count]);
@@ -644,6 +652,57 @@ mod test {
 
         let (a, b) = dual.peek_raw(2..6);
         assert_eq!(a, &[3]);
+        assert_eq!(b, &[4, 5, 6]);
+    }
+
+    #[test]
+    fn dl_find_any_in_new_after_consuming_stored() {
+        let mut buf = vec![1, 2, 3, 4, 5];
+        let new = [6, 7, 8, 9];
+        let mut dual = DualBuffer::new(&mut buf, &new[..]);
+
+        // Consume two stored bytes so `off` is non-zero when searching.
+        dual.drain(2);
+        // Three stored bytes remain, then `new` starts. The `8` is at index 2
+        // of `new`, i.e. index 5 of the dual view.
+        assert_eq!(dual.find_any(&[8]), Some((5, 8)));
+    }
+
+    #[cfg(feature = "alloc")]
+    #[test]
+    fn dl_take_overlap_does_not_copy_whole_new_buffer() {
+        // A small fixed buffer makes it observable how much of the new chunk
+        // gets copied in. Taking a straddling packet must copy only the bytes
+        // that packet needs, not the rest of the chunk.
+        let mut buf = FixedBuffer::<8>::new();
+        buf.extend_from_slice(&[1, 2, 3, 4]);
+        let new = [5, 6, 7, 8, 9, 10, 11, 12];
+        {
+            let mut dual = DualBuffer::new(&mut buf, &new[..]);
+            assert_eq!(dual.take(6).unwrap(), &[1, 2, 3, 4, 5, 6]);
+            // Only two bytes from `new` were copied in; the underlying buffer
+            // is 6 bytes, not full (which would be the case if the whole chunk
+            // were appended).
+            assert_eq!(dual.len(), 6);
+        }
+        // The bytes not consumed by the iterator are retained.
+        assert_eq!(&buf[0..buf.len()], &[7, 8, 9, 10, 11, 12]);
+    }
+
+    #[test]
+    fn dl_peek_raw_starts_in_stored() {
+        let mut buf = [0; 4];
+        let mut buf = FixedLinearBuffer::new(&mut buf);
+        buf.extend_from_slice(&[1, 2, 3]);
+        let new = [4, 5, 6, 7, 8, 9];
+        let dual = DualBuffer::new(&mut buf, &new[..]);
+
+        let (a, b) = dual.peek_raw(1..5);
+        assert_eq!(a, &[2, 3]);
+        assert_eq!(b, &[4, 5]);
+
+        let (a, b) = dual.peek_raw(3..6);
+        assert_eq!(a, &[]);
         assert_eq!(b, &[4, 5, 6]);
     }
 
