@@ -8,6 +8,7 @@ from builtins import (
 import numpy as np
 import warnings
 import math
+import itertools
 
 
 def rowwise_chebyshev(x, y):
@@ -696,6 +697,460 @@ def plot_dists(dists, tolerance, m, title=None, fname=None):
   plt.close()
 
 
+def _as_measurement_array(data):
+  """
+  Converts input data to a 1d float64 array for numerical measures.
+
+  Integer input is interpreted as raw sampled values (e.g. 16-bit ADC counts).
+  It is converted to float before any arithmetic so that integer overflow
+  cannot occur. This also makes the result independent of the storage format
+  (unsigned/signed integers or floats): an integer sequence and the float
+  sequence with the same numeric values are treated identically.
+  """
+  data = np.asarray(data)
+  if data.dtype == bool or np.issubdtype(data.dtype, np.integer):
+    data = data.astype(np.float64)
+  return data
+
+
+def _grid_cells(columns, p, cell_size):
+  """
+  Computes integer grid cell coordinates for the first p columns.
+
+  ``cell_size`` must be strictly greater than the tolerance that is used for
+  the actual distance comparisons. This guarantees that two values differing
+  by at most the tolerance cannot end up in cells that are more than one step
+  apart, even in the presence of floating point rounding.
+
+  Returns None if the grid would require too many cells to be represented
+  safely as a 64-bit integer key.
+  """
+  lo = [float(np.min(columns[k])) for k in range(p)]
+  hi = [float(np.max(columns[k])) for k in range(p)]
+  spans = [hi[k] - lo[k] for k in range(p)]
+  # guard against overflow / underflow for extreme values or tolerances
+  if not all(np.isfinite(x) for x in spans):
+    return None
+  with np.errstate(over='ignore', invalid='ignore'):
+    cell_counts = [np.floor(spans[k] / cell_size) + 1 for k in range(p)]
+  if not all(np.isfinite(x) and x < 2 ** 62 for x in cell_counts):
+    return None
+  ncells = [int(x) for x in cell_counts]
+  # ensure that the packed key (and key + offset) fits into int64
+  key_space = 1
+  for x in ncells:
+    key_space *= (x + 3)
+  if key_space >= 2 ** 62:
+    return None
+  cells = [
+    np.floor((columns[k] - lo[k]) / cell_size).astype(np.int64)
+    for k in range(p)
+  ]
+  return cells, ncells
+
+
+def _grid_cell_key(cells, ncells):
+  """
+  Packs grid cell coordinates into a single (collision-free) integer key.
+
+  A gap of three empty cells is left between dimensions so that adding an
+  offset of -1, 0 or +1 to a cell coordinate cannot collide with a different
+  cell.
+  """
+  bases = [x + 3 for x in ncells]
+  key = (cells[0] + 1).astype(np.int64)
+  for k in range(1, len(cells)):
+    key = key * bases[k] + (cells[k] + 1)
+  return key, bases
+
+
+def _same_cell_ranges(key, order):
+  """
+  For each row returns the half-open range [start, end) of its cell block in
+  the sorted order.
+  """
+  sorted_keys = key[order]
+  start = np.searchsorted(sorted_keys, key, side='left')
+  end = np.searchsorted(sorted_keys, key, side='right')
+  return start, end
+
+
+def _neighbor_ranges(key, order, offset_key):
+  """
+  For each row returns the half-open range [start, end) of the rows in the
+  cell that is reached by shifting its own cell by the given offset.
+  """
+  sorted_keys = key[order]
+  target = key + offset_key
+  start = np.searchsorted(sorted_keys, target, side='left')
+  end = np.searchsorted(sorted_keys, target, side='right')
+  return start, end
+
+
+def _adaptive_batch_end(starts, ends, lo, n, row_batch=512, max_pairs=2000000):
+  """
+  Determines the end of the next row batch such that the number of expanded
+  pairs stays below ``max_pairs`` if possible.
+
+  Args:
+    starts, ends (list of 1d arrays):
+      per-row match ranges (may refer to the same cell or a neighboring one)
+    lo (int):
+      first row of the batch
+    n (int):
+      total number of rows
+    row_batch (int):
+      maximum number of rows per batch
+    max_pairs (int):
+      soft limit for the number of expanded pairs per batch
+
+  Returns:
+    int:
+      end (exclusive) of the batch
+  """
+  hi = min(n, lo + row_batch)
+  if hi - lo <= 1:
+    return hi
+  # sum the range sizes of all given match sets for the rows [lo, hi)
+  total = 0
+  for start, end in zip(starts, ends):
+    total += int(np.sum(end[lo:hi] - start[lo:hi]))
+  if total > max_pairs:
+    hi = lo + max(1, (hi - lo) // 4)
+  return hi
+
+
+def _pairs_for_row_range(start, end, lo, hi, order, same_cell):
+  """
+  Expands the matches of the rows in the index range [lo, hi) into explicit
+  row index pairs.
+
+  Args:
+    start, end (1d arrays):
+      per-row ranges of matching positions in the sorted order
+    lo, hi (int):
+      first and last (exclusive) row index to expand
+    order (1d array):
+      sorted order that maps sorted positions to row indices
+    same_cell (boolean):
+      if True, the match ranges refer to the row's own cell and have to be
+      filtered to avoid counting a pair twice (and the row itself)
+
+  Returns:
+    (1d-array, 1d-array):
+      row indices src and dst
+  """
+  counts = end[lo:hi] - start[lo:hi]
+  total = int(counts.sum())
+  if total == 0:
+    return np.empty(0, dtype=np.intp), np.empty(0, dtype=np.intp)
+  src = np.repeat(np.arange(lo, hi, dtype=np.intp), counts)
+  cumulative = np.cumsum(counts)
+  within = np.arange(total, dtype=np.intp) - np.repeat(cumulative - counts, counts)
+  dst = order[start[src] + within]
+  if same_cell:
+    # src < dst skips the row itself and keeps each unordered pair once
+    keep = src < dst
+    src = src[keep]
+    dst = dst[keep]
+  return src, dst
+
+
+def _chebyshev_candidates(columns, p, tolerance):
+  """
+  Creates a generator for candidate row pairs (i, j) that may have a
+  chebyshev distance below ``tolerance`` in the first p dimensions.
+
+  A regular grid is laid over the first p dimensions. Only rows in the same
+  or in an adjacent grid cell can be closer than ``tolerance`` in these
+  dimensions, so all further distance computations can be restricted to the
+  generated pairs without changing the result.
+
+  The pairs are generated in batches to keep the memory consumption low.
+
+  Args:
+    columns (list of 1d arrays):
+      the columns of the embedded vectors
+    p (int):
+      number of leading dimensions used for the grid (1 <= p <= 3)
+    tolerance (float):
+      distance threshold (must be > 0)
+
+  Returns:
+    generator of (1d-array, 1d-array) or None:
+      batches of row indices i and corresponding row indices j such that
+      every pair with chebyshev distance < tolerance in the first p
+      dimensions is contained in (i, j) or (j, i). Returns None if the grid
+      is not applicable.
+  """
+  # use a cell size slightly larger than the tolerance. Since the cell index
+  # is computed in floating point, this prevents a pair of values that differ
+  # by exactly the tolerance from being placed more than one cell apart.
+  cell_size = tolerance * (1 + 4 * np.finfo(np.float64).eps) \
+      + 4 * np.spacing(abs(tolerance))
+  # if the tolerance is so small that the cell size is not distinguishable
+  # from the tolerance itself, the grid is not reliable => use a fallback
+  if not cell_size > tolerance:
+    return None
+  cells_nc = _grid_cells(columns, p, cell_size)
+  if cells_nc is None:
+    return None
+  cells, ncells = cells_nc
+  key, bases = _grid_cell_key(cells, ncells)
+  order = np.argsort(key, kind='stable')
+  # pairs in neighboring cells: one representative per pair of directions
+  offsets = []
+  if p == 1:
+    offsets = [(1,)]
+  else:
+    for offset in itertools.product((-1, 0, 1), repeat=p):
+      if not any(offset):
+        continue
+      # keep only one representative per pair of opposite directions
+      if next(x for x in offset if x != 0) == 1:
+        offsets.append(offset)
+  neighbor_offsets = []
+  for offset in offsets:
+    offset_key = 0
+    for k in range(p):
+      offset_key = offset_key * bases[k] + offset[k]
+    neighbor_offsets.append(offset_key)
+  return _candidate_generator(key, order, neighbor_offsets)
+
+
+def _candidate_generator(key, order, neighbor_offsets):
+  """
+  Yields batches of candidate pairs from a grid cell key.
+
+  Args:
+    key (1d array):
+      grid cell key of every row
+    order (1d array):
+      sorted order of the keys
+    neighbor_offsets (list of int):
+      key offsets of the neighboring cells to consider
+  """
+  n = len(key)
+  same_start, same_end = _same_cell_ranges(key, order)
+  neighbor_ranges = [
+    _neighbor_ranges(key, order, offset_key) for offset_key in neighbor_offsets
+  ]
+  # generate the pairs in batches of rows to keep the memory consumption low
+  lo = 0
+  while lo < n:
+    hi = _adaptive_batch_end(
+      [same_start] + [start for start, _ in neighbor_ranges],
+      [same_end] + [end for _, end in neighbor_ranges],
+      lo, n
+    )
+    src, dst = _pairs_for_row_range(
+      same_start, same_end, lo, hi, order, same_cell=True
+    )
+    if len(src) > 0:
+      yield src, dst
+    for start, end in neighbor_ranges:
+      src, dst = _pairs_for_row_range(
+        start, end, lo, hi, order, same_cell=False
+      )
+      if len(src) > 0:
+        yield src, dst
+    lo = hi
+
+
+def _sorted_window_candidates(column, tolerance):
+  """
+  Creates a generator for candidate row pairs by sorting a single dimension
+  and only pairing rows whose values differ by less than ``tolerance``.
+
+  This is a fallback for cases where the multi-dimensional grid would need
+  too many cells (i.e. extremely small tolerances).
+  """
+  n = len(column)
+  order = np.argsort(column, kind='stable')
+  values = column[order]
+  # allow for floating point rounding in the comparison against values + tol;
+  # this can only add candidates, never remove any
+  slack = 8 * np.spacing(np.maximum(np.abs(values), abs(tolerance)))
+  hi = np.searchsorted(values, values + tolerance + slack, side='right')
+  lengths = np.maximum(hi - np.arange(n) - 1, 0)
+  cum = np.cumsum(lengths)
+  zero = np.zeros(n, dtype=np.intp)
+  # generate the pairs in batches of rows to keep the memory consumption low
+  lo = 0
+  while lo < n:
+    bhi = _adaptive_batch_end([zero], [lengths], lo, n)
+    counts = lengths[lo:bhi]
+    total = int(counts.sum())
+    if total > 0:
+      sorted_src = np.repeat(np.arange(lo, bhi, dtype=np.intp), counts)
+      within = np.arange(total, dtype=np.intp) \
+          - np.repeat(cum[lo:bhi] - counts, counts)
+      sorted_dst = sorted_src + 1 + within
+      yield order[sorted_src], order[sorted_dst]
+    lo = bhi
+
+
+def _naive_template_counts(data, tVecs, emb_dim, lag, tolerance, closed, dist,
+                           keep_distances):
+  """
+  Reference implementation of the template vector counting loop.
+
+  This is the original O(n^2) algorithm, used for custom distance functions
+  and for non-finite inputs where the grid-based fast path does not apply.
+  """
+  n = len(data)
+  plot_data = []
+  counts = []
+  for m in [emb_dim, emb_dim + 1]:
+    counts.append(0)
+    plot_data.append([])
+    # get the matrix that we need for the current m
+    tVecsM = tVecs[:n - m + 1, :m]
+    # successively calculate distances between each pair of template vectors
+    for i in range(len(tVecsM) - 1):
+      dsts = dist(tVecsM[i + 1:], tVecsM[i])
+      if keep_distances:
+        plot_data[-1].extend(dsts)
+      # count how many distances are smaller than the tolerance
+      if closed:
+        counts[-1] += np.sum(dsts <= tolerance)
+      else:
+        counts[-1] += np.sum(dsts < tolerance)
+    counts[-1] = int(counts[-1])
+  return counts, plot_data
+
+
+def _template_counts(data, emb_dim, lag, tolerance, closed):
+  """
+  Counts similar pairs of delay-embedded template vectors for lengths
+  emb_dim and emb_dim + 1 (the core of the sample entropy calculation).
+
+  Semantics are equivalent to building ``delay_embedding(data, emb_dim + 1,
+  lag)`` and, for m in (emb_dim, emb_dim + 1), counting all pairs of rows
+  i != j with ``dist(tVecs[i, :m], tVecs[j, :m]) < tolerance`` (or ``<=`` if
+  closed is True). The implementation avoids the O(n^2) distance matrix by
+  only comparing rows that fall into neighboring cells of a regular grid.
+
+  Args:
+    data (1d float array):
+      input time series
+    emb_dim (int):
+      embedding dimension
+    lag (int):
+      delay for the delay embedding
+    tolerance (float):
+      distance threshold (must be finite)
+    closed (boolean):
+      if True, use the closed interval [0, tolerance]
+
+  Returns:
+    (int, int):
+      counts for emb_dim and emb_dim + 1
+  """
+  n = len(data)
+  tVecs = delay_embedding(data, emb_dim + 1, lag=lag)
+  # both the emb_dim and the emb_dim + 1 template matrices use all rows of
+  # the embedding (the original implementation slices them to the same length)
+  columns = [tVecs[:, c] for c in range(emb_dim + 1)]
+  return _count_similar_pairs(columns, tolerance, closed)
+
+
+def _count_similar_pairs(columns, tolerance, closed):
+  """
+  Counts ordered pairs of rows i != j whose chebyshev distance is below the
+  tolerance, using a grid to limit the number of distance computations.
+
+  The first len(columns) - 1 columns describe the template vectors of length
+  emb_dim and all columns those of length emb_dim + 1. The same candidate
+  pairs are used for both, because a pair that is close in emb_dim + 1
+  dimensions is necessarily close in the first emb_dim dimensions.
+
+  Args:
+    columns (list of 1d arrays):
+      the dimensions of the template vectors (len >= 2)
+    tolerance (float):
+      distance threshold
+    closed (boolean):
+      if True, distances equal to the tolerance count as well
+
+  Returns:
+    (int, int):
+      number of ordered pairs (i, j) with i != j and distance below (or equal
+      to) the tolerance for the first len(columns) - 1 and for all columns
+  """
+  n = len(columns[0])
+  if n < 2:
+    return 0, 0
+  tolerance = float(tolerance)
+  if np.isnan(tolerance) or tolerance < 0:
+    return 0, 0
+  total = n * (n - 1) // 2
+  # full range of the individual dimensions. If the tolerance exceeds (or,
+  # for a closed interval, reaches) the full range, all distinct-row pairs
+  # qualify.
+  ranges = [float(np.max(c) - np.min(c)) for c in columns]
+  if np.isinf(tolerance):
+    return total, total
+  if closed:
+    all_m = tolerance >= max(ranges[:-1])
+    all_m1 = tolerance >= max(ranges)
+  else:
+    all_m = tolerance > max(ranges[:-1])
+    all_m1 = tolerance > max(ranges)
+  if all_m1:
+    return total, total
+  if tolerance == 0:
+    if not closed:
+      # open interval [0, 0) is empty
+      return 0, 0
+    # closed interval [0, 0]: count pairs of exactly equal rows
+    result = []
+    for dims in (len(columns) - 1, len(columns)):
+      rows = np.ascontiguousarray(np.vstack(columns[:dims]).T)
+      _, row_counts = np.unique(rows, axis=0, return_counts=True)
+      result.append(int(np.sum(row_counts * (row_counts - 1) // 2)))
+    return result[0], result[1]
+
+  candidates = None
+  # the candidate grid has to be built from the shorter template vectors:
+  # every pair that is close in emb_dim + 1 dimensions is also close in the
+  # first emb_dim dimensions, but not vice versa, so the emb_dim candidates
+  # are a superset of all pairs that can qualify for either length.
+  candidate_columns = columns[:-1]
+  p = min(len(candidate_columns), 3)
+  while p >= 1 and candidates is None:
+    candidates = _chebyshev_candidates(candidate_columns, p, tolerance)
+    p -= 1
+  if candidates is None:
+    candidates = _sorted_window_candidates(
+      np.asarray(candidate_columns[0], dtype=np.float64), tolerance
+    )
+  count_m = 0
+  count_m1 = 0
+  dims = len(columns)
+  for src, dst in candidates:
+    distances = np.abs(columns[0][src] - columns[0][dst])
+    for c in range(1, dims - 1):
+      np.maximum(
+        distances, np.abs(columns[c][src] - columns[c][dst]), out=distances
+      )
+    if closed:
+      count_m += int(np.count_nonzero(distances <= tolerance))
+    else:
+      count_m += int(np.count_nonzero(distances < tolerance))
+    np.maximum(
+      distances, np.abs(columns[dims - 1][src] - columns[dims - 1][dst]),
+      out=distances
+    )
+    if closed:
+      count_m1 += int(np.count_nonzero(distances <= tolerance))
+    else:
+      count_m1 += int(np.count_nonzero(distances < tolerance))
+  if all_m:
+    count_m = total
+  return count_m, count_m1
+
+
 def sampen(data, emb_dim=2, tolerance=None, lag=1, dist=rowwise_chebyshev,
            closed=False, debug_plot=False, debug_data=False, plot_file=None):
   """
@@ -729,8 +1184,12 @@ def sampen(data, emb_dim=2, tolerance=None, lag=1, dist=rowwise_chebyshev,
         url: https://cran.r-project.org/web/packages/pracma/pracma.pdf
 
   Args:
-    data (array-like of float):
-      input data
+    data (array-like of float or int):
+      input data. Integer samples (e.g. raw 16-bit ADC counts) are converted
+      to float before the calculation, so that the result is identical to
+      that of the equivalent float sequence and is not affected by integer
+      overflow. The result therefore does not depend on the storage format
+      of the data (unsigned/signed integers or floats).
 
   Kwargs:
     emb_dim (int):
@@ -770,7 +1229,10 @@ def sampen(data, emb_dim=2, tolerance=None, lag=1, dist=rowwise_chebyshev,
       distances between template vectors for m (dists_m)
       and for m + 1 (dists_m1).
   """
-  data = np.asarray(data)
+  # integer input (e.g. 16-bit raw ADC counts) is converted to float before any
+  # arithmetic so that the result is identical to that of the equivalent float
+  # sequence and cannot be affected by integer overflow
+  data = _as_measurement_array(data)
 
   if tolerance is None:
     # the reasoning behind this default value is the following:
@@ -802,21 +1264,29 @@ def sampen(data, emb_dim=2, tolerance=None, lag=1, dist=rowwise_chebyshev,
   tVecs = delay_embedding(np.asarray(data), emb_dim+1, lag=lag)
   plot_data = []
   counts = []
-  for m in [emb_dim, emb_dim + 1]:
-    counts.append(0)
-    plot_data.append([])
-    # get the matrix that we need for the current m
-    tVecsM = tVecs[:n - m + 1, :m]
-    # successively calculate distances between each pair of template vectors
-    for i in range(len(tVecsM) - 1):
-      dsts = dist(tVecsM[i + 1:], tVecsM[i])
-      if debug_plot or debug_data:
-        plot_data[-1].extend(dsts)
-      # count how many distances are smaller than the tolerance
-      if closed:
-        counts[-1] += np.sum(dsts <= tolerance)
-      else:
-        counts[-1] += np.sum(dsts < tolerance)
+  # the fast path relies on a finite, positive tolerance to build the spatial
+  # grid. For non-finite data (or tolerances) fall back to the naive loop,
+  # which preserves the historic behavior for such inputs.
+  use_fast_path = (
+    dist is rowwise_chebyshev
+    and np.isfinite(tolerance)
+    and tolerance > 0
+    and np.all(np.isfinite(data))
+    and not (debug_plot or debug_data)
+  )
+  if use_fast_path:
+    # fast path: instead of comparing every pair of template vectors, only
+    # candidates found through a spatial grid are compared. This yields the
+    # exact same counts as the naive loop below but avoids its quadratic
+    # number of distance calculations.
+    c_m, c_m1 = _template_counts(data, emb_dim, lag, tolerance, closed)
+    counts = [c_m, c_m1]
+    plot_data = [[], []]
+  else:
+    counts, plot_data = _naive_template_counts(
+      data, tVecs, emb_dim, lag, tolerance, closed, dist,
+      keep_distances=bool(debug_plot or debug_data)
+    )
   if counts[0] > 0 and counts[1] > 0:
     saen = -np.log(1.0 * counts[1] / counts[0])
   else:
@@ -839,6 +1309,8 @@ def sampen(data, emb_dim=2, tolerance=None, lag=1, dist=rowwise_chebyshev,
       saen = -np.inf
     else:
       saen = np.inf
+  # keep the historic return types (numpy scalars)
+  counts = [np.int64(c) for c in counts]
   if debug_plot:
     plot_dists(plot_data, tolerance, m, title="sampEn = {:.3f}".format(saen),
                fname=plot_file)
@@ -1902,10 +2374,13 @@ def corr_dim(data, emb_dim, lag=1, rvals=None, dist=rowwise_euclidean,
               url: http://de.mathworks.com/matlabcentral/fileexchange/24089-correlation-dimension
 
   Args:
-    data (array-like of float):
-      time series of data points
+    data (array-like of float or int):
+      time series of data points. Integer samples (e.g. raw 16-bit ADC
+      counts) are converted to float before the calculation, so that the
+      result is identical to that of the equivalent float sequence.
     emb_dim (int):
       embedding dimension
+
   Kwargs:
     rvals (iterable of float):
       list of values for to use for r
@@ -1935,7 +2410,11 @@ def corr_dim(data, emb_dim, lag=1, rvals=None, dist=rowwise_euclidean,
       coefficients (``[slope, intercept]``)
   """
   # TODO determine lag in units of time instead of number of datapoints
-  data = np.asarray(data)
+  # integer input (e.g. 16-bit raw ADC counts) is converted to float before any
+  # arithmetic. This makes the result identical to that of the equivalent float
+  # sequence: the r-values derived from the standard deviation are not computed
+  # or rounded in an integer dtype and the squared distances cannot overflow.
+  data = _as_measurement_array(data)
 
   # TODO what are good values for r?
   # TODO do this for multiple values of emb_dim?

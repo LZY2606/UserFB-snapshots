@@ -436,6 +436,23 @@ class TestNoldsCorrDim(unittest.TestCase):
     self.assertAlmostEqual(cd, 0.5, delta=0.15)
     # TODO test example for cd > 1
 
+  def test_corr_dim_integer_equals_float(self):
+    """Test hypothesis: corr_dim yields identical results for integer and float input with the same values.
+
+    This ensures that the result does not depend on the storage format of the
+    raw data (e.g. unsigned or signed 16-bit ADC counts).
+    """
+    np.random.seed(9)
+    for dtype in [np.uint16, np.int16, np.int32]:
+      info = np.iinfo(dtype)
+      data = np.random.randint(info.min, info.max, size=500, dtype=dtype)
+      for emb_dim in [2, 3, 4]:
+        cd_int = nolds.corr_dim(data, emb_dim, fit="poly")
+        cd_float = nolds.corr_dim(
+          data.astype(np.float64), emb_dim, fit="poly"
+        )
+        self.assertEqual(cd_int, cd_float)
+
   def test_lorenz(self):
     """Test hypothesis: We get correct values for estimating the correlation dimension of the Lorenz system.
 
@@ -515,6 +532,49 @@ class TestNoldsSampEn(unittest.TestCase):
     self.assertAlmostEqual(2.2, nolds.sampen(data, emb_dim=2), delta=0.1)
     # TODO add tests with uniformly distributed random numbers
 
+  def test_sampen_white_noise_theory(self):
+    """Test hypothesis: The sample entropy of Gaussian white noise matches the theoretical value (~2.19).
+
+    Four independent segments of 2500 samples each are averaged. The mean
+    error must not exceed 0.05.
+    """
+    np.random.seed(7)
+    segments = [nolds.sampen(np.random.randn(2500)) for _ in range(4)]
+    self.assertLessEqual(abs(np.mean(segments) - 2.19), 0.05)
+
+  def test_sampen_integer_equals_float(self):
+    """Test hypothesis: sampen yields identical results for integer and float input with the same values.
+
+    This ensures that the result does not depend on the storage format of the
+    raw data (e.g. unsigned or signed 16-bit ADC counts).
+    """
+    np.random.seed(8)
+    for dtype in [np.uint16, np.int16, np.int32]:
+      info = np.iinfo(dtype)
+      data = np.random.randint(
+        info.min, info.max, size=1500, dtype=dtype
+      )
+      for emb_dim in [1, 2, 3]:
+        for closed in [False, True]:
+          se_int = nolds.sampen(data, emb_dim=emb_dim, closed=closed)
+          se_float = nolds.sampen(
+            data.astype(np.float64), emb_dim=emb_dim, closed=closed
+          )
+          self.assertEqual(se_int, se_float)
+
+  def test_sampen_integer_overflow_does_not_change_result(self):
+    """Test hypothesis: Large integer values cannot cause overflow.
+
+    The old implementation calculated squared distances in the integer dtype,
+    which overflows for 16-bit counts (e.g. 65535**2) and changes the result.
+    """
+    values = np.array([0, 65535, 0, 65535, 0, 65535, 30000, 30000, 1, 2],
+                      dtype=np.uint16)
+    self.assertEqual(
+      nolds.sampen(values, emb_dim=1),
+      nolds.sampen(values.astype(np.float64), emb_dim=1)
+    )
+
   def test_sampen_sinus(self):
     # TODO add test with sinus signal
     pass
@@ -543,6 +603,72 @@ class TestNoldsSampEn(unittest.TestCase):
     self.assertAlmostEqual(0.15, sy, delta=0.05)
     self.assertAlmostEqual(0.25, sz, delta=0.05)
 
+  @staticmethod
+  def _reference_sampen(data, emb_dim=2, tolerance=None, lag=1, closed=False):
+    """Naive O(n^2) reference implementation of sampen (as of version 0.6.2)."""
+    data = np.asarray(data)
+    if tolerance is None:
+      tolerance = np.std(data, ddof=1) * 0.1164 * (
+        0.5627 * np.log(emb_dim) + 1.3334
+      )
+    n = len(data)
+    tVecs = nolds.delay_embedding(np.asarray(data), emb_dim + 1, lag=lag)
+    counts = []
+    for m in [emb_dim, emb_dim + 1]:
+      counts.append(0)
+      tVecsM = tVecs[:n - m + 1, :m]
+      for i in range(len(tVecsM) - 1):
+        dsts = nolds.rowwise_chebyshev(tVecsM[i + 1:], tVecsM[i])
+        if closed:
+          counts[-1] += np.sum(dsts <= tolerance)
+        else:
+          counts[-1] += np.sum(dsts < tolerance)
+    if counts[0] > 0 and counts[1] > 0:
+      return -np.log(1.0 * counts[1] / counts[0])
+    if counts[0] == 0 and counts[1] == 0:
+      return np.nan
+    return -np.inf if counts[0] == 0 else np.inf
+
+  def test_sampen_matches_reference(self):
+    """Test hypothesis: sampen() is identical to its naive reference implementation.
+
+    This covers explicit tolerances, delays, closed intervals, tie-heavy data
+    (integer-valued floats) and cases where distances are exactly equal to the
+    tolerance.
+    """
+    np.random.seed(10)
+    for n in [12, 60, 350]:
+      datasets_ = {
+        "normal": np.random.randn(n),
+        "quantized": np.round(np.random.randn(n), 2),
+        "ties": np.random.randint(-3, 4, n).astype(np.float64),
+        "coarse": np.round(np.random.randn(n), 0),
+      }
+      for data in datasets_.values():
+        for emb_dim in [1, 2, 3]:
+          for lag in [1, 2]:
+            if n < (emb_dim + 1) * lag + 2:
+              continue
+            for closed in [False, True]:
+              for tolerance in [
+                None,
+                float(np.std(data, ddof=1) * 0.2),
+                float(np.round(np.std(data, ddof=1), 1)),
+                1.0,
+                np.max(np.abs(data)) * 10,
+              ]:
+                expected = self._reference_sampen(
+                  data, emb_dim, tolerance, lag, closed
+                )
+                actual = nolds.sampen(
+                  data, emb_dim=emb_dim, tolerance=tolerance, lag=lag,
+                  closed=closed
+                )
+                if np.isnan(expected):
+                  self.assertTrue(np.isnan(actual))
+                else:
+                  self.assertEqual(expected, actual)
+
 
 class RegressionTests(unittest.TestCase):
   """Regression tests for main algorithms.
@@ -559,21 +685,21 @@ class RegressionTests(unittest.TestCase):
 
   def test_corr_dim(self):
     """Test hypothesis: The exact output of corr_dim() with `fit=poly` on random data hasn't changed since the last version."""
-    data = datasets.load_qrandom()[:1000]
+    data = datasets.load_qrandom()[:1000].astype(np.float64)
     cd = nolds.corr_dim(data, emb_dim=5, lag=1, rvals=None, dist=nolds.rowwise_euclidean, fit="poly")
-    self.assertAlmostEqual(1.303252839255068, cd, places=14)
+    self.assertAlmostEqual(0.08101853607466328, cd, places=14)
 
   @unittest.skipUnless(SCIPY_AVAILABLE, "Tests with RANSAC require scipy.")
   def test_corr_dim_RANSAC(self):
     """Test hypothesis: The exact output of corr_dim() with `fit=RANSAC` on random data hasn't changed since the last version."""
-    data = datasets.load_qrandom()[:1000]
+    data = datasets.load_qrandom()[:1000].astype(np.float64)
     sd = np.std(data, ddof=1)
     # fix seed
     np.random.seed(42)
     # usa a too wide range for rvals to give RANSAC something to do ;)
     rvals = nolds.logarithmic_r(0.01 * sd, 2 * sd, 1.03)
     cd = nolds.corr_dim(data, emb_dim=5, lag=1, rvals=rvals, dist=nolds.rowwise_euclidean, fit="RANSAC")
-    self.assertAlmostEqual(0.44745494643404665, cd, places=14)
+    self.assertAlmostEqual(0.5453852253676323, cd, places=14)
 
   def test_lyap_e(self):
     """Test hypothesis: The exact output of lyap_e() on random data hasn't changed since the last version."""
