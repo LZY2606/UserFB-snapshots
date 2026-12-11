@@ -8,7 +8,7 @@ use std::ops::Range;
 #[cfg(feature = "encoding")]
 use crate::encoding::DetectedEncoding;
 use crate::errors::{Error, IllFormedError, SyntaxError};
-use crate::events::{BytesRef, Event};
+use crate::events::{BytesEnd, BytesRef, Event};
 use crate::parser::{DtdParser, ElementParser, Parser, PiParser};
 use crate::reader::state::ReaderState;
 
@@ -393,7 +393,18 @@ macro_rules! read_event_impl {
                 },
                 // Go to InsideText state in next two arms
                 ParseState::InsideMarkup => $self.$read_until_close($buf) $(.$await)?,
-                ParseState::InsideEmpty => Ok(Event::End($self.state.close_expanded_empty())),
+                ParseState::InsideEmpty => {
+                    // The `End` event of an expanded empty element is emitted
+                    // on a separate call, after the caller cleared the buffer
+                    // holding the `Start` tag. Ask the source to materialize
+                    // the name in the reusable event buffer (buffered path) or
+                    // to own it (zero-copy slice path).
+                    let name_start = $self.state.pop_expanded_empty_start();
+                    let name = $self.state.expanded_empty_name(name_start);
+                    let end = $reader.expanded_end($buf, name);
+                    $self.state.truncate_expanded_empty_name(name_start);
+                    Ok(Event::End(end))
+                }
                 ParseState::Done => Ok(Event::Eof),
             };
         };
@@ -1138,7 +1149,17 @@ trait XmlSource<'r, B> {
     /// [events]: crate::events::Event
     fn read_with<P>(&mut self, parser: P, buf: B, position: &mut u64) -> Result<&'r str, Error>
     where
-        P: Parser + Copy;
+        P: Parser;
+
+    /// Builds the `End` event that closes an empty element expanded because
+    /// [`Config::expand_empty_elements`] is enabled.
+    ///
+    /// `name` is the raw element name stored by the parser state when the
+    /// corresponding `Start` event was emitted. Implementations that return
+    /// events borrowing the caller-provided `buf` should copy `name` into it
+    /// and borrow the copied bytes, avoiding an allocation per empty element.
+    /// The zero-copy slice implementation may return an owned event.
+    fn expanded_end(&mut self, buf: B, name: &str) -> BytesEnd<'r>;
 
     /// Read input until comment or CDATA is finished.
     ///

@@ -2,6 +2,7 @@
 //! underlying byte stream. This implementation supports not using an
 //! intermediate buffer as the byte slice itself can be used to borrow from.
 
+use std::borrow::Cow;
 use std::io;
 
 #[cfg(feature = "encoding")]
@@ -12,7 +13,7 @@ use crate::reader::EncodingRef;
 use encoding_rs;
 
 use crate::errors::{Error, Result};
-use crate::events::{BytesText, Event};
+use crate::events::{BytesEnd, BytesText, Event};
 use crate::name::QName;
 use crate::parser::Parser;
 use crate::reader::{BangType, ReadRefResult, ReadTextResult, Reader, Span, XmlSource};
@@ -363,7 +364,7 @@ impl<'a> XmlSource<'a, ()> for &'a [u8] {
     #[inline]
     fn read_with<P>(&mut self, mut parser: P, _buf: (), position: &mut u64) -> Result<&'a str>
     where
-        P: Parser + Copy,
+        P: Parser,
     {
         if let Some(i) = parser.feed(self) {
             let used = i + 1; // +1 for `>`
@@ -375,6 +376,14 @@ impl<'a> XmlSource<'a, ()> for &'a [u8] {
 
         *position += self.len() as u64;
         Err(Error::Syntax(parser.eof_error(self)))
+    }
+
+    #[inline]
+    fn expanded_end(&mut self, _buf: (), name: &str) -> BytesEnd<'a> {
+        // The slice source has no reusable event buffer: the synthesized End
+        // is returned on a later call, so its name must be owned. This is the
+        // same owned event the previous `close_expanded_empty` produced.
+        BytesEnd::wrap(Cow::Owned(name.to_owned()))
     }
 
     #[inline]

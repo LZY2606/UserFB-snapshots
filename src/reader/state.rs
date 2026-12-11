@@ -357,13 +357,29 @@ impl ReaderState {
         }
     }
 
+    /// Moves the parser back to the `InsideText` state and pops the name-stack
+    /// entry of the expanded empty element whose synthesized `End` event is
+    /// now due. Returns the offset of its name in [`Self::opened_buffer`],
+    /// which is used by [`Self::expanded_empty_name`] and
+    /// [`Self::truncate_expanded_empty_name`].
     #[inline]
-    pub fn close_expanded_empty(&mut self) -> BytesEnd<'static> {
+    pub(super) fn pop_expanded_empty_start(&mut self) -> usize {
         self.state = ParseState::InsideText;
-        let name = self
-            .opened_buffer
-            .split_off(self.opened_starts.pop().unwrap());
-        BytesEnd::wrap(Cow::Owned(name))
+        self.opened_starts
+            .pop()
+            .expect("InsideEmpty state is entered only after pushing an opened name")
+    }
+
+    /// Returns the raw name of the expanded empty element stored at `start`.
+    #[inline]
+    pub(super) fn expanded_empty_name(&self, start: usize) -> &str {
+        &self.opened_buffer[start..]
+    }
+
+    /// Drops the name of the expanded empty element from the name buffer.
+    #[inline]
+    pub(super) fn truncate_expanded_empty_name(&mut self, start: usize) {
+        self.opened_buffer.truncate(start);
     }
 }
 

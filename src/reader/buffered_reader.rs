@@ -13,12 +13,6 @@ use crate::parser::Parser;
 use crate::reader::{BangType, ReadRefResult, ReadTextResult, Reader, Span, XmlSource};
 use crate::utils::is_whitespace;
 
-/// Returns the position of the byte that closes the markup in `window`, if any.
-#[inline]
-fn markup_end<P: Parser>(mut parser: P, window: &[u8]) -> Option<usize> {
-    parser.feed(window)
-}
-
 macro_rules! impl_buffered_source {
     ($($lf:lifetime, $reader:tt, $async:ident, $await:ident)?) => {
         #[cfg(not(feature = "encoding"))]
@@ -63,8 +57,6 @@ macro_rules! impl_buffered_source {
         ) -> ReadTextResult<'b, &'b mut Vec<u8>> {
             let mut read = 0;
             let start = buf.len();
-            // Text that did not fit into the current window of the reader
-            let mut pending = Vec::new();
             loop {
                 let available = match self $(.$reader)? .fill_buf() $(.$await)? {
                     Ok(n) if n.is_empty() => break,
@@ -78,13 +70,13 @@ macro_rules! impl_buffered_source {
 
                 // Search for start of markup or an entity or character reference
                 match memchr::memchr2(b'<', b'&', available) {
-                    Some(0) if available[0] == b'<' => return ReadTextResult::Markup(buf),
+                    // Special handling is needed only on the first iteration.
+                    // On next iterations we already read something and should emit Text event
+                    Some(0) if read == 0 && available[0] == b'<' => return ReadTextResult::Markup(buf),
                     // Do not consume `&` because it may be lone and we would be need to
                     // return it as part of Text event
-                    Some(0) => return ReadTextResult::Ref(buf),
-                    Some(i) => {
-                        let is_markup = available[i] == b'<';
-                        buf.extend_from_slice(&pending);
+                    Some(0) if read == 0 => return ReadTextResult::Ref(buf),
+                    Some(i) if available[i] == b'<' => {
                         buf.extend_from_slice(&available[..i]);
 
                         self $(.$reader)? .consume(i);
@@ -92,13 +84,24 @@ macro_rules! impl_buffered_source {
 
                         *position += read;
                         return match std::str::from_utf8(&buf[start..]) {
-                            Ok(s) if is_markup => ReadTextResult::UpToMarkup(s),
+                            Ok(s) => ReadTextResult::UpToMarkup(s),
+                            Err(e) => ReadTextResult::Err(e.into()),
+                        };
+                    }
+                    Some(i) => {
+                        buf.extend_from_slice(&available[..i]);
+
+                        self $(.$reader)? .consume(i);
+                        read += i as u64;
+
+                        *position += read;
+                        return match std::str::from_utf8(&buf[start..]) {
                             Ok(s) => ReadTextResult::UpToRef(s),
                             Err(e) => ReadTextResult::Err(e.into()),
                         };
                     }
                     None => {
-                        pending.extend_from_slice(available);
+                        buf.extend_from_slice(available);
 
                         let used = available.len();
                         self $(.$reader)? .consume(used);
@@ -107,7 +110,6 @@ macro_rules! impl_buffered_source {
                 }
             }
 
-            buf.extend_from_slice(&pending);
             *position += read;
             match std::str::from_utf8(&buf[start..]) {
                 Ok(s) => ReadTextResult::UpToEof(s),
@@ -123,7 +125,6 @@ macro_rules! impl_buffered_source {
         ) -> ReadRefResult<'b> {
             let mut read = 0;
             let start = buf.len();
-            let mut pending = Vec::new();
             loop {
                 let available = match self $(.$reader)? .fill_buf() $(.$await)? {
                     Ok(n) if n.is_empty() => break,
@@ -156,7 +157,6 @@ macro_rules! impl_buffered_source {
                         // +1 -- skip the end `;`
                         let used = i + 1;
 
-                        buf.extend_from_slice(&pending);
                         buf.extend_from_slice(&available[..used]);
                         self $(.$reader)? .consume(used);
                         read += used as u64;
@@ -172,7 +172,6 @@ macro_rules! impl_buffered_source {
                     // return it as part of Text event
                     Some(i) => {
                         let is_amp = available[i] == b'&';
-                        buf.extend_from_slice(&pending);
                         buf.extend_from_slice(&available[..i]);
 
                         self $(.$reader)? .consume(i);
@@ -192,7 +191,7 @@ macro_rules! impl_buffered_source {
                         };
                     }
                     None => {
-                        pending.extend_from_slice(available);
+                        buf.extend_from_slice(available);
 
                         let used = available.len();
                         self $(.$reader)? .consume(used);
@@ -201,7 +200,6 @@ macro_rules! impl_buffered_source {
                 }
             }
 
-            buf.extend_from_slice(&pending);
             *position += read;
             match std::str::from_utf8(&buf[start..]) {
                 Ok(s) => ReadRefResult::UpToEof(s),
@@ -210,9 +208,9 @@ macro_rules! impl_buffered_source {
         }
 
         #[inline]
-        $($async)? fn read_with<$($lf,)? P: Parser + Copy>(
+        $($async)? fn read_with<$($lf,)? P: Parser>(
             &mut self,
-            parser: P,
+            mut parser: P,
             buf: &'b mut Vec<u8>,
             position: &mut u64,
         ) -> Result<&'b str> {
@@ -220,7 +218,6 @@ macro_rules! impl_buffered_source {
             let start = buf.len();
             // '<' was consumed in peek_one(), but not placed in buf
             buf.push(b'<');
-            let mut pending = Vec::new();
             loop {
                 let available = match self $(.$reader)? .fill_buf() $(.$await)? {
                     Ok(n) if n.is_empty() => break,
@@ -232,9 +229,10 @@ macro_rules! impl_buffered_source {
                     }
                 };
 
-                if let Some(i) = markup_end(parser, available) {
+                // The same parser instance is fed every window, so its
+                // quote-state survives chunk boundaries.
+                if let Some(i) = parser.feed(available) {
                     let used = i + 1; // +1 for `>`
-                    buf.extend_from_slice(&pending);
                     buf.extend_from_slice(&available[..used]);
 
                     self $(.$reader)? .consume(used);
@@ -245,16 +243,35 @@ macro_rules! impl_buffered_source {
                 }
 
                 // The `>` symbol not yet found, continue reading
-                pending.extend_from_slice(available);
+                buf.extend_from_slice(available);
 
                 let used = available.len();
                 self $(.$reader)? .consume(used);
                 read += used as u64;
             }
 
-            buf.extend_from_slice(&pending);
             *position += read;
             Err(Error::Syntax(parser.eof_error(&buf[start..])))
+        }
+
+        #[inline]
+        $($async)? fn expanded_end $(<$lf>)? (
+            &mut self,
+            buf: &'b mut Vec<u8>,
+            name: &str,
+        ) -> crate::events::BytesEnd<'b> {
+            // The synthesized `End` of an expanded empty element is produced
+            // on a later `read_event_into` call, after the caller cleared the
+            // buffer that held the `Start` tag. Materialize the name in the
+            // caller's reusable buffer and return an event borrowing it, so
+            // that no per-element heap allocation is needed.
+            let start = buf.len();
+            buf.extend_from_slice(name.as_bytes());
+            // `name` is a tag name taken from input that was validated as
+            // UTF-8 while the `Start` event was parsed.
+            let name_str = std::str::from_utf8(&buf[start..])
+                .expect("expanded empty element name is valid UTF-8");
+            crate::events::BytesEnd::wrap(std::borrow::Cow::Borrowed(name_str))
         }
 
         #[inline]
