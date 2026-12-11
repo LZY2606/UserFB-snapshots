@@ -238,6 +238,8 @@ struct histogram_fast {
   struct histogram internal;
   uint16_t *faster[256];
 };
+
+static void hist_fast_rebuild(histogram_t *hist, int idx, int zero_first);
 uint64_t bvl_limits[7] = {
   0x00000000000000ffULL, 0x0000000000000ffffULL,
   0x0000000000ffffffULL, 0x00000000fffffffffULL,
@@ -439,6 +441,14 @@ hist_deserialize(histogram_t *h, const void *buff, ssize_t len) {
   h->used = 0;
   cnt = ntohs(nlen);
   h->allocd = cnt;
+  if(h->fast) {
+    /* the buckets are being replaced wholesale; the fast index must not
+     * retain entries pointing into the old layout */
+    struct histogram_fast *hfast = (struct histogram_fast *)h;
+    for(int i=0;i<256;i++) {
+      if(hfast->faster[i]) memset(hfast->faster[i], 0, 256 * sizeof(uint16_t));
+    }
+  }
   if(h->allocd == 0) return bytes_read;
   h->bvs = h->allocator->calloc(h->allocd, sizeof(*h->bvs));
   if(!h->bvs) goto bad_read; /* yeah, yeah... bad label name */
@@ -449,12 +459,19 @@ hist_deserialize(histogram_t *h, const void *buff, ssize_t len) {
     ADVANCE(bytes_read, incr_read);
     cnt--;
   }
+  if(h->fast) hist_fast_rebuild(h, 0, 0);
   return bytes_read;
 
  bad_read:
   if(h->bvs) h->allocator->free(h->bvs);
   h->bvs = NULL;
   h->used = h->allocd = 0;
+  if(h->fast) {
+    struct histogram_fast *hfast = (struct histogram_fast *)h;
+    for(int i=0;i<256;i++) {
+      if(hfast->faster[i]) memset(hfast->faster[i], 0, 256 * sizeof(uint16_t));
+    }
+  }
   return -1;
 }
 
@@ -1470,6 +1487,7 @@ hist_subtract_as_int64(histogram_t *tgt, const histogram_t *src) {
   assert(src_idx == src->used);
 
   if(rv == 0) hist_remove_zeroes(tgt);
+  else if(tgt->fast) hist_fast_rebuild(tgt, 0, 1);
 
   ASSERT_GOOD_HIST(tgt);
   return rv;
@@ -1533,6 +1551,7 @@ hist_add_as_int64(histogram_t *tgt, const histogram_t *src) {
   assert(src_idx == src->used);
 
   if(rv == 0) hist_remove_zeroes(tgt);
+  else if(tgt->fast) hist_fast_rebuild(tgt, 0, 1);
 
   ASSERT_GOOD_HIST(tgt);
   return rv;
@@ -1561,49 +1580,85 @@ hist_reserve(histogram_t *hist, int needed) {
   return 0;
 }
 
+/* Merge src's buckets (which must all be new to tgt) into tgt in a single
+ * reverse pass.  tgt must already have room for tgt->used + src->used
+ * pairs.  Returns the lowest slot whose content changed, i.e. all entries
+ * at or after the returned index may have moved. */
 static int
-hist_accumulate_one(histogram_t *tgt, const histogram_t *src) {
-  int tgt_idx = 0;
-  int src_idx = 0;
-  int matching_bucket_count = 0;
-
-  // count matching buckets so we can calculate target size
-  while(tgt_idx < tgt->used && src_idx < src->used) {
-    int cmp = hist_bucket_cmp(tgt->bvs[tgt_idx].bucket,
-                              src->bvs[src_idx].bucket);
-    if(cmp == 0) {
-      matching_bucket_count++;
-      tgt_idx++;
-      src_idx++;
-    }
-    else if(cmp > 0) tgt_idx++;
-    else src_idx++;
-  }
-
-  int result_bucket_count = tgt->used + src->used - matching_bucket_count;
-  if(hist_reserve(tgt, result_bucket_count) < 0) return -1;
-
-  // Merge in reverse to avoid overwriting later buckets
-  tgt_idx = tgt->used;
-  src_idx = src->used;
-  int write_idx = result_bucket_count;
+hist_merge_new_buckets(histogram_t *tgt, const histogram_t *src) {
+  int tgt_idx = tgt->used;
+  int src_idx = src->used;
+  int write_idx = tgt->used + src->used;
+  int first_moved = write_idx;
   while(tgt_idx > 0 && src_idx > 0) {
     int cmp = hist_bucket_cmp(tgt->bvs[tgt_idx - 1].bucket,
                               src->bvs[src_idx - 1].bucket);
-    if(cmp == 0) {
-      tgt->bvs[--write_idx].bucket = tgt->bvs[tgt_idx - 1].bucket;
-      tgt->bvs[write_idx].count = hist_saturating_add(tgt->bvs[tgt_idx - 1].count,
-                                                      src->bvs[src_idx - 1].count);
-      tgt_idx--;
-      src_idx--;
+    /* src holds no duplicates of tgt buckets here, so cmp is never 0 */
+    if(cmp < 0) {
+      tgt->bvs[--write_idx] = tgt->bvs[--tgt_idx];
     }
-    else if(cmp < 0) tgt->bvs[--write_idx] = tgt->bvs[--tgt_idx];
-    else tgt->bvs[--write_idx] = src->bvs[--src_idx];
+    else {
+      tgt->bvs[--write_idx] = src->bvs[--src_idx];
+      first_moved = write_idx;
+    }
   }
-  while(src_idx > 0) tgt->bvs[--write_idx] = src->bvs[--src_idx];
+  while(src_idx > 0) {
+    tgt->bvs[--write_idx] = src->bvs[--src_idx];
+    first_moved = write_idx;
+  }
   while(tgt_idx > 0) tgt->bvs[--write_idx] = tgt->bvs[--tgt_idx];
   assert(write_idx == 0);
-  tgt->used = result_bucket_count;
+  tgt->used += src->used;
+  return first_moved;
+}
+
+static int
+hist_accumulate_one(histogram_t *tgt, const histogram_t *src) {
+  int src_idx;
+  struct hist_bv_pair *additions = NULL;
+  int additions_used = 0;
+
+  if(src->used == 0) return 0;
+
+  /* Add counts into buckets tgt already has and collect the rest.
+   * Lookups are O(1) via the fast index when present, so merging a
+   * small shard into a large aggregate only touches the shard's
+   * buckets instead of walking the whole target. */
+  for(src_idx = 0; src_idx < src->used; src_idx++) {
+    int idx;
+    if(hist_internal_find(tgt, src->bvs[src_idx].bucket, &idx)) {
+      tgt->bvs[idx].count = hist_saturating_add(tgt->bvs[idx].count,
+                                                src->bvs[src_idx].count);
+    }
+    else {
+      if(!additions) {
+        /* upper bound: every remaining src bucket could be new */
+        additions = tgt->allocator->malloc((src->used - src_idx) *
+                                           sizeof(*additions));
+        if(!additions) return -1;
+      }
+      additions[additions_used++] = src->bvs[src_idx];
+    }
+  }
+  if(additions_used == 0) {
+    if(additions) tgt->allocator->free(additions);
+    return 0;
+  }
+
+  if(hist_reserve(tgt, tgt->used + additions_used) < 0) {
+    tgt->allocator->free(additions);
+    return -1;
+  }
+  histogram_t extra = { 0 };
+  extra.bvs = additions;
+  extra.used = additions_used;
+  int first_moved = hist_merge_new_buckets(tgt, &extra);
+  tgt->allocator->free(additions);
+
+  if(tgt->fast) {
+    /* Entries before first_moved are untouched; refresh the rest. */
+    hist_fast_rebuild(tgt, first_moved, 0);
+  }
   return 0;
 }
 
