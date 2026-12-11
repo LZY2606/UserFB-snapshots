@@ -1,0 +1,13 @@
+{
+  "kind": "material-capture-repair",
+  "functional_code_changes": false,
+  "original_tracked_commit": "3adb8da86de832ef9e30bd187aff4326ed486993",
+  "original_initial_commit": "3adb8da86de832ef9e30bd187aff4326ed486993",
+  "original_product_commit": "fd7fe765f312e6dd52b72af5826fe003bf076786",
+  "omitted_path": "fast_histogram/_histogram_core.c",
+  "omitted_reason": ".gitignore *.c",
+  "source_sha256": "12913c5ea0873316d1324369de336bc2cee00ec717681f9a1df8ee19d85ecf3c",
+  "source_origin": "original model backup, matching registered seed",
+  "original_events_sha256": "324ed0b9d1ead0375c469379ebd31ea64e43e2c0cc8f559bde6df54f97a7f745",
+  "original_session_id": "981e5b4d-758d-4e8c-a42d-97fd87a14796"
+}
