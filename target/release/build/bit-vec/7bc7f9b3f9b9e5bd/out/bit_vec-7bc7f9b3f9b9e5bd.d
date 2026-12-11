@@ -1,0 +1,8 @@
+/Users/lzy/pro/UserFB/workspace/E01065/attempts/20261211T224530110541Z/repo/target/release/build/bit-vec/7bc7f9b3f9b9e5bd/out/bit_vec-7bc7f9b3f9b9e5bd.d: /Users/lzy/pro/UserFB/workspace/E01065/attempts/20261211T224530110541Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/bit-vec-0.10.2/src/lib.rs /Users/lzy/pro/UserFB/workspace/E01065/attempts/20261211T224530110541Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/bit-vec-0.10.2/src/util.rs
+
+/Users/lzy/pro/UserFB/workspace/E01065/attempts/20261211T224530110541Z/repo/target/release/build/bit-vec/7bc7f9b3f9b9e5bd/out/libbit_vec-7bc7f9b3f9b9e5bd.rlib: /Users/lzy/pro/UserFB/workspace/E01065/attempts/20261211T224530110541Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/bit-vec-0.10.2/src/lib.rs /Users/lzy/pro/UserFB/workspace/E01065/attempts/20261211T224530110541Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/bit-vec-0.10.2/src/util.rs
+
+/Users/lzy/pro/UserFB/workspace/E01065/attempts/20261211T224530110541Z/repo/target/release/build/bit-vec/7bc7f9b3f9b9e5bd/out/libbit_vec-7bc7f9b3f9b9e5bd.rmeta: /Users/lzy/pro/UserFB/workspace/E01065/attempts/20261211T224530110541Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/bit-vec-0.10.2/src/lib.rs /Users/lzy/pro/UserFB/workspace/E01065/attempts/20261211T224530110541Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/bit-vec-0.10.2/src/util.rs
+
+/Users/lzy/pro/UserFB/workspace/E01065/attempts/20261211T224530110541Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/bit-vec-0.10.2/src/lib.rs:
+/Users/lzy/pro/UserFB/workspace/E01065/attempts/20261211T224530110541Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/bit-vec-0.10.2/src/util.rs:

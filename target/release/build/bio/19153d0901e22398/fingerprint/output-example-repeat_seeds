@@ -1,0 +1,1 @@
+{"$message_type":"unused_extern","lint_level":"force-warn","unused_extern_names":["bit_set","fxhash","serde","serde_derive","vec_map"]}
