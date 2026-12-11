@@ -9,6 +9,7 @@ from ._histogram_core import (
     _histogram2d_weighted,
     _histogramdd,
     _histogramdd_weighted,
+    _histogramdd_ndarray,
 )
 
 NUMERICAL_TYPES = {"f", "i", "u"}
@@ -149,6 +150,64 @@ def histogram2d(x, y, bins, range, weights=None):
         return _histogram2d_weighted(x, y, weights, nx, xmin, xmax, ny, ymin, ymax)
 
 
+def _parse_dd_bins(bins, ndim):
+    """Parse histogramdd bin counts into a list of Python ints.
+
+    Mirrors the truncation/validation of ``np.array(bins, dtype=np.intp)``
+    while avoiding a temporary NumPy allocation on every per-event call.
+    """
+    if isinstance(bins, numbers.Integral):
+        _bins = [int(bins)] * ndim
+    else:
+        _bins = [int(b) for b in bins]
+    if len(_bins) != ndim:
+        raise ValueError("number of bin counts does not match number of dimensions")
+    if any(b <= 0 for b in _bins):
+        raise ValueError("all bin numbers should be strictly positive")
+    return _bins
+
+
+def _parse_dd_range(range, ndim):
+    """Validate the range pairs and return compact native-float pairs."""
+    if not len(range) == ndim:
+        raise ValueError("number of ranges does not equal number of dimensions")
+    _range = []
+    for r in range:
+        if not len(r) == 2:
+            raise ValueError(
+                "should pass a minimum and maximum value for each dimension"
+            )
+        if r[0] >= r[1]:
+            raise ValueError("each range should be strictly increasing")
+        _range.append((float(r[0]), float(r[1])))
+    return _range
+
+
+# Per-event callers (the trigger monitor) reuse the same bins/range objects
+# for thousands of events.  Parsing them into the compact Python lists the C
+# core consumes is pure overhead on the hot path, so cache the result for a
+# small number of object identities.  Strong references to the key objects
+# keep their ids stable while an entry lives; the cache is bounded and only
+# stores successfully parsed plans, so invalid calls keep raising every time.
+_DD_PLAN_CACHE = {}
+_DD_PLAN_CACHE_MAX = 8
+
+
+def _get_dd_plan(bins, range, ndim):
+    key = (id(bins), id(range), ndim)
+    entry = _DD_PLAN_CACHE.get(key)
+    if entry is not None and entry[0] is bins and entry[1] is range:
+        return entry[2], entry[3]
+
+    _bins = _parse_dd_bins(bins, ndim)
+    _range = _parse_dd_range(range, ndim)
+
+    if len(_DD_PLAN_CACHE) >= _DD_PLAN_CACHE_MAX:
+        _DD_PLAN_CACHE.pop(next(iter(_DD_PLAN_CACHE)))
+    _DD_PLAN_CACHE[key] = (bins, range, _bins, _range)
+    return _bins, _range
+
+
 def histogramdd(sample, bins, range, weights=None):
     """
     Compute a histogram of N samples in D dimensions.
@@ -180,43 +239,62 @@ def histogramdd(sample, bins, range, weights=None):
         The ND histogram array
     """
 
+    if isinstance(sample, np.ndarray) and sample.ndim == 2:
+        # Fast path for the documented (N, D) event block (e.g. the trigger
+        # monitor's (N, 3) float32 arrays): the C core reads the block's
+        # columns directly instead of building a transposed tuple of views.
+        if sample.dtype.kind not in NUMERICAL_TYPES:
+            raise TypeError("input is not or cannot be converted to a numerical array")
+
+        ndim = sample.shape[1]
+        _bins, _range = _get_dd_plan(bins, range, ndim)
+
+        if weights is None:
+            return _histogramdd_ndarray(sample, _bins, _range, None)
+        weights = np.atleast_1d(weights)
+        if weights.dtype.kind not in NUMERICAL_TYPES:
+            raise TypeError(
+                "weights is not or cannot be converted to a numerical array"
+            )
+        return _histogramdd_ndarray(sample, _bins, _range, weights)
+
     if isinstance(sample, np.ndarray):
-        _sample = tuple(np.atleast_2d(sample.T))
+        if sample.ndim <= 1:
+            # 0/1-D arrays keep the historical at-least-2D promotion semantics.
+            _sample = (np.atleast_1d(sample),)
+        else:
+            # Higher-rank arrays keep the original transpose/tuple normalization.
+            _sample = tuple(sample.T)
+        for x in _sample:
+            if x.dtype.kind not in NUMERICAL_TYPES:
+                raise TypeError(
+                    "input is not or cannot be converted to a numerical array"
+                )
     else:
         # handle special case in 1D
         if isinstance(sample[0], numbers.Real):
             _sample = (np.atleast_1d(sample),)
+            for x in _sample:
+                if x.dtype.kind not in NUMERICAL_TYPES:
+                    raise TypeError(
+                        "input is not or cannot be converted to a numerical array"
+                    )
         else:
-            _sample = tuple([np.atleast_1d(x) for x in sample])
-
-    for x in _sample:
-        if x.dtype.kind not in NUMERICAL_TYPES:
-            raise TypeError("input is not or cannot be converted to a numerical array")
+            # Normalize each coordinate to a 1-D array and validate its dtype
+            # in a single pass (the hot tuple-of-views case is all ndarrays).
+            _normalized = []
+            for x in sample:
+                if not (isinstance(x, np.ndarray) and x.ndim >= 1):
+                    x = np.atleast_1d(x)
+                if x.dtype.kind not in NUMERICAL_TYPES:
+                    raise TypeError(
+                        "input is not or cannot be converted to a numerical array"
+                    )
+                _normalized.append(x)
+            _sample = tuple(_normalized)
 
     ndim = len(_sample)
-
-    if isinstance(bins, numbers.Integral):
-        _bins = bins * np.ones(ndim, dtype=np.intp)
-    else:
-        _bins = np.array(bins, dtype=np.intp)
-    if len(_bins) != ndim:
-        raise ValueError("number of bin counts does not match number of dimensions")
-    if np.any(_bins <= 0):
-        raise ValueError("all bin numbers should be strictly positive")
-
-    _range = np.zeros((ndim, 2), dtype=np.double)
-
-    if not len(range) == ndim:
-        raise ValueError("number of ranges does not equal number of dimensions")
-    for i, r in enumerate(range):
-        if not len(r) == 2:
-            raise ValueError(
-                "should pass a minimum and maximum value for each dimension"
-            )
-        if r[0] >= r[1]:
-            raise ValueError("each range should be strictly increasing")
-        _range[i][0] = r[0]
-        _range[i][1] = r[1]
+    _bins, _range = _get_dd_plan(bins, range, ndim)
 
     if weights is None:
         return _histogramdd(_sample, _bins, _range)
