@@ -315,12 +315,18 @@ namespace Simplify
 		TEXCOORD = 4,
 		COLOR = 8
 	};
-	struct Triangle { int v[3];double err[4];int deleted,dirty,attr;vec3f n;vec3f uvs[3];int material; };
+	struct Triangle { int v[3];double err[4];int deleted,dirty,attr,material;vec3f n; };
 	struct Vertex { vec3f p;int tstart,tcount;SymetricMatrix q;int border;};
 	struct Ref { int tid,tvertex; };
 	std::vector<Triangle> triangles;
 	std::vector<Vertex> vertices;
 	std::vector<Ref> refs;
+	// Texture coordinates are kept outside Triangle (two doubles per corner)
+	// so meshes without UVs do not pay for them, and UV meshes use 48 instead
+	// of 72 bytes per triangle. Layout: tri_uv[6*triangle + 2*corner + 0/1].
+	std::vector<double> tri_uv;
+	inline double& uv_u(int tid,int corner) { return tri_uv[((size_t)tid<<1)*3 + (corner<<1)]; }
+	inline double& uv_v(int tid,int corner) { return tri_uv[((size_t)tid<<1)*3 + (corner<<1) + 1]; }
 	std::string mtllib;
 	std::vector<std::string> materials;
 
@@ -328,6 +334,7 @@ namespace Simplify
 
 	double vertex_error(SymetricMatrix q, double x, double y, double z);
 	double calculate_error(int id_v1, int id_v2, vec3f &p_result);
+	void collapse_target(int id_v1, int id_v2, vec3f &p_result);
 	bool flipped(vec3f p,int i0,int i1,Vertex &v0,Vertex &v1,std::vector<int> &deleted);
 	void update_uvs(int i0,const Vertex &v,const vec3f &p,std::vector<int> &deleted);
 	void update_triangles(int i0,Vertex &v,std::vector<int> &deleted,int &deleted_triangles);
@@ -400,7 +407,7 @@ namespace Simplify
 
 					// Compute vertex to collapse to
 					vec3f p;
-					calculate_error(i0,i1,p);
+					collapse_target(i0,i1,p);
 					deleted0.resize(v0.tcount); // normals temporarily
 					deleted1.resize(v1.tcount); // normals temporarily
 					// don't remove if flipped
@@ -490,7 +497,7 @@ namespace Simplify
 
 					// Compute vertex to collapse to
 					vec3f p;
-					calculate_error(i0,i1,p);
+					collapse_target(i0,i1,p);
 
 					deleted0.resize(v0.tcount); // normals temporarily
 					deleted1.resize(v1.tcount); // normals temporarily
@@ -581,7 +588,14 @@ namespace Simplify
 			vec3f p1=vertices[t.v[0]].p;
 			vec3f p2=vertices[t.v[1]].p;
 			vec3f p3=vertices[t.v[2]].p;
-			t.uvs[r.tvertex] = interpolate(p,p1,p2,p3,t.uvs);
+			vec3f attrs[3] = {
+				vec3f(uv_u(r.tid,0),uv_v(r.tid,0),0.0),
+				vec3f(uv_u(r.tid,1),uv_v(r.tid,1),0.0),
+				vec3f(uv_u(r.tid,2),uv_v(r.tid,2),0.0)
+			};
+			vec3f out = interpolate(p,p1,p2,p3,attrs);
+			uv_u(r.tid,r.tvertex) = out.x;
+			uv_v(r.tid,r.tvertex) = out.y;
 		}
 	}
 
@@ -618,12 +632,16 @@ namespace Simplify
 		if(iteration>0) // compact triangles
 		{
 			int dst=0;
+			bool have_uv = !tri_uv.empty();
 			loopi(0,triangles.size())
 			if(!triangles[i].deleted)
 			{
+				if(have_uv && dst!=i)
+					memmove(&tri_uv[(size_t)dst*6], &tri_uv[(size_t)i*6], 6*sizeof(double));
 				triangles[dst++]=triangles[i];
 			}
 			triangles.resize(dst);
+			if(have_uv) tri_uv.resize((size_t)dst*6);
 		}
 		//
 
@@ -670,8 +688,14 @@ namespace Simplify
 		if( iteration == 0 )
 		{
 			// Identify boundary : vertices[].border=0,1
+			//
+			// Equivalent to the original per-vertex linear scans, but each
+			// neighbor id is tallied through a marker array in O(incidences)
+			// instead of O(degree^2). Fan triangulations (center vertex shared
+			// by tens of thousands of triangles) otherwise make this quadratic.
 
-			std::vector<int> vcount,vids;
+			std::vector<int> tally(vertices.size(), 0);
+			std::vector<int> touched;
 
 			loopi(0,vertices.size())
 				vertices[i].border=0;
@@ -679,31 +703,24 @@ namespace Simplify
 			loopi(0,vertices.size())
 			{
 				Vertex &v=vertices[i];
-				vcount.clear();
-				vids.clear();
+				touched.clear();
 				loopj(0,v.tcount)
 				{
 					int k=refs[v.tstart+j].tid;
 					Triangle &t=triangles[k];
 					loopk(0,3)
 					{
-						int ofs=0,id=t.v[k];
-						while(ofs<vcount.size())
-						{
-							if(vids[ofs]==id)break;
-							ofs++;
-						}
-						if(ofs==vcount.size())
-						{
-							vcount.push_back(1);
-							vids.push_back(id);
-						}
-						else
-							vcount[ofs]++;
+						int id=t.v[k];
+						if(tally[id]==0) touched.push_back(id);
+						tally[id]++;
 					}
 				}
-				loopj(0,vcount.size()) if(vcount[j]==1)
-					vertices[vids[j]].border=1;
+				loopj(0,touched.size())
+				{
+					int id=touched[j];
+					if(tally[id]==1) vertices[id].border=1;
+					tally[id]=0;
+				}
 			}
 			//initialize errors
 			loopi(0,vertices.size())
@@ -735,6 +752,7 @@ namespace Simplify
 	void compact_mesh()
 	{
 		int dst=0;
+		bool have_uv = !tri_uv.empty();
 		loopi(0,vertices.size())
 		{
 			vertices[i].tcount=0;
@@ -743,10 +761,13 @@ namespace Simplify
 		if(!triangles[i].deleted)
 		{
 			Triangle &t=triangles[i];
+			if(have_uv && dst!=i)
+				memmove(&tri_uv[(size_t)dst*6], &tri_uv[(size_t)i*6], 6*sizeof(double));
 			triangles[dst++]=t;
 			loopj(0,3)vertices[t.v[j]].tcount=1;
 		}
 		triangles.resize(dst);
+		if(have_uv) tri_uv.resize((size_t)dst*6);
 		dst=0;
 		loopi(0,vertices.size())
 		if(vertices[i].tcount)
@@ -808,6 +829,38 @@ namespace Simplify
 		return error;
 	}
 
+	// Collapse target point for an edge. Bit-identical to calculate_error's
+	// p_result, but the callers in the collapse loop discard the returned
+	// error, so the invertible-branch vertex_error() (whose value is never
+	// used there) is omitted. The degenerate branch still needs the three
+	// errors to choose among p1/p2/p3, so that logic is reproduced exactly.
+	void collapse_target(int id_v1, int id_v2, vec3f &p_result)
+	{
+		SymetricMatrix q = vertices[id_v1].q + vertices[id_v2].q;
+		bool border = vertices[id_v1].border & vertices[id_v2].border;
+		double det = q.det(0, 1, 2, 1, 4, 5, 2, 5, 7);
+		if ( det != 0 && !border )
+		{
+			// q_delta is invertible
+			p_result.x = -1/det*(q.det(1, 2, 3, 4, 5, 6, 5, 7 , 8));
+			p_result.y =  1/det*(q.det(0, 2, 3, 1, 5, 6, 2, 7 , 8));
+			p_result.z = -1/det*(q.det(0, 1, 3, 1, 4, 6, 2, 5,  8));
+		}
+		else
+		{
+			vec3f p1=vertices[id_v1].p;
+			vec3f p2=vertices[id_v2].p;
+			vec3f p3=(p1+p2)/2;
+			double error1 = vertex_error(q, p1.x,p1.y,p1.z);
+			double error2 = vertex_error(q, p2.x,p2.y,p2.z);
+			double error3 = vertex_error(q, p3.x,p3.y,p3.z);
+			double error = min(error1, min(error2, error3));
+			if (error1 == error) p_result=p1;
+			if (error2 == error) p_result=p2;
+			if (error3 == error) p_result=p3;
+		}
+	}
+
 	char *trimwhitespace(char *str)
 	{
 		char *end;
@@ -832,6 +885,7 @@ namespace Simplify
 	void load_obj(const char* filename, bool process_uv=false){
 		vertices.clear();
 		triangles.clear();
+		tri_uv.clear();
 		//printf ( "Loading Objects %s ... \n",filename);
 		FILE* fn;
 		if(filename==NULL)		return ;
@@ -841,18 +895,61 @@ namespace Simplify
 			printf ( "File %s not found!\n" ,filename );
 			return;
 		}
+		// Count records with one tight scan over a single bulk read so every
+		// container can be reserved exactly once instead of growing by powers
+		// of two (which peaks at ~2x the actual data). The buffer is released
+		// before the mesh is built, so it does not add to the algorithm's
+		// peak footprint.
+		size_t n_v=0, n_vt=0, n_f=0;
+		{
+			fseek(fn, 0, SEEK_END);
+			long fsize = ftell(fn);
+			rewind(fn);
+			std::vector<char> fbuf;
+			if (fsize > 0)
+			{
+				fbuf.resize((size_t)fsize);
+				fbuf.resize(fread(&fbuf[0], 1, (size_t)fsize, fn));
+			}
+			bool at_line_start = true;
+			for (size_t k = 0; k < fbuf.size(); ++k)
+			{
+				char c = fbuf[k];
+				if (at_line_start)
+				{
+					if (c == 'f')
+						n_f++;
+					else if (c == 'v' && k + 2 < fbuf.size())
+					{
+						if (fbuf[k+1] == 't' && fbuf[k+2] == ' ') n_vt++;
+						else if (fbuf[k+1] == ' ') n_v++;
+					}
+					at_line_start = false;
+				}
+				if (c == '\n') at_line_start = true;
+			}
+		}
+		rewind(fn);
 		char line[1000];
 		memset ( line,0,1000 );
 		int vertex_cnt = 0;
 		int material = -1;
 		std::map<std::string, int> material_map;
-		std::vector<vec3f> uvs;
-		std::vector<std::vector<int> > uvMap;
+		std::vector<double> uv_flat;       // two doubles per "vt" line
+		std::vector<int> uv_map_flat;      // three uv indices per textured face
+
+		vertices.reserve(n_v);
+		triangles.reserve(n_f);
+		if (process_uv && n_vt)
+		{
+			uv_flat.reserve(n_vt*2);
+			uv_map_flat.reserve(n_f*3);
+		}
 
 		while(fgets( line, 1000, fn ) != NULL)
 		{
 			Vertex v;
-			vec3f uv;
+			double uvx=0, uvy=0, uvz=0;
 
 			if (strncmp(line, "mtllib", 6) == 0)
 			{
@@ -873,16 +970,18 @@ namespace Simplify
 			{
 				if ( line[2] == ' ' )
 				{
-					if(sscanf(line,"vt %lf %lf",
-						&uv.x,&uv.y)==2)
+					if ( process_uv && n_vt &&
+					     sscanf(line,"vt %lf %lf", &uvx,&uvy)==2)
 					{
-						uv.z = 0;
-						uvs.push_back(uv);
+						uv_flat.push_back(uvx);
+						uv_flat.push_back(uvy);
 					} else
-					if(sscanf(line,"vt %lf %lf %lf",
-						&uv.x,&uv.y,&uv.z)==3)
+					if ( process_uv && n_vt &&
+					     sscanf(line,"vt %lf %lf %lf",
+					            &uvx,&uvy,&uvz)==3)
 					{
-						uvs.push_back(uv);
+						uv_flat.push_back(uvx);
+						uv_flat.push_back(uvy);
 					}
 				}
 			}
@@ -948,13 +1047,11 @@ namespace Simplify
 					t.v[2] = integers[2]-1-vertex_cnt;
 					t.attr = 0;
 
-					if ( process_uv && has_uv )
+					if ( process_uv && has_uv && n_vt )
 					{
-						std::vector<int> indices;
-						indices.push_back(integers[6]-1-vertex_cnt);
-						indices.push_back(integers[7]-1-vertex_cnt);
-						indices.push_back(integers[8]-1-vertex_cnt);
-						uvMap.push_back(indices);
+						uv_map_flat.push_back(integers[6]-1-vertex_cnt);
+						uv_map_flat.push_back(integers[7]-1-vertex_cnt);
+						uv_map_flat.push_back(integers[8]-1-vertex_cnt);
 						t.attr |= TEXCOORD;
 					}
 
@@ -966,12 +1063,18 @@ namespace Simplify
 				}
 			}
 		}
-		if ( process_uv && uvs.size() )
+		if ( process_uv && uv_flat.size() )
 		{
+			tri_uv.resize((size_t)triangles.size()*6);
 			loopi(0,triangles.size())
 			{
+				if( (triangles[i].attr & TEXCOORD) == 0 ) continue;
 				loopj(0,3)
-				triangles[i].uvs[j] = uvs[uvMap[i][j]];
+				{
+					int uvi = uv_map_flat[(size_t)i*3+j];
+					uv_u(i,j) = uv_flat[(size_t)uvi*2];
+					uv_v(i,j) = uv_flat[(size_t)uvi*2+1];
+				}
 			}
 		}
 
@@ -1006,9 +1109,9 @@ namespace Simplify
 		{
 			loopi(0,triangles.size()) if(!triangles[i].deleted)
 			{
-				fprintf(file, "vt %g %g\n", triangles[i].uvs[0].x, triangles[i].uvs[0].y);
-				fprintf(file, "vt %g %g\n", triangles[i].uvs[1].x, triangles[i].uvs[1].y);
-				fprintf(file, "vt %g %g\n", triangles[i].uvs[2].x, triangles[i].uvs[2].y);
+				fprintf(file, "vt %g %g\n", uv_u(i,0), uv_v(i,0));
+				fprintf(file, "vt %g %g\n", uv_u(i,1), uv_v(i,1));
+				fprintf(file, "vt %g %g\n", uv_u(i,2), uv_v(i,2));
 			}
 		}
 		int uv = 1;
@@ -1050,6 +1153,7 @@ namespace Simplify
 	void load_mz3(const char* filename) {
 		vertices.clear();
 		triangles.clear();
+		tri_uv.clear();
 		int material = -1;
 		std::map<std::string, int> material_map;
 		std::vector<vec3f> uvs;
