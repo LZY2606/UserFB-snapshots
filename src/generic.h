@@ -172,6 +172,20 @@ int Node_Based_To_Array_Convertor(int *nnodes, int *nedge,                      
 #define BC_Wall 1
 #define BC_FreeFace 2
 
+/* Fast, memory-safe median-dual grid preprocessing (gridpre.c).
+ * Builds edges, node centered control volumes, interior/boundary area
+ * vectors and the boundary node/tag tables in linear time using dynamic
+ * hash tables; works for any legal mixed-element topology. */
+int Grid_Preprocess(int nnodes, int nelem[], int *c2n[], const double *xyz,
+                    int *factag[],
+                    int *nedge_out, int **e2n_out,
+                    int *bn_size_out, int **bn_node_out, int **tag_b_out,
+                    double **Vol_out,
+                    double **Sx_i_out, double **Sy_i_out,
+                    double **Sz_i_out, double **S_i_out,
+                    double **Sx_b_out, double **Sy_b_out,
+                    double **Sz_b_out, double **S_b_out);
+
 
 //A userdefined sign function, which returns 1. for x>0. and 0. for x=.0 and -1. for x<0.
 //Note that we can use copysign(x,y) in math.h but the latter is C99 and is not supported

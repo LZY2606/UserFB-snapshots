@@ -342,13 +342,21 @@ int Gen_Map_Elem__Sur_Elem(int nelem[],
     int indx, gelem, gelem2, surrN, ielem,etype, mnode, inode, node_num;
     int indx1, indx2, itouch, ntouch;
     int *elem_repeatation;
-    int touched[MAX_ELEM_TOUCH]; //elements met while scanning the points of current element
+    int *touched; /* elements met while scanning the points of current element;
+                     dynamically sized so high-valence grids cannot overflow */
     int allelem = 0; //the total number of all elements in the block
     //calculating the total number of elements in block
     for(indx = Triangle; indx <= Hex; indx++)
         allelem += nelem[indx];
     //allocating the element repeatation array for indexing surrounding elements
     elem_repeatation = (int *)calloc(allelem + 1, sizeof(int));
+    touched = (int *)calloc(allelem + 1, sizeof(int));
+    if(elem_repeatation == NULL || touched == NULL)
+    {
+        free(elem_repeatation);
+        free(touched);
+        return -1;
+    }
 
     //Allocating element-surrounding-ellement linked-list array structure
     *ese = (struct int_vec *)calloc(1,sizeof(struct int_vec));
@@ -376,7 +384,7 @@ int Gen_Map_Elem__Sur_Elem(int nelem[],
                    gelem2 = (*esp)[indx];
                    //remember the elements we have marked so that only those
                    //entries are visited and reset afterwards
-                   if((elem_repeatation[gelem2] == 0) && (ntouch < MAX_ELEM_TOUCH))
+                   if(elem_repeatation[gelem2] == 0)
                        touched[ntouch++] = gelem2;
                    elem_repeatation[gelem2]++; //mark that the esp[indx]^th
                    //element COULD be a neighour!
@@ -406,6 +414,7 @@ int Gen_Map_Elem__Sur_Elem(int nelem[],
     }
 //clean up
 free(elem_repeatation);
+free(touched);
 
 
 return 0; //completed successfully!

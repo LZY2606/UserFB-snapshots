@@ -1900,38 +1900,17 @@ int main(int argc, char **argv)
 
   fclose(fp_in);
 
-  // point and element connectivity maps
-
-  int *nesp;
-  int *esp;
-  Gen_Map_Elem__Sur_Point(&nnodes,nelem,c2n,&nesp,&esp);
-
-  struct int_vec *psp;
-  Gen_Map_Point__Sur_Point(&nnodes,nelem,c2n,&nesp,&esp,&psp);
-
+  // point and element connectivity maps / median-dual (node centered)
+  // control volumes.
+  // Grid_Preprocess() builds the edges, node volumes, interior/boundary
+  // area vectors and boundary node/tag tables in linear time with dynamic
+  // hash tables. It replaces the old pipeline (Gen_Map_Elem__Sur_Point,
+  // Gen_Map_Point__Sur_Point, Gen_Edg_Point, Create_Edges_Surr_Point,
+  // Create_Node_Centered_Grid, Node_Based_To_Array_Convertor), whose O(N^2)
+  // node scans dominated the runtime and whose fixed-size scratch arrays
+  // overflowed on mixed-element and high-valence grids.
   int nedge;
   int *e2n;
-  Gen_Edg_Point(&psp,&nedge, &e2n);
-
-  struct int_vec *edsp;
-  Create_Edges_Surr_Point(&nnodes, &nedge, &e2n, &edsp);
-
-  // median-dual (node centered) control volumes
-
-  struct double_vec *node_centered;
-  struct double_vec *bn_struct;
-
-  Create_Node_Centered_Grid(&nnodes,nelem,
-			 &nesp,
-                         &esp,
-			 c2n,
-                         xyz,
-                         &nedge,
-                         &e2n,
-                         &node_centered,
-                         &bn_struct);
-
-  //array-based conversion for flow solver
   double *Vol, *Sx_i, *Sy_i, *Sz_i, *S_i;
   double *Sx_b, *Sy_b, *Sz_b, *S_b;
   int *bn_edge_to_node_map, *tag_b;
@@ -1939,15 +1918,16 @@ int main(int argc, char **argv)
   int inode;
   double voli = 0.0, Areax = 0.0, Areay = 0.0, Areaz = 0.0;
 
-  Node_Based_To_Array_Convertor(&nnodes, &nedge,                             // input variables
-                     &e2n, nelem, c2n,                                     // input variables
-                     &edsp, factag,                                        // input variables
-                     &node_centered,                                       // input variables
-                     &bn_struct,                                           // input variables
-                     &bn_edge_to_node_map, &Vol,                           // output variables
-                     &Sx_i, &Sy_i, &Sz_i, &S_i,                            // output variables
-                     &Sx_b, &Sy_b, &Sz_b, &S_b,                            // output variables
-                     &bn_size, &tag_b);                                    // output variables
+  if (Grid_Preprocess(nnodes, nelem, c2n, xyz, factag,
+                      &nedge, &e2n,
+                      &bn_size, &bn_edge_to_node_map, &tag_b,
+                      &Vol,
+                      &Sx_i, &Sy_i, &Sz_i, &S_i,
+                      &Sx_b, &Sy_b, &Sz_b, &S_b) != 0)
+  {
+      fprintf(stderr, "grid preprocessing failed.\n");
+      return 1;
+  }
 
   for(inode = 1; inode <= nnodes; inode++)
      voli += Vol[inode];

@@ -9,7 +9,7 @@ INCS    =
 LINK_SUFFIX  =     -lm
 
 ### objects
-OBJ = generic.o gridmaps.o gridmanip.o io_fieldview.o  io_ugrid.o  VTK_Out.o flowsolver.o main.o
+OBJ = generic.o gridmaps.o gridmanip.o gridpre.o io_fieldview.o  io_ugrid.o  VTK_Out.o flowsolver.o main.o
 ###
 
 ### compile and link
