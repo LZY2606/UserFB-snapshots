@@ -91,13 +91,41 @@ type AggregateSample struct {
 	Min         float64   // Minimum value
 	Max         float64   // Maximum value
 	LastUpdated time.Time `json:"-"` // When value was last updated
+
+	// Running mean and sum of squared deviations (Welford's algorithm). These
+	// give a variance estimate that does not suffer from the catastrophic
+	// cancellation of the SumSq-based formula when the mean is much larger than
+	// the spread. They are only meaningful once Ingest has been called; samples
+	// built manually fall back to the SumSq formula below.
+	mean     float64
+	m2       float64
+	ingested bool
 }
 
 // Computes a Stddev of the values
 func (a *AggregateSample) Stddev() float64 {
+	if a.ingested {
+		if a.Count < 2 {
+			return 0
+		}
+		// Welford's M2 accumulates non-negative terms, so it is never
+		// meaningfully negative. Clamp defensively against rounding.
+		m2 := a.m2
+		if m2 < 0 {
+			m2 = 0
+		}
+		return math.Sqrt(m2 / float64(a.Count-1))
+	}
+
+	// Fallback for samples assembled by hand rather than through Ingest.
 	num := (float64(a.Count) * a.SumSq) - (a.Sum * a.Sum)
 	div := float64(a.Count * (a.Count - 1))
 	if div == 0 {
+		return 0
+	}
+	if num < 0 {
+		// Rounding can drive the difference slightly negative for values
+		// whose true variance is zero.
 		return 0
 	}
 	return math.Sqrt(num / div)
@@ -116,6 +144,17 @@ func (a *AggregateSample) Ingest(v float64, rateDenom float64) {
 	a.Count++
 	a.Sum += v
 	a.SumSq += (v * v)
+	// Welford update. The mean is a running estimate kept only for the
+	// variance computation; Mean() still derives from Sum / Count.
+	if !a.ingested {
+		a.ingested = true
+		a.mean = v
+		a.m2 = 0
+	} else {
+		delta := v - a.mean
+		a.mean += delta / float64(a.Count)
+		a.m2 += delta * (v - a.mean)
+	}
 	if v < a.Min || a.Count == 1 {
 		a.Min = v
 	}
@@ -179,7 +218,7 @@ func (i *InmemSink) SetGaugeWithLabels(key []string, val float32, labels []Label
 
 	intv.Lock()
 	defer intv.Unlock()
-	intv.Gauges[k] = GaugeValue{Name: name, Value: val, Labels: labels}
+	intv.Gauges[k] = GaugeValue{Name: name, Value: val, Labels: copyLabels(labels)}
 }
 
 func (i *InmemSink) SetPrecisionGauge(key []string, val float64) {
@@ -192,7 +231,7 @@ func (i *InmemSink) SetPrecisionGaugeWithLabels(key []string, val float64, label
 
 	intv.Lock()
 	defer intv.Unlock()
-	intv.PrecisionGauges[k] = PrecisionGaugeValue{Name: name, Value: val, Labels: labels}
+	intv.PrecisionGauges[k] = PrecisionGaugeValue{Name: name, Value: val, Labels: copyLabels(labels)}
 }
 
 func (i *InmemSink) EmitKey(key []string, val float32) {
@@ -221,7 +260,7 @@ func (i *InmemSink) IncrCounterWithLabels(key []string, val float32, labels []La
 		agg = SampledValue{
 			Name:            name,
 			AggregateSample: &AggregateSample{},
-			Labels:          labels,
+			Labels:          copyLabels(labels),
 		}
 		intv.Counters[k] = agg
 	}
@@ -244,11 +283,68 @@ func (i *InmemSink) AddSampleWithLabels(key []string, val float32, labels []Labe
 		agg = SampledValue{
 			Name:            name,
 			AggregateSample: &AggregateSample{},
-			Labels:          labels,
+			Labels:          copyLabels(labels),
 		}
 		intv.Samples[k] = agg
 	}
 	agg.Ingest(float64(val), i.rateDenom)
+}
+
+// The *Fast methods implement fastMetricSink. They build the metric name in a
+// stack buffer and only materialize (and hence allocate) it when a new series
+// is inserted, keeping the steady-state hot path allocation-free. host and
+// service are the label values Metrics would otherwise append to labels.
+func (i *InmemSink) addSampleFast(key []string, val float32, labels []Label, host, service string) {
+	i.ingestFast(key, val, labels, host, service, false)
+}
+
+func (i *InmemSink) incrCounterFast(key []string, val float32, labels []Label, host, service string) {
+	i.ingestFast(key, val, labels, host, service, true)
+}
+
+func (i *InmemSink) setGaugeFast(key []string, val float32, labels []Label, host, service string) {
+	var buf [512]byte
+	b := appendMetricName(buf[:0], key, labels, host, service)
+	keyLen := metricNameKeyLen(key)
+
+	intv := i.getInterval()
+	intv.Lock()
+	defer intv.Unlock()
+	intv.Gauges[string(b)] = GaugeValue{
+		Name:   string(b[:keyLen]),
+		Value:  val,
+		Labels: combinedLabels(labels, host, service),
+	}
+}
+
+func (i *InmemSink) ingestFast(key []string, val float32, labels []Label, host, service string, counter bool) {
+	var buf [512]byte
+	b := appendMetricName(buf[:0], key, labels, host, service)
+	keyLen := metricNameKeyLen(key)
+
+	intv := i.getInterval()
+	intv.Lock()
+	defer intv.Unlock()
+
+	// Look the series up without allocating a string for the full name. This
+	// view is only used for hashing and is never retained by the map.
+	samples := intv.Samples
+	if counter {
+		samples = intv.Counters
+	}
+	if agg, ok := samples[unsafeString(b)]; ok {
+		agg.Ingest(float64(val), i.rateDenom)
+		return
+	}
+
+	// First sample for this series: materialize the name and key.
+	agg := SampledValue{
+		Name:            string(b[:keyLen]),
+		AggregateSample: &AggregateSample{},
+		Labels:          combinedLabels(labels, host, service),
+	}
+	agg.Ingest(float64(val), i.rateDenom)
+	samples[string(b)] = agg
 }
 
 // Data is used to retrieve all the aggregated metrics

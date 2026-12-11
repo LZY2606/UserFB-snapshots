@@ -20,10 +20,58 @@ func (m *Metrics) SetGauge(key []string, val float32) {
 	m.SetGaugeWithLabels(key, val, nil)
 }
 
+// fastTarget returns the configured sink as a fastMetricSink when the fast
+// path is bit-for-bit equivalent to the regular path: the sink understands the
+// extended call and neither prefix filtering nor label filtering is in effect.
+// It returns nil otherwise, in which case callers fall back to the regular
+// path.
+func (m *Metrics) fastTarget() fastMetricSink {
+	fs, ok := m.sink.(fastMetricSink)
+	if !ok {
+		return nil
+	}
+	m.filterLock.RLock()
+	defer m.filterLock.RUnlock()
+	if !m.FilterDefault {
+		return nil
+	}
+	if m.filter != nil && m.filter.Len() > 0 {
+		return nil
+	}
+	if m.allowedLabels != nil || len(m.blockedLabels) > 0 {
+		return nil
+	}
+	return fs
+}
+
 func (m *Metrics) SetGaugeWithLabels(key []string, val float32, labels []Label) {
+	if fs := m.fastTarget(); fs != nil {
+		host, service := "", ""
+		if m.HostName != "" {
+			if m.EnableHostnameLabel {
+				host = m.HostName
+			} else if m.EnableHostname {
+				key = insert(0, m.HostName, key)
+			}
+		}
+		if m.EnableTypePrefix {
+			key = insert(0, "gauge", key)
+		}
+		if m.ServiceName != "" {
+			if m.EnableServiceLabel {
+				service = m.ServiceName
+			} else {
+				key = insert(0, m.ServiceName, key)
+			}
+		}
+		fs.setGaugeFast(key, val, labels, host, service)
+		return
+	}
+
+	host, service := "", ""
 	if m.HostName != "" {
 		if m.EnableHostnameLabel {
-			labels = append(labels, Label{"host", m.HostName})
+			host = m.HostName
 		} else if m.EnableHostname {
 			key = insert(0, m.HostName, key)
 		}
@@ -33,12 +81,13 @@ func (m *Metrics) SetGaugeWithLabels(key []string, val float32, labels []Label) 
 	}
 	if m.ServiceName != "" {
 		if m.EnableServiceLabel {
-			labels = append(labels, Label{"service", m.ServiceName})
+			service = m.ServiceName
 		} else {
 			key = insert(0, m.ServiceName, key)
 		}
 	}
-	allowed, labelsFiltered := m.allowMetric(key, labels)
+	allLabels := combinedLabels(labels, host, service)
+	allowed, labelsFiltered := m.allowMetric(key, allLabels)
 	if !allowed {
 		return
 	}
@@ -50,9 +99,10 @@ func (m *Metrics) SetPrecisionGauge(key []string, val float64) {
 }
 
 func (m *Metrics) SetPrecisionGaugeWithLabels(key []string, val float64, labels []Label) {
+	host, service := "", ""
 	if m.HostName != "" {
 		if m.EnableHostnameLabel {
-			labels = append(labels, Label{"host", m.HostName})
+			host = m.HostName
 		} else if m.EnableHostname {
 			key = insert(0, m.HostName, key)
 		}
@@ -62,12 +112,13 @@ func (m *Metrics) SetPrecisionGaugeWithLabels(key []string, val float64, labels 
 	}
 	if m.ServiceName != "" {
 		if m.EnableServiceLabel {
-			labels = append(labels, Label{"service", m.ServiceName})
+			service = m.ServiceName
 		} else {
 			key = insert(0, m.ServiceName, key)
 		}
 	}
-	allowed, labelsFiltered := m.allowMetric(key, labels)
+	allLabels := combinedLabels(labels, host, service)
+	allowed, labelsFiltered := m.allowMetric(key, allLabels)
 	if !allowed {
 		return
 	}
@@ -98,20 +149,41 @@ func (m *Metrics) IncrCounter(key []string, val float32) {
 }
 
 func (m *Metrics) IncrCounterWithLabels(key []string, val float32, labels []Label) {
+	if fs := m.fastTarget(); fs != nil {
+		host, service := "", ""
+		if m.HostName != "" && m.EnableHostnameLabel {
+			host = m.HostName
+		}
+		if m.EnableTypePrefix {
+			key = insert(0, "counter", key)
+		}
+		if m.ServiceName != "" {
+			if m.EnableServiceLabel {
+				service = m.ServiceName
+			} else {
+				key = insert(0, m.ServiceName, key)
+			}
+		}
+		fs.incrCounterFast(key, val, labels, host, service)
+		return
+	}
+
+	host, service := "", ""
 	if m.HostName != "" && m.EnableHostnameLabel {
-		labels = append(labels, Label{"host", m.HostName})
+		host = m.HostName
 	}
 	if m.EnableTypePrefix {
 		key = insert(0, "counter", key)
 	}
 	if m.ServiceName != "" {
 		if m.EnableServiceLabel {
-			labels = append(labels, Label{"service", m.ServiceName})
+			service = m.ServiceName
 		} else {
 			key = insert(0, m.ServiceName, key)
 		}
 	}
-	allowed, labelsFiltered := m.allowMetric(key, labels)
+	allLabels := combinedLabels(labels, host, service)
+	allowed, labelsFiltered := m.allowMetric(key, allLabels)
 	if !allowed {
 		return
 	}
@@ -123,20 +195,41 @@ func (m *Metrics) AddSample(key []string, val float32) {
 }
 
 func (m *Metrics) AddSampleWithLabels(key []string, val float32, labels []Label) {
+	if fs := m.fastTarget(); fs != nil {
+		host, service := "", ""
+		if m.HostName != "" && m.EnableHostnameLabel {
+			host = m.HostName
+		}
+		if m.EnableTypePrefix {
+			key = insert(0, "sample", key)
+		}
+		if m.ServiceName != "" {
+			if m.EnableServiceLabel {
+				service = m.ServiceName
+			} else {
+				key = insert(0, m.ServiceName, key)
+			}
+		}
+		fs.addSampleFast(key, val, labels, host, service)
+		return
+	}
+
+	host, service := "", ""
 	if m.HostName != "" && m.EnableHostnameLabel {
-		labels = append(labels, Label{"host", m.HostName})
+		host = m.HostName
 	}
 	if m.EnableTypePrefix {
 		key = insert(0, "sample", key)
 	}
 	if m.ServiceName != "" {
 		if m.EnableServiceLabel {
-			labels = append(labels, Label{"service", m.ServiceName})
+			service = m.ServiceName
 		} else {
 			key = insert(0, m.ServiceName, key)
 		}
 	}
-	allowed, labelsFiltered := m.allowMetric(key, labels)
+	allLabels := combinedLabels(labels, host, service)
+	allowed, labelsFiltered := m.allowMetric(key, allLabels)
 	if !allowed {
 		return
 	}
@@ -148,20 +241,44 @@ func (m *Metrics) MeasureSince(key []string, start time.Time) {
 }
 
 func (m *Metrics) MeasureSinceWithLabels(key []string, start time.Time, labels []Label) {
+	if fs := m.fastTarget(); fs != nil {
+		host, service := "", ""
+		if m.HostName != "" && m.EnableHostnameLabel {
+			host = m.HostName
+		}
+		if m.EnableTypePrefix {
+			key = insert(0, "timer", key)
+		}
+		if m.ServiceName != "" {
+			if m.EnableServiceLabel {
+				service = m.ServiceName
+			} else {
+				key = insert(0, m.ServiceName, key)
+			}
+		}
+		now := time.Now()
+		elapsed := now.Sub(start)
+		msec := float32(elapsed.Nanoseconds()) / float32(m.TimerGranularity)
+		fs.addSampleFast(key, msec, labels, host, service)
+		return
+	}
+
+	host, service := "", ""
 	if m.HostName != "" && m.EnableHostnameLabel {
-		labels = append(labels, Label{"host", m.HostName})
+		host = m.HostName
 	}
 	if m.EnableTypePrefix {
 		key = insert(0, "timer", key)
 	}
 	if m.ServiceName != "" {
 		if m.EnableServiceLabel {
-			labels = append(labels, Label{"service", m.ServiceName})
+			service = m.ServiceName
 		} else {
 			key = insert(0, m.ServiceName, key)
 		}
 	}
-	allowed, labelsFiltered := m.allowMetric(key, labels)
+	allLabels := combinedLabels(labels, host, service)
+	allowed, labelsFiltered := m.allowMetric(key, allLabels)
 	if !allowed {
 		return
 	}
@@ -239,6 +356,11 @@ func (m *Metrics) labelIsAllowed(label *Label) bool {
 func (m *Metrics) filterLabels(labels []Label) []Label {
 	if labels == nil {
 		return nil
+	}
+	// Fast path: when no label filtering is configured the caller's labels can
+	// be passed through as-is; they are copied by whichever sink retains them.
+	if m.allowedLabels == nil && len(m.blockedLabels) == 0 {
+		return labels
 	}
 	toReturn := []Label{}
 	for _, label := range labels {

@@ -70,6 +70,10 @@ func TestDisplayMetrics(t *testing.T) {
 					Sum:   42,
 					SumSq: 884,
 					Rate:  4200,
+
+					mean:     21,
+					m2:       2,
+					ingested: true,
 				},
 				Mean:          21,
 				Stddev:        1.4142135623730951,
@@ -85,6 +89,10 @@ func TestDisplayMetrics(t *testing.T) {
 					Sum:   60,
 					SumSq: 2000,
 					Rate:  6000,
+
+					mean:     30,
+					m2:       200,
+					ingested: true,
 				},
 				Mean:          30,
 				Stddev:        14.142135623730951,
@@ -102,6 +110,10 @@ func TestDisplayMetrics(t *testing.T) {
 					Sum:   44,
 					SumSq: 976,
 					Rate:  4400,
+
+					mean:     22,
+					m2:       8,
+					ingested: true,
 				},
 				Mean:          22,
 				Stddev:        2.8284271247461903,
@@ -117,6 +129,10 @@ func TestDisplayMetrics(t *testing.T) {
 					Sum:   56,
 					SumSq: 1618,
 					Rate:  5600,
+
+					mean:     28,
+					m2:       50,
+					ingested: true,
 				},
 				Mean:          28,
 				Stddev:        7.0710678118654755,

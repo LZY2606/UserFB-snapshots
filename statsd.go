@@ -5,7 +5,6 @@ package metrics
 
 import (
 	"bytes"
-	"fmt"
 	"log"
 	"net"
 	"net/url"
@@ -100,48 +99,105 @@ func (s *StatsdSink) Shutdown() {
 }
 
 func (s *StatsdSink) SetGauge(key []string, val float32) {
-	flatKey := s.flattenKey(key)
-	s.pushMetric(fmt.Sprintf("%s:%f|g\n", flatKey, val))
+	var stack [256]byte
+	line := stack[:0]
+	line = s.appendKey(line, key)
+	line = append(line, ':')
+	line = appendMetricFloat(line, float64(val), 32)
+	line = append(line, "|g\n"...)
+	s.pushMetric(string(line))
 }
 
 func (s *StatsdSink) SetGaugeWithLabels(key []string, val float32, labels []Label) {
-	flatKey := s.flattenKeyLabels(key, labels)
-	s.pushMetric(fmt.Sprintf("%s:%f|g\n", flatKey, val))
+	s.setGaugeFast(key, val, labels, "", "")
+}
+
+func (s *StatsdSink) setGaugeFast(key []string, val float32, labels []Label, host, service string) {
+	var stack [256]byte
+	line := stack[:0]
+	line = s.appendKeyLabels(line, key, labels, host, service)
+	line = append(line, ':')
+	line = appendMetricFloat(line, float64(val), 32)
+	line = append(line, "|g\n"...)
+	s.pushMetric(string(line))
 }
 
 func (s *StatsdSink) SetPrecisionGauge(key []string, val float64) {
-	flatKey := s.flattenKey(key)
-	s.pushMetric(fmt.Sprintf("%s:%f|g\n", flatKey, val))
+	var stack [256]byte
+	line := stack[:0]
+	line = s.appendKey(line, key)
+	line = append(line, ':')
+	line = appendMetricFloat(line, val, 64)
+	line = append(line, "|g\n"...)
+	s.pushMetric(string(line))
 }
 
 func (s *StatsdSink) SetPrecisionGaugeWithLabels(key []string, val float64, labels []Label) {
-	flatKey := s.flattenKeyLabels(key, labels)
-	s.pushMetric(fmt.Sprintf("%s:%f|g\n", flatKey, val))
+	var stack [256]byte
+	line := stack[:0]
+	line = s.appendKeyLabels(line, key, labels, "", "")
+	line = append(line, ':')
+	line = appendMetricFloat(line, val, 64)
+	line = append(line, "|g\n"...)
+	s.pushMetric(string(line))
 }
 
 func (s *StatsdSink) EmitKey(key []string, val float32) {
-	flatKey := s.flattenKey(key)
-	s.pushMetric(fmt.Sprintf("%s:%f|kv\n", flatKey, val))
+	var stack [256]byte
+	line := stack[:0]
+	line = s.appendKey(line, key)
+	line = append(line, ':')
+	line = appendMetricFloat(line, float64(val), 32)
+	line = append(line, "|kv\n"...)
+	s.pushMetric(string(line))
 }
 
 func (s *StatsdSink) IncrCounter(key []string, val float32) {
-	flatKey := s.flattenKey(key)
-	s.pushMetric(fmt.Sprintf("%s:%f|c\n", flatKey, val))
+	var stack [256]byte
+	line := stack[:0]
+	line = s.appendKey(line, key)
+	line = append(line, ':')
+	line = appendMetricFloat(line, float64(val), 32)
+	line = append(line, "|c\n"...)
+	s.pushMetric(string(line))
 }
 
 func (s *StatsdSink) IncrCounterWithLabels(key []string, val float32, labels []Label) {
-	flatKey := s.flattenKeyLabels(key, labels)
-	s.pushMetric(fmt.Sprintf("%s:%f|c\n", flatKey, val))
+	s.incrCounterFast(key, val, labels, "", "")
+}
+
+func (s *StatsdSink) incrCounterFast(key []string, val float32, labels []Label, host, service string) {
+	var stack [256]byte
+	line := stack[:0]
+	line = s.appendKeyLabels(line, key, labels, host, service)
+	line = append(line, ':')
+	line = appendMetricFloat(line, float64(val), 32)
+	line = append(line, "|c\n"...)
+	s.pushMetric(string(line))
 }
 
 func (s *StatsdSink) AddSample(key []string, val float32) {
-	flatKey := s.flattenKey(key)
-	s.pushMetric(fmt.Sprintf("%s:%f|ms\n", flatKey, val))
+	var stack [256]byte
+	line := stack[:0]
+	line = s.appendKey(line, key)
+	line = append(line, ':')
+	line = appendMetricFloat(line, float64(val), 32)
+	line = append(line, "|ms\n"...)
+	s.pushMetric(string(line))
 }
 
 func (s *StatsdSink) AddSampleWithLabels(key []string, val float32, labels []Label) {
-	flatKey := s.flattenKeyLabels(key, labels)
-	s.pushMetric(fmt.Sprintf("%s:%f|ms\n", flatKey, val))
+	s.addSampleFast(key, val, labels, "", "")
+}
+
+func (s *StatsdSink) addSampleFast(key []string, val float32, labels []Label, host, service string) {
+	var stack [256]byte
+	line := stack[:0]
+	line = s.appendKeyLabels(line, key, labels, host, service)
+	line = append(line, ':')
+	line = appendMetricFloat(line, float64(val), 32)
+	line = append(line, "|ms\n"...)
+	s.pushMetric(string(line))
 }
 
 // Flattens the key for formatting, removes spaces
@@ -161,10 +217,51 @@ func (s *StatsdSink) flattenKey(parts []string) string {
 
 // Flattens the key along with labels for formatting, removes spaces
 func (s *StatsdSink) flattenKeyLabels(parts []string, labels []Label) string {
-	for _, label := range labels {
-		parts = append(parts, label.Value)
+	if len(labels) == 0 {
+		return s.flattenKey(parts)
 	}
-	return s.flattenKey(parts)
+	all := make([]string, 0, len(parts)+len(labels))
+	all = append(all, parts...)
+	for _, label := range labels {
+		all = append(all, label.Value)
+	}
+	return s.flattenKey(all)
+}
+
+// appendKey appends the flattened key (parts joined with '.') to dst.
+func (s *StatsdSink) appendKey(dst []byte, parts []string) []byte {
+	for i, part := range parts {
+		if i > 0 {
+			dst = append(dst, '.')
+		}
+		dst = appendStatKeyPart(dst, part)
+	}
+	return dst
+}
+
+// appendKeyLabels appends the key followed by each label value, matching
+// flattenKeyLabels, plus the host/service label values that Metrics would
+// otherwise have appended to labels. The caller's key slice is never modified.
+func (s *StatsdSink) appendKeyLabels(dst []byte, parts []string, labels []Label, host, service string) []byte {
+	for i, part := range parts {
+		if i > 0 {
+			dst = append(dst, '.')
+		}
+		dst = appendStatKeyPart(dst, part)
+	}
+	for _, label := range labels {
+		dst = append(dst, '.')
+		dst = appendStatKeyPart(dst, label.Value)
+	}
+	if host != "" {
+		dst = append(dst, '.')
+		dst = appendStatKeyPart(dst, host)
+	}
+	if service != "" {
+		dst = append(dst, '.')
+		dst = appendStatKeyPart(dst, service)
+	}
+	return dst
 }
 
 // Does a non-blocking push to the metrics queue
