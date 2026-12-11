@@ -1,0 +1,16 @@
+[package]
+name = "fastcdc"
+version = "5.0.0"
+authors = ["Nathan Fiedler <nathanfiedler@fastmail.fm>"]
+edition = "2024"
+description = "FastCDC (content defined chunking) in pure Rust."
+repository = "https://github.com/nlfiedler/fastcdc-rs"
+readme = "README.md"
+keywords = ["cdc", "chunking"]
+license = "MIT"
+exclude = ["TODO.org", "test/*"]
+
+[dependencies]
+
+[[example]]
+name = "stream_check"
