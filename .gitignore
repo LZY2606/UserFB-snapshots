@@ -1,0 +1,10 @@
+build
+node_modules
+docs/public/
+.nyc_output
+dist
+.typedoc-src
+types.js
+*.types.js
+.tap
+.DS_Store
