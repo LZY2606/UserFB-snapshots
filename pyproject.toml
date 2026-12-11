@@ -1,0 +1,72 @@
+[project]
+name = "scoringrules"
+version = "0.12.0"
+description = "Scoring rules for probabilistic forecast evaluation."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.0.0",
+    "scipy>=1.14.0",
+    "array-api-compat>=1.9",
+]
+authors = [
+    {name = "Francesco Zanetta", email = "zanetta.francesco@gmail.com"},
+    {name = "Sam Allen", email = "sam.allen@stat.math.ethz.ch"}
+]
+license = {file = "LICENSE"}
+keywords = ["probabilistic", "forecasting", "verification"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+
+[project.urls]
+Homepage = "https://github.com/frazane/scoringrules"
+Documentation = "https://frazane.github.io/scoringrules"
+Issues = "https://github.com/frazane/scoringrules/issues"
+
+[project.optional-dependencies]
+numba = [
+    "numba>=0.60.0",
+]
+jax = [
+    "jax>=0.4.31",
+]
+torch = [
+    "torch>=2.4.1",
+]
+
+[dependency-groups]
+dev = [
+    "matplotlib>=3.9.2",
+    "pre-commit>=3.8.0",
+    "pytest>=8.3.2",
+    "pytest-cov>=5.0.0",
+]
+
+[tool.ruff]
+line-length = 88
+
+[tool.ruff.lint]
+ignore = ["E741"]
+
+[tool.coverage.run]
+omit = [
+    "**/_gufuncs.py", # numba gufuncs are not python code
+    "**/_gufuncs_w.py",
+    "**/_gufunc.py",
+    "scoringrules/core/typing.py" # only type hints
+]
+
+[tool.coverage.report]
+exclude_also = ["if tp.TYPE_CHECKING:", "except ImportError"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
