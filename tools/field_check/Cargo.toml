@@ -1,0 +1,11 @@
+[package]
+name = "field_check"
+version = "0.1.0"
+authors = ["claxon contributors"]
+edition = "2018"
+publish = false
+
+[dependencies]
+claxon = { path = "../.." }
+
+[workspace]
