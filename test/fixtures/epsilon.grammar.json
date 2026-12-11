@@ -1,0 +1,10 @@
+{
+  "terminals": ["a"],
+  "nonterminals": ["S", "A"],
+  "start": "S",
+  "rules": [
+    {"id": "r1", "lhs": "S", "rhs": ["S", "a"]},
+    {"id": "r2", "lhs": "S", "rhs": ["A"]},
+    {"id": "r3", "lhs": "A", "rhs": []}
+  ]
+}

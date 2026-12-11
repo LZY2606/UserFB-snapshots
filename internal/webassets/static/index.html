@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LR(1) / LALR(1) 构表与解析回放</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1>规范 LR(1) 与 LALR(1) 分析台</h1>
+  <p class="sub">原生 JavaScript · 本地 Go 服务 · 不使用任何解析生成器；冲突保留全部候选，不做默认优先级消解</p>
+</header>
+
+<main>
+<section class="panel" id="inputPanel">
+  <h2>1. 文法输入（JSON 产生式）</h2>
+  <div class="row">
+    <button data-example="counterexample">载入反例文法（LR(1)无冲突 / LALR有冲突）</button>
+    <button data-example="ambiguous">载入歧义文法（E→E+E，原有移进/归约）</button>
+    <button data-example="epsilon">载入 ε / 间接 nullable / 左递归文法</button>
+  </div>
+  <textarea id="grammarInput" spellcheck="false"></textarea>
+  <div class="row">
+    <label>token 序列（空格分隔，EOF 由系统追加）：
+      <input id="tokenInput" type="text" value="a c d">
+    </label>
+    <button id="buildBtn" class="primary">构造两张表</button>
+  </div>
+  <div id="buildMsg" class="msg"></div>
+</section>
+
+<section class="panel hidden" id="summaryPanel">
+  <h2>2. 构造概览</h2>
+  <div id="summary"></div>
+</section>
+
+<section class="panel hidden" id="conflictPanel">
+  <h2>3. 冲突分类（候选动作对，未做任何自动消解）</h2>
+  <div class="conflict-columns">
+    <div>
+      <h3 class="inh">原有移进/归约冲突（规范 LR(1) 同格共存）</h3>
+      <ul id="inhSR" class="clist"></ul>
+    </div>
+    <div>
+      <h3 class="inh">原有归约/归约冲突（规范 LR(1) 同格共存）</h3>
+      <ul id="inhRR" class="clist"></ul>
+    </div>
+    <div>
+      <h3 class="merge">仅 LALR 合并后出现的冲突</h3>
+      <ul id="mergeOnly" class="clist"></ul>
+    </div>
+  </div>
+</section>
+
+<section class="panel hidden" id="tablePanel">
+  <h2>4. 两张分析表（点击任意格查看候选与溯源）</h2>
+  <div class="tabs">
+    <button id="tabCanon" class="tab active">规范 LR(1) 表</button>
+    <button id="tabLALR" class="tab">LALR(1) 表（按 LR(0) 核合并）</button>
+  </div>
+  <div id="tableWrap"></div>
+</section>
+
+<section class="panel hidden" id="statesPanel">
+  <h2>5. 项目集与前瞻溯源</h2>
+  <div class="tabs">
+    <button id="tabCanonStates" class="tab active">规范 LR(1) 项目集</button>
+    <button id="tabLALRStates" class="tab">LALR 合并状态（前瞻可追溯）</button>
+  </div>
+  <div id="statesWrap"></div>
+</section>
+
+<section class="panel hidden" id="parsePanel">
+  <h2>6. 逐步解析回放</h2>
+  <div class="row">
+    <label>使用表：
+      <select id="parseTable">
+        <option value="canonical">规范 LR(1)</option>
+        <option value="lalr">LALR(1)</option>
+      </select>
+    </label>
+    <button id="parseStart">开始 / 重置回放</button>
+    <button id="parseStep">单步执行</button>
+    <span id="parseStatus" class="msg"></span>
+  </div>
+  <div id="conflictChoices" class="conflict-choices hidden"></div>
+  <table id="parseTrace">
+    <thead><tr><th>#</th><th>状态栈</th><th>符号栈</th><th>剩余输入</th><th>前瞻</th><th>实际动作</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <h3>已保存的人工选择（按项目集身份，不绑定状态编号）</h3>
+  <ul id="decisionList"></ul>
+</section>
+</main>
+
+<div id="cellModal" class="modal hidden">
+  <div class="modal-box">
+    <button id="modalClose" class="modal-close">×</button>
+    <h3 id="modalTitle"></h3>
+    <div id="modalBody"></div>
+  </div>
+</div>
+
+<footer>
+  <span>身份键：状态 = 排序后的 (规则ID, 点位置[, 前瞻]) 项目集合；LR(0) 核去掉前瞻且只保留点不在最左的项目，并额外保留增强开始项目。</span>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
