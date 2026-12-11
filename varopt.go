@@ -56,6 +56,7 @@ func (v *Varopt[T]) Init(capacity int, rnd *rand.Rand) {
 		rnd:      rnd,
 		L:        make(internal.SampleHeap[T], 0, capacity),
 		T:        make(internal.SampleHeap[T], 0, capacity),
+		X:        make([]internal.Vsample[T], 0, capacity+1),
 	}
 }
 
@@ -139,9 +140,10 @@ func (s *Varopt[T]) Add(item T, weight float64) (T, error) {
 	}
 	var eject T
 	if r < 0 {
-		if d < len(s.X) {
-			s.X[d], s.X[len(s.X)-1] = s.X[len(s.X)-1], s.X[d]
-		}
+		// The loop above incremented d past the item whose
+		// probability mass consumed r: eject item d-1.
+		d--
+		s.X[d], s.X[len(s.X)-1] = s.X[len(s.X)-1], s.X[d]
 		eject = s.X[len(s.X)-1].Sample
 		s.X = s.X[:len(s.X)-1]
 	} else {
