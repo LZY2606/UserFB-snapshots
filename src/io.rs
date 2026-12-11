@@ -68,20 +68,33 @@ where
             self.reader.consume(read);
 
             if let Some(packet) = packet {
-                break Ok(match packet.kind {
-                    Kind::Packet => match packet.check() {
-                        Some(checked) => {
+                // GDB computes the checksum over the packet exactly
+                // as it appeared on the wire (still escaped and
+                // run-length encoded), which is what the parser
+                // tracks while decoding.
+                let valid = packet
+                    .expected_checksum()
+                    .map_or(false, |expected| expected == self.parser.wire_checksum());
+
+                match packet.kind {
+                    Kind::Packet => {
+                        if valid {
                             self.writer.write_all(&[b'+'])?;
-                            Some(checked)
-                        }
-                        None => {
+                            break Ok(Some(CheckedPacket::assume_checked(packet)));
+                        } else {
                             self.writer.write_all(&[b'-'])?;
                             continue; // Retry
                         }
-                    },
-                    // Protocol specifies notifications should not be checked
-                    Kind::Notification => packet.check(),
-                });
+                    }
+                    // Protocol specifies notifications should not be
+                    // acknowledged. A corrupt notification is dropped
+                    // without disturbing the session.
+                    Kind::Notification => {
+                        if valid {
+                            break Ok(Some(CheckedPacket::assume_checked(packet)));
+                        }
+                    }
+                }
             }
         }
     }

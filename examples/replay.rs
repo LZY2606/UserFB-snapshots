@@ -61,7 +61,7 @@ impl BufRead for Trickle<'_> {
     }
 }
 
-fn parse_in_pieces(data: &[u8], piece: usize) -> Vec<UncheckedPacket> {
+fn parse_in_pieces(data: &[u8], piece: usize) -> Vec<(UncheckedPacket, bool)> {
     let mut parser = Parser::default();
     let mut out = Vec::new();
     for chunk in data.chunks(piece) {
@@ -69,7 +69,14 @@ fn parse_in_pieces(data: &[u8], piece: usize) -> Vec<UncheckedPacket> {
         while off < chunk.len() {
             let (n, p) = parser.feed(&chunk[off..]).expect("feed");
             off += n;
-            out.extend(p);
+            if let Some(p) = p {
+                // GDB verifies the checksum of the packet as it
+                // appeared on the wire, before decoding.
+                let valid = p
+                    .expected_checksum()
+                    .map_or(false, |expected| expected == parser.wire_checksum());
+                out.push((p, valid));
+            }
         }
     }
     out
@@ -99,8 +106,8 @@ fn main() {
         let (a0, b0) = (ALLOCS.load(Relaxed), BYTES.load(Relaxed));
         let whole = parse_in_pieces(&data, data.len().max(1));
         let (a1, b1) = (ALLOCS.load(Relaxed), BYTES.load(Relaxed));
-        let decoded: usize = whole.iter().map(|p| p.data.len()).sum();
-        let valid = whole.iter().filter(|p| p.is_valid()).count();
+        let decoded: usize = whole.iter().map(|p| p.0.data.len()).sum();
+        let valid = whole.iter().filter(|p| p.1).count();
         println!(
             "  one-shot: {} packets ({} valid), {} decoded bytes, {} allocations / {} bytes allocated",
             whole.len(), valid, decoded, a1 - a0, b1 - b0

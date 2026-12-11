@@ -3,7 +3,7 @@ use super::{
     Error,
 };
 
-use std::{cmp, iter, mem};
+use std::{cmp, iter};
 
 enum State {
     Type,         // % or $
@@ -15,11 +15,19 @@ enum State {
 
 pub const CHECKSUM_LEN: u8 = 2;
 
+/// The smallest capacity the data buffer is ever grown to. Starting
+/// here instead of at zero keeps the number of re-allocations low
+/// when a packet trickles in over a slow link, and growing
+/// geometrically from this point keeps the total number of allocated
+/// bytes close to the size of the largest packet seen so far.
+const MIN_DATA_CAPACITY: usize = 1024;
+
 pub struct Parser {
     state: State,
     kind: Kind,
     data: Vec<u8>,
     checksum: [u8; CHECKSUM_LEN as usize],
+    wire_checksum: u8,
 }
 impl Default for Parser {
     fn default() -> Self {
@@ -30,6 +38,7 @@ impl Default for Parser {
             kind: Kind::Notification,
             data: Vec::new(),
             checksum: [0; CHECKSUM_LEN as usize],
+            wire_checksum: 0,
         }
     }
 }
@@ -114,6 +123,13 @@ impl Parser {
     /// assert_eq!(start_packet.or(end_packet), full_packet, "The end packets must be equal");
     /// # Ok::<(), Error>(())
     /// ```
+    ///
+    /// While parsing, the checksum of the packet *as it appears on
+    /// the wire* (before unescaping and run-length expansion) is
+    /// tracked. Once a packet is returned, use [`wire_checksum`] to
+    /// compare it against the checksum the packet claims to have.
+    ///
+    /// [`wire_checksum`]: #method.wire_checksum
     pub fn feed(&mut self, input: &[u8]) -> Result<(usize, Option<UncheckedPacket>), Error> {
         let mut read = 0;
         loop {
@@ -124,6 +140,53 @@ impl Parser {
             if read == input.len() || packet.is_some() {
                 return Ok((read, packet));
             }
+        }
+    }
+
+    /// The checksum of the most recently completed packet, summed
+    /// over the packet data exactly as it appeared on the wire (still
+    /// escaped and run-length encoded). This is the checksum GDB
+    /// actually verifies; compare it with
+    /// `UncheckedPacket::expected_checksum` to decide whether a
+    /// received packet is valid.
+    ///
+    /// ```rust
+    /// # use gdb_protocol::parser::Parser;
+    /// let mut parser = Parser::default();
+    /// // 'e' followed by "*!" repeats the 'e' 33 - 29 = 4 more times.
+    /// let (_, packet) = parser.feed(b"$he*!lo#F3").unwrap();
+    /// let packet = packet.unwrap();
+    /// assert_eq!(packet.data, b"heeeeelo".to_vec());
+    /// assert_eq!(packet.expected_checksum().unwrap(), parser.wire_checksum());
+    /// ```
+    pub fn wire_checksum(&self) -> u8 {
+        self.wire_checksum
+    }
+
+    /// Make sure the data buffer can hold `additional` more bytes
+    /// without re-allocating. Growth is geometric so the buffer is
+    /// re-allocated at most O(log n) times per packet, and the buffer
+    /// is reused between packets so steady-state packets don't
+    /// allocate here at all.
+    fn reserve_data(&mut self, additional: usize) {
+        let needed = self.data.len() + additional;
+        if needed > self.data.capacity() {
+            let mut capacity = cmp::max(self.data.capacity(), MIN_DATA_CAPACITY);
+            while capacity < needed {
+                // Grow by a factor of 4: data tends to arrive in
+                // small pieces (between escape sequences) on slow
+                // links, and doubling would re-allocate once per
+                // piece size class, allocating ~2x the final buffer
+                // size in the process.
+                capacity *= 4;
+            }
+            self.data.reserve_exact(capacity - self.data.len());
+        }
+    }
+    /// Add bytes to the running checksum of the packet on the wire.
+    fn add_to_checksum(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.wire_checksum = self.wire_checksum.wrapping_add(b);
         }
     }
     fn feed_one(&mut self, input: &[u8]) -> Result<(usize, Option<UncheckedPacket>), Error> {
@@ -145,6 +208,7 @@ impl Parser {
 
                 if start.is_some() {
                     self.state = State::Data;
+                    self.wire_checksum = 0;
                 }
 
                 Ok((start.map(|n| n + 1).unwrap_or_else(|| input.len()), None))
@@ -152,29 +216,50 @@ impl Parser {
             State::Data => {
                 let end = memchr::memchr3(b'#', b'}', b'*', input);
 
+                let plain = &input[..end.unwrap_or_else(|| input.len())];
+                self.add_to_checksum(plain);
+                self.reserve_data(plain.len());
+                self.data.extend_from_slice(plain);
+
                 match end.map(|pos| input[pos]) {
                     Some(b'#') => self.state = State::Checksum(0),
-                    Some(b'}') => self.state = State::Escape,
-                    Some(b'*') => self.state = State::Repeat,
+                    Some(marker @ b'}') => {
+                        self.add_to_checksum(&[marker]);
+                        self.state = State::Escape;
+                    }
+                    // A '*' only starts a run-length sequence if
+                    // there's actually a character to repeat;
+                    // otherwise it's literal data.
+                    Some(marker @ b'*') if !self.data.is_empty() => {
+                        self.add_to_checksum(&[marker]);
+                        self.state = State::Repeat;
+                    }
+                    Some(marker @ b'*') => {
+                        self.add_to_checksum(&[marker]);
+                        self.reserve_data(1);
+                        self.data.push(marker);
+                    }
                     Some(_) => unreachable!("did memchr just lie to me?!"),
                     None => (),
                 }
 
-                self.data
-                    .extend_from_slice(&input[..end.unwrap_or_else(|| input.len())]);
                 Ok((end.map(|n| n + 1).unwrap_or_else(|| input.len()), None))
             }
             State::Escape => {
+                self.add_to_checksum(&[first]);
+                self.reserve_data(1);
                 self.data.push(first ^ 0x20);
                 self.state = State::Data;
                 Ok((1, None))
             }
             State::Repeat => {
+                self.add_to_checksum(&[first]);
                 let c = *self
                     .data
                     .last()
                     .expect("State::Repeat must only be used once data has been inserted");
                 let count = first.saturating_sub(29);
+                self.reserve_data(count as usize);
                 self.data.extend(iter::repeat(c).take(count.into()));
                 self.state = State::Data;
                 Ok((1, None))
@@ -182,7 +267,7 @@ impl Parser {
             State::Checksum(mut i) => {
                 let read = cmp::min((CHECKSUM_LEN - i) as usize, input.len());
 
-                self.checksum[i as usize..].copy_from_slice(&input[..read]);
+                self.checksum[i as usize..i as usize + read].copy_from_slice(&input[..read]);
                 i += read as u8; // read <= CHECKSUM_LEN
 
                 if i < CHECKSUM_LEN {
@@ -191,11 +276,18 @@ impl Parser {
                 } else {
                     self.state = State::Type;
 
+                    // Hand out a right-sized copy of the data, but
+                    // keep this parser's buffer (and its capacity)
+                    // so the next packet doesn't have to grow a new
+                    // one from scratch.
+                    let data = self.data.clone();
+                    self.data.clear();
+
                     Ok((
                         read,
                         Some(UncheckedPacket {
                             kind: self.kind,
-                            data: mem::replace(&mut self.data, Vec::new()),
+                            data,
                             checksum: self.checksum,
                         }),
                     ))

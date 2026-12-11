@@ -8,6 +8,15 @@ pub enum Kind {
     Packet,       // $
 }
 
+/// Whether a byte must be escaped when it appears in packet data on
+/// the wire, as per the GDB remote protocol specification.
+fn needs_escape(b: u8) -> bool {
+    match b {
+        b'#' | b'$' | b'}' | b'*' => true,
+        _ => false,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UncheckedPacket {
     pub kind: Kind,
@@ -77,6 +86,38 @@ impl UncheckedPacket {
         hash
     }
 
+    /// The checksum of this packet's data as it appears on the wire,
+    /// i.e. summed over the *encoded* form of the data (with `#`,
+    /// `$`, `}` and `*` escaped). This is the checksum the receiving
+    /// side verifies, and the one `CheckedPacket::from_data` writes
+    /// into outgoing packets.
+    ///
+    /// ```rust
+    /// # use gdb_protocol::packet::{Kind, UncheckedPacket};
+    /// let packet = UncheckedPacket {
+    ///     kind: Kind::Packet,
+    ///     data: b"escape: # $ } *".to_vec(),
+    ///     checksum: *b"00",
+    /// };
+    /// // '#' -> "}#^0x20" etc: the sum is over the escaped bytes.
+    /// let mut sum: u8 = 0;
+    /// for &b in b"escape: }\x03 }\x04 }] }\x0a" {
+    ///     sum = sum.wrapping_add(b);
+    /// }
+    /// assert_eq!(packet.encoded_checksum(), sum);
+    /// ```
+    pub fn encoded_checksum(&self) -> u8 {
+        let mut hash: u8 = 0;
+        for &b in &self.data {
+            if needs_escape(b) {
+                hash = hash.wrapping_add(b'}').wrapping_add(b ^ 0x20);
+            } else {
+                hash = hash.wrapping_add(b);
+            }
+        }
+        hash
+    }
+
     /// Returns true if the checksums match.
     ///
     /// ```rust
@@ -98,7 +139,7 @@ impl UncheckedPacket {
     /// }.is_valid(), true);
     /// ```
     pub fn is_valid(&self) -> bool {
-        self.expected_checksum().ok() == Some(self.actual_checksum())
+        self.expected_checksum().ok() == Some(self.encoded_checksum())
     }
 
     /// Will return a checked packet if, and only if, the checksums
@@ -157,7 +198,6 @@ impl UncheckedPacket {
             remaining = &remaining[escape..];
 
             if let Some(&b) = remaining.first() {
-                dbg!(b as char);
                 // memchr found a character that needs escaping, so let's do that
                 w.write_all(&[b'}', b ^ 0x20])?;
                 remaining = &remaining[1..];
@@ -224,7 +264,9 @@ impl CheckedPacket {
             data,
             checksum: [0; CHECKSUM_LEN as usize],
         };
-        let actual = packet.actual_checksum();
+        // The checksum on the wire is computed over the encoded
+        // (escaped) form of the data, not the raw bytes.
+        let actual = packet.encoded_checksum();
         write!(&mut packet.checksum[..], "{:02X}", actual).unwrap();
         Self::assume_checked(packet)
     }
