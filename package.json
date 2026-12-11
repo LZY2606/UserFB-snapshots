@@ -1,0 +1,16 @@
+{
+	"name": "vscode-jsonrpc",
+	"description": "A json rpc implementation over streams (trimmed copy of microsoft/vscode-languageserver-node/jsonrpc)",
+	"version": "10.0.1",
+	"license": "MIT",
+	"private": true,
+	"main": "./lib/node/main.js",
+	"scripts": {
+		"build": "tsc -p tsconfig.json",
+		"replay": "node scripts/lsp-replay.js"
+	},
+	"devDependencies": {
+		"@types/node": "22.13.14",
+		"typescript": "6.0.3"
+	}
+}
