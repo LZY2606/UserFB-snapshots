@@ -1,0 +1,27 @@
+# Development environment
+.devcontainer
+.claude
+.gh
+.vscode
+.venv
+.idea
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+
+# Testing
+.pytest_cache
+.coverage
+coverage.xml
+
+# Linting
+.mypy_cache
+
+# Build artifacts
+sdist
+
+# Zensical build output
+site/
