@@ -9,24 +9,8 @@
 #include <string.h>
 #ifndef XOR_MAX_ITERATIONS
 // probability of success should always be > 0.5 so 100 iterations is highly unlikely
-#define XOR_MAX_ITERATIONS 100 
+#define XOR_MAX_ITERATIONS 100
 #endif
-
-static int binary_fuse_cmpfunc(const void * a, const void * b) {
-  return (int)( *(const uint64_t*)a - *(const uint64_t*)b );
-}
-
-static size_t binary_fuse_sort_and_remove_dup(uint64_t* keys, size_t length) {
-  qsort(keys, length, sizeof(uint64_t), binary_fuse_cmpfunc);
-  size_t j = 1;
-  for(size_t i = 1; i < length; i++) {
-    if(keys[i] != keys[i-1]) {
-      keys[j] = keys[i];
-      j++;
-    }
-  }
-  return j;
-}
 
 /**
  * We start with a few utilities.
@@ -63,6 +47,54 @@ static inline uint64_t binary_fuse_rng_splitmix64(uint64_t *seed) {
   z = (z ^ (z >> 30U)) * UINT64_C(0xBF58476D1CE4E5B9);
   z = (z ^ (z >> 27U)) * UINT64_C(0x94D049BB133111EB);
   return z ^ (z >> 31U);
+}
+
+/**
+ * Remove duplicate keys in linear time: an LSD radix sort (8-bit digits,
+ * eight passes) followed by adjacent compaction. The sort needs no temporary
+ * allocation of its own -- the caller passes a scratch buffer `temp` that the
+ * construction step allocates anyway -- so peak resident memory is unchanged.
+ *
+ * Exact de-duplication (rather than relying on probabilistic duplicate
+ * detection inside the construction loop) makes construction succeed for any
+ * input, regardless of how often a key is repeated. `keys` and `temp` must
+ * each hold at least `length` uint64_t values.
+ ***/
+static inline size_t binary_fuse_dedup_keys(uint64_t *keys, size_t length,
+                                            uint64_t *temp) {
+  if (length <= 1) {
+    return length;
+  }
+  uint64_t *src = keys;
+  uint64_t *dst = temp;
+  for (int shift = 0; shift < 64; shift += 8) {
+    size_t count[256];
+    memset(count, 0, sizeof(count));
+    for (size_t i = 0; i < length; i++) {
+      count[(src[i] >> shift) & 255u]++;
+    }
+    size_t position[256];
+    size_t accumulated = 0;
+    for (int digit = 0; digit < 256; digit++) {
+      position[digit] = accumulated;
+      accumulated += count[digit];
+    }
+    for (size_t i = 0; i < length; i++) {
+      unsigned digit = (src[i] >> shift) & 255u;
+      dst[position[digit]++] = src[i];
+    }
+    uint64_t *swapped = src;
+    src = dst;
+    dst = swapped;
+  }
+  // Eight passes swap back and forth, so the sorted data is back in keys.
+  size_t distinct = 0;
+  for (size_t i = 0; i < length; i++) {
+    if (i == 0 || src[i] != src[i - 1]) {
+      keys[distinct++] = src[i];
+    }
+  }
+  return distinct;
 }
 
 typedef struct binary_fuse8_s {
@@ -280,8 +312,8 @@ static inline uint8_t binary_fuse_mod3(uint8_t x) {
 // Construct the filter, returns true on success, false on failure.
 // The algorithm fails when there is insufficient memory.
 // The caller is responsable for calling binary_fuse8_allocate(size,filter)
-// before. For best performance, the caller should ensure that there are not too
-// many duplicated keys.
+// before. Duplicate keys are removed up front, so the input may contain
+// repeats without affecting correctness.
 static inline bool binary_fuse8_populate(uint64_t *keys, uint32_t size,
                            binary_fuse8_t *filter) {
   if (size != filter->Size) {
@@ -290,7 +322,20 @@ static inline bool binary_fuse8_populate(uint64_t *keys, uint32_t size,
 
   uint64_t rng_counter = 0x726b2b9d438b9d4d;
   filter->Seed = binary_fuse_rng_splitmix64(&rng_counter);
-  uint64_t *reverseOrder = (uint64_t *)calloc((size + 1), sizeof(uint64_t));
+  // reverseOrder is construction scratch; reuse it as the radix-sort scratch
+  // for the up-front de-duplication, so no extra memory is required.
+  uint64_t *reverseOrder =
+      (uint64_t *)malloc(((size_t)size + 1) * sizeof(uint64_t));
+  if (reverseOrder == NULL) {
+    return false;
+  }
+  // Peeling assumes distinct keys: a repeated id leaves un-peelable edges, and
+  // a hot id repeated often enough can overflow the uint8_t degree counters.
+  // De-duplicate up front, in linear time, so any batch builds successfully.
+  if (size > 1) {
+    size = (uint32_t)binary_fuse_dedup_keys(keys, (size_t)size, reverseOrder);
+  }
+  memset(reverseOrder, 0, ((size_t)size + 1) * sizeof(uint64_t));
   uint32_t capacity = filter->ArrayLength;
   uint32_t *alone = (uint32_t *)malloc(capacity * sizeof(uint32_t));
   uint8_t *t2count = (uint8_t *)calloc(capacity, sizeof(uint8_t));
@@ -306,7 +351,7 @@ static inline bool binary_fuse8_populate(uint64_t *keys, uint32_t size,
   uint32_t h012[5];
 
   if ((alone == NULL) || (t2count == NULL) || (reverseH == NULL) ||
-      (t2hash == NULL) || (reverseOrder == NULL) || (startPos == NULL)) {
+      (t2hash == NULL) || (startPos == NULL)) {
     free(alone);
     free(t2count);
     free(reverseH);
@@ -431,9 +476,6 @@ static inline bool binary_fuse8_populate(uint64_t *keys, uint32_t size,
       // success
       size = stacksize;
       break;
-    }
-    if(duplicates > 0) {
-      size = (uint32_t)binary_fuse_sort_and_remove_dup(keys, size);
     }
     memset(reverseOrder, 0, sizeof(uint64_t) * size);
     memset(t2count, 0, sizeof(uint8_t) * capacity);
@@ -578,8 +620,8 @@ static inline void binary_fuse16_free(binary_fuse16_t *filter) {
 // Construct the filter, returns true on success, false on failure.
 // The algorithm fails when there is insufficient memory.
 // The caller is responsable for calling binary_fuse8_allocate(size,filter)
-// before. For best performance, the caller should ensure that there are not too
-// many duplicated keys.
+// before. Duplicate keys are removed up front, so the input may contain
+// repeats without affecting correctness.
 static inline bool binary_fuse16_populate(uint64_t *keys, uint32_t size,
                            binary_fuse16_t *filter) {
   if (size != filter->Size) {
@@ -588,7 +630,20 @@ static inline bool binary_fuse16_populate(uint64_t *keys, uint32_t size,
 
   uint64_t rng_counter = 0x726b2b9d438b9d4d;
   filter->Seed = binary_fuse_rng_splitmix64(&rng_counter);
-  uint64_t *reverseOrder = (uint64_t *)calloc((size + 1), sizeof(uint64_t));
+  // reverseOrder is construction scratch; reuse it as the radix-sort scratch
+  // for the up-front de-duplication, so no extra memory is required.
+  uint64_t *reverseOrder =
+      (uint64_t *)malloc(((size_t)size + 1) * sizeof(uint64_t));
+  if (reverseOrder == NULL) {
+    return false;
+  }
+  // Peeling assumes distinct keys: a repeated id leaves un-peelable edges, and
+  // a hot id repeated often enough can overflow the uint8_t degree counters.
+  // De-duplicate up front, in linear time, so any batch builds successfully.
+  if (size > 1) {
+    size = (uint32_t)binary_fuse_dedup_keys(keys, (size_t)size, reverseOrder);
+  }
+  memset(reverseOrder, 0, ((size_t)size + 1) * sizeof(uint64_t));
   uint32_t capacity = filter->ArrayLength;
   uint32_t *alone = (uint32_t *)malloc(capacity * sizeof(uint32_t));
   uint8_t *t2count = (uint8_t *)calloc(capacity, sizeof(uint8_t));
@@ -604,7 +659,7 @@ static inline bool binary_fuse16_populate(uint64_t *keys, uint32_t size,
   uint32_t h012[5];
 
   if ((alone == NULL) || (t2count == NULL) || (reverseH == NULL) ||
-      (t2hash == NULL) || (reverseOrder == NULL) || (startPos == NULL)) {
+      (t2hash == NULL) || (startPos == NULL)) {
     free(alone);
     free(t2count);
     free(reverseH);
@@ -729,9 +784,6 @@ static inline bool binary_fuse16_populate(uint64_t *keys, uint32_t size,
       // success
       size = stacksize;
       break;
-    }
-    if(duplicates > 0) {
-      size = (uint32_t)binary_fuse_sort_and_remove_dup(keys, size);
     }
     memset(reverseOrder, 0, sizeof(uint64_t) * size);
     memset(t2count, 0, sizeof(uint8_t) * capacity);

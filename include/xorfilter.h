@@ -8,7 +8,9 @@
 #include <string.h>
 
 #ifndef XOR_SORT_ITERATIONS
-#define XOR_SORT_ITERATIONS 10 // after 10 iterations, we sort and remove duplicates
+// Retained for build compatibility. Duplicate keys are now removed up front,
+// so construction no longer needs to sort mid-way through its retries.
+#define XOR_SORT_ITERATIONS 10
 #endif
 
 #ifndef XOR_MAX_ITERATIONS
@@ -17,21 +19,6 @@
 #endif
 
 
-static int xor_cmpfunc(const void * a, const void * b) {
-  return (int)( *(const uint64_t*)a - *(const uint64_t*)b );
-}
-
-static size_t xor_sort_and_remove_dup(uint64_t* keys, size_t length) {
-  qsort(keys, length, sizeof(uint64_t), xor_cmpfunc);
-  size_t j = 1;
-  for(size_t i = 1; i < length; i++) {
-    if(keys[i] != keys[i-1]) {
-      keys[j] = keys[i];
-      j++;
-    }
-  }
-  return j;
-}
 /**
  * We assume that you have a large set of 64-bit integers
  * and you want a data structure to do membership tests using
@@ -79,6 +66,55 @@ static inline uint64_t xor_rng_splitmix64(uint64_t *seed) {
   z = (z ^ (z >> 30U)) * UINT64_C(0xBF58476D1CE4E5B9);
   z = (z ^ (z >> 27U)) * UINT64_C(0x94D049BB133111EB);
   return z ^ (z >> 31U);
+}
+
+/**
+ * Remove duplicate keys in linear time: an LSD radix sort (8-bit digits,
+ * eight passes) followed by adjacent compaction. The sort needs no temporary
+ * allocation of its own -- the caller passes a scratch buffer `temp` that the
+ * construction step allocates anyway -- so peak resident memory is unchanged.
+ *
+ * Peeling requires distinct keys: a repeated id makes the hypergraph
+ * un-peelable, so construction would otherwise retry until the iteration
+ * limit and fail. Exact de-duplication makes construction succeed for any
+ * batch regardless of the duplication pattern. `keys` and `temp` must each
+ * hold at least `length` uint64_t values.
+ ***/
+static inline size_t xor_dedup_keys(uint64_t *keys, size_t length,
+                                    uint64_t *temp) {
+  if (length <= 1) {
+    return length;
+  }
+  uint64_t *src = keys;
+  uint64_t *dst = temp;
+  for (int shift = 0; shift < 64; shift += 8) {
+    size_t count[256];
+    memset(count, 0, sizeof(count));
+    for (size_t i = 0; i < length; i++) {
+      count[(src[i] >> shift) & 255u]++;
+    }
+    size_t position[256];
+    size_t accumulated = 0;
+    for (int digit = 0; digit < 256; digit++) {
+      position[digit] = accumulated;
+      accumulated += count[digit];
+    }
+    for (size_t i = 0; i < length; i++) {
+      unsigned digit = (src[i] >> shift) & 255u;
+      dst[position[digit]++] = src[i];
+    }
+    uint64_t *swapped = src;
+    src = dst;
+    dst = swapped;
+  }
+  // Eight passes swap back and forth, so the sorted data is back in keys.
+  size_t distinct = 0;
+  for (size_t i = 0; i < length; i++) {
+    if (i == 0 || src[i] != src[i - 1]) {
+      keys[distinct++] = src[i];
+    }
+  }
+  return distinct;
 }
 
 /**
@@ -443,8 +479,8 @@ static inline uint32_t xor_flushone_decrement_buffer(xor_setbuffer_t *buffer,
 // Construct the filter, returns true on success, false on failure.
 // The algorithm fails when there is insufficient memory.
 // The caller is responsable for calling xor8_allocate(size,filter)
-// before. For best performance, the caller should ensure that there are not too
-// many duplicated keys.
+// before. Duplicate keys are removed up front, so the input may contain
+// repeats without affecting correctness.
 static inline bool xor8_buffered_populate(uint64_t *keys, uint32_t size, xor8_t *filter) {
   if(size == 0) { return false; }
   uint64_t rng_counter = 1;
@@ -481,6 +517,10 @@ static inline bool xor8_buffered_populate(uint64_t *keys, uint32_t size, xor8_t 
     free(stack);
     return false;
   }
+  // Peeling requires distinct keys. De-duplicate up front, reusing stack as
+  // the radix scratch (it is only consumed during peeling further down), so
+  // no extra memory is needed and construction succeeds for any batch.
+  size = (uint32_t)xor_dedup_keys(keys, (size_t)size, (uint64_t *)stack);
   xor_xorset_t *sets1 = sets + blockLength;
   xor_xorset_t *sets2 = sets + 2 * blockLength;
   xor_keyindex_t *Q0 = Q;
@@ -491,9 +531,6 @@ static inline bool xor8_buffered_populate(uint64_t *keys, uint32_t size, xor8_t 
 
   while (true) {
     iterations ++;
-    if(iterations == XOR_SORT_ITERATIONS) {
-      size = (uint32_t)xor_sort_and_remove_dup(keys, size);
-    }
     if(iterations > XOR_MAX_ITERATIONS) {
       // The probability of this happening is lower than the
       // the cosmic-ray probability (i.e., a cosmic ray corrupts your system).
@@ -654,8 +691,8 @@ static inline bool xor8_buffered_populate(uint64_t *keys, uint32_t size, xor8_t 
 // Construct the filter, returns true on success, false on failure.
 // The algorithm fails when there is insufficient memory.
 // The caller is responsable for calling xor8_allocate(size,filter)
-// before. For best performance, the caller should ensure that there are not too
-// many duplicated keys.
+// before. Duplicate keys are removed up front, so the input may contain
+// repeats without affecting correctness.
 static inline bool xor8_populate(uint64_t *keys, uint32_t size, xor8_t *filter) {
   if(size == 0) { return false; }
   uint64_t rng_counter = 1;
@@ -678,6 +715,10 @@ static inline bool xor8_populate(uint64_t *keys, uint32_t size, xor8_t *filter) 
     free(stack);
     return false;
   }
+  // Peeling requires distinct keys. De-duplicate up front, reusing stack as
+  // the radix scratch (it is only consumed during peeling further down), so
+  // no extra memory is needed and construction succeeds for any batch.
+  size = (uint32_t)xor_dedup_keys(keys, (size_t)size, (uint64_t *)stack);
   xor_xorset_t *sets0 = sets;
   xor_xorset_t *sets1 = sets + blockLength;
   xor_xorset_t *sets2 = sets + 2 * blockLength;
@@ -689,9 +730,6 @@ static inline bool xor8_populate(uint64_t *keys, uint32_t size, xor8_t *filter) 
 
   while (true) {
     iterations ++;
-    if(iterations == XOR_SORT_ITERATIONS) {
-      size = (uint32_t)xor_sort_and_remove_dup(keys, size);
-    }
     if(iterations > XOR_MAX_ITERATIONS) {
       // The probability of this happening is lower than the
       // the cosmic-ray probability (i.e., a cosmic ray corrupts your system).
@@ -861,8 +899,8 @@ static inline bool xor8_populate(uint64_t *keys, uint32_t size, xor8_t *filter) 
 // Construct the filter, returns true on success, false on failure.
 // The algorithm fails when there is insufficient memory.
 // The caller is responsable for calling xor16_allocate(size,filter)
-// before. For best performance, the caller should ensure that there are not too
-// many duplicated keys.
+// before. Duplicate keys are removed up front, so the input may contain
+// repeats without affecting correctness.
 static inline bool xor16_buffered_populate(uint64_t *keys, uint32_t size, xor16_t *filter) {
   if(size == 0) { return false; }
   uint64_t rng_counter = 1;
@@ -898,6 +936,10 @@ static inline bool xor16_buffered_populate(uint64_t *keys, uint32_t size, xor16_
     free(stack);
     return false;
   }
+  // Peeling requires distinct keys. De-duplicate up front, reusing stack as
+  // the radix scratch (it is only consumed during peeling further down), so
+  // no extra memory is needed and construction succeeds for any batch.
+  size = (uint32_t)xor_dedup_keys(keys, (size_t)size, (uint64_t *)stack);
   xor_xorset_t *sets0 = sets;
   xor_xorset_t *sets1 = sets + blockLength;
   xor_xorset_t *sets2 = sets + 2 * blockLength;
@@ -909,9 +951,6 @@ static inline bool xor16_buffered_populate(uint64_t *keys, uint32_t size, xor16_
 
   while (true) {
     iterations ++;
-    if(iterations == XOR_SORT_ITERATIONS) {
-      size = (uint32_t)xor_sort_and_remove_dup(keys, size);
-    }
     if(iterations > XOR_MAX_ITERATIONS) {
       // The probability of this happening is lower than the
       // the cosmic-ray probability (i.e., a cosmic ray corrupts your system)é
@@ -1075,8 +1114,8 @@ static inline bool xor16_buffered_populate(uint64_t *keys, uint32_t size, xor16_
 // Construct the filter, returns true on success, false on failure.
 // The algorithm fails when there is insufficient memory.
 // The caller is responsable for calling xor16_allocate(size,filter)
-// before. For best performance, the caller should ensure that there are not too
-// many duplicated keys.
+// before. Duplicate keys are removed up front, so the input may contain
+// repeats without affecting correctness.
 static inline bool xor16_populate(uint64_t *keys, uint32_t size, xor16_t *filter) {
   if(size == 0) { return false; }
   uint64_t rng_counter = 1;
@@ -1099,6 +1138,10 @@ static inline bool xor16_populate(uint64_t *keys, uint32_t size, xor16_t *filter
     free(stack);
     return false;
   }
+  // Peeling requires distinct keys. De-duplicate up front, reusing stack as
+  // the radix scratch (it is only consumed during peeling further down), so
+  // no extra memory is needed and construction succeeds for any batch.
+  size = (uint32_t)xor_dedup_keys(keys, (size_t)size, (uint64_t *)stack);
   xor_xorset_t *sets0 = sets;
   xor_xorset_t *sets1 = sets + blockLength;
   xor_xorset_t *sets2 = sets + 2 * blockLength;
@@ -1111,9 +1154,6 @@ static inline bool xor16_populate(uint64_t *keys, uint32_t size, xor16_t *filter
 
   while (true) {
     iterations ++;
-    if(iterations == XOR_SORT_ITERATIONS) {
-      size = (uint32_t)xor_sort_and_remove_dup(keys, size);
-    }
     if(iterations > XOR_MAX_ITERATIONS) {
       // The probability of this happening is lower than the
       // the cosmic-ray probability (i.e., a cosmic ray corrupts your system).
