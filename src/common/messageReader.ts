@@ -24,6 +24,15 @@ export interface PartialMessageInfo {
 	readonly waitingTime: number;
 }
 
+/**
+ * A timer disposable that supports sliding its deadline without recreating
+ * the underlying platform timer. The Node runtime abstraction provides this;
+ * other runtimes may omit it and the reader falls back to re-arming.
+ */
+interface RefreshableTimer extends Disposable {
+	refresh?: () => void;
+}
+
 /** Reads JSON-RPC messages from some underlying transport. */
 export interface MessageReader {
 	/** Raised whenever an error occurs while reading a message. */
@@ -176,6 +185,7 @@ export class ReadableStreamMessageReader extends AbstractMessageReader {
 	private messageToken: number;
 	private buffer: RAL.MessageBuffer;
 	private partialMessageTimer: Disposable | undefined;
+	private partialMessageTimerDelay: number;
 	private _partialMessageTimeout: number;
 	private readSemaphore: Semaphore<void>;
 
@@ -185,6 +195,7 @@ export class ReadableStreamMessageReader extends AbstractMessageReader {
 		this.options = ResolvedMessageReaderOptions.fromOptions(options);
 		this.buffer = RAL().messageBuffer.create(this.options.charset);
 		this._partialMessageTimeout = 10000;
+		this.partialMessageTimerDelay = -1;
 		this.nextMessageLength = -1;
 		this.messageToken = 0;
 		this.readSemaphore = new Semaphore(1);
@@ -272,10 +283,21 @@ export class ReadableStreamMessageReader extends AbstractMessageReader {
 	}
 
 	private setPartialMessageTimer(): void {
-		this.clearPartialMessageTimer();
 		if (this._partialMessageTimeout <= 0) {
+			this.clearPartialMessageTimer();
 			return;
 		}
+		const timer = this.partialMessageTimer as RefreshableTimer | undefined;
+		if (timer !== undefined && typeof timer.refresh === 'function' && this.partialMessageTimerDelay === this._partialMessageTimeout) {
+			// Slide the debounce deadline forward: the partial-message
+			// notification is due one timeout after the most recent chunk,
+			// exactly like disposing and re-arming the timer would be, but
+			// without allocating a new timer per incoming chunk.
+			timer.refresh();
+			return;
+		}
+		this.clearPartialMessageTimer();
+		this.partialMessageTimerDelay = this._partialMessageTimeout;
 		this.partialMessageTimer = RAL().timer.setTimeout((token, timeout) => {
 			this.partialMessageTimer = undefined;
 			if (token === this.messageToken) {

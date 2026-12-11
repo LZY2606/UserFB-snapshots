@@ -8,17 +8,32 @@ import RAL from './ral';
 const CR: number = 13;
 const LF: number = 10;
 const CRLF: string = '\r\n';
-const SmallChunkSize: number = 1024;
 
+/**
+ * A queue of immutable byte chunks with a logical read position.
+ *
+ * Chunks are appended as they arrive instead of being merged into a growing
+ * tail buffer. Merging every small chunk into the last chunk (copying the
+ * whole accumulated tail on each append) is quadratic in the number of
+ * chunks and makes reading a multi-megabyte message fed in tens-of-bytes
+ * pieces take seconds. Reads consume bytes from the front of the queue:
+ * bytes that live in a single chunk are returned as a slice (zero copy),
+ * bytes spanning several chunks are assembled into one allocated buffer
+ * (a single linear copy). Consumed chunk references are dropped with a
+ * single array compaction per read so the queue stays linear in size.
+ */
 export abstract class AbstractMessageBuffer implements RAL.MessageBuffer {
 
 	private _encoding: RAL.MessageBufferEncoding;
 	private _chunks: Uint8Array[];
+	/** Index of the first chunk that still contains unconsumed bytes. */
+	private _head: number;
 	private _totalLength: number;
 
 	constructor(encoding: RAL.MessageBufferEncoding = 'utf-8') {
 		this._encoding = encoding;
 		this._chunks = [];
+		this._head = 0;
 		this._totalLength = 0;
 	}
 
@@ -34,16 +49,7 @@ export abstract class AbstractMessageBuffer implements RAL.MessageBuffer {
 
 	public append(chunk: Uint8Array | string) {
 		const toAppend = typeof chunk === 'string' ? this.fromString(chunk, this._encoding) : chunk;
-		const last = this._chunks.length - 1;
-		if (last >= 0 && toAppend.byteLength < SmallChunkSize) {
-			const tail = this._chunks[last];
-			const merged = this.allocNative(tail.byteLength + toAppend.byteLength);
-			merged.set(tail, 0);
-			merged.set(toAppend, tail.byteLength);
-			this._chunks[last] = merged;
-		} else {
-			this._chunks.push(toAppend);
-		}
+		this._chunks.push(toAppend);
 		this._totalLength += toAppend.byteLength;
 	}
 
@@ -52,9 +58,10 @@ export abstract class AbstractMessageBuffer implements RAL.MessageBuffer {
 			return undefined;
 		}
 		let state = 0;
-		let chunkIndex = 0;
+		let chunkIndex = this._head;
 		let offset = 0;
-		let chunkBytesRead: number = 0;
+		/** Number of bytes from the queue head up to and including the terminating LF. */
+		let headerByteCount = 0;
 		row: while (chunkIndex < this._chunks.length) {
 			const chunk = this._chunks[chunkIndex];
 			offset = 0;
@@ -81,6 +88,7 @@ export abstract class AbstractMessageBuffer implements RAL.MessageBuffer {
 							case 3:
 								state = 4;
 								offset++;
+								headerByteCount += offset;
 								break row;
 							default:
 								state = 0;
@@ -91,7 +99,7 @@ export abstract class AbstractMessageBuffer implements RAL.MessageBuffer {
 				}
 				offset++;
 			}
-			chunkBytesRead += chunk.byteLength;
+			headerByteCount += chunk.byteLength;
 			chunkIndex++;
 		}
 		if (state !== 4) {
@@ -100,7 +108,7 @@ export abstract class AbstractMessageBuffer implements RAL.MessageBuffer {
 
 		// The buffer contains the two CRLF at the end. So we will
 		// have two empty lines after the split at the end as well.
-		const buffer = this._read(chunkBytesRead + offset);
+		const buffer = this._read(headerByteCount);
 		const result: Map<string, string> = new Map();
 		const headers = this.toString(buffer, 'ascii').split(CRLF);
 		if (headers.length < 2) {
@@ -141,45 +149,63 @@ export abstract class AbstractMessageBuffer implements RAL.MessageBuffer {
 			throw new Error(`Cannot read so many bytes!`);
 		}
 
-		if (this._chunks[0].byteLength === byteCount) {
+		// All consumed prefixes are compacted away at the end of every read,
+		// so the queue head is always the first unconsumed chunk on entry.
+		const first = this._chunks[this._head];
+
+		if (first.byteLength === byteCount) {
 			// super fast path, precisely first chunk must be returned
-			const chunk = this._chunks[0];
-			this._chunks.shift();
+			const chunk = first;
+			this._head++;
 			this._totalLength -= byteCount;
+			this.compact();
 			return this.asNative(chunk);
 		}
 
-		if (this._chunks[0].byteLength > byteCount) {
+		if (first.byteLength > byteCount) {
 			// fast path, the reading is entirely within the first chunk
-			const chunk = this._chunks[0];
+			const chunk = first;
 			const result: Uint8Array = this.asNative(chunk, byteCount);
-			this._chunks[0] = chunk.slice(byteCount);
+			this._chunks[this._head] = chunk.slice(byteCount);
 			this._totalLength -= byteCount;
 			return result;
 		}
 
 		const result = this.allocNative(byteCount);
 		let resultOffset = 0;
-		const chunkIndex = 0;
-		while (byteCount > 0) {
-			const chunk = this._chunks[chunkIndex];
-			if (chunk.byteLength > byteCount) {
+		let remaining = byteCount;
+		while (remaining > 0) {
+			const chunk = this._chunks[this._head];
+			if (chunk.byteLength > remaining) {
 				// this chunk will survive
-				const chunkPart = chunk.slice(0, byteCount);
+				const chunkPart = chunk.slice(0, remaining);
 				result.set(chunkPart, resultOffset);
-				resultOffset += byteCount;
-				this._chunks[chunkIndex] = chunk.slice(byteCount);
-				this._totalLength -= byteCount;
-				byteCount -= byteCount;
+				resultOffset += remaining;
+				this._chunks[this._head] = chunk.slice(remaining);
+				this._totalLength -= remaining;
+				remaining = 0;
 			} else {
 				// this chunk will be entirely read
 				result.set(chunk, resultOffset);
 				resultOffset += chunk.byteLength;
-				this._chunks.shift();
+				this._head++;
 				this._totalLength -= chunk.byteLength;
-				byteCount -= chunk.byteLength;
+				remaining -= chunk.byteLength;
 			}
 		}
+		this.compact();
 		return result;
+	}
+
+	/**
+	 * Drops the fully consumed prefix of the chunk queue. Called once per
+	 * read so that the array does not retain consumed chunks and traversal
+	 * stays bounded by the number of chunks not yet read.
+	 */
+	private compact(): void {
+		if (this._head > 0) {
+			this._chunks.splice(0, this._head);
+			this._head = 0;
+		}
 	}
 }

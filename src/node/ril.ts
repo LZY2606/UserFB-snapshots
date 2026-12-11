@@ -162,7 +162,17 @@ const _ril: RIL = Object.freeze<RIL>({
 	timer: Object.freeze({
 		setTimeout(callback: (...args: any[]) => void, ms: number, ...args: any[]): Disposable {
 			const handle = setTimeout(callback, ms, ...args);
-			return { dispose: () => clearTimeout(handle)};
+			// Expose refresh so the message reader can slide the partial
+			// message debounce on every incoming chunk without allocating and
+			// tearing down a fresh timer on each chunk. Runtimes whose timer
+			// handle has no refresh simply omit it and the reader re-arms.
+			const timer: Disposable & { refresh?: () => void } = {
+				dispose: () => clearTimeout(handle)
+			};
+			if (typeof handle.refresh === 'function') {
+				timer.refresh = () => handle.refresh();
+			}
+			return timer;
 		},
 		setImmediate(callback: (...args: any[]) => void, ...args: any[]): Disposable {
 			const handle = setImmediate(callback, ...args);
