@@ -1,0 +1,15 @@
+== voice_clock_ref.mp4
+codec_name=aac
+profile=LC
+sample_rate=44100
+channels=1
+== voice_url.mp4
+codec_name=aac
+profile=LC
+sample_rate=44100
+channels=1
+== surround_pce.mp4
+codec_name=aac
+profile=LC
+sample_rate=48000
+channels=6
