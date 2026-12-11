@@ -1,0 +1,17 @@
+[package]
+name = "cfi-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+gimli = { path = "../..", default-features = false, features = ["read", "std"] }
+
+# Same settings as the service build: arithmetic overflow is a bug, and a
+# panic takes the whole worker down.
+[profile.release]
+overflow-checks = true
+debug-assertions = true
+panic = "abort"
+
+[workspace]
