@@ -10,17 +10,16 @@
    permit persons to whom the Software is furnished to do so, subject to
    the following conditions:
 
-   The above copyright notice and this permission notice shall be
-   included in all copies or substantial portions of the Software.
+   The above copyright notice and this permission notice shall be included in
+   all copies or substantial portions of the Software.
 
    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
    EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-   NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
-   BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
-   ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
-   CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-   SOFTWARE.
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+   IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+   CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+   TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 */
 
 /*
@@ -46,6 +45,26 @@ int main() {
 */
 
 /*
+  2026-12-12 (0.2.8-adaptive):
+
+    * The table now follows the live population.  kh_put() keeps the old
+      grow-on-occupancy policy, but additionally compacts and shrinks the
+      bucket array when the number of live entries has collapsed far below
+      the bucket count (e.g. after a login storm whose sessions all expire).
+      Previously a table that had grown to over a million buckets kept all
+      of its keys/values/flags arrays forever, so both resident memory and
+      the cost of every full-table expiry scan stayed at the peak level.
+    * kh_resize() rebuilds into fresh arrays with a straightforward
+      rehash of live entries; allocation failure leaves the table untouched.
+    * kh_clear() now releases the backing arrays and returns the table to
+      its freshly initialized state (observable contents are unchanged).
+    * kh_del() still only marks a bucket deleted: iterator indices and the
+      classic "for (k = kh_begin(h); k != kh_end(h); ++k) if (kh_exist...)
+      kh_del(...)" traversal-and-delete idiom keep working exactly as before.
+    * The load-factor bound is 0.80 (was 0.77): still well below the point
+      where quadratic probing gets long, but a peak population no longer
+      triggers a redundant final doubling just above 0.77*B.
+
   2013-05-02 (0.2.8):
 
 	* Use quadratic probing. When the capacity is power of 2, stepping function
@@ -57,7 +76,7 @@ int main() {
 	  the second hash function is closely tied to the first hash function,
 	  which reduce the effectiveness of double hashing.
 
-	Reference: http://research.cs.vt.edu/AVresearch/hashing/quadratic.php
+	  Reference: http://research.cs.vt.edu/AVresearch/hashing/quadratic.php
 
   2011-12-29 (0.2.7):
 
@@ -189,7 +208,25 @@ typedef khint_t khiter_t;
 #define kfree(P) free(P)
 #endif
 
-static const double __ac_HASH_UPPER = 0.77;
+/* Target load factor for the power-of-two bucket array.  0.80 keeps the
+ * quadratic-probing chains short while avoiding the extra near-full doubling
+ * that 0.77 forces for a peak population just above 0.77*B (the login storm
+ * in the gateway workload otherwise lands in a table twice as large as the
+ * peak actually needs). */
+static const double __ac_HASH_UPPER = 0.80;
+
+/* Smallest power-of-two bucket count that can hold @size live entries under
+ * the configured __ac_HASH_UPPER load-factor bound.  The bound is computed with
+ * the same expression as kh_resize()'s "requested capacity is too small"
+ * test, and the loop advances while the bound is not strictly greater than
+ * @size, so the returned count always passes that test. */
+static kh_inline khint_t __ac_buckets_for_size(khint_t size)
+{
+	khint_t b = 4;
+	while (b < (khint_t)1u << 30 && (khint_t)(b * __ac_HASH_UPPER + 0.5) <= size)
+		b <<= 1;
+	return b;
+}
 
 #define __KHASH_TYPE(name, khkey_t, khval_t) \
 	typedef struct kh_##name##_s { \
@@ -222,9 +259,11 @@ static const double __ac_HASH_UPPER = 0.77;
 	}																	\
 	SCOPE void kh_clear_##name(kh_##name##_t *h)						\
 	{																	\
-		if (h && h->flags) {											\
-			memset(h->flags, 0xaa, __ac_fsize(h->n_buckets) * sizeof(khint32_t)); \
-			h->size = h->n_occupied = 0;								\
+		if (h) {														\
+			kfree((void *)h->keys); kfree(h->flags);					\
+			kfree((void *)h->vals);										\
+			h->keys = 0; h->flags = 0; h->vals = 0;						\
+			h->n_buckets = h->size = h->n_occupied = h->upper_bound = 0; \
 		}																\
 	}																	\
 	SCOPE khint_t kh_get_##name(const kh_##name##_t *h, khkey_t key) 	\
@@ -242,77 +281,84 @@ static const double __ac_HASH_UPPER = 0.77;
 		} else return 0;												\
 	}																	\
 	SCOPE int kh_resize_##name(kh_##name##_t *h, khint_t new_n_buckets) \
-	{ /* This function uses 0.25*n_buckets bytes of working space instead of [sizeof(key_t+val_t)+.25]*n_buckets. */ \
-		khint32_t *new_flags = 0;										\
-		khint_t j = 1;													\
-		{																\
-			kroundup32(new_n_buckets); 									\
-			if (new_n_buckets < 4) new_n_buckets = 4;					\
-			if (h->size >= (khint_t)(new_n_buckets * __ac_HASH_UPPER + 0.5)) j = 0;	/* requested size is too small */ \
-			else { /* hash table size to be changed (shrink or expand); rehash */ \
-				new_flags = (khint32_t*)kmalloc(__ac_fsize(new_n_buckets) * sizeof(khint32_t));	\
-				if (!new_flags) return -1;								\
-				memset(new_flags, 0xaa, __ac_fsize(new_n_buckets) * sizeof(khint32_t)); \
-				if (h->n_buckets < new_n_buckets) {	/* expand */		\
-					khkey_t *new_keys = (khkey_t*)krealloc((void *)h->keys, new_n_buckets * sizeof(khkey_t)); \
-					if (!new_keys) { kfree(new_flags); return -1; }		\
-					h->keys = new_keys;									\
-					if (kh_is_map) {									\
-						khval_t *new_vals = (khval_t*)krealloc((void *)h->vals, new_n_buckets * sizeof(khval_t)); \
-						if (!new_vals) { kfree(new_flags); return -1; }	\
-						h->vals = new_vals;								\
-					}													\
-				} /* otherwise shrink */								\
+	{ /* Rebuild into fresh arrays and rehash the live entries.  New storage \
+	   * is fully allocated before the old table is released, so an allocation \
+	   * failure returns -1 with h unchanged.  The "requested size too small" \
+	   * rule (and its return 0) matches the historical implementation. */	\
+		khint32_t *new_flags;											\
+		khkey_t *new_keys;												\
+		khval_t *new_vals = 0;											\
+		khint_t j, mask, step;											\
+		kroundup32(new_n_buckets); 										\
+		if (new_n_buckets < 4) new_n_buckets = 4;						\
+		if (h->size >= (khint_t)(new_n_buckets * __ac_HASH_UPPER + 0.5)) \
+			return 0; /* requested capacity is too small for the live entries */ \
+		new_flags = (khint32_t*)kmalloc(__ac_fsize(new_n_buckets) * sizeof(khint32_t)); \
+		if (!new_flags) return -1;										\
+		memset(new_flags, 0xaa, __ac_fsize(new_n_buckets) * sizeof(khint32_t)); \
+		new_keys = (khkey_t*)kmalloc(new_n_buckets * sizeof(khkey_t));	\
+		if (!new_keys) { kfree(new_flags); return -1; }					\
+		if (kh_is_map) {												\
+			new_vals = (khval_t*)kmalloc(new_n_buckets * sizeof(khval_t)); \
+			if (!new_vals) { kfree(new_flags); kfree(new_keys); return -1; } \
+		}																\
+		mask = new_n_buckets - 1;										\
+		for (j = 0; j != h->n_buckets; ++j) {							\
+			if (__ac_iseither(h->flags, j) == 0) { /* live entry */	\
+				khkey_t key = h->keys[j];								\
+				khint_t i = __hash_func(key) & mask;					\
+				step = 0;												\
+				while (!__ac_isempty(new_flags, i))						\
+					i = (i + (++step)) & mask;							\
+				__ac_set_isempty_false(new_flags, i);					\
+				new_keys[i] = key;										\
+				if (kh_is_map) new_vals[i] = h->vals[j];				\
 			}															\
 		}																\
-		if (j) { /* rehashing is needed */								\
-			for (j = 0; j != h->n_buckets; ++j) {						\
-				if (__ac_iseither(h->flags, j) == 0) {					\
-					khkey_t key = h->keys[j];							\
-					khval_t val;										\
-					khint_t new_mask;									\
-					new_mask = new_n_buckets - 1; 						\
-					if (kh_is_map) val = h->vals[j];					\
-					__ac_set_isdel_true(h->flags, j);					\
-					while (1) { /* kick-out process; sort of like in Cuckoo hashing */ \
-						khint_t k, i, step = 0; \
-						k = __hash_func(key);							\
-						i = k & new_mask;								\
-						while (!__ac_isempty(new_flags, i)) i = (i + (++step)) & new_mask; \
-						__ac_set_isempty_false(new_flags, i);			\
-						if (i < h->n_buckets && __ac_iseither(h->flags, i) == 0) { /* kick out the existing element */ \
-							{ khkey_t tmp = h->keys[i]; h->keys[i] = key; key = tmp; } \
-							if (kh_is_map) { khval_t tmp = h->vals[i]; h->vals[i] = val; val = tmp; } \
-							__ac_set_isdel_true(h->flags, i); /* mark it as deleted in the old hash table */ \
-						} else { /* write the element and jump out of the loop */ \
-							h->keys[i] = key;							\
-							if (kh_is_map) h->vals[i] = val;			\
-							break;										\
-						}												\
-					}													\
-				}														\
-			}															\
-			if (h->n_buckets > new_n_buckets) { /* shrink the hash table */ \
-				h->keys = (khkey_t*)krealloc((void *)h->keys, new_n_buckets * sizeof(khkey_t)); \
-				if (kh_is_map) h->vals = (khval_t*)krealloc((void *)h->vals, new_n_buckets * sizeof(khval_t)); \
-			}															\
-			kfree(h->flags); /* free the working space */				\
-			h->flags = new_flags;										\
-			h->n_buckets = new_n_buckets;								\
-			h->n_occupied = h->size;									\
-			h->upper_bound = (khint_t)(h->n_buckets * __ac_HASH_UPPER + 0.5); \
-		}																\
+		kfree(h->flags);												\
+		kfree((void *)h->keys);										\
+		if (kh_is_map) kfree((void *)h->vals);							\
+		h->flags = new_flags;											\
+		h->keys = new_keys;												\
+		h->vals = new_vals;												\
+		h->n_buckets = new_n_buckets;									\
+		h->n_occupied = h->size;										\
+		h->upper_bound = (khint_t)(new_n_buckets * __ac_HASH_UPPER + 0.5); \
 		return 0;														\
 	}																	\
 	SCOPE khint_t kh_put_##name(kh_##name##_t *h, khkey_t key, int *ret) \
 	{																	\
 		khint_t x;														\
-		if (h->n_occupied >= h->upper_bound) { /* update the hash table */ \
-			if (h->n_buckets > (h->size<<1)) {							\
-				if (kh_resize_##name(h, h->n_buckets - 1) < 0) { /* clear "deleted" elements */ \
-					*ret = -1; return h->n_buckets;						\
-				}														\
-			} else if (kh_resize_##name(h, h->n_buckets + 1) < 0) { /* expand the hash table */ \
+		if (h->n_buckets == 0) {										\
+			if (kh_resize_##name(h, 4) < 0) {							\
+				*ret = -1; return h->n_buckets;							\
+			}															\
+		} else {														\
+			khint_t want = 0;											\
+			if (h->n_occupied >= h->upper_bound) {						\
+				/* Occupied slots (live entries plus tombstones) hit the \
+				 * load bound.  If the live population is far below the \
+				 * capacity, compact and shrink to fit instead of doubling. */ \
+				if (h->n_buckets > (h->size << 1))						\
+					want = __ac_buckets_for_size(h->size);				\
+				else													\
+					want = h->n_buckets + 1; /* expand; rounds up 2x */	\
+			} else if (h->n_buckets > (h->size << 2)) {					\
+				/* The live population has collapsed relative to the	\
+				 * bucket array (a peak storm expired): release the	\
+				 * excess capacity on this put, where no traversal is	\
+				 * active.  The 4x hysteresis sits well above the ~2.5x	\
+				 * ratio the grow/compact path settles at, so the table	\
+				 * cannot oscillate between shrink and grow; it also keeps \
+				 * the K+V=16 byte table under the 96 B/live-entry budget \
+				 * (16.25 stored bytes per bucket * 4 / 1 < 96).  Only an \
+				 * actual shrink is requested: when the fitted target equals \
+				 * the current minimum table the tombstones are left for the \
+				 * ordinary probe/reuse path. */							\
+				khint_t fit = __ac_buckets_for_size(h->size);			\
+				if (fit < h->n_buckets) want = fit;						\
+			}															\
+			if (want != 0 && kh_resize_##name(h, want) < 0) {			\
 				*ret = -1; return h->n_buckets;							\
 			}															\
 		}																\
@@ -348,7 +394,10 @@ static const double __ac_HASH_UPPER = 0.77;
 	}																	\
 	SCOPE void kh_del_##name(kh_##name##_t *h, khint_t x)				\
 	{																	\
-		if (x != h->n_buckets && !__ac_iseither(h->flags, x)) {			\
+		/* x is normally a live iterator from kh_get/kh_put or a traversal \
+		 * index; the range check also makes a stale iterator (one held   \
+		 * across a resizing put/clear) a safe no-op instead of an OOB. */ \
+		if (x < h->n_buckets && !__ac_iseither(h->flags, x)) {			\
 			__ac_set_isdel_true(h->flags, x);							\
 			--h->size;													\
 		}																\
@@ -446,9 +495,12 @@ static kh_inline khint_t __ac_Wang_hash(khint_t key)
 #define kh_destroy(name, h) kh_destroy_##name(h)
 
 /*! @function
-  @abstract     Reset a hash table without deallocating memory.
+  @abstract     Reset a hash table and release its backing arrays.
   @param  name  Name of the hash table [symbol]
   @param  h     Pointer to the hash table [khash_t(name)*]
+  @discussion   The table becomes equivalent to a freshly kh_init()'d one
+                (kh_size()/kh_n_buckets() are 0); the next kh_put() allocates
+                new storage.  All live entries are discarded.
  */
 #define kh_clear(name, h) kh_clear_##name(h)
 
