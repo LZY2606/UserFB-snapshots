@@ -1,0 +1,302 @@
+[
+ {
+  "file": "report-01.mp3",
+  "frames": [
+   {
+    "id": "APIC",
+    "kind": "picture",
+    "mime": "image/jpeg",
+    "ptype": 3,
+    "desc": "cover0",
+    "sha256": "c54e8db74db7d4ce6f5753e6f6195b5275367977e6f440e757a7f792cdf6dde7",
+    "len": 1200000
+   },
+   {
+    "id": "TALB",
+    "kind": "text",
+    "text": "Album – xxxxxxxxxxxxxxxxx"
+   },
+   {
+    "id": "TIT2",
+    "kind": "text",
+    "text": "p Título 276"
+   },
+   {
+    "id": "TPE1",
+    "kind": "text",
+    "text": "Ärtist p53"
+   }
+  ]
+ },
+ {
+  "file": "report-02.mp3",
+  "frames": [
+   {
+    "id": "TALB",
+    "kind": "text",
+    "text": "Album – xxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   {
+    "id": "TCON",
+    "kind": "text",
+    "text": "Rock"
+   },
+   {
+    "id": "TIT2",
+    "kind": "text",
+    "text": "p Título 14"
+   },
+   {
+    "id": "TPE1",
+    "kind": "text",
+    "text": "Ärtist p42"
+   }
+  ]
+ },
+ {
+  "file": "report-03.mp3",
+  "error": "io.ErrUnexpectedEOF"
+ },
+ {
+  "file": "report-04.mp3",
+  "error": "io.ErrUnexpectedEOF"
+ },
+ {
+  "file": "report-05.mp3",
+  "error": "id3v2.ErrInvalidSizeFormat"
+ },
+ {
+  "file": "report-06.mp3",
+  "frames": [
+   {
+    "id": "APIC",
+    "kind": "picture",
+    "mime": "image/jpeg",
+    "ptype": 3,
+    "desc": "c",
+    "sha256": "db460e1a462ad95010c06de9e12e16007e3fbf3e1eae052fef2324cef77a4439",
+    "len": 20000
+   },
+   {
+    "id": "PRIV",
+    "kind": "unknown",
+    "sha256": "d0afc4237b8127d78d32bc1012fb29473abdf36c5f7b9173db8b806016e444a9",
+    "len": 164
+   },
+   {
+    "id": "TALB",
+    "kind": "text",
+    "text": "Album – xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   {
+    "id": "TIT2",
+    "kind": "text",
+    "text": "p Título 863"
+   },
+   {
+    "id": "TPE1",
+    "kind": "text",
+    "text": "Ärtist p90"
+   }
+  ]
+ },
+ {
+  "file": "report-07.mp3",
+  "frames": [
+   {
+    "id": "APIC",
+    "kind": "picture",
+    "mime": "image/jpeg",
+    "ptype": 3,
+    "desc": "tu",
+    "sha256": "52458da4a4bc927471cbda7417ddb9ac3375ce4a63455bf77654be06e3e8b5f2",
+    "len": 3000
+   },
+   {
+    "id": "TALB",
+    "kind": "text",
+    "text": "Album – xxxxxxxxx"
+   },
+   {
+    "id": "TIT2",
+    "kind": "text",
+    "text": "p Título 824"
+   },
+   {
+    "id": "TPE1",
+    "kind": "text",
+    "text": "Ärtist p41"
+   }
+  ]
+ },
+ {
+  "file": "report-08.mp3",
+  "frames": [
+   {
+    "id": "TALB",
+    "kind": "text",
+    "text": "Album – xxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   {
+    "id": "TCOM",
+    "kind": "text",
+    "text": "Komponist"
+   },
+   {
+    "id": "TIT2",
+    "kind": "text",
+    "text": "p Título 746"
+   },
+   {
+    "id": "TPE1",
+    "kind": "text",
+    "text": "Ärtist p2"
+   }
+  ]
+ },
+ {
+  "file": "report-09.mp3",
+  "frames": [
+   {
+    "id": "APIC",
+    "kind": "picture",
+    "mime": "image/jpeg",
+    "ptype": 3,
+    "desc": "c",
+    "sha256": "866e9bbf3a55295ab734e2cff292753bda939d575357c129efff5afe44a02db5",
+    "len": 300
+   },
+   {
+    "id": "TALB",
+    "kind": "text",
+    "text": "Album – xxxxxxxxxxxxxxxxxxxxx"
+   },
+   {
+    "id": "TIT2",
+    "kind": "text",
+    "text": "p Título 818"
+   },
+   {
+    "id": "TPE1",
+    "kind": "text",
+    "text": "Ärtist p32"
+   }
+  ]
+ },
+ {
+  "file": "report-10.mp3",
+  "frames": [
+   {
+    "id": "APIC",
+    "kind": "picture",
+    "mime": "image/jpeg",
+    "ptype": 3,
+    "desc": "e",
+    "sha256": "f0b23940541e57e7fe0539d135d5e7669c5975beccafeff2f58459b673f46288",
+    "len": 1000
+   },
+   {
+    "id": "TALB",
+    "kind": "text",
+    "text": "Album – xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   {
+    "id": "TIT2",
+    "kind": "text",
+    "text": "p Título 966"
+   },
+   {
+    "id": "TPE1",
+    "kind": "text",
+    "text": "Ärtist p48"
+   }
+  ]
+ },
+ {
+  "file": "report-11.mp3",
+  "frames": [
+   {
+    "id": "APIC",
+    "kind": "picture",
+    "mime": "image/jpeg",
+    "ptype": 3,
+    "desc": "u",
+    "sha256": "3a8a6b25290788c806b31dcf38e2bb035a45327f3a78c5b741ea39e5042082f0",
+    "len": 5000
+   },
+   {
+    "id": "TALB",
+    "kind": "text",
+    "text": "Album – xxxxxxxxxxxxxxxxxxxxxxx"
+   },
+   {
+    "id": "TIT2",
+    "kind": "text",
+    "text": "p Título 164"
+   },
+   {
+    "id": "TPE1",
+    "kind": "text",
+    "text": "Ärtist p79"
+   }
+  ]
+ },
+ {
+  "file": "report-12.mp3",
+  "error": "io.ErrUnexpectedEOF"
+ },
+ {
+  "file": "report-13.mp3",
+  "frames": [
+   {
+    "id": "APIC",
+    "kind": "picture",
+    "mime": "image/jpeg",
+    "ptype": 3,
+    "desc": "a",
+    "sha256": "525230ce534dfb95783b0cd53184b6cd1aeeabee90052e6cfaf9998430ef7b08",
+    "len": 200
+   },
+   {
+    "id": "TALB",
+    "kind": "text",
+    "text": "Album – xxx"
+   },
+   {
+    "id": "TIT2",
+    "kind": "text",
+    "text": "p Título 440"
+   },
+   {
+    "id": "TPE1",
+    "kind": "text",
+    "text": "Ärtist p8"
+   },
+   {
+    "id": "TRCK",
+    "kind": "text",
+    "text": "3/12"
+   }
+  ]
+ },
+ {
+  "file": "report-14.mp3",
+  "frames": [
+   {
+    "id": "TALB",
+    "kind": "text",
+    "text": "Album – xxxx"
+   },
+   {
+    "id": "TIT2",
+    "kind": "text",
+    "text": "p Título 145"
+   },
+   {
+    "id": "TPE1",
+    "kind": "text",
+    "text": "Ärtist p8"
+   }
+  ]
+ }
+]
