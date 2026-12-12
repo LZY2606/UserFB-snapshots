@@ -1,5 +1,18 @@
 # Release
 
+## Unreleased
+
+- Fix rolling `Skew`/`Kurtosis` drifting away from the value computed on the current
+  window. The central-moment removal recurrences now follow the correct Welford/Pebay
+  down-weighting formulas (the previous `m3`/`m4` revert terms were wrong).
+- Missing observations (`NaN`) are tracked explicitly instead of poisoning the moment
+  accumulators. Outputs are `NaN` while a missing value is present and become finite again
+  as soon as it leaves the window or is reverted. This also removes the O(window) rebuild
+  that made every update on a stream with occasional dropouts cost a full window replay.
+- Reverting a batch containing missing values now restores correct skew/kurtosis instead
+  of leaving the statistic permanently `NaN`; one/two/three-point results follow their
+  exact identities. Reverting an empty statistic still returns an error.
+
 ## 0.1.1 2023-02-06
 - Fix iconsistent initialisation of `quantile::Quantile` estimates
 

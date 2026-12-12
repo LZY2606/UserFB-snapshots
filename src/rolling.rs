@@ -71,17 +71,9 @@ where
                 Err(err) => panic!("{}", err),
             };
             self.window.pop_front();
-            self.window.push_back(x);
-        } else {
-            self.window.push_back(x);
         }
+        self.window.push_back(x);
         self.to_roll.update(x);
-        if self.to_roll.needs_rebuild() {
-            self.to_roll.clear();
-            for &v in self.window.iter() {
-                self.to_roll.update(v);
-            }
-        }
     }
 
     fn get(&self) -> F {
