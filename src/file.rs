@@ -116,13 +116,30 @@ impl FileEntry {
 
 impl<'a, R: Read + Seek> Read for FileReader<'a, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        debug_assert!(self.offset <= self.size);
+        if self.offset > self.size {
+            invalid_data!(
+                "File reader offset {} is past declared size {}",
+                self.offset,
+                self.size
+            );
+        }
         let bytes_remaining = self.size - self.offset;
         let max_bytes = bytes_remaining.min(buf.len() as u64) as usize;
         if max_bytes == 0 {
             return Ok(0);
         }
         let bytes_read = self.reader.read(&mut buf[..max_bytes])?;
+        if bytes_read == 0 && self.offset < self.size {
+            // The folder's decompressed stream ended before this file's
+            // declared range was fully delivered: the cabinet is truncated or
+            // its metadata is inconsistent.  Never report this as a clean EOF.
+            invalid_data!(
+                "File data is truncated: declared {} bytes but only {} \
+                 byte(s) were delivered",
+                self.size,
+                self.offset
+            );
+        }
         self.offset += bytes_read as u64;
         Ok(bytes_read)
     }

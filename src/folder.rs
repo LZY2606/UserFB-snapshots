@@ -6,6 +6,7 @@ use byteorder::{LittleEndian, ReadBytesExt};
 
 use crate::cabinet::{Cabinet, ReadSeek};
 use crate::checksum::Checksum;
+use crate::consts;
 use crate::ctype::{CompressionType, Decompressor};
 use crate::file::{FileEntries, FileEntry};
 
@@ -26,7 +27,7 @@ pub struct FolderEntry {
 }
 
 #[derive(Debug, Clone)]
-struct DataBlockEntry {
+pub(crate) struct DataBlockEntry {
     checksum: u32,
     compressed_size: u16,
     uncompressed_size: u16,
@@ -35,16 +36,22 @@ struct DataBlockEntry {
     cumulative_size: u64,
 }
 
+/// The parsed, validated layout of a folder's sequence of data blocks.
+pub(crate) struct FolderPlan {
+    pub(crate) blocks: Vec<DataBlockEntry>,
+    pub(crate) total_uncompressed_size: u64,
+}
+
 /// A reader for reading decompressed data from a cabinet folder.
 pub struct FolderReader<'a, R> {
     reader: &'a Cabinet<dyn ReadSeek + 'a>,
     num_data_blocks: usize,
-    data_reserve_size: u8,
     decompressor: Decompressor,
-    /// The data blocks we've read so far.
-    /// This always has len() <= num_data_blocks and grows once we encounter
-    /// a new block in load_block().
+    /// The data blocks for this folder, with their headers already parsed and
+    /// validated.  This always has `len() == num_data_blocks`.
     data_blocks: Vec<DataBlockEntry>,
+    /// Total decompressed length of the folder's data blocks.
+    total_uncompressed_size: u64,
     current_block_index: usize,
     current_block_data: Vec<u8>,
     current_offset_within_block: usize,
@@ -93,25 +100,24 @@ impl<'a, R: Read + Seek> FolderReader<'a, R> {
         reader: &'a Cabinet<dyn ReadSeek + 'a>,
         entry: &FolderEntry,
         data_reserve_size: u8,
+        cabinet_len: u64,
     ) -> io::Result<FolderReader<'a, R>> {
+        let plan = parse_folder_plan(
+            &reader.inner,
+            entry,
+            data_reserve_size as usize,
+            cabinet_len,
+        )?;
+        validate_file_ranges(entry, &plan)?;
+
         let num_data_blocks = entry.num_data_blocks as usize;
-        let mut data_blocks = Vec::with_capacity(num_data_blocks);
-
-        let r = &mut &reader.inner;
-        r.seek(SeekFrom::Start(entry.first_data_block_offset as u64))?;
-        if num_data_blocks != 0 {
-            let first_block =
-                parse_block_entry(*r, 0, data_reserve_size as usize)?;
-            data_blocks.push(first_block);
-        }
-
         let decompressor = entry.compression_type.into_decompressor()?;
         let mut folder_reader = FolderReader {
             reader,
             num_data_blocks,
-            data_reserve_size,
             decompressor,
-            data_blocks,
+            data_blocks: plan.blocks,
+            total_uncompressed_size: plan.total_uncompressed_size,
             current_block_index: 0,
             current_block_data: Vec::new(),
             current_offset_within_block: 0,
@@ -130,6 +136,14 @@ impl<'a, R: Read + Seek> FolderReader<'a, R> {
         &mut self,
         new_offset: u64,
     ) -> io::Result<()> {
+        if new_offset > self.total_uncompressed_size {
+            invalid_data!(
+                "Seek offset {} is outside the folder's {} bytes of \
+                 uncompressed data",
+                new_offset,
+                self.total_uncompressed_size
+            );
+        }
         if new_offset < self.current_block_start() {
             self.rewind()?;
         }
@@ -144,9 +158,26 @@ impl<'a, R: Read + Seek> FolderReader<'a, R> {
                 self.load_block()?;
             }
         }
-        debug_assert!(new_offset >= self.current_block_start());
-        self.current_offset_within_block =
-            (new_offset - self.current_block_start()) as usize;
+        let block_start = self.current_block_start();
+        if new_offset < block_start {
+            invalid_data!(
+                "Internal error: offset {} is before the start of block {}",
+                new_offset,
+                self.current_block_index
+            );
+        }
+        let within_block = new_offset - block_start;
+        if within_block > self.current_block_data.len() as u64 {
+            invalid_data!(
+                "Offset {} lands at byte {} of data block {}, which only \
+                 has {} decompressed bytes",
+                new_offset,
+                within_block,
+                self.current_block_index,
+                self.current_block_data.len()
+            );
+        }
+        self.current_offset_within_block = within_block as usize;
         self.current_offset_within_folder = new_offset;
         Ok(())
     }
@@ -175,30 +206,10 @@ impl<'a, R: Read + Seek> FolderReader<'a, R> {
             self.current_block_data = Vec::new();
             return Ok(());
         }
-        debug_assert!(self.current_block_index <= self.data_blocks.len());
-        let block = if self.current_block_index == self.data_blocks.len() {
-            let previous_block = self.data_blocks.last().unwrap();
-            let reader = &mut &self.reader.inner;
-            reader.seek(SeekFrom::Start(
-                previous_block.data_offset
-                    + previous_block.compressed_size as u64,
-            ))?;
-            let block = parse_block_entry(
-                reader,
-                previous_block.cumulative_size,
-                self.data_reserve_size as usize,
-            )?;
-            self.data_blocks.push(block);
-            &self.data_blocks[self.current_block_index]
-        } else {
-            let block = &self.data_blocks[self.current_block_index];
-            let reader = &mut &self.reader.inner;
-            reader.seek(SeekFrom::Start(block.data_offset))?;
-            block
-        };
-
-        let mut compressed_data = vec![0u8; block.compressed_size as usize];
+        let block = &self.data_blocks[self.current_block_index];
         let reader = &mut &self.reader.inner;
+        reader.seek(SeekFrom::Start(block.data_offset))?;
+        let mut compressed_data = vec![0u8; block.compressed_size as usize];
         reader.read_exact(&mut compressed_data)?;
         if block.checksum != 0 {
             let mut checksum = Checksum::new();
@@ -217,34 +228,184 @@ impl<'a, R: Read + Seek> FolderReader<'a, R> {
                 );
             }
         }
-        self.current_block_data = self
+        let decompressed = self
             .decompressor
             .decompress(compressed_data, block.uncompressed_size as usize)?;
+        if decompressed.len() != block.uncompressed_size as usize {
+            invalid_data!(
+                "Data block {} decompressed to {} bytes but its header \
+                 declares {} uncompressed bytes",
+                self.current_block_index,
+                decompressed.len(),
+                block.uncompressed_size
+            );
+        }
+        self.current_block_data = decompressed;
         Ok(())
     }
 }
 
 impl<'a, R: Read + Seek + 'a> Read for FolderReader<'a, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if buf.is_empty() || self.current_block_index >= self.num_data_blocks {
+        if buf.is_empty() {
             return Ok(0);
         }
-        if self.current_offset_within_block == self.current_block_data.len() {
-            self.current_block_index += 1;
-            self.current_offset_within_block = 0;
-            self.load_block()?;
+        loop {
+            if self.current_block_index >= self.num_data_blocks {
+                return Ok(0);
+            }
+            if self.current_offset_within_block
+                >= self.current_block_data.len()
+            {
+                self.current_block_index += 1;
+                self.current_offset_within_block = 0;
+                self.load_block()?;
+                continue;
+            }
+            let offset = self.current_offset_within_block;
+            let block_len = self.current_block_data.len();
+            let max_bytes = buf.len().min(block_len - offset);
+            if max_bytes == 0 {
+                return Ok(0);
+            }
+            // Account the bytes actually delivered against the cabinet-wide
+            // output bound before copying them into the caller's buffer.
+            self.reader.inner.output_budget.reserve(max_bytes as u64)?;
+            buf[..max_bytes].copy_from_slice(
+                &self.current_block_data[offset..offset + max_bytes],
+            );
+            self.current_offset_within_block += max_bytes;
+            self.current_offset_within_folder += max_bytes as u64;
+            return Ok(max_bytes);
         }
-        let max_bytes = buf.len().min(
-            self.current_block_data.len() - self.current_offset_within_block,
-        );
-        buf[..max_bytes].copy_from_slice(
-            &self.current_block_data[self.current_offset_within_block..]
-                [..max_bytes],
-        );
-        self.current_offset_within_block += max_bytes;
-        self.current_offset_within_folder += max_bytes as u64;
-        Ok(max_bytes)
     }
+}
+
+/// Parse and validate the headers of every data block in a folder.
+///
+/// Data blocks for a folder are stored contiguously on disk: block `i`'s
+/// header starts at `first_data_block_offset` (for block 0) or immediately
+/// after the preceding block's data, i.e. at
+/// `previous.data_offset + previous.compressed_size`.
+fn parse_folder_plan<R: ReadSeek>(
+    mut reader: R,
+    entry: &FolderEntry,
+    data_reserve_size: usize,
+    cabinet_len: u64,
+) -> io::Result<FolderPlan> {
+    let num_blocks = entry.num_data_blocks as usize;
+    let mut blocks = Vec::with_capacity(num_blocks);
+    let mut cumulative_size = 0u64;
+    let mut next_header_offset = entry.first_data_block_offset as u64;
+    for index in 0..num_blocks {
+        reader.seek(SeekFrom::Start(next_header_offset))?;
+        let block = parse_block_entry(
+            &mut reader,
+            cumulative_size,
+            data_reserve_size,
+        )?;
+        if block.uncompressed_size as usize
+            > consts::MAX_DATA_BLOCK_UNCOMPRESSED_SIZE
+        {
+            invalid_data!(
+                "Data block {} declares {} uncompressed bytes, which exceeds \
+                 the maximum of {} bytes per block",
+                index,
+                block.uncompressed_size,
+                consts::MAX_DATA_BLOCK_UNCOMPRESSED_SIZE
+            );
+        }
+        if entry.compression_type == CompressionType::None
+            && block.compressed_size != block.uncompressed_size
+        {
+            invalid_data!(
+                "Uncompressed data block {} declares {} compressed bytes \
+                 but {} uncompressed bytes",
+                index,
+                block.compressed_size,
+                block.uncompressed_size
+            );
+        }
+        let data_end = block
+            .data_offset
+            .checked_add(block.compressed_size as u64)
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Data block offset overflow",
+                )
+            })?;
+        if data_end > cabinet_len {
+            invalid_data!(
+                "Data block {} ({} compressed bytes at file offset {}) \
+                 extends past the end of the {}-byte cabinet",
+                index,
+                block.compressed_size,
+                block.data_offset,
+                cabinet_len
+            );
+        }
+        cumulative_size = block.cumulative_size;
+        next_header_offset = data_end;
+        blocks.push(block);
+    }
+    Ok(FolderPlan { blocks, total_uncompressed_size: cumulative_size })
+}
+
+/// Validate that every file entry's declared range lies within its folder's
+/// decompressed data stream and that no two non-empty entries share a range.
+/// Zero-length entries may freely share an offset with each other (or with a
+/// non-empty entry).
+fn validate_file_ranges(
+    entry: &FolderEntry,
+    plan: &FolderPlan,
+) -> io::Result<()> {
+    let total = plan.total_uncompressed_size;
+    for file in &entry.files {
+        let start = file.uncompressed_offset as u64;
+        let size = file.uncompressed_size() as u64;
+        let end = start.checked_add(size).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "File offset/size overflow",
+            )
+        })?;
+        if end > total {
+            invalid_data!(
+                "File {:?} (offset {}, size {}) range [{}, {}) falls \
+                 outside its folder's {} bytes of uncompressed data",
+                file.name(),
+                start,
+                size,
+                start,
+                end,
+                total
+            );
+        }
+    }
+
+    let mut non_empty: Vec<usize> = (0..entry.files.len())
+        .filter(|&i| entry.files[i].uncompressed_size() > 0)
+        .collect();
+    non_empty.sort_by_key(|&i| entry.files[i].uncompressed_offset as u64);
+    for pair in non_empty.windows(2) {
+        let previous = &entry.files[pair[0]];
+        let current = &entry.files[pair[1]];
+        let previous_end = previous.uncompressed_offset as u64
+            + previous.uncompressed_size() as u64;
+        let current_start = current.uncompressed_offset as u64;
+        if current_start < previous_end {
+            invalid_data!(
+                "Files {:?} and {:?} occupy overlapping ranges of the same \
+                 folder's data (ranges ending at {} and starting at {})",
+                previous.name(),
+                current.name(),
+                previous_end,
+                current_start
+            );
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn parse_folder_entry<R: Read>(

@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io::{self, Read, Seek, SeekFrom};
 
 use byteorder::{LittleEndian, ReadBytesExt};
@@ -14,6 +14,47 @@ use crate::string::read_null_terminated_string;
 pub(crate) trait ReadSeek: Read + Seek {}
 impl<R: Read + Seek> ReadSeek for R {}
 
+/// Counts bytes actually delivered to callers and enforces the cabinet-wide
+/// output bound of [`consts::MAX_OUTPUT_SIZE_MULTIPLIER`] times the size of
+/// the cabinet file.  The counter is shared by every reader created from the
+/// same [`Cabinet`], so reading all entries by name (or sequentially) cannot
+/// amplify a small package into an unbounded amount of output.
+#[derive(Debug)]
+pub(crate) struct OutputBudget {
+    cabinet_len: u64,
+    limit: u64,
+    delivered: Cell<u64>,
+}
+
+impl OutputBudget {
+    fn new(cabinet_len: u64) -> OutputBudget {
+        OutputBudget {
+            cabinet_len,
+            limit: cabinet_len
+                .saturating_mul(consts::MAX_OUTPUT_SIZE_MULTIPLIER),
+            delivered: Cell::new(0),
+        }
+    }
+
+    /// Reserves `bytes` more delivered bytes.  Returns an `InvalidData` error
+    /// if doing so would exceed the output bound.
+    pub(crate) fn reserve(&self, bytes: u64) -> io::Result<()> {
+        let total = self.delivered.get().saturating_add(bytes);
+        if total > self.limit {
+            invalid_data!(
+                "Output limit exceeded: extracting this cabinet would deliver \
+                 more than {} bytes ({} times its {} byte file size); \
+                 refusing to read any further data",
+                self.limit,
+                consts::MAX_OUTPUT_SIZE_MULTIPLIER,
+                self.cabinet_len
+            );
+        }
+        self.delivered.set(total);
+        Ok(())
+    }
+}
+
 /// A structure for reading a cabinet file.
 pub struct Cabinet<R: ?Sized> {
     pub(crate) inner: CabinetInner<R>,
@@ -22,7 +63,9 @@ pub struct Cabinet<R: ?Sized> {
 pub(crate) struct CabinetInner<R: ?Sized> {
     cabinet_set_id: u16,
     cabinet_set_index: u16,
-    data_reserve_size: u8,
+    pub(crate) data_reserve_size: u8,
+    pub(crate) input_len: u64,
+    pub(crate) output_budget: OutputBudget,
     reserve_data: Vec<u8>,
     folders: Vec<FolderEntry>,
     files: Vec<FileEntry>,
@@ -32,6 +75,10 @@ pub(crate) struct CabinetInner<R: ?Sized> {
 impl<R: Read + Seek> Cabinet<R> {
     /// Open an existing cabinet file.
     pub fn new(mut reader: R) -> io::Result<Cabinet<R>> {
+        // Remember the actual size of the input stream; this is the denominator
+        // for the output-size bound and for block-layout checks.
+        let input_len = reader.seek(SeekFrom::End(0))?;
+        reader.seek(SeekFrom::Start(0))?;
         let signature = reader.read_u32::<LittleEndian>()?;
         if signature != consts::FILE_SIGNATURE {
             invalid_data!("Not a cabinet file (invalid file signature)");
@@ -119,6 +166,8 @@ impl<R: Read + Seek> Cabinet<R> {
                 cabinet_set_id,
                 cabinet_set_index,
                 data_reserve_size,
+                input_len,
+                output_budget: OutputBudget::new(input_len),
                 reserve_data: header_reserve_data,
                 folders,
                 files,
@@ -206,9 +255,9 @@ impl<R: Read + Seek> Cabinet<R> {
     /// ```
     pub fn all_files<'a>(&'a self) -> AllFiles<'a, R> {
         AllFiles {
-            data_reserve_size: self.inner.data_reserve_size,
-            folder_stack: self.inner.folders.clone(),
             cabinet: self,
+            folders: self.inner.folders.clone(),
+            folder_index: 0,
             files_stack: vec![],
             reader_state: None,
         }
@@ -232,6 +281,7 @@ impl<R: Read + Seek> Cabinet<R> {
             me,
             &self.inner.folders[index],
             self.inner.data_reserve_size,
+            self.inner.input_len,
         )
     }
 }
@@ -317,9 +367,12 @@ mod tests {
     #[test]
     fn read_file_in_folder_with_no_data_blocks() {
         // Same cabinet as `read_uncompressed_cabinet_with_two_files`, but the
-        // folder is patched to claim zero data blocks. Reading `bye.txt`, whose
-        // entry starts at a nonzero offset within that folder, used to seek past
-        // the (empty) list of data blocks and panic with an out-of-bounds index.
+        // folder is patched to claim zero data blocks.  Reading `bye.txt`, whose
+        // entry declares 15 bytes at a nonzero offset within that folder, used
+        // to seek past the (empty) list of data blocks and panic with an
+        // out-of-bounds index (and later silently returned empty content).
+        // Such a package is inconsistent and must now be rejected with a data
+        // error instead of yielding empty or truncated bytes.
         let mut binary = b"MSCF\0\0\0\0\x80\0\0\0\0\0\0\0\
             \x2c\0\0\0\0\0\0\0\x03\x01\x01\0\x02\0\0\0\x34\x12\0\0\
             \x5b\0\0\0\x01\0\0\0\
@@ -331,8 +384,40 @@ mod tests {
         binary[40] = 0;
         let mut cabinet = Cabinet::new(Cursor::new(binary)).unwrap();
 
+        // The by-name path must reject the inconsistent folder.
+        let error = match cabinet.read_file("bye.txt") {
+            Ok(_) => {
+                panic!("folder with no data blocks must not read as empty")
+            }
+            Err(error) => error,
+        };
+        assert!(
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::InvalidData
+                    | std::io::ErrorKind::UnexpectedEof
+            ),
+            "unexpected error kind: {error:?}"
+        );
+
+        // The sequential path must reject the same inconsistency too.
+        let mut all_files = cabinet.all_files();
+        let (_, mut reader) = match all_files.next_file() {
+            Some(pair) => pair,
+            None => panic!("the folder still lists its entries"),
+        };
         let mut data = Vec::new();
-        cabinet.read_file("bye.txt").unwrap().read_to_end(&mut data).unwrap();
+        let error = reader
+            .read_to_end(&mut data)
+            .expect_err("sequential extraction must report the bad folder");
+        assert!(
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::InvalidData
+                    | std::io::ErrorKind::UnexpectedEof
+            ),
+            "unexpected error kind: {error:?}"
+        );
         assert!(data.is_empty());
     }
 
@@ -460,5 +545,17 @@ mod tests {
             file_reader.read_to_end(&mut data).unwrap();
             assert_eq!(data, b"Snowman!\n");
         }
+    }
+
+    #[test]
+    fn output_budget_allows_up_to_multiplier_and_rejects_beyond() {
+        let budget = super::OutputBudget::new(10); // limit = 10 * 1024
+        budget.reserve(10_240).unwrap();
+        let error = budget.reserve(1).unwrap_err();
+        assert!(matches!(error.kind(), std::io::ErrorKind::InvalidData));
+
+        let budget = super::OutputBudget::new(0); // a zero-length "cabinet" has no allowance
+        let error = budget.reserve(1).unwrap_err();
+        assert!(matches!(error.kind(), std::io::ErrorKind::InvalidData));
     }
 }

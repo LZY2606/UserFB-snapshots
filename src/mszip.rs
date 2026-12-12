@@ -100,7 +100,16 @@ impl MsZipDecompressor {
             let flush = flate2::FlushDecompress::Sync;
             match self.decompressor.decompress_vec(&chunk, &mut out, flush) {
                 Ok(flate2::Status::Ok) => {}
-                _ => unreachable!(),
+                Ok(status) => {
+                    invalid_data!(
+                        "MSZIP decompression failed: unexpected dictionary \
+                         preamble status {:?}",
+                        status
+                    );
+                }
+                Err(error) => {
+                    invalid_data!("MSZIP decompression failed: {}", error);
+                }
             }
         }
         // Decompress data:

@@ -134,18 +134,32 @@ impl Decompressor {
         data: Vec<u8>,
         uncompressed_size: usize,
     ) -> io::Result<Vec<u8>> {
-        let data = match self {
-            Decompressor::Uncompressed => data,
-            Decompressor::MsZip(decompressor) => decompressor
-                .decompress_block(&data, uncompressed_size)
-                .map_err(io::Error::other)?
-                .to_vec(),
+        match self {
+            Decompressor::Uncompressed => {
+                if data.len() != uncompressed_size {
+                    invalid_data!(
+                        "Uncompressed data block length mismatch: header \
+                         declares {} uncompressed bytes but the block \
+                         contains {} compressed/stored bytes",
+                        uncompressed_size,
+                        data.len()
+                    );
+                }
+                Ok(data)
+            }
+            Decompressor::MsZip(decompressor) => {
+                decompressor.decompress_block(&data, uncompressed_size)
+            }
             Decompressor::Lzx(decompressor) => decompressor
                 .decompress_next(&data, uncompressed_size)
-                .map_err(io::Error::other)?
-                .to_vec(),
-        };
-        Ok(data)
+                .map(|output| output.to_vec())
+                .map_err(|error| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("LZX decompression failed: {error}"),
+                    )
+                }),
+        }
     }
 }
 

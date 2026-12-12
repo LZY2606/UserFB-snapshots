@@ -11,6 +11,17 @@ pub const MAX_NUM_FILES: usize = 0xffff;
 pub const MAX_NUM_FOLDERS: usize = 0xffff;
 pub const MAX_FILE_SIZE: u32 = 0x7fff8000;
 
+/// Maximum number of uncompressed bytes in a single CFDATA data block.
+/// The CAB format splits each folder's decompressed stream into blocks of at
+/// most 32 KiB.
+pub const MAX_DATA_BLOCK_UNCOMPRESSED_SIZE: usize = 0x8000;
+
+/// A cabinet may never cause more than this many bytes to be delivered through
+/// the by-name (or sequential) readers per byte of cabinet file on disk.  This
+/// is a defense-in-depth bound against output amplification from malformed
+/// packages whose metadata claims far more data than the file contains.
+pub const MAX_OUTPUT_SIZE_MULTIPLIER: u64 = 1024;
+
 // Header flags:
 pub const FLAG_PREV_CABINET: u16 = 0x1;
 pub const FLAG_NEXT_CABINET: u16 = 0x2;
