@@ -1,5 +1,5 @@
-use crate::parser;
-use crate::{BufferedBody, Error, RawRecordHeader, Record, StreamingBody};
+use crate::engine;
+use crate::{BufferedBody, EmptyBody, Error, RawRecordHeader, Record, StreamingBody};
 
 use std::convert::TryInto;
 use std::fs;
@@ -10,8 +10,9 @@ use std::path::Path;
 #[cfg(feature = "gzip")]
 use libflate::gzip::MultiDecoder as GzipReader;
 
-const KB: usize = 1_024;
-const MB: usize = 1_048_576;
+/// Capacity of the per-reader buffers. Kept small because a replay process may hold hundreds of
+/// readers at once and the buffers are reused regardless of record size.
+const IO_BUFFER_SIZE: usize = 8 * 1_024;
 
 /// A reader which iteratively parses WARC records from a stream.
 pub struct WarcReader<R> {
@@ -57,7 +58,7 @@ impl WarcReader<BufReader<fs::File>> {
             .create(true)
             .truncate(false)
             .open(&path)?;
-        let reader = BufReader::with_capacity(MB, file);
+        let reader = BufReader::with_capacity(IO_BUFFER_SIZE, file);
 
         Ok(WarcReader::new(reader))
     }
@@ -71,19 +72,70 @@ impl WarcReader<BufReader<GzipReader<BufReader<std::fs::File>>>> {
     pub fn from_path_gzip<P: AsRef<Path>>(path: P) -> io::Result<Self> {
         let file = fs::File::open(&path)?;
 
-        let gzip_stream = GzipReader::new(BufReader::with_capacity(MB, file))?;
-        Ok(WarcReader::new(BufReader::new(gzip_stream)))
+        let gzip_stream = GzipReader::new(BufReader::with_capacity(IO_BUFFER_SIZE, file))?;
+        Ok(WarcReader::new(BufReader::with_capacity(
+            IO_BUFFER_SIZE,
+            gzip_stream,
+        )))
     }
+}
+
+/// A reusable set of working buffers, all bounded independently of record size.
+struct WorkingBuffers {
+    /// The raw header block, reused between records. Never grows past
+    /// [`engine::MAX_HEADER_BLOCK`].
+    header: Vec<u8>,
+    /// Fixed-size scratch space used to move body bytes through.
+    scratch: Box<[u8; engine::CHUNK_SIZE]>,
+}
+
+impl WorkingBuffers {
+    fn new() -> Self {
+        WorkingBuffers {
+            header: Vec::new(),
+            scratch: vec![0u8; engine::CHUNK_SIZE]
+                .into_boxed_slice()
+                .try_into()
+                .unwrap(),
+        }
+    }
+}
+
+/// Read and validate one header block, returning the raw header and declared body length.
+///
+/// Any error returned here is fatal to the framing of the stream.
+fn next_header<R: BufRead>(
+    reader: &mut R,
+    buffers: &mut WorkingBuffers,
+) -> Result<Option<(RawRecordHeader, usize)>, Error> {
+    if let engine::HeaderBlock::EndOfStream =
+        engine::read_header_block(reader, &mut buffers.header)?
+    {
+        return Ok(None);
+    }
+
+    engine::unfold_header_block(&mut buffers.header);
+    Some(engine::parse_header_block(&buffers.header)).transpose()
 }
 
 /// An iterator of raw records streamed from a reader. See `RawRecord` for more information.
 pub struct RawRecordIter<R> {
     reader: R,
+    buffers: WorkingBuffers,
+    body: Vec<u8>,
+    /// Once framing is broken the iterator is permanently finished: the error is reported once
+    /// and every subsequent call returns `None`, so a bad stream can never loop forever.
+    failed: bool,
 }
 
 impl<R: BufRead> RawRecordIter<R> {
     pub(crate) fn new(reader: R) -> RawRecordIter<R> {
-        RawRecordIter { reader }
+        RawRecordIter {
+            reader,
+            buffers: WorkingBuffers::new(),
+            body: Vec::new(),
+            failed: false,
+        }
     }
 }
 
@@ -91,74 +143,32 @@ impl<R: BufRead> Iterator for RawRecordIter<R> {
     type Item = Result<(RawRecordHeader, Vec<u8>), Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let mut header_buffer: Vec<u8> = Vec::with_capacity(64 * KB);
-        let mut found_headers = false;
-        while !found_headers {
-            let bytes_read = match self.reader.read_until(b'\n', &mut header_buffer) {
-                Err(io) => return Some(Err(Error::ReadData(io))),
-                Ok(len) => len,
-            };
-
-            if bytes_read == 0 {
-                return None;
-            }
-
-            if bytes_read == 2 {
-                let last_two_chars = header_buffer.len() - 2;
-                if &header_buffer[last_two_chars..] == b"\r\n" {
-                    found_headers = true;
-                }
-            }
+        if self.failed {
+            return None;
         }
 
-        let headers_parsed = match parser::headers(&header_buffer) {
+        let (headers, expected_body_len) = match next_header(&mut self.reader, &mut self.buffers) {
+            Ok(Some(parsed)) => parsed,
+            Ok(None) => return None,
             Err(e) => {
-                return Some(Err(Error::ParseHeaders(
-                    e.map(|inner| (inner.input.to_owned(), inner.code)),
-                )))
+                self.failed = true;
+                return Some(Err(e));
             }
-            Ok(parsed) => parsed.1,
         };
-        let version_ref = headers_parsed.0;
-        let headers_ref = headers_parsed.1;
-        let expected_body_len = headers_parsed.2;
 
-        let mut body_buffer: Vec<u8> = Vec::with_capacity(MB);
-        let mut found_body = false;
-        let mut body_bytes_read = 0;
-        let maximum_read_range = expected_body_len + 4;
-        while !found_body {
-            let bytes_read = match self.reader.read_until(b'\n', &mut body_buffer) {
-                Err(io) => return Some(Err(Error::ReadData(io))),
-                Ok(len) => len,
-            };
-
-            body_bytes_read += bytes_read;
-
-            // we expect 4 characters (\r\n\r\n) after the body
-            if bytes_read == 2 && body_bytes_read == maximum_read_range {
-                found_body = true;
-            }
-
-            if bytes_read == 0 {
-                return Some(Err(Error::UnexpectedEOB));
-            }
-
-            if body_bytes_read > maximum_read_range {
-                return Some(Err(Error::ReadOverflow));
-            }
+        if let Err(e) = engine::read_buffered_body(
+            &mut self.reader,
+            expected_body_len,
+            &mut self.buffers.scratch[..],
+            &mut self.body,
+        ) {
+            self.failed = true;
+            return Some(Err(e));
         }
 
-        let body_ref = &body_buffer[..expected_body_len];
-
-        let headers = RawRecordHeader {
-            version: version_ref.to_owned(),
-            headers: headers_ref
-                .into_iter()
-                .map(|(token, value)| (token.into(), value.to_owned()))
-                .collect(),
-        };
-        let body = body_ref.to_owned();
+        // Hand the buffered body to the caller and start the next record with a fresh vector,
+        // so each allocation is proportional to the record's own body size.
+        let body = std::mem::take(&mut self.body);
         Some(Ok((headers, body)))
     }
 }
@@ -166,11 +176,19 @@ impl<R: BufRead> Iterator for RawRecordIter<R> {
 /// An iterator which returns the records read by a reader.
 pub struct RecordIter<R> {
     reader: R,
+    buffers: WorkingBuffers,
+    body: Vec<u8>,
+    failed: bool,
 }
 
 impl<R: BufRead> RecordIter<R> {
     pub(crate) fn new(reader: R) -> RecordIter<R> {
-        RecordIter { reader }
+        RecordIter {
+            reader,
+            buffers: WorkingBuffers::new(),
+            body: Vec::new(),
+            failed: false,
+        }
     }
 }
 
@@ -178,82 +196,39 @@ impl<R: BufRead> Iterator for RecordIter<R> {
     type Item = Result<Record<BufferedBody>, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let mut header_buffer: Vec<u8> = Vec::with_capacity(64 * KB);
-        let mut found_headers = false;
-        while !found_headers {
-            let bytes_read = match self.reader.read_until(b'\n', &mut header_buffer) {
-                Err(io) => return Some(Err(Error::ReadData(io))),
-                Ok(len) => len,
-            };
+        if self.failed {
+            return None;
+        }
 
-            if bytes_read == 0 {
-                return None;
-            }
-
-            if bytes_read == 2 {
-                let last_two_chars = header_buffer.len() - 2;
-                if &header_buffer[last_two_chars..] == b"\r\n" {
-                    found_headers = true;
+        let (raw_headers, expected_body_len) =
+            match next_header(&mut self.reader, &mut self.buffers) {
+                Ok(Some(parsed)) => parsed,
+                Ok(None) => return None,
+                Err(e) => {
+                    self.failed = true;
+                    return Some(Err(e));
                 }
-            }
-        }
-
-        let headers_parsed = match parser::headers(&header_buffer) {
-            Err(e) => {
-                return Some(Err(Error::ParseHeaders(
-                    e.map(|inner| (inner.input.to_owned(), inner.code)),
-                )));
-            }
-
-            Ok(parsed) => parsed.1,
-        };
-        let version_ref = headers_parsed.0;
-        let headers_ref = headers_parsed.1;
-        let expected_body_len = headers_parsed.2;
-
-        let mut body_buffer: Vec<u8> = Vec::with_capacity(MB);
-        let mut found_body = false;
-        let mut body_bytes_read = 0;
-        let maximum_read_range = expected_body_len + 4;
-        while !found_body {
-            let bytes_read = match self.reader.read_until(b'\n', &mut body_buffer) {
-                Err(io) => return Some(Err(Error::ReadData(io))),
-                Ok(len) => len,
             };
 
-            body_bytes_read += bytes_read;
-
-            // we expect 4 characters (\r\n\r\n) after the body
-            if bytes_read == 2 && body_bytes_read == maximum_read_range {
-                found_body = true;
-            }
-
-            if bytes_read == 0 {
-                return Some(Err(Error::UnexpectedEOB));
-            }
-
-            if body_bytes_read > maximum_read_range {
-                return Some(Err(Error::ReadOverflow));
-            }
+        if let Err(e) = engine::read_buffered_body(
+            &mut self.reader,
+            expected_body_len,
+            &mut self.buffers.scratch[..],
+            &mut self.body,
+        ) {
+            self.failed = true;
+            return Some(Err(e));
         }
 
-        let body_ref = &body_buffer[..expected_body_len];
-
-        let headers = RawRecordHeader {
-            version: version_ref.to_owned(),
-            headers: headers_ref
-                .into_iter()
-                .map(|(token, value)| (token.into(), value.to_owned()))
-                .collect(),
+        let body = std::mem::take(&mut self.body);
+        let empty: Record<EmptyBody> = match raw_headers.try_into() {
+            Ok(record) => record,
+            // The framing was fine and the body is consumed; only this single record is
+            // invalid, so iteration continues with the next record.
+            Err(e) => return Some(Err(e)),
         };
-        let body = body_ref.to_owned();
-        match headers.try_into() {
-            Ok(b) => {
-                let buffered: Record<_> = b;
-                Some(Ok(buffered.add_body(body)))
-            }
-            Err(e) => Some(Err(e)),
-        }
+
+        Some(Ok(empty.add_body(body)))
     }
 }
 
@@ -266,52 +241,34 @@ impl<R: BufRead> Iterator for RecordIter<R> {
 /// or contain and records of unknown size.
 pub struct StreamingIter<'r, R> {
     reader: &'r mut R,
-    current_item_size: u64,
-    first_record: bool,
+    buffers: WorkingBuffers,
+    /// Body bytes of the current record still owed by the stream, decremented as the caller
+    /// reads through the [`StreamingBody`].
+    remaining_body: u64,
+    /// A record (or a failed semantic validation of one) is positioned at the reader and its
+    /// body must be drained before the next header block can be read.
+    have_open_record: bool,
+    failed: bool,
 }
 
 impl<R: BufRead> StreamingIter<'_, R> {
     pub(crate) fn new(reader: &mut R) -> StreamingIter<'_, R> {
         StreamingIter {
             reader,
-            current_item_size: 0,
-            first_record: true,
+            buffers: WorkingBuffers::new(),
+            remaining_body: 0,
+            have_open_record: false,
+            failed: false,
         }
     }
 
-    fn skip_body(&mut self) -> Result<(), Error> {
-        let mut read_buffer = [0u8; MB];
-        let maximum_read_range = self.current_item_size;
-        let mut body_bytes_left = maximum_read_range;
-        while body_bytes_left > 0 {
-            let read_size = std::cmp::min(body_bytes_left, read_buffer.len() as u64) as usize;
-            let bytes_read = match self.reader.read(&mut read_buffer[..read_size]) {
-                Err(io) => return Err(Error::ReadData(io)),
-                Ok(len) => len as u64,
-            };
-            if bytes_read == 0 {
-                return Err(Error::UnexpectedEOB);
-            }
-            body_bytes_left -= bytes_read;
-        }
-
-        let mut crlfs = [0; 4];
-
-        match self.reader.read_exact(&mut crlfs) {
-            Ok(()) => (),
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                return Err(Error::UnexpectedEOB)
-            }
-            Err(io) => return Err(Error::ReadData(io)),
-        }
-
-        if &crlfs == b"\x0d\x0a\x0d\x0a" {
-            Ok(())
-        } else {
-            let synthetic_err: nom::Err<(Vec<u8>, nom::error::ErrorKind)> =
-                nom::Err::Failure((vec![0x0d, 0x0a, 0x0d, 0x0a], nom::error::ErrorKind::Tag));
-            Err(Error::ParseHeaders(synthetic_err))
-        }
+    /// Drain whatever is left of the current record's body and verify its delimiter.
+    fn finish_open_record(&mut self) -> Result<(), Error> {
+        engine::skip_body(
+            self.reader,
+            self.remaining_body,
+            &mut self.buffers.scratch[..],
+        )
     }
 
     /// Advance the stream to the next item.
@@ -321,60 +278,46 @@ impl<R: BufRead> StreamingIter<'_, R> {
     /// * `Some(Err)` indicates there was a read error.
     /// * `None` indicates no more records are returned.
     pub fn next_item(&mut self) -> Option<Result<Record<StreamingBody<'_, R>>, Error>> {
-        if self.first_record {
-            self.first_record = false;
-        } else if let Err(e) = self.skip_body() {
-            return Some(Err(e));
+        if self.failed {
+            return None;
         }
 
-        let mut header_buffer: Vec<u8> = Vec::with_capacity(64 * KB);
-        let mut found_headers = false;
-        while !found_headers {
-            let bytes_read = match self.reader.read_until(b'\n', &mut header_buffer) {
-                Err(io) => return Some(Err(Error::ReadData(io))),
-                Ok(len) => len,
-            };
-
-            if bytes_read == 0 {
-                return None;
+        if self.have_open_record {
+            if let Err(e) = self.finish_open_record() {
+                self.failed = true;
+                return Some(Err(e));
             }
-
-            if bytes_read == 2 {
-                let last_two_chars = header_buffer.len() - 2;
-                if &header_buffer[last_two_chars..] == b"\r\n" {
-                    found_headers = true;
-                }
-            }
+            self.have_open_record = false;
         }
 
-        let headers_parsed = match parser::headers(&header_buffer) {
+        let (raw_headers, expected_body_len) = match next_header(self.reader, &mut self.buffers) {
+            Ok(Some(parsed)) => parsed,
+            Ok(None) => return None,
             Err(e) => {
-                return Some(Err(Error::ParseHeaders(
-                    e.map(|inner| (inner.input.to_owned(), inner.code)),
-                )))
+                self.failed = true;
+                return Some(Err(e));
             }
-            Ok(parsed) => parsed.1,
         };
-        let version_ref = headers_parsed.0;
-        let headers_ref = headers_parsed.1;
-        self.current_item_size = headers_parsed.2 as u64;
 
-        let headers = RawRecordHeader {
-            version: version_ref.to_owned(),
-            headers: headers_ref
-                .into_iter()
-                .map(|(token, value)| (token.into(), value.to_owned()))
-                .collect(),
+        self.remaining_body = expected_body_len as u64;
+        // The body is now positioned at the reader regardless of whether the record is
+        // semantically valid, so the next call must drain it before reading another header.
+        self.have_open_record = true;
+
+        let empty: Record<EmptyBody> = match raw_headers.try_into() {
+            Ok(record) => record,
+            Err(e) => return Some(Err(e)),
         };
-        match headers.try_into() {
-            Ok(b) => {
-                let record: Record<_> = b;
-                let fixed_stream_result = record
-                    .add_fixed_stream(self.reader, &mut self.current_item_size)
-                    .map_err(Error::ReadData);
-                Some(fixed_stream_result)
+
+        let stream_result = empty
+            .add_fixed_stream(self.reader, &mut self.remaining_body)
+            .map_err(Error::ReadData);
+        match stream_result {
+            Ok(record) => Some(Ok(record)),
+            Err(e) => {
+                self.failed = true;
+                Some(Err(e))
             }
-            Err(e) => Some(Err(e)),
         }
     }
 }

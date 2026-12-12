@@ -15,7 +15,7 @@ use streaming_trait::BodyKind;
 pub use streaming_trait::{BufferedBody, EmptyBody, StreamingBody};
 
 mod streaming_trait {
-    use std::io::Read;
+    use std::io::{ErrorKind, Read};
 
     /// An associated type indicating how the body of a record is represented.
     pub trait BodyKind {
@@ -50,10 +50,41 @@ mod streaming_trait {
 
     impl<'t, T: Read + 't> Read for StreamingBody<'t, T> {
         fn read(&mut self, data: &mut [u8]) -> std::io::Result<usize> {
-            let max_read = std::cmp::min(data.len(), *self.1 as usize);
-            self.0.read(&mut data[..max_read]).inspect(|&n| {
-                *self.1 -= n as u64;
-            })
+            if data.is_empty() {
+                return Ok(0);
+            }
+
+            // The declared body length is the hard upper bound: never read past it.
+            let max_read = std::cmp::min(data.len() as u64, *self.1) as usize;
+            if max_read == 0 {
+                return Ok(0);
+            }
+
+            loop {
+                match self.0.read(&mut data[..max_read]) {
+                    // Transient conditions consume no data; retry in place so callers only see
+                    // bytes or terminal outcomes.
+                    Err(ref e)
+                        if e.kind() == ErrorKind::WouldBlock
+                            || e.kind() == ErrorKind::Interrupted =>
+                    {
+                        continue
+                    }
+                    // A clean end while body bytes are still owed means the declared length was
+                    // not delivered: the body is truncated, not complete.
+                    Ok(0) => {
+                        return Err(std::io::Error::new(
+                            ErrorKind::UnexpectedEof,
+                            "WARC record body ended before its declared Content-Length was read",
+                        ))
+                    }
+                    Ok(n) => {
+                        *self.1 -= n as u64;
+                        return Ok(n);
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
         }
     }
 

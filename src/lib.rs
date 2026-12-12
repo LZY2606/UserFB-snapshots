@@ -4,6 +4,8 @@
 mod error;
 pub use error::Error;
 
+mod engine;
+
 mod warc_reader;
 pub use warc_reader::*;
 mod warc_writer;
