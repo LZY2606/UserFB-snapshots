@@ -122,12 +122,14 @@
 //!
 //! If processing very large files, the streaming version of the chunkers in the
 //! [`v2016`] and [`v2020`] modules may be a suitable approach. They both
-//! allocate a byte vector equal to the maximum chunk size, draining and
-//! resizing the vector as chunks are found. However, using a crate such as
-//! `memmap2` can be significantly faster than the streaming chunkers. See the
-//! examples in the `examples` directory for how to use the streaming versions
-//! as-is, versus the non-streaming chunkers which read from a memory-mapped
-//! file.
+//! allocate a byte vector equal to the maximum chunk size, scanning incoming
+//! bytes incrementally as chunk boundaries are found and compacting pending
+//! bytes toward the front of the vector only when the tail fills, so the
+//! resulting chunks are independent of how the source splits data across
+//! reads. However, using a crate such as `memmap2` can still be significantly
+//! faster than the streaming chunkers. See the examples in the `examples`
+//! directory for how to use the streaming versions as-is, versus the
+//! non-streaming chunkers which read from a memory-mapped file.
 
 pub mod ronomon;
 pub mod v2016;

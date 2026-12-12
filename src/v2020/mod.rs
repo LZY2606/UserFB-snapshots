@@ -44,8 +44,7 @@
 //! attributes of the data that would otherwise be unknown.
 use std::borrow::Cow;
 use std::fmt;
-use std::io::Read;
-
+use std::io::{ErrorKind, Read};
 
 /// Smallest acceptable value for the minimum chunk size.
 pub const MINIMUM_MIN: usize = 64;
@@ -457,6 +456,103 @@ fn scan_region(
     None
 }
 
+///
+/// Incremental, resumable counterpart of [`cut_gear_arr`] for the streaming
+/// chunker.
+///
+/// [`cut_gear_arr`] always starts the hash at zero and neither folds nor tests
+/// the first `min_size` bytes of a window. This scanner preserves exactly that
+/// behavior while carrying the accumulator across `read()` calls: the hash
+/// covers only bytes from `min_size` onward, candidates are tested in the same
+/// two-byte order with the same masks, and a short read that has not reached a
+/// boundary simply yields `None` so more data can be fetched — a partial read
+/// is never mistaken for the end of the data.
+///
+/// `data` holds the in-progress chunk at its front, `chunk_len` its current
+/// length, `scanned` how many of its bytes have already been folded into
+/// `hash` (always an even count outside the EOF odd-tail fold), and `eof`
+/// whether the source can still produce more data. Returns the chunk length
+/// once a boundary is found; the returned hash is the value left in `hash`.
+///
+#[allow(clippy::too_many_arguments)]
+fn cut_incremental(
+    data: &[u8],
+    chunk_len: usize,
+    eof: bool,
+    hash: &mut u64,
+    scanned: &mut usize,
+    min_size: usize,
+    avg_size: usize,
+    max_size: usize,
+    mask_s: u64,
+    mask_l: u64,
+    mask_s_ls: u64,
+    mask_l_ls: u64,
+    gear: &[u64],
+    gear_ls: &[u64],
+) -> Option<usize> {
+    let gear: &[u64; 256] = gear.try_into().expect("GEAR table must have 256 entries");
+    let gear_ls: &[u64; 256] = gear_ls
+        .try_into()
+        .expect("GEAR_LS table must have 256 entries");
+    debug_assert!(chunk_len <= data.len());
+    debug_assert!(*scanned <= chunk_len);
+    if chunk_len == 0 {
+        return None;
+    }
+    // Mirror `cut_gear_arr`: a window no longer than the minimum chunk size
+    // performs no hash calculations at all; at EOF it becomes the final
+    // (sub-minimum, zero-hash) chunk, otherwise just wait for more data.
+    if chunk_len <= min_size {
+        if eof {
+            *hash = 0;
+            *scanned = chunk_len;
+            return Some(chunk_len);
+        }
+        return None;
+    }
+    // The hard maximum is a forced cut point; the buffer never holds more than
+    // `max_size` bytes, so `limit` is simply the current window length.
+    let limit = chunk_len.min(max_size);
+    let center = avg_size.min(limit) & !1;
+    let end = limit & !1;
+    let mut pos = (*scanned).max(min_size & !1);
+    if pos < center
+        && let Some(offset) = scan_region(data, pos, center, hash, mask_s_ls, mask_s, gear, gear_ls)
+    {
+        *scanned = offset;
+        return Some(offset);
+    }
+    pos = pos.max(center);
+    if pos < end
+        && let Some(offset) = scan_region(data, pos, end, hash, mask_l_ls, mask_l, gear, gear_ls)
+    {
+        *scanned = offset;
+        return Some(offset);
+    }
+    if limit == max_size {
+        // No content-defined boundary within the maximum window: force a cut,
+        // exactly as `cut_gear_arr` does. `max_size` is even by contract, so
+        // every byte has already been folded through the pair scans above.
+        *scanned = max_size;
+        return Some(max_size);
+    }
+    if eof {
+        // Final window without a boundary. An odd last byte was outside the
+        // tested pairs; fold it with the scalar update `cut_gear_arr` uses.
+        if chunk_len % 2 == 1 {
+            *hash = (*hash << 1).wrapping_add(gear[data[chunk_len - 1] as usize]);
+        }
+        *scanned = chunk_len;
+        Some(chunk_len)
+    } else {
+        // Keep the accumulator where the tested region ended (an even offset)
+        // and resume once more bytes have arrived.
+        *scanned = end;
+        None
+    }
+}
+
 // Rounded base-2 logarithm; matches the behavior pre-4.0.0 so that mask
 // selection picks the bucket whose target chunk size is closest to `value`,
 // rather than always rounding down (which `usize::ilog2` does).
@@ -806,18 +902,24 @@ pub struct ChunkData {
 /// ```
 ///
 pub struct StreamCDC<R: Read> {
-    /// Buffer of data from source for finding cut points.
+    /// Buffer holding the bytes of the chunk currently being built.
     buffer: Vec<u8>,
-    /// Maximum capacity of the buffer (always `max_size`).
+    /// Capacity of `buffer` (always `max_size`).
     capacity: usize,
-    /// Number of relevant bytes in the `buffer`.
+    /// Number of valid bytes currently in `buffer`.
     length: usize,
+    /// Start offset of the valid bytes within `buffer`.
+    head: usize,
     /// Source from which data is read into `buffer`.
     source: R,
-    /// Number of bytes read from the source so far.
+    /// Number of bytes yielded from the source so far.
     processed: u64,
     /// True when the source produces no more data.
     eof: bool,
+    /// Gear hash accumulator for the chunk currently being built.
+    hash: u64,
+    /// Bytes of the current chunk already folded into `hash`/tested.
+    scanned: usize,
     min_size: usize,
     avg_size: usize,
     max_size: usize,
@@ -878,9 +980,12 @@ impl<R: Read> StreamCDC<R> {
             buffer: vec![0_u8; max_size],
             capacity: max_size,
             length: 0,
+            head: 0,
             source,
             eof: false,
             processed: 0,
+            hash: 0,
+            scanned: 0,
             min_size,
             avg_size,
             max_size,
@@ -893,58 +998,51 @@ impl<R: Read> StreamCDC<R> {
         }
     }
 
-    /// Fill the buffer with data from the source, returning the number of bytes
-    /// read (zero if end of source has been reached).
-    fn fill_buffer(&mut self) -> Result<usize, Error> {
-        // this code originally copied from asuran crate
-        if self.eof {
-            Ok(0)
-        } else {
-            let mut all_bytes_read = 0;
-            while !self.eof && self.length < self.capacity {
-                let wanted = self.capacity - self.length;
-                let bytes_read = self.source.read(&mut self.buffer[self.length..])?;
-                if bytes_read == 0 {
-                    self.eof = true;
-                } else {
-                    self.length += bytes_read;
-                    all_bytes_read += bytes_read;
-                    if bytes_read < wanted && self.length >= self.min_size {
-                        break;
-                    }
-                }
+    /// Perform a single read against the source, retrying the recoverable
+    /// `Interrupted` condition (a signal fired mid-read, common with sockets
+    /// and pipes) instead of turning it into a task-failing error.
+    fn read_once(&mut self) -> Result<usize, Error> {
+        loop {
+            match self
+                .source
+                .read(&mut self.buffer[self.head + self.length..])
+            {
+                Ok(0) => return Ok(0),
+                Ok(n) => return Ok(n),
+                Err(ref e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e.into()),
             }
-            Ok(all_bytes_read)
         }
     }
 
-    /// Drains a specified number of bytes from the buffer, then resizes the
-    /// buffer back to `capacity` size in preparation for further reads.
-    fn drain_bytes(&mut self, count: usize) -> Result<Vec<u8>, Error> {
-        // this code originally copied from asuran crate
-        if count > self.length {
-            Err(Error::Other(format!(
-                "drain_bytes() called with count larger than length: {} > {}",
-                count, self.length
-            )))
-        } else {
-            let mut data = Vec::with_capacity(count);
-            data.extend_from_slice(&self.buffer[..count]);
-            self.buffer.copy_within(count..self.length, 0);
-            self.length -= count;
-            Ok(data)
+    /// Move the pending bytes to the front of the buffer so the whole tail is
+    /// available for reads again. Each input byte is compacted at most once
+    /// between two compactions: after a compaction the window starts at zero,
+    /// and the tail cannot fill again before every byte present at the
+    /// compaction has been emitted as part of a finished chunk.
+    fn compact(&mut self) {
+        if self.head > 0 {
+            self.buffer
+                .copy_within(self.head..self.head + self.length, 0);
+            self.head = 0;
         }
     }
 
     /// Find the next chunk in the source. If the end of the source has been
     /// reached, returns `Error::Empty` as the error.
+    ///
+    /// Data is scanned incrementally as it arrives: a short read that has not
+    /// produced a boundary simply schedules another read, so chunk boundaries
+    /// depend only on the byte stream and never on how the source split it
+    /// across `read()` calls.
     fn read_chunk(&mut self) -> Result<ChunkData, Error> {
-        self.fill_buffer()?;
-        if self.length == 0 {
-            Err(Error::Empty)
-        } else {
-            let (hash, count) = cut_gear(
-                &self.buffer[..self.length],
+        loop {
+            if let Some(count) = cut_incremental(
+                &self.buffer[self.head..self.head + self.length],
+                self.length,
+                self.eof,
+                &mut self.hash,
+                &mut self.scanned,
                 self.min_size,
                 self.avg_size,
                 self.max_size,
@@ -952,21 +1050,42 @@ impl<R: Read> StreamCDC<R> {
                 self.mask_l,
                 self.mask_s_ls,
                 self.mask_l_ls,
-                &self.gear,
-                &self.gear_ls,
-            );
-            if count == 0 {
-                Err(Error::Empty)
-            } else {
+                &self.gear[..],
+                &self.gear_ls[..],
+            ) {
+                let hash = self.hash;
                 let offset = self.processed;
                 self.processed += count as u64;
-                let data = self.drain_bytes(count)?;
-                Ok(ChunkData {
+                // The output owns a copy of exactly the chunk bytes; the
+                // buffer retains only the bytes past the cut point.
+                let data = self.buffer[self.head..self.head + count].to_vec();
+                self.head += count;
+                self.length -= count;
+                if self.length == 0 {
+                    self.head = 0;
+                }
+                self.hash = 0;
+                self.scanned = 0;
+                return Ok(ChunkData {
                     hash,
                     offset,
                     length: count,
                     data,
-                })
+                });
+            }
+            if self.eof {
+                return Err(Error::Empty);
+            }
+            // No boundary yet: fetch more bytes. Compact first if the tail of
+            // the buffer has no room left.
+            if self.head + self.length == self.capacity {
+                self.compact();
+            }
+            let bytes_read = self.read_once()?;
+            if bytes_read == 0 {
+                self.eof = true;
+            } else {
+                self.length += bytes_read;
             }
         }
     }
@@ -1418,7 +1537,10 @@ mod tests {
             assert_eq!(chunk.hash, expected_chunks[index].hash);
             assert_eq!(chunk.offset, expected_chunks[index].offset as usize);
             assert_eq!(chunk.length, expected_chunks[index].length);
-            assert_eq!(contents[chunk.offset..chunk.offset + chunk.length].len(), expected_chunks[index].length);
+            assert_eq!(
+                contents[chunk.offset..chunk.offset + chunk.length].len(),
+                expected_chunks[index].length
+            );
             assert!(!expected_chunks[index].digest.is_empty());
             index += 1;
         }
@@ -1655,5 +1777,297 @@ mod tests {
             index += 1;
         }
         assert_eq!(index, 6);
+    }
+
+    // A Read that mimics a socket or pipe: each read returns at most
+    // `max_read` bytes, and reads whose attempt number appears in
+    // `interrupt_at` fail with a retryable Interrupted error before any data
+    // is consumed. The retry must be invisible to the chunker.
+    struct FlakyReader<'a> {
+        data: &'a [u8],
+        pos: usize,
+        max_read: usize,
+        interrupt_at: Vec<usize>,
+        attempts: usize,
+    }
+
+    impl<'a> FlakyReader<'a> {
+        fn new(data: &'a [u8], max_read: usize, interrupt_at: Vec<usize>) -> Self {
+            FlakyReader {
+                data,
+                pos: 0,
+                max_read,
+                interrupt_at,
+                attempts: 0,
+            }
+        }
+    }
+
+    impl Read for FlakyReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.attempts += 1;
+            if self.interrupt_at.contains(&self.attempts) {
+                return Err(std::io::Error::new(ErrorKind::Interrupted, "retry me"));
+            }
+            if self.pos >= self.data.len() {
+                return Ok(0);
+            }
+            let n = buf.len().min(self.max_read).min(self.data.len() - self.pos);
+            buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    // Reader whose per-call read cap cycles through a list of sizes, to cover
+    // alternating packet shapes rather than one fixed cap.
+    struct VaryingReader<'a> {
+        data: &'a [u8],
+        pos: usize,
+        sizes: Vec<usize>,
+        turn: usize,
+    }
+
+    impl Read for VaryingReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let cap = self.sizes[self.turn % self.sizes.len()];
+            self.turn += 1;
+            if self.pos >= self.data.len() {
+                return Ok(0);
+            }
+            let n = buf.len().min(cap).min(self.data.len() - self.pos);
+            buf[..n].copy_from_slice(&self.data[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
+
+    fn pseudo_random(len: usize, seed: u64) -> Vec<u8> {
+        let mut rng = Xorshift64(seed);
+        (0..len).map(|_| (rng.next() % 256) as u8).collect()
+    }
+
+    // Drive the streaming chunker over `data` and assert every emitted chunk
+    // (offset, length, hash, and actual bytes) matches the in-memory chunker
+    // on the same input.
+    fn assert_stream_matches_memory(
+        data: &[u8],
+        min: usize,
+        avg: usize,
+        max: usize,
+        level: Normalization,
+        seed: u64,
+        reader: impl Read,
+    ) {
+        let expected: Vec<Chunk> =
+            FastCDC::with_level_and_seed(data, min, avg, max, level, seed).collect();
+        let mut observed = Vec::new();
+        for result in StreamCDC::with_level_and_seed(reader, min, avg, max, level, seed) {
+            observed.push(result.expect("streaming chunker should not fail"));
+        }
+        assert_eq!(observed.len(), expected.len(), "chunk count mismatch");
+        let mut next_offset = 0u64;
+        for (want, got) in expected.iter().zip(observed.iter()) {
+            assert_eq!(got.offset, want.offset as u64, "offset mismatch");
+            assert_eq!(got.length, want.length, "length mismatch");
+            assert_eq!(got.hash, want.hash, "hash mismatch");
+            assert_eq!(got.offset, next_offset, "chunks must be contiguous");
+            assert_eq!(
+                got.data,
+                &data[want.offset..want.offset + want.length],
+                "chunk bytes mismatch"
+            );
+            next_offset += got.length as u64;
+        }
+        assert_eq!(
+            next_offset as usize,
+            data.len(),
+            "every byte must be covered"
+        );
+    }
+
+    #[test]
+    fn test_stream_matches_memory_across_read_sizes() {
+        // The production-shaped configuration: max far above average.
+        let (min, avg, max) = (4096usize, 16384usize, 1_048_576usize);
+        let data = pseudo_random(400_000, 0x243F6A8885A308D3);
+        // Read caps from one byte up to more than the max-size buffer.
+        for cap in [
+            1usize,
+            2,
+            3,
+            7,
+            64,
+            100,
+            1460,
+            4095,
+            4096,
+            16383,
+            1_000_000,
+            usize::MAX,
+        ] {
+            assert_stream_matches_memory(
+                &data,
+                min,
+                avg,
+                max,
+                Normalization::Level1,
+                0,
+                FlakyReader::new(&data, cap, Vec::new()),
+            );
+        }
+    }
+
+    #[test]
+    fn test_stream_matches_memory_varying_reads_and_levels() {
+        let data = pseudo_random(300_000, 0x1357_9BDF_2468_ACE0);
+        for level in [
+            Normalization::Level0,
+            Normalization::Level1,
+            Normalization::Level2,
+            Normalization::Level3,
+        ] {
+            let (min, avg, max) = (64usize, 256usize, 1024usize);
+            let reader = VaryingReader {
+                data: &data,
+                pos: 0,
+                sizes: vec![1, 5, 1460, 33, 2],
+                turn: 0,
+            };
+            assert_stream_matches_memory(&data, min, avg, max, level, 0, reader);
+        }
+    }
+
+    #[test]
+    fn test_stream_matches_memory_with_interruptions() {
+        let (min, avg, max) = (4096usize, 16384usize, 1_048_576usize);
+        let data = pseudo_random(300_000, 0xCAFE_BABE_DEAD_BEEF);
+        // Interrupt on a dense, irregular set of read attempts, including the
+        // very first one and consecutive attempts.
+        let interrupts = vec![1, 2, 3, 7, 8, 25, 100, 101, 250, 999];
+        assert_stream_matches_memory(
+            &data,
+            min,
+            avg,
+            max,
+            Normalization::Level1,
+            0,
+            FlakyReader::new(&data, 1460, interrupts),
+        );
+    }
+
+    #[test]
+    fn test_stream_matches_memory_seeded_with_small_reads() {
+        let (min, avg, max) = (4096usize, 16384usize, 65534usize);
+        let data = pseudo_random(200_000, 0x0F0F_0F0F_F0F0_F0F0);
+        assert_stream_matches_memory(
+            &data,
+            min,
+            avg,
+            max,
+            Normalization::Level1,
+            666,
+            FlakyReader::new(&data, 1460, vec![4, 40, 400]),
+        );
+    }
+
+    #[test]
+    fn test_stream_edge_lengths_and_all_zeros() {
+        let (min, avg, max) = (64usize, 256usize, 1024usize);
+        // Empty, sub-minimum, exactly minimum, min+1, and odd lengths; both
+        // random and all-zero (the latter forces max-size cuts).
+        let mut inputs: Vec<Vec<u8>> = [0usize, 1, 10, 63, 64, 65, 100, 1023, 1024, 1025, 5001]
+            .iter()
+            .map(|&n| pseudo_random(n, 7))
+            .collect();
+        inputs.push(vec![0u8; 5001]);
+        inputs.push(vec![0u8; 4097]);
+        for data in &inputs {
+            for cap in [1usize, 3, 1460, usize::MAX] {
+                assert_stream_matches_memory(
+                    data,
+                    min,
+                    avg,
+                    max,
+                    Normalization::Level1,
+                    0,
+                    FlakyReader::new(data, cap, Vec::new()),
+                );
+            }
+        }
+    }
+
+    struct FailingReader;
+
+    impl Read for FailingReader {
+        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::new(
+                ErrorKind::PermissionDenied,
+                "not retryable",
+            ))
+        }
+    }
+
+    #[test]
+    fn test_stream_propagates_non_retryable_error() {
+        let chunker = StreamCDC::new(FailingReader, 4096, 16384, 65534);
+        let result = chunker
+            .into_iter()
+            .next()
+            .expect("an item should be produced");
+        match result {
+            Err(Error::IoError(e)) => assert_eq!(e.kind(), ErrorKind::PermissionDenied),
+            other => panic!("expected IoError(PermissionDenied), got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_stream_empty_source_yields_no_chunks() {
+        let empty = Vec::new();
+        let chunks: Vec<ChunkData> =
+            StreamCDC::new(FlakyReader::new(&empty, 7, Vec::new()), 64, 256, 1024)
+                .collect::<Result<_, _>>()
+                .expect("empty source should not be an error");
+        assert!(chunks.is_empty());
+        assert_eq!(FastCDC::new(&empty, 64, 256, 1024).count(), 0);
+    }
+
+    #[test]
+    fn test_stream_fuzz_matches_memory() {
+        // Property test: for any byte pattern, any (valid, even) parameter
+        // triple, and any read granularity, the streaming chunker must emit
+        // exactly the same chunks as the in-memory chunker.
+        let mut rng = Xorshift64(0xB529_7A1F_08D4_33C2);
+        let patterns: [fn(usize, &mut Xorshift64) -> u8; 4] = [
+            |_, _| 0u8,
+            |_, _| 0xFFu8,
+            |i, _| (i % 251) as u8,
+            |_, r| (r.next() % 256) as u8,
+        ];
+        for _ in 0..120 {
+            let len = (rng.next() % 200_000) as usize;
+            let pattern = patterns[(rng.next() as usize) % patterns.len()];
+            let data: Vec<u8> = (0..len).map(|i| pattern(i, &mut rng)).collect();
+            // Even, in-range parameters with min <= avg <= max.
+            let min = (64 + (rng.next() as usize) % 4_096) & !1;
+            let avg = (min + 256).max((rng.next() as usize) % 32_768 + 256) & !1;
+            let max = (avg + 1_024).max((rng.next() as usize) % 131_072 + 1_024) & !1;
+            let cap = 1 + (rng.next() as usize) % 4_096;
+            let level = match rng.next() % 4 {
+                0 => Normalization::Level0,
+                1 => Normalization::Level1,
+                2 => Normalization::Level2,
+                _ => Normalization::Level3,
+            };
+            assert_stream_matches_memory(
+                &data,
+                min,
+                avg,
+                max,
+                level,
+                0,
+                FlakyReader::new(&data, cap, Vec::new()),
+            );
+        }
     }
 }
