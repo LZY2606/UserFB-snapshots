@@ -35,8 +35,6 @@ struct Bound {
 struct PageInfo {
     /// The page sequence number.
     seq: u32,
-    /// Indicates if this is the last page.
-    is_last_page: bool,
     /// The page's end timestamp derived from the absolute granule position.
     end_ts: Option<Timestamp>,
 }
@@ -55,6 +53,10 @@ pub struct LogicalStream {
     prev_page_info: Option<PageInfo>,
     start_bound: Option<Bound>,
     end_bound: Option<Bound>,
+    /// Latched once a page carrying the end-of-stream flag has been processed. Unlike
+    /// `prev_page_info`, this is not overwritten by stray pages that may appear in a
+    /// damaged tail (padding or residue that happens to look like Ogg pages).
+    eos_seen: bool,
 }
 
 impl LogicalStream {
@@ -69,6 +71,7 @@ impl LogicalStream {
             prev_page_info: None,
             start_bound: None,
             end_bound: None,
+            eos_seen: false,
         }
     }
 
@@ -77,6 +80,7 @@ impl LogicalStream {
         self.part_len = 0;
         self.prev_page_info = None;
         self.packets.clear();
+        self.eos_seen = false;
         self.mapper.reset();
     }
 
@@ -90,14 +94,43 @@ impl LogicalStream {
         self.mapper.max_rap_period()
     }
 
+    /// Convert an absolute granule position to a timestamp using the codec mapping.
+    pub fn absgp_to_ts(&self, absgp: u64) -> Timestamp {
+        self.mapper.absgp_to_ts(absgp)
+    }
+
+    /// The sequence number of the first bitstream (non-header) page, if the start bound
+    /// was probed.
+    pub fn first_bitstream_seq(&self) -> Option<u32> {
+        self.start_bound.map(|bound| bound.seq)
+    }
+
+    /// Returns true if the end-of-stream page has been seen and latched.
+    pub fn eos_latched(&self) -> bool {
+        self.eos_seen
+    }
+
     /// Get the `Track` for the logical stream.
     pub fn track(&self) -> &Track {
         self.mapper.track()
     }
 
-    /// If known, returns whether the logical stream read the last page.
-    pub fn has_read_last_page(&self) -> Option<bool> {
-        self.prev_page_info.map(|info| info.is_last_page)
+    /// Returns true if the stream has seen its end-of-stream page and has no packets queued.
+    pub fn is_drained_at_end(&self) -> bool {
+        self.eos_seen && self.packets.is_empty()
+    }
+
+    /// Returns true if the end bound (duration/frame count) has been probed from an EOS page.
+    pub fn end_bound_known(&self) -> bool {
+        self.end_bound.is_some()
+    }
+
+    /// Seeds the previous-page boundary before reading a page reached directly by an index-guided
+    /// seek. The supplied sequence number and end timestamp correspond to the immediately
+    /// preceding page in file order, so the seeded page derives its start timestamp through the
+    /// same continuity path as a sequential scan.
+    pub fn seed_prev_page(&mut self, seq: u32, end_ts: Timestamp) {
+        self.prev_page_info = Some(PageInfo { seq, end_ts: Some(end_ts) });
     }
 
     /// Reads a page.
@@ -110,12 +143,25 @@ impl LogicalStream {
         // Side data vector. This will not allocate unless data is pushed to it (normal case).
         let mut side_data = Vec::new();
 
+        // Latch the end-of-stream flag. Once a logical stream's EOS page has been processed,
+        // later pages carrying the same serial are trailing residue (padding, a damaged region,
+        // or a mis-synchronized candidate) and must not change the stream's end state.
+        if page.header.is_last_page {
+            self.eos_seen = true;
+        }
+
+        // Set when this page does not directly follow the previously processed page. In that
+        // case the previous page's end timestamp no longer marks this page's start, so the
+        // timestamp must be derived from this page's own granule position and packet durations.
+        let mut sequence_discontinuity = false;
+
         // If the last sequence number is available, detect non-monotonicity and discontinuities
         // in the stream. In these cases, clear any partial packet data.
         if let Some(last_ts) = &self.prev_page_info {
             if page.header.sequence < last_ts.seq {
                 warn!("detected stream page non-monotonicity");
                 self.part_len = 0;
+                sequence_discontinuity = true;
             }
             else if page.header.sequence - last_ts.seq > 1 {
                 warn!(
@@ -123,6 +169,7 @@ impl LogicalStream {
                     page.header.sequence - last_ts.seq
                 );
                 self.part_len = 0;
+                sequence_discontinuity = true;
             }
         }
 
@@ -132,7 +179,6 @@ impl LogicalStream {
         // Update with new page information.
         self.prev_page_info = Some(PageInfo {
             seq: page.header.sequence,
-            is_last_page: page.header.is_last_page,
             // Propagate the last known valid bitstream timestamp. This will be updated later if
             // a bitstream packet ends in this page.
             end_ts: prev_page_info.and_then(|info| info.end_ts),
@@ -216,10 +262,18 @@ impl LogicalStream {
                 .expect("prev_page_info unconditionally assigned above");
             prev_page.end_ts = Some(page_end_ts);
 
+            // When the page directly follows the previously processed page, the previous page's
+            // end timestamp is exactly this page's start. After a sequence gap (a lost or
+            // unreadable page), that timestamp is stale; fall back to the granule-derived start.
+            let contiguous_start = if sequence_discontinuity {
+                None
+            }
+            else {
+                prev_page_info.and_then(|prev| prev.end_ts)
+            };
+
             // Compute the page's start timestamp.
-            let page_start_ts = if let Some(ts) = prev_page_info.and_then(|prev| prev.end_ts) {
-                // The previous page is known and it has a valid end timestamp. Use it as this
-                // page's start timestamp.
+            let page_start_ts = if let Some(ts) = contiguous_start {
                 ts
             }
             else {

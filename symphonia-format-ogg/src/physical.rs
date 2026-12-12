@@ -70,9 +70,9 @@ pub fn probe_stream_start(
             break;
         }
 
-        // Read the next page.
-        match pages.try_next_page(&mut scoped_reader) {
-            Ok(_) => {
+        // Read the next valid page, skipping corrupt candidates.
+        match pages.next_valid_page(&mut scoped_reader) {
+            Ok(true) => {
                 page_changed = true;
             }
             _ => break,
@@ -84,13 +84,24 @@ pub fn probe_stream_start(
     if page_changed {
         // Restore the original page that was read when entering this probe function.
         reader.seek_buffered(byte_range_start);
-        pages.next_page(reader)
+        pages.next_valid_page(reader)?;
+        Ok(())
     }
     else {
         // Just restore the original reader position, the page has not changed.
         reader.seek_buffered(original_pos);
         Ok(())
     }
+}
+
+/// Outcome of a forward scan over the tail of a physical stream.
+enum EndScan {
+    /// The scan reached the end of the scoped range or the source. `upper` is the position just
+    /// after the last page belonging to the physical stream.
+    EndOfData(Option<u64>),
+    /// A page belonging to a serial outside the physical stream was encountered: a chained
+    /// physical stream begins here.
+    ForeignStream(Option<u64>),
 }
 
 pub fn probe_stream_end(
@@ -113,58 +124,113 @@ pub fn probe_stream_end(
         reader.seek(SeekFrom::Start(byte_range_start))?;
     }
 
-    pages.next_page(reader)?;
+    // Load the first page in the tail window. If the window lands in trailing padding or garbage
+    // there may be no valid page; the fallback forward scan below handles that.
+    let tail_loaded = pages.next_valid_page(reader)?;
 
-    let result = scan_stream_end(reader, pages, streams, byte_range_end);
-
-    // If there are no pages belonging to the current physical stream at the end of the media
-    // source stream, then one or more physical streams are chained. Use a bisection method to find
-    // the end of the current physical stream.
-    let result = if result.is_none() {
-        debug!("media source stream is chained, bisecting end of physical stream");
-
-        let mut start = byte_range_start;
-        let mut end = byte_range_end;
-
-        loop {
-            let mid = (end + start) / 2;
-            reader.seek(SeekFrom::Start(mid))?;
-
-            match pages.next_page(reader) {
-                Ok(_) => (),
-                _ => break,
-            }
-
-            let header = pages.header();
-
-            if streams.contains_key(&header.serial) {
-                start = mid;
-            }
-            else {
-                end = mid;
-            }
-
-            if end - start < linear_scan_len {
-                break;
-            }
-        }
-
-        // Scan the last few pages of the physical stream.
-        reader.seek(SeekFrom::Start(start))?;
-
-        pages.next_page(reader)?;
-
-        scan_stream_end(reader, pages, streams, end)
+    let scan = if tail_loaded {
+        scan_stream_end(reader, pages, streams, byte_range_end, false)
     }
     else {
-        result
+        EndScan::EndOfData(None)
     };
 
-    // Restore the original page
+    let mut result = match scan {
+        EndScan::EndOfData(upper) => upper,
+        EndScan::ForeignStream(upper) => {
+            // One or more physical streams are chained. Use a bisection method to find the end of
+            // the current physical stream.
+            debug!("media source stream is chained, bisecting end of physical stream");
+            bisect_chained_end(
+                reader,
+                pages,
+                streams,
+                byte_range_start,
+                byte_range_end,
+                linear_scan_len,
+                upper,
+            )?
+        }
+    };
+
+    // The tail scan may have found pages without reaching every logical stream's end-of-stream
+    // page. This happens when the tail window only covers trailing padding/residue (e.g. a
+    // recording interrupted and then filled with zeros or residual data). Re-scan the physical
+    // stream from its start and stop as soon as every stream has an end bound. This never reads
+    // the trailing padding because the last real EOS page terminates the scan.
+    let all_end_bounds_known =
+        !streams.is_empty() && streams.values().all(|stream| stream.end_bound_known());
+
+    if result.is_none() || !all_end_bounds_known {
+        debug!("tail end probe incomplete, scanning physical stream from start");
+
+        reader.seek(SeekFrom::Start(byte_range_start))?;
+
+        if pages.next_valid_page(reader)? {
+            let scan = scan_stream_end(reader, pages, streams, byte_range_end, true);
+
+            result = match scan {
+                EndScan::EndOfData(upper) | EndScan::ForeignStream(upper) => upper,
+            };
+        }
+    }
+
+    // Restore the original page at the start of the physical stream so the demuxer can continue
+    // from the first bitstream page.
     reader.seek(SeekFrom::Start(byte_range_start))?;
-    pages.next_page(reader)?;
+    pages.next_valid_page(reader)?;
 
     Ok(result)
+}
+
+/// Bisection to find the end of the current physical stream when a foreign serial is encountered
+/// in the tail window.
+fn bisect_chained_end(
+    reader: &mut MediaSourceStream<'_>,
+    pages: &mut PageReader,
+    streams: &mut BTreeMap<u32, LogicalStream>,
+    byte_range_start: u64,
+    byte_range_end: u64,
+    linear_scan_len: u64,
+    initial_upper: Option<u64>,
+) -> Result<Option<u64>> {
+    // The foreign page already bounds the current stream's extent from above.
+    let mut start = byte_range_start;
+    let mut end = initial_upper.unwrap_or(byte_range_end);
+
+    loop {
+        let mid = (end + start) / 2;
+        reader.seek(SeekFrom::Start(mid))?;
+
+        match pages.next_valid_page(reader) {
+            Ok(true) => (),
+            _ => break,
+        }
+
+        let header = pages.header();
+
+        if streams.contains_key(&header.serial) {
+            start = mid;
+        }
+        else {
+            end = mid;
+        }
+
+        if end - start < linear_scan_len {
+            break;
+        }
+    }
+
+    // Scan the last few pages of the physical stream.
+    reader.seek(SeekFrom::Start(start))?;
+
+    if !pages.next_valid_page(reader)? {
+        return Ok(initial_upper);
+    }
+
+    match scan_stream_end(reader, pages, streams, end, false) {
+        EndScan::EndOfData(upper) | EndScan::ForeignStream(upper) => Ok(upper),
+    }
 }
 
 fn scan_stream_end(
@@ -172,8 +238,9 @@ fn scan_stream_end(
     pages: &mut PageReader,
     streams: &mut BTreeMap<u32, LogicalStream>,
     byte_range_end: u64,
-) -> Option<u64> {
-    let scoped_len = byte_range_end - reader.pos();
+    stop_when_all_ended: bool,
+) -> EndScan {
+    let scoped_len = byte_range_end.saturating_sub(reader.pos());
 
     let mut scoped_reader = ScopedStream::new(reader, scoped_len);
 
@@ -182,15 +249,16 @@ fn scan_stream_end(
     // One inspection state is required per logical stream.
     let mut states: BTreeMap<u32, InspectState> = Default::default();
 
-    // Read pages until the provided end position or a new physical stream starts.
+    // Read pages until the provided end position, a new physical stream starts, or (for the
+    // fallback scan) every logical stream has found its end page.
     loop {
         let page = pages.page();
 
-        // If the page does not belong to the current physical stream, then exit. The extent of the
-        // physical stream has been found.
+        // If the page does not belong to the current physical stream, then exit. The extent of
+        // the physical stream has been found.
         let Some(stream) = streams.get_mut(&page.header.serial)
         else {
-            break;
+            return EndScan::ForeignStream(upper_pos);
         };
 
         // Inspect the end page.
@@ -199,11 +267,15 @@ fn scan_stream_end(
         // The new end of the physical stream is the position after this page.
         upper_pos = Some(scoped_reader.pos());
 
-        // Read to the next page. Exit on error.
-        if pages.next_page(&mut scoped_reader).is_err() {
+        if stop_when_all_ended && streams.values().all(|stream| stream.end_bound_known()) {
+            return EndScan::EndOfData(upper_pos);
+        }
+
+        // Read to the next valid page. Exit at end of data.
+        if !pages.next_valid_page(&mut scoped_reader).unwrap_or(false) {
             break;
         }
     }
 
-    upper_pos
+    EndScan::EndOfData(upper_pos)
 }

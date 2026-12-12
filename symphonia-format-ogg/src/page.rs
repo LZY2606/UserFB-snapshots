@@ -5,6 +5,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+use std::collections::BTreeMap;
+use std::io;
+
 use symphonia_core::checksum::Crc32;
 use symphonia_core::errors::{Error, Result, decode_error};
 use symphonia_core::io::{BufReader, Monitor, MonitorStream, ReadBytes, SeekBuffered};
@@ -146,6 +149,9 @@ pub struct PageReader {
     packet_lens: Vec<u16>,
     page_buf: Vec<u8>,
     page_buf_len: usize,
+    /// Directory of every CRC-valid page read so far, keyed by the absolute byte
+    /// offset of its capture pattern. Re-reading the same page overwrites the entry.
+    index: BTreeMap<u64, PageHeader>,
 }
 
 impl PageReader {
@@ -158,11 +164,23 @@ impl PageReader {
             packet_lens: Vec::new(),
             page_buf: Vec::new(),
             page_buf_len: 0,
+            index: BTreeMap::new(),
         };
 
         page_reader.try_next_page(reader)?;
 
         Ok(page_reader)
+    }
+
+    /// Returns the page directory mapping each known valid page's capture-pattern
+    /// offset to its parsed header.
+    pub fn page_index(&self) -> &BTreeMap<u64, PageHeader> {
+        &self.index
+    }
+
+    /// Clears the page directory. Called when a new physical (chained) stream starts.
+    pub fn clear_page_index(&mut self) {
+        self.index.clear();
     }
 
     /// Attempts to read the next page. If the page is corrupted or invalid, returns an error.
@@ -179,6 +197,9 @@ impl PageReader {
         // Record the position immediately after synchronization. If the page is found corrupt the
         // reader will need to seek back here to try to regain synchronization.
         let sync_pos = reader.pos();
+
+        // The absolute offset of this page's capture pattern.
+        let marker_pos = sync_pos - OGG_PAGE_MARKER.len() as u64;
 
         // Read the part of the page header after the capture pattern into a buffer.
         reader.read_buf_exact(&mut header_buf[4..])?;
@@ -253,40 +274,58 @@ impl PageReader {
 
         self.header = header;
 
+        // Remember the valid page for index-guided seeking.
+        self.index.insert(marker_pos, self.header);
+
         Ok(())
     }
 
-    /// Reads the next page. If the next page is corrupted or invalid, the page is discarded and
-    /// the reader tries again until a valid page is read or end-of-stream.
-    pub fn next_page<B>(&mut self, reader: &mut B) -> Result<()>
+    /// Advances to the next page that is structurally valid and passes its CRC check.
+    ///
+    /// Corrupt page headers, bad segment tables, CRC mismatches, and spurious capture
+    /// patterns embedded in damaged regions are skipped by re-synchronizing to the next
+    /// `OggS` marker. Returns `Ok(true)` when a valid page is loaded (its header is
+    /// available via [`PageReader::header`] and its packets via [`PageReader::page`]), or
+    /// `Ok(false)` when the end of the source is reached without finding another valid page.
+    ///
+    /// Only genuine source I/O errors other than an unexpected end-of-file are returned.
+    pub fn next_valid_page<B>(&mut self, reader: &mut B) -> Result<bool>
     where
         B: ReadBytes + SeekBuffered,
     {
         loop {
             match self.try_next_page(reader) {
-                Ok(_) => break,
+                Ok(()) => return Ok(true),
+                // An unexpected EOF while synchronizing or reading a candidate means there
+                // are no more complete pages. Corrupt candidates that declared an oversized
+                // length likewise run the reader to the end of the available data.
+                Err(Error::IoError(e)) if e.kind() == io::ErrorKind::UnexpectedEof => {
+                    return Ok(false);
+                }
+                // Propagate genuine source I/O errors instead of spinning on the same position.
                 Err(Error::IoError(e)) => return Err(Error::from(e)),
-                _ => (),
+                // Structural/CRC decode errors are transient candidates: resynchronize and retry.
+                Err(e) => {
+                    warn!("skipping unreadable ogg page: {e}");
+                }
             }
         }
-        Ok(())
     }
 
-    /// Reads the next page with a specific serial. If the next page is corrupted or invalid, the
-    /// page is discarded and the reader tries again until a valid page is read or end-of-stream.
-    pub fn next_page_for_serial<B>(&mut self, reader: &mut B, serial: u32) -> Result<()>
+    /// Reads the next valid page belonging to `serial` that does not start with a
+    /// continuation segment. Returns `Ok(false)` if no such page exists before the end of
+    /// the source.
+    pub fn next_valid_page_for_serial<B>(&mut self, reader: &mut B, serial: u32) -> Result<bool>
     where
         B: ReadBytes + SeekBuffered,
     {
-        loop {
-            // Exit if a page with the specific serial is found.
-            match self.try_next_page(reader) {
-                Ok(_) if self.header.serial == serial && !self.header.is_continuation => break,
-                Err(Error::IoError(e)) => return Err(Error::from(e)),
-                _ => (),
+        while self.next_valid_page(reader)? {
+            if self.header.serial == serial && !self.header.is_continuation {
+                return Ok(true);
             }
         }
-        Ok(())
+
+        Ok(false)
     }
 
     /// Gets a buffer to the first packet, if it exists.

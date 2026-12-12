@@ -196,7 +196,15 @@ impl<B: ReadBytes + SeekBuffered> SeekBuffered for ScopedStream<B> {
     #[inline(always)]
     fn seek_buffered(&mut self, pos: u64) -> u64 {
         // Clamp the seekable position to within the bounds of the ScopedStream.
-        self.inner.seek_buffered(pos.clamp(self.start, self.start + self.len))
+        let actual = self.inner.seek_buffered(pos.clamp(self.start, self.start + self.len));
+
+        // The read counter tracks the current position relative to the scope start. A buffered
+        // rewind (e.g. resynchronizing after a corrupt candidate) must release the allowance
+        // for the bytes that will be read again; otherwise those bytes are counted twice and
+        // the scope reports an out-of-bounds EOF prematurely.
+        self.read = actual.saturating_sub(self.start);
+
+        actual
     }
 
     #[inline(always)]
@@ -205,6 +213,44 @@ impl<B: ReadBytes + SeekBuffered> SeekBuffered for ScopedStream<B> {
         // within the bounds of the ScopedStream.
         let max_back = self.read.min(isize::MAX as u64) as isize;
         let max_forward = (self.len - self.read).min(isize::MAX as u64) as isize;
-        self.inner.seek_buffered_rel(delta.clamp(-max_back, max_forward))
+        let actual = self.inner.seek_buffered_rel(delta.clamp(-max_back, max_forward));
+
+        self.read = actual.saturating_sub(self.start);
+
+        actual
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::io::{MediaSourceStream, MediaSourceStreamOptions};
+    use std::io::Cursor;
+
+    #[test]
+    fn seek_buffered_releases_scope_read_allowance() {
+        let data: Vec<u8> = (0..100).collect();
+        let mss = MediaSourceStream::new(
+            Box::new(Cursor::new(data.clone())),
+            MediaSourceStreamOptions::default(),
+        );
+        let mut scope = ScopedStream::new(mss, data.len() as u64);
+
+        // Consume ten bytes through the scope.
+        for _ in 0..10 {
+            scope.read_byte().unwrap();
+        }
+        assert_eq!(scope.pos(), 10);
+
+        // A buffered rewind to the scope start, as performed by Ogg page resynchronization after
+        // a corrupt candidate, must reset the scope's position accounting.
+        assert_eq!(scope.seek_buffered(0), 0);
+        assert_eq!(scope.pos(), 0);
+
+        // The whole scope must remain readable. Without the accounting adjustment the ten rewound
+        // bytes would be counted twice and read_buf_exact would report an out-of-bounds EOF.
+        let mut buf = [0u8; 100];
+        scope.read_buf_exact(&mut buf).unwrap();
+        assert_eq!(buf, data.as_slice());
     }
 }

@@ -1,0 +1,8 @@
+/Users/lzy/pro/UserFB/workspace/E01033/attempts/20261211T231637083525Z/repo/target/debug/build/num-complex/66af6939886dd72d/out/num_complex-66af6939886dd72d.d: /Users/lzy/pro/UserFB/workspace/E01033/attempts/20261211T231637083525Z/repo/vendor/num-complex-0.4.6/src/lib.rs /Users/lzy/pro/UserFB/workspace/E01033/attempts/20261211T231637083525Z/repo/vendor/num-complex-0.4.6/src/cast.rs /Users/lzy/pro/UserFB/workspace/E01033/attempts/20261211T231637083525Z/repo/vendor/num-complex-0.4.6/src/pow.rs /Users/lzy/pro/UserFB/workspace/E01033/attempts/20261211T231637083525Z/repo/vendor/num-complex-0.4.6/src/complex_float.rs
+
+/Users/lzy/pro/UserFB/workspace/E01033/attempts/20261211T231637083525Z/repo/target/debug/build/num-complex/66af6939886dd72d/out/libnum_complex-66af6939886dd72d.rmeta: /Users/lzy/pro/UserFB/workspace/E01033/attempts/20261211T231637083525Z/repo/vendor/num-complex-0.4.6/src/lib.rs /Users/lzy/pro/UserFB/workspace/E01033/attempts/20261211T231637083525Z/repo/vendor/num-complex-0.4.6/src/cast.rs /Users/lzy/pro/UserFB/workspace/E01033/attempts/20261211T231637083525Z/repo/vendor/num-complex-0.4.6/src/pow.rs /Users/lzy/pro/UserFB/workspace/E01033/attempts/20261211T231637083525Z/repo/vendor/num-complex-0.4.6/src/complex_float.rs
+
+/Users/lzy/pro/UserFB/workspace/E01033/attempts/20261211T231637083525Z/repo/vendor/num-complex-0.4.6/src/lib.rs:
+/Users/lzy/pro/UserFB/workspace/E01033/attempts/20261211T231637083525Z/repo/vendor/num-complex-0.4.6/src/cast.rs:
+/Users/lzy/pro/UserFB/workspace/E01033/attempts/20261211T231637083525Z/repo/vendor/num-complex-0.4.6/src/pow.rs:
+/Users/lzy/pro/UserFB/workspace/E01033/attempts/20261211T231637083525Z/repo/vendor/num-complex-0.4.6/src/complex_float.rs:

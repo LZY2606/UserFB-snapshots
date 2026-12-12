@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::io::{Seek, SeekFrom};
 
 use symphonia_core::errors::{Error, Result, SeekErrorKind};
-use symphonia_core::errors::{decode_error, reset_error, seek_error, unsupported_error};
+use symphonia_core::errors::{decode_error, seek_error, unsupported_error};
 use symphonia_core::formats::prelude::*;
 use symphonia_core::formats::probe::{ProbeFormatData, ProbeableFormat, Score, Scoreable};
 use symphonia_core::formats::well_known::FORMAT_ID_OGG;
@@ -45,6 +45,14 @@ pub struct OggReader<'s> {
     phys_byte_range_start: u64,
     /// The position of the first byte of the next physical stream, if available.
     phys_byte_range_end: Option<u64>,
+    /// Set once the initial sequential packet drain has consumed the current physical stream to
+    /// its end. When true, the page directory is complete for all intact pages and index-guided
+    /// seeks are safe. A caller that seeks before draining (or drains after a seek) keeps using
+    /// the classic bisection, for which the directory may only be partial.
+    page_index_complete: bool,
+    /// Whether [`OggReader::seek`] has been called at least once. The page directory is only
+    /// marked complete by the pre-seek sequential drain.
+    has_seeked: bool,
 }
 
 impl<'s> OggReader<'s> {
@@ -68,6 +76,8 @@ impl<'s> OggReader<'s> {
             pages,
             phys_byte_range_start: 0,
             phys_byte_range_end: None,
+            page_index_complete: false,
+            has_seeked: false,
         };
 
         ogg.start_new_physical_stream()?;
@@ -75,16 +85,17 @@ impl<'s> OggReader<'s> {
         Ok(ogg)
     }
 
-    fn read_page(&mut self) -> Result<()> {
-        // Try reading pages until a page is successfully read, or an IO error.
-        loop {
-            match self.pages.try_next_page(&mut self.reader) {
-                Ok(_) => break,
-                Err(Error::IoError(e)) => return Err(Error::from(e)),
-                Err(e) => {
-                    warn!("{e}");
-                }
-            }
+    /// Reads and dispatches the next physical page.
+    ///
+    /// Returns `Ok(true)` when a page was read and processed, or `Ok(false)` when no further
+    /// valid page exists (end of the source, or only corrupt/truncated/trailing data remains).
+    /// A page marked as the first page of a (chained) physical stream restarts the demuxer and
+    /// returns [`Error::ResetRequired`], as before.
+    fn read_page(&mut self) -> Result<bool> {
+        // The page reader synchronizes past corrupt headers, bad CRCs, and spurious capture
+        // patterns, so a single call advances to the next usable page.
+        if !self.pages.next_valid_page(&mut self.reader)? {
+            return Ok(false);
         }
 
         let page = self.pages.page();
@@ -92,10 +103,21 @@ impl<'s> OggReader<'s> {
         // If the page is marked as a first page, then try to start a new physical stream.
         if page.header.is_first_page {
             self.start_new_physical_stream()?;
-            return reset_error();
+            return Err(Error::ResetRequired);
         }
 
         if let Some(stream) = self.streams.get_mut(&page.header.serial) {
+            // A logical stream's end-of-stream page has already been processed. Any further
+            // page with the same serial is trailing padding/residue or a stray candidate;
+            // ignore it so it cannot inject packets or move the end timestamp backwards.
+            if stream.eos_latched() {
+                debug!(
+                    "ignoring page for serial={:#x} seq={} after end-of-stream",
+                    page.header.serial, page.header.sequence
+                );
+                return Ok(true);
+            }
+
             // TODO: Process side data.
             let _side_data = stream.read_page(&page)?;
         }
@@ -104,11 +126,7 @@ impl<'s> OggReader<'s> {
             // completely random page within the physical stream. Discard it.
         }
 
-        Ok(())
-    }
-
-    fn have_all_streams_read_last_page(&self) -> bool {
-        self.streams.iter().all(|(_, stream)| stream.has_read_last_page().unwrap_or(true))
+        Ok(true)
     }
 
     fn peek_logical_packet(&self) -> Option<&Packet> {
@@ -143,18 +161,29 @@ impl<'s> OggReader<'s> {
                 }
             }
 
-            match self.read_page() {
-                Ok(_) => (),
-                Err(Error::IoError(err)) if err.kind() == std::io::ErrorKind::UnexpectedEof => {
-                    // Check that all logical streams have read their last page.
-                    if self.have_all_streams_read_last_page() {
-                        // All streams read their last page. End of stream has been reached.
-                        return Ok(None);
-                    }
-
-                    // A stream did not reach its last page. Consider this an unexpected EOF.
-                    return Err(Error::IoError(err));
+            // If every logical stream has processed its end-of-stream page and drained its
+            // packet queue, the physical stream is complete. Do not scan trailing padding or
+            // residue: doing so could surface spurious pages and a spurious unexpected EOF.
+            if self.streams.values().all(|stream| stream.is_drained_at_end()) {
+                if !self.has_seeked {
+                    self.page_index_complete = true;
                 }
+                return Ok(None);
+            }
+
+            match self.read_page() {
+                // Another page was read and dispatched.
+                Ok(true) => (),
+                // No further valid page is available. For interrupted uploads and truncated
+                // recordings this is the normal end of the recoverable data; all intact pages
+                // have already been delivered in order.
+                Ok(false) => {
+                    if !self.has_seeked {
+                        self.page_index_complete = true;
+                    }
+                    return Ok(None);
+                }
+                Err(Error::ResetRequired) => return Err(Error::ResetRequired),
                 Err(err) => return Err(err),
             }
         }
@@ -172,89 +201,69 @@ impl<'s> OggReader<'s> {
         // are dealt with before the required timestamp.
         let target_ts = required_ts.saturating_sub(stream.max_rap_period());
 
+        // Any seek after this point means the page directory may no longer be backed by a
+        // complete pre-seek sequential drain; the index fast path is gated on that drain.
+        self.has_seeked = true;
+
         debug!("seek: target_ts={target_ts} (rap={})", required_ts.saturating_delta(target_ts));
 
-        // If the reader is seekable, then use the bisection method to coarsely seek to the nearest
-        // page that ends before the required timestamp.
+        // If the reader is seekable, locate the page from which packet consumption must start.
         if self.reader.is_seekable() {
-            // Bisection method byte ranges. When these two values are equal, the bisection has
-            // converged on the position of the correct page.
-            let mut start_byte_pos = self.phys_byte_range_start;
-            let mut end_byte_pos = match self.phys_byte_range_end {
-                Some(v) => v,
-                None => return decode_error("ogg: physical byte range end is unknown"),
+            // Prefer the page directory built by the initial sequential drain. It records every
+            // CRC-valid page's offset and header, so seeking on a file with damaged regions
+            // jumps directly to the right page instead of repeatedly scanning bad byte ranges.
+            let index_offset = if self.page_index_complete {
+                self.index_seek_page(serial, target_ts)
+            }
+            else {
+                None
             };
 
-            // Bisect the stream while the byte range is large. For smaller ranges, a linear scan is
-            // faster than having the the binary search converge.
-            while end_byte_pos - start_byte_pos > 2 * OGG_PAGE_MAX_SIZE as u64 {
-                // Find the middle of the upper and lower byte search range.
-                let mid_byte_pos = (start_byte_pos + end_byte_pos) / 2;
+            if let Some(page_offset) = index_offset {
+                debug!(
+                    "seek: index hit serial={serial:#x} target_ts={target_ts} offset={page_offset}"
+                );
 
-                // Seek to the middle of the byte range.
-                self.reader.seek(SeekFrom::Start(mid_byte_pos))?;
+                self.reader.seek(SeekFrom::Start(page_offset))?;
 
-                // Read the next page.
-                match self.pages.next_page_for_serial(&mut self.reader, serial) {
-                    Ok(_) => (),
-                    _ => {
-                        // No more pages for the stream from the mid-point onwards.
-                        debug!(
-                            "seek: bisect step: byte_range=\
-                            [{start_byte_pos}, {mid_byte_pos}, {end_byte_pos}]",
-                        );
+                if !self.pages.next_valid_page(&mut self.reader)? {
+                    return seek_error(SeekErrorKind::OutOfRange);
+                }
 
-                        end_byte_pos = mid_byte_pos;
-                        continue;
+                // Reset all logical bitstreams since the physical stream will be reading from a
+                // new location now.
+                for stream in self.streams.values_mut() {
+                    stream.reset();
+                }
+
+                // Seed the seeked stream with the preceding page's granule position. Loading the
+                // selected page directly after a reset otherwise derives its start timestamp from
+                // its own packet durations; seeding reproduces the continuity-derived timestamp a
+                // linear scan would assign, keeping seek results identical for intact files.
+                if let Some((prev_seq, prev_end_ts)) = self.index_predecessor(serial, page_offset) {
+                    if let Some(stream) = self.streams.get_mut(&serial) {
+                        stream.seed_prev_page(prev_seq, prev_end_ts);
                     }
                 }
 
-                // Probe the page to get the start and end timestamp.
-                let (start_ts, end_ts) = stream.inspect_page(&self.pages.page());
-
-                debug!(
-                    "seek: bisect step: page={{ start_ts={start_ts}, end_ts={end_ts} }} \
-                    byte_range=[{start_byte_pos}, {mid_byte_pos}, {end_byte_pos}]",
-                );
-
-                if target_ts < start_ts {
-                    // The required timestamp is less-than the timestamp of the first sample in the
-                    // page. Update the upper bound and bisect again.
-                    end_byte_pos = mid_byte_pos;
-                }
-                else if target_ts > end_ts {
-                    // The required timestamp is greater-than the timestamp of the final sample in
-                    // the in the page. Update the lower bound and bisect again.
-                    start_byte_pos = mid_byte_pos;
-                }
-                else {
-                    // The sample with the required timestamp is contained in the page. The
-                    // bisection has converged on the correct page so stop the bisection.
-                    start_byte_pos = mid_byte_pos;
-                    end_byte_pos = mid_byte_pos;
-                    break;
-                }
-            }
-
-            // If the bisection did not converge, then the linear search must continue from the
-            // lower-bound (start) position of what would've been the next iteration of bisection.
-            if start_byte_pos != end_byte_pos {
-                self.reader.seek(SeekFrom::Start(start_byte_pos))?;
-
-                match self.pages.next_page_for_serial(&mut self.reader, serial) {
-                    Ok(_) => (),
-                    _ => return seek_error(SeekErrorKind::OutOfRange),
-                }
-            }
-
-            // Reset all logical bitstreams since the physical stream will be reading from a new
-            // location now.
-            for (&s, stream) in self.streams.iter_mut() {
-                stream.reset();
-
-                // Read in the current page since it contains our timestamp.
-                if s == serial {
+                if let Some(stream) = self.streams.get_mut(&serial) {
                     stream.read_page(&self.pages.page())?;
+                }
+            }
+            else {
+                // No directory entry can answer the request (e.g. a seek before the first parsed
+                // page): fall back to the classic bisection plus linear scan.
+                self.seek_by_bisection(serial, target_ts)?;
+
+                // Reset all logical bitstreams since the physical stream will be reading from a
+                // new location now.
+                for (&s, stream) in self.streams.iter_mut() {
+                    stream.reset();
+
+                    // Read in the current page since it contains our timestamp.
+                    if s == serial {
+                        stream.read_page(&self.pages.page())?;
+                    }
                 }
             }
         }
@@ -275,16 +284,11 @@ impl<'s> OggReader<'s> {
                 // next packet, or page, may be examined. Peeking alone makes no progress.
                 Some(_) => self.discard_logical_packet(),
                 _ => match self.read_page() {
-                    Ok(_) => (),
-                    Err(Error::IoError(err)) if err.kind() == std::io::ErrorKind::UnexpectedEof => {
-                        // If all streams have read their last page, then the seek was out-of-range.
-                        if self.have_all_streams_read_last_page() {
-                            return seek_error(SeekErrorKind::OutOfRange);
-                        }
-
-                        // If a stream did not read its last page then this is an unexpected EOF.
-                        return Err(Error::IoError(err));
-                    }
+                    Ok(true) => (),
+                    // No further recoverable page: the requested timestamp is beyond the data
+                    // available after corruption/truncation.
+                    Ok(false) => return seek_error(SeekErrorKind::OutOfRange),
+                    Err(Error::ResetRequired) => return Err(Error::ResetRequired),
                     Err(err) => return Err(err),
                 },
             }
@@ -300,6 +304,147 @@ impl<'s> OggReader<'s> {
         Ok(SeekedTo { track_id: serial, actual_ts, required_ts })
     }
 
+    /// Selects the byte offset of the page to load for a seek to `target_ts` using the page
+    /// directory.
+    ///
+    /// The selected page has the smallest end timestamp (the absolute granule position mapped
+    /// through the codec) that is not less than the target. The packet consumption rule then
+    /// yields the first packet whose end reaches the target, exactly as the coarse bisection and
+    /// linear drain do on an intact stream.
+    fn index_seek_page(&self, serial: u32, target_ts: Timestamp) -> Option<u64> {
+        let stream = self.streams.get(&serial)?;
+        let first_seq = stream.first_bitstream_seq();
+
+        let mut best_offset: Option<u64> = None;
+        let mut best_end: Option<Timestamp> = None;
+
+        for (&offset, header) in self.pages.page_index() {
+            if header.serial != serial || header.is_first_page {
+                continue;
+            }
+
+            // Skip the codec identification/comment pages that precede the first bitstream page.
+            if let Some(first_seq) = first_seq {
+                if header.sequence < first_seq {
+                    continue;
+                }
+            }
+
+            let end_ts = stream.absgp_to_ts(header.absgp);
+
+            if end_ts < target_ts {
+                continue;
+            }
+
+            if best_end.is_none_or(|best| end_ts < best) {
+                best_end = Some(end_ts);
+                best_offset = Some(offset);
+            }
+        }
+
+        best_offset
+    }
+
+    /// Returns the sequence number and mapped end timestamp of the indexed page of `serial`
+    /// immediately preceding `page_offset` in file order.
+    fn index_predecessor(&self, serial: u32, page_offset: u64) -> Option<(u32, Timestamp)> {
+        let stream = self.streams.get(&serial)?;
+
+        let mut best: Option<(u64, u32, u64)> = None;
+
+        for (&offset, header) in self.pages.page_index() {
+            if offset >= page_offset || header.serial != serial || header.is_first_page {
+                continue;
+            }
+
+            if best.is_none_or(|(best_offset, _, _)| offset > best_offset) {
+                best = Some((offset, header.sequence, header.absgp));
+            }
+        }
+
+        best.map(|(_, seq, absgp)| (seq, stream.absgp_to_ts(absgp)))
+    }
+
+    /// Coarsely locates the page containing `target_ts` by bisecting the physical byte range and
+    /// linearly scanning the remaining small range. This is the original seek strategy, used when
+    /// the page directory cannot answer directly (e.g. a seek before any page was parsed).
+    fn seek_by_bisection(&mut self, serial: u32, target_ts: Timestamp) -> Result<()> {
+        // Bisection method byte ranges. When these two values are equal, the bisection has
+        // converged on the position of the correct page.
+        let mut start_byte_pos = self.phys_byte_range_start;
+        let mut end_byte_pos = match self.phys_byte_range_end {
+            Some(v) => v,
+            None => return decode_error("ogg: physical byte range end is unknown"),
+        };
+
+        // Bisect the stream while the byte range is large. For smaller ranges, a linear scan is
+        // faster than having the binary search converge.
+        while end_byte_pos - start_byte_pos > 2 * OGG_PAGE_MAX_SIZE as u64 {
+            // Find the middle of the upper and lower byte search range.
+            let mid_byte_pos = (start_byte_pos + end_byte_pos) / 2;
+
+            // Seek to the middle of the byte range.
+            self.reader.seek(SeekFrom::Start(mid_byte_pos))?;
+
+            // Read the next valid page for the serial. Corrupt regions are skipped by the page
+            // reader's resynchronization.
+            match self.pages.next_valid_page_for_serial(&mut self.reader, serial) {
+                Ok(true) => (),
+                _ => {
+                    // No page for the stream from the mid-point onwards.
+                    debug!(
+                        "seek: bisect step: byte_range=\
+                        [{start_byte_pos}, {mid_byte_pos}, {end_byte_pos}]",
+                    );
+
+                    end_byte_pos = mid_byte_pos;
+                    continue;
+                }
+            }
+
+            // Probe the page to get the start and end timestamp.
+            let page = self.pages.page();
+            let (start_ts, end_ts) =
+                self.streams.get_mut(&serial).expect("seek serial exists").inspect_page(&page);
+
+            debug!(
+                "seek: bisect step: page={{ start_ts={start_ts}, end_ts={end_ts} }} \
+                byte_range=[{start_byte_pos}, {mid_byte_pos}, {end_byte_pos}]",
+            );
+
+            if target_ts < start_ts {
+                // The required timestamp is less-than the timestamp of the first sample in the
+                // page. Update the upper bound and bisect again.
+                end_byte_pos = mid_byte_pos;
+            }
+            else if target_ts > end_ts {
+                // The required timestamp is greater-than the timestamp of the final sample in
+                // the page. Update the lower bound and bisect again.
+                start_byte_pos = mid_byte_pos;
+            }
+            else {
+                // The sample with the required timestamp is contained in the page. The bisection
+                // has converged on the correct page so stop the bisection.
+                start_byte_pos = mid_byte_pos;
+                end_byte_pos = mid_byte_pos;
+                break;
+            }
+        }
+
+        // If the bisection did not converge, the linear search continues from the lower-bound
+        // (start) position of what would've been the next iteration of bisection.
+        if start_byte_pos != end_byte_pos {
+            self.reader.seek(SeekFrom::Start(start_byte_pos))?;
+
+            match self.pages.next_valid_page_for_serial(&mut self.reader, serial) {
+                Ok(true) => (),
+                _ => return seek_error(SeekErrorKind::OutOfRange),
+            }
+        }
+
+        Ok(())
+    }
+
     fn start_new_physical_stream(&mut self) -> Result<()> {
         // The new mapper set.
         let mut streams = BTreeMap::<u32, LogicalStream>::new();
@@ -310,6 +455,11 @@ impl<'s> OggReader<'s> {
         // Pre-condition: This function is only called when the current page is marked as a
         // first page.
         assert!(self.pages.header().is_first_page);
+
+        // A new physical stream starts here; the previous stream's page directory no longer
+        // applies to the byte range being parsed.
+        self.pages.clear_page_index();
+        self.page_index_complete = false;
 
         info!("starting new physical stream");
 
@@ -341,8 +491,10 @@ impl<'s> OggReader<'s> {
                 }
             }
 
-            // Read the next page.
-            self.pages.try_next_page(&mut self.reader)?;
+            // Read the next page, synchronizing past any corrupt candidate.
+            if !self.pages.next_valid_page(&mut self.reader)? {
+                break;
+            }
         }
 
         // Each logical stream may contain additional header packets after the identification packet
@@ -381,7 +533,9 @@ impl<'s> OggReader<'s> {
             // the end of the current page.
             byte_range_start = self.reader.pos();
 
-            self.pages.try_next_page(&mut self.reader)?;
+            if !self.pages.next_valid_page(&mut self.reader)? {
+                break;
+            }
         }
 
         // Probe the logical streams for their start and end pages.
