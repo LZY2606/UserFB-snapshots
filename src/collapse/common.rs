@@ -408,11 +408,25 @@ impl Occurrences {
     /// If the key does already exist, adds count to the current value of the
     /// existing key.
     pub(crate) fn insert_or_add(&mut self, key: String, count: u64) {
+        self.insert_or_add_str(&key, count);
+    }
+
+    /// Like [`Self::insert_or_add`], but takes the key by reference so that callers
+    /// reusing a scratch buffer don't have to hand over (and allocate) an owned
+    /// `String` for every lookup. The key is only copied when it is new.
+    pub(crate) fn insert_or_add_str(&mut self, key: &str, count: u64) {
         use self::Occurrences::*;
         match self {
-            SingleThreaded(map) => *map.entry(key).or_insert(0) += count,
+            SingleThreaded(map) => match map.get_mut(key) {
+                Some(existing) => *existing += count,
+                None => {
+                    map.insert(key.to_owned(), count);
+                }
+            },
+            // DashMap's atomic `entry` API; the key has to be owned, but this path is
+            // only used by multi-threaded collapsing.
             #[cfg(feature = "multithreaded")]
-            MultiThreaded(arc) => *arc.entry(key).or_insert(0) += count,
+            MultiThreaded(arc) => *arc.entry(key.to_string()).or_insert(0) += count,
         }
     }
 
