@@ -78,8 +78,14 @@ func init() {
 	}
 }
 
-func Win(in []float32, blockType int) []float32 {
-	out := make([]float32, 36)
+// Win applies the inverse modified DCT and windowing to in.
+//
+// out must have room for 36 values; it is written in full and returned.
+func Win(in []float32, blockType int, out []float32) []float32 {
+	out = out[:36]
+	for i := range out {
+		out[i] = 0
+	}
 	if blockType == 2 {
 		iwd := imdctWinData[blockType]
 		const N = 12

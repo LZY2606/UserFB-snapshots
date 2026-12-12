@@ -226,8 +226,15 @@ type FullReader interface {
 	ReadFull([]byte) (int, error)
 }
 
-func Read(source FullReader, position int64) (h FrameHeader, startPosition int64, err error) {
-	buf := make([]byte, 4)
+// Read reads the next frame header starting at position.
+//
+// buf is scratch space of at least four bytes that the caller may reuse
+// between calls; it lets Read run without allocating.
+func Read(source FullReader, position int64, buf []byte) (h FrameHeader, startPosition int64, err error) {
+	if len(buf) < 4 {
+		buf = make([]byte, 4)
+	}
+	buf = buf[:4]
 	if n, err := source.ReadFull(buf); n < 4 {
 		if err == io.EOF {
 			if n == 0 {
@@ -249,14 +256,14 @@ func Read(source FullReader, position int64) (h FrameHeader, startPosition int64
 		b2 = b3
 		b3 = b4
 
-		buf := make([]byte, 1)
-		if _, err := source.ReadFull(buf); err != nil {
+		one := buf[:1]
+		if _, err := source.ReadFull(one); err != nil {
 			if err == io.EOF {
 				return 0, 0, &consts.UnexpectedEOF{"readHeader (2)"}
 			}
 			return 0, 0, err
 		}
-		b4 = uint32(buf[0])
+		b4 = uint32(one[0])
 		header = FrameHeader((b1 << 24) | (b2 << 16) | (b3 << 8) | (b4 << 0))
 		position++
 	}

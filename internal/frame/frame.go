@@ -40,12 +40,15 @@ func init() {
 
 type Frame struct {
 	header   frameheader.FrameHeader
-	sideInfo *sideinfo.SideInfo
-	mainData *maindata.MainData
+	sideInfo sideinfo.SideInfo
+	mainData maindata.MainData
 
-	mainDataBits *bits.Bits
+	mainDataBits bits.Bits
 	store        [2][32][18]float32
 	v_vec        [2][1024]float32
+	reorderBuf   [consts.SamplesPerGr]float32
+	uVec         [512]float32
+	sVec         [32]float32
 }
 
 type FullReader interface {
@@ -53,8 +56,8 @@ type FullReader interface {
 }
 
 func readCRC(source FullReader) error {
-	buf := make([]byte, 2)
-	if n, err := source.ReadFull(buf); n < 2 {
+	var buf [2]byte
+	if n, err := source.ReadFull(buf[:]); n < 2 {
 		if err == io.EOF {
 			return &consts.UnexpectedEOF{"readCRC"}
 		}
@@ -63,52 +66,174 @@ func readCRC(source FullReader) error {
 	return nil
 }
 
-func Read(source FullReader, position int64, prev *Frame) (frame *Frame, startPosition int64, err error) {
-	h, pos, err := frameheader.Read(source, position)
+// A Reader reads frames, reusing its buffers and Frame storage between calls.
+// A Reader must not be used concurrently.
+type Reader struct {
+	hdrBuf  [4]byte
+	sideBuf []byte
+	rawBuf  []byte
+	frames  [2]Frame
+}
+
+// Init sizes the Reader's buffers for frames of up to maxFrameSize bytes so
+// that decoding does not need to allocate. It is optional.
+func (r *Reader) Init(maxFrameSize int) {
+	if cap(r.sideBuf) < 32 {
+		r.sideBuf = make([]byte, 0, 32)
+	}
+	if cap(r.rawBuf) < maxFrameSize {
+		r.rawBuf = make([]byte, 0, maxFrameSize)
+	}
+	for i := range r.frames {
+		if cap(r.frames[i].mainDataBits.Bytes()) < 2*maxFrameSize {
+			// The bit reservoir spans a few frames at most; give it room up
+			// front so steady-state decoding does not allocate.
+			r.frames[i].mainDataBits.Reserve(2 * maxFrameSize)
+		}
+	}
+}
+
+func resize(buf *[]byte, size int) []byte {
+	if cap(*buf) < size {
+		*buf = make([]byte, size)
+	} else {
+		*buf = (*buf)[:size]
+	}
+	return *buf
+}
+
+// Read reads and parses the frame at position.
+//
+// prev is the previously returned frame, or nil. When the frame boundary could
+// be determined but the frame's contents were corrupt, Read returns a non-nil
+// frame together with a non-nil error; the frame still carries the frame
+// header and bit-reservoir state needed to decode subsequent frames. When no
+// frame boundary could be read, the returned frame is nil.
+func (r *Reader) Read(source FullReader, position int64, prev *Frame) (*Frame, int64, error) {
+	h, pos, err := frameheader.Read(source, position, r.hdrBuf[:])
 	if err != nil {
 		return nil, 0, err
-	}
-
-	if h.ProtectionBit() == 0 {
-		if err := readCRC(source); err != nil {
-			return nil, 0, err
-		}
 	}
 
 	if h.ID() == consts.Version2_5 {
-		return nil, 0, fmt.Errorf("mp3: MPEG version 2.5 is not supported")
+		return nil, pos, fmt.Errorf("mp3: MPEG version 2.5 is not supported")
 	}
 	if h.Layer() != consts.Layer3 {
-		return nil, 0, fmt.Errorf("mp3: only layer3 (want %d; got %d) is supported", consts.Layer3, h.Layer())
+		return nil, pos, fmt.Errorf("mp3: only layer3 (want %d; got %d) is supported", consts.Layer3, h.Layer())
 	}
 
-	si, err := sideinfo.Read(source, h)
+	framesize, err := h.FrameSize()
 	if err != nil {
-		return nil, 0, err
+		return nil, pos, err
+	}
+	if framesize > 2000 {
+		return nil, pos, fmt.Errorf("mp3: framesize = %d", framesize)
 	}
 
-	// If there's not enough main data in the bit reservoir,
-	// signal to calling function so that decoding isn't done!
-	// Get main data (scalefactors and Huffman coded frequency data)
-	var prevM *bits.Bits
+	crcSize := 0
+	if h.ProtectionBit() == 0 {
+		crcSize = 2
+	}
+	sideinfoSize := h.SideInfoSize()
+	payloadSize := framesize - 4 - crcSize - sideinfoSize
+	if payloadSize < 0 {
+		return nil, pos, fmt.Errorf("mp3: frame size %d is too small", framesize)
+	}
+
+	if crcSize > 0 {
+		if err := readCRC(source); err != nil {
+			return nil, pos, err
+		}
+	}
+
+	side := resize(&r.sideBuf, sideinfoSize)
+	if n, err := source.ReadFull(side); n < sideinfoSize {
+		if err == io.EOF {
+			return nil, pos, &consts.UnexpectedEOF{"frame.Read (sideinfo)"}
+		}
+		return nil, pos, err
+	}
+
+	raw := resize(&r.rawBuf, payloadSize)
+	if n, err := source.ReadFull(raw); n < payloadSize {
+		if err == io.EOF {
+			return nil, pos, &consts.UnexpectedEOF{"frame.Read (main data)"}
+		}
+		return nil, pos, err
+	}
+
+	f := r.next(prev)
+	f.header = h
+	if err := f.parse(side, raw, prev); err != nil {
+		return f, pos, err
+	}
+	return f, pos, nil
+}
+
+// next picks a frame slot that is not the previous frame, so prev's bit
+// reservoir stays intact while the new frame is parsed.
+func (r *Reader) next(prev *Frame) *Frame {
+	if prev == &r.frames[0] {
+		return &r.frames[1]
+	}
+	return &r.frames[0]
+}
+
+func (f *Frame) parse(side, raw []byte, prev *Frame) (err error) {
+	// Corrupt streams can exercise any index in the parsing code. Treat a
+	// panic as a corrupt frame rather than letting it escape.
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("mp3: corrupt frame: %v", p)
+		}
+	}()
+
 	if prev != nil {
-		prevM = prev.mainDataBits
+		f.store = prev.store
+		f.v_vec = prev.v_vec
+	} else {
+		f.store = [2][32][18]float32{}
+		f.v_vec = [2][1024]float32{}
 	}
-	md, mdb, err := maindata.Read(source, prevM, h, si)
-	if err != nil {
-		return nil, 0, err
+
+	if err := sideinfo.Parse(side, f.header, &f.sideInfo); err != nil {
+		return err
 	}
-	nf := &Frame{
-		header:       h,
-		sideInfo:     si,
-		mainData:     md,
-		mainDataBits: mdb,
-	}
+
+	var prevBits *bits.Bits
 	if prev != nil {
-		nf.store = prev.store
-		nf.v_vec = prev.v_vec
+		prevBits = &prev.mainDataBits
 	}
-	return nf, pos, nil
+	if err := maindata.Read(prevBits, &f.mainDataBits, raw, f.header, &f.sideInfo, &f.mainData); err != nil {
+		return err
+	}
+	return nil
+}
+
+// DecodeInto decodes the frame into out, which must have room for
+// BytesPerFrame bytes. It returns out truncated to that length.
+func (f *Frame) DecodeInto(out []byte) []byte {
+	out = out[:f.header.BytesPerFrame()]
+	nch := f.header.NumberOfChannels()
+	for gr := 0; gr < f.header.Granules(); gr++ {
+		for ch := 0; ch < nch; ch++ {
+			f.requantize(gr, ch)
+			f.reorder(gr, ch)
+		}
+		f.stereo(gr)
+		for ch := 0; ch < nch; ch++ {
+			f.antialias(gr, ch)
+			f.hybridSynthesis(gr, ch)
+			f.frequencyInversion(gr, ch)
+			f.subbandSynthesis(gr, ch, out[consts.SamplesPerGr*4*gr:])
+		}
+	}
+	return out
+}
+
+// BytesPerFrame is the number of PCM bytes this frame decodes to.
+func (f *Frame) BytesPerFrame() int {
+	return f.header.BytesPerFrame()
 }
 
 func (f *Frame) SamplingFrequency() (int, error) {
@@ -252,7 +377,7 @@ func (f *Frame) requantize(gr int, ch int) {
 }
 
 func (f *Frame) reorder(gr int, ch int) {
-	re := make([]float32, consts.SamplesPerGr)
+	re := f.reorderBuf[:]
 
 	_, sfBandIndicesShort := getSfBandIndicesArray(&f.header)
 
@@ -450,6 +575,8 @@ func (f *Frame) antialias(gr int, ch int) {
 
 func (f *Frame) hybridSynthesis(gr int, ch int) {
 	// Loop through all 32 subbands
+	var in [18]float32
+	var rawout [36]float32
 	for sb := 0; sb < 32; sb++ {
 		// Determine blocktype for this subband
 		bt := int(f.sideInfo.BlockType[gr][ch])
@@ -458,11 +585,10 @@ func (f *Frame) hybridSynthesis(gr int, ch int) {
 			bt = 0
 		}
 		// Do the inverse modified DCT and windowing
-		in := make([]float32, 18)
 		for i := range in {
 			in[i] = f.mainData.Is[gr][ch][sb*18+i]
 		}
-		rawout := imdct.Win(in, bt)
+		imdct.Win(in[:], bt, rawout[:])
 		// Overlapp add with stored vector into main_data vector
 		for i := 0; i < 18; i++ {
 			f.mainData.Is[gr][ch][sb*18+i] = rawout[i] + f.store[ch][sb][i]
@@ -622,8 +748,8 @@ var synthDtbl = [512]float32{
 }
 
 func (f *Frame) subbandSynthesis(gr int, ch int, out []byte) {
-	u_vec := make([]float32, 512)
-	s_vec := make([]float32, 32)
+	u_vec := f.uVec[:]
+	s_vec := f.sVec[:]
 
 	nch := f.header.NumberOfChannels()
 	// Setup the n_win windowing vector and the v_vec intermediate vector

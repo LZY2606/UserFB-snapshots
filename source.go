@@ -40,43 +40,58 @@ func (s *source) Seek(position int64, whence int) (int64, error) {
 }
 
 func (s *source) skipTags() error {
-	buf := make([]byte, 3)
-	if _, err := s.ReadFull(buf); err != nil {
+	var buf [3]byte
+	if _, err := s.ReadFull(buf[:]); err != nil {
 		return err
 	}
-	switch string(buf) {
+	switch string(buf[:]) {
 	case "TAG":
-		buf := make([]byte, 125)
-		if _, err := s.ReadFull(buf); err != nil {
+		var tag [125]byte
+		if _, err := s.ReadFull(tag[:]); err != nil {
 			return err
 		}
 
 	case "ID3":
 		// Skip version (2 bytes) and flag (1 byte)
-		buf := make([]byte, 3)
-		if _, err := s.ReadFull(buf); err != nil {
+		var ver [3]byte
+		if _, err := s.ReadFull(ver[:]); err != nil {
 			return err
 		}
 
-		buf = make([]byte, 4)
-		n, err := s.ReadFull(buf)
+		var sizeBuf [4]byte
+		n, err := s.ReadFull(sizeBuf[:])
 		if err != nil {
 			return err
 		}
 		if n != 4 {
 			return nil
 		}
-		size := (uint32(buf[0]) << 21) | (uint32(buf[1]) << 14) |
-			(uint32(buf[2]) << 7) | uint32(buf[3])
-		buf = make([]byte, size)
-		if _, err := s.ReadFull(buf); err != nil {
+		size := (uint32(sizeBuf[0]) << 21) | (uint32(sizeBuf[1]) << 14) |
+			(uint32(sizeBuf[2]) << 7) | uint32(sizeBuf[3])
+		if err := s.discard(int64(size)); err != nil {
 			return err
 		}
 
 	default:
-		s.Unread(buf)
+		s.Unread(buf[:])
 	}
 
+	return nil
+}
+
+// discard reads and drops n bytes from the source.
+func (s *source) discard(n int64) error {
+	var buf [512]byte
+	for n > 0 {
+		chunk := int64(len(buf))
+		if n < chunk {
+			chunk = n
+		}
+		if _, err := s.ReadFull(buf[:chunk]); err != nil {
+			return err
+		}
+		n -= chunk
+	}
 	return nil
 }
 

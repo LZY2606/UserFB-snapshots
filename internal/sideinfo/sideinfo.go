@@ -16,7 +16,6 @@ package sideinfo
 
 import (
 	"fmt"
-	"io"
 
 	"github.com/hajimehoshi/go-mp3/internal/bits"
 	"github.com/hajimehoshi/go-mp3/internal/consts"
@@ -62,40 +61,31 @@ var sideInfoBitsToRead = [2][4]int{
 	},
 }
 
-func Read(source FullReader, header frameheader.FrameHeader) (*SideInfo, error) {
+// Parse parses the side information for header from buf, which holds exactly
+// SideInfoSize bytes. si is reset before parsing so the same value can be
+// reused from frame to frame without allocating.
+func Parse(buf []byte, header frameheader.FrameHeader, si *SideInfo) error {
 	nch := header.NumberOfChannels()
-	framesize, err := header.FrameSize()
-	if err != nil {
-		return nil, err
-	}
-	if framesize > 2000 {
-		return nil, fmt.Errorf("mp3: framesize = %d\n", framesize)
-	}
 	sideinfo_size := header.SideInfoSize()
+	if len(buf) < sideinfo_size {
+		return &consts.UnexpectedEOF{"sideinfo.Read"}
+	}
 
-	// Main data size is the rest of the frame,including ancillary data
-	main_data_size := framesize - sideinfo_size - 4 // sync+header
-	// CRC is 2 bytes
-	if header.ProtectionBit() == 0 {
-		main_data_size -= 2
+	if framesize, err := header.FrameSize(); err == nil && framesize > 2000 {
+		return fmt.Errorf("mp3: framesize = %d\n", framesize)
 	}
-	// Read sideinfo from bitstream into buffer used by Bits()
-	buf := make([]byte, sideinfo_size)
-	n, err := source.ReadFull(buf)
-	if n < sideinfo_size {
-		if err == io.EOF {
-			return nil, &consts.UnexpectedEOF{"sideinfo.Read"}
-		}
-		return nil, fmt.Errorf("mp3: couldn't read sideinfo %d bytes: %v", sideinfo_size, err)
-	}
-	s := bits.New(buf)
+
+	var scratch bits.Bits
+	scratch.Reset(buf[:sideinfo_size])
+	s := &scratch
+
+	*si = SideInfo{}
 
 	mpeg1Frame := header.LowSamplingFrequency() == 0
 	bitsToRead := sideInfoBitsToRead[header.LowSamplingFrequency()]
 
 	// Parse audio data
 	// Pointer to where we should start reading main data
-	si := &SideInfo{}
 	si.MainDataBegin = s.Bits(bitsToRead[0])
 	// Get private bits. Not used for anything.
 	if header.Mode() == consts.ModeSingleChannel {
@@ -157,5 +147,5 @@ func Read(source FullReader, header frameheader.FrameHeader) (*SideInfo, error) 
 			si.Count1TableSelect[gr][ch] = s.Bits(1)
 		}
 	}
-	return si, nil
+	return nil
 }
