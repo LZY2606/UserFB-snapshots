@@ -1,5 +1,7 @@
 #[cfg(feature = "read")]
 use alloc::boxed::Box;
+#[cfg(feature = "read")]
+use alloc::vec::Vec;
 
 use core::cmp::Ordering;
 use core::fmt::{self, Debug};
@@ -269,7 +271,8 @@ impl<'a, 'bases, R: Reader> EhHdrTableIter<'a, 'bases, R> {
             return Ok(None);
         }
         self.remain -= n;
-        self.table.skip(R::Offset::from_u64(n * row_size)?)?;
+        let skip_bytes = n.checked_mul(row_size).ok_or(Error::UnsupportedOffset)?;
+        self.table.skip(R::Offset::from_u64(skip_bytes)?)?;
         self.next()
     }
 }
@@ -364,7 +367,10 @@ impl<'a, R: Reader + 'a> EhHdrTable<'a, R> {
         };
 
         while len > 1 {
-            let head = reader.split(R::Offset::from_u64((len / 2) * row_size)?)?;
+            let pivot_byte_offset = (len / 2)
+                .checked_mul(row_size)
+                .ok_or(Error::UnsupportedOffset)?;
+            let head = reader.split(R::Offset::from_u64(pivot_byte_offset)?)?;
             let tail = reader.clone();
 
             let pivot =
@@ -706,12 +712,46 @@ pub trait UnwindSection<R: Reader>: Clone + Debug + _UnwindSectionPrivate<R> {
     where
         F: FnMut(&Self, &BaseAddresses, Self::Offset) -> Result<CommonInformationEntry<R>>,
     {
+        // Memoize CIEs within this linear scan. In a real linked C++ table many
+        // FDEs share a small number of CIEs; without this, every FDE parse
+        // asks the caller for its CIE again, so a batch of address queries
+        // repeats the same CIE fetches once per scanned FDE. The cache is local
+        // to this one lookup and only dedupes identical offsets, so the parsed
+        // FDE/row results are unchanged. A caller error is never cached and is
+        // propagated verbatim.
+        #[cfg(feature = "read")]
+        let mut cie_cache: Vec<(R::Offset, CommonInformationEntry<R>)> = Vec::new();
+
+        let mut get_cie_cached = |section: &Self,
+                                  bases: &BaseAddresses,
+                                  offset: Self::Offset|
+         -> Result<CommonInformationEntry<R>> {
+            #[cfg(feature = "read")]
+            {
+                let key = UnwindOffset::into(offset);
+                if let Some(cie) = cie_cache
+                    .iter()
+                    .find(|(cached_offset, _)| *cached_offset == key)
+                    .map(|(_, cie)| cie.clone())
+                {
+                    return Ok(cie);
+                }
+                let cie = get_cie(section, bases, offset)?;
+                cie_cache.push((key, cie.clone()));
+                Ok(cie)
+            }
+            #[cfg(not(feature = "read"))]
+            {
+                get_cie(section, bases, offset)
+            }
+        };
+
         let mut entries = self.entries(bases);
         while let Some(entry) = entries.next()? {
             match entry {
                 CieOrFde::Cie(_) => {}
                 CieOrFde::Fde(partial) => {
-                    let fde = partial.parse(&mut get_cie)?;
+                    let fde = partial.parse(&mut get_cie_cached)?;
                     if fde.contains(address) {
                         return Ok(fde);
                     }
@@ -847,7 +887,7 @@ impl<R: Reader> _UnwindSectionPrivate<R> for EhFrame<R> {
     }
 
     fn resolve_cie_offset(&self, base: R::Offset, offset: R::Offset) -> Option<R::Offset> {
-        Some(base - offset)
+        base.checked_sub(offset)
     }
 
     fn has_address_and_segment_sizes(_version: u8) -> bool {
@@ -2204,7 +2244,7 @@ where
         } else {
             1
         };
-        if self.stack.len() < min_size {
+        if self.stack.len() <= min_size {
             return Err(Error::PopWithEmptyStack);
         }
         self.stack.pop().unwrap();
@@ -2410,11 +2450,11 @@ where
                 return Ok(true);
             }
             AdvanceLoc { delta } => {
-                let delta = u64::from(delta) * self.code_alignment_factor.0;
+                let delta = Wrapping(u64::from(delta)) * self.code_alignment_factor;
                 self.next_start_address = self
                     .ctx
                     .start_address()
-                    .add_sized(delta, self.address_size)?;
+                    .add_sized(delta.0, self.address_size)?;
                 self.ctx.row_mut().end_address = self.next_start_address;
                 return Ok(true);
             }
@@ -5827,6 +5867,36 @@ mod tests {
     }
 
     #[test]
+    fn test_eval_restore_state() {
+        let cie = make_test_cie();
+
+        let mut ctx = UnwindContext::new();
+        ctx.set_start_address(1);
+        ctx.set_register_rule(Register(0), RegisterRule::SameValue)
+            .unwrap();
+        let mut expected = ctx.clone();
+        ctx.push_row().unwrap();
+        ctx.set_start_address(2);
+        ctx.set_register_rule(Register(0), RegisterRule::Offset(16))
+            .unwrap();
+
+        // Restore state should preserve current location.
+        expected.set_start_address(2);
+
+        let instructions = [
+            // First one pops just fine.
+            (Ok(false), CallFrameInstruction::RestoreState),
+            // Second pop would try to pop out of bounds.
+            (
+                Err(Error::PopWithEmptyStack),
+                CallFrameInstruction::RestoreState,
+            ),
+        ];
+
+        assert_eval(ctx, expected, cie, None, instructions);
+    }
+
+    #[test]
     fn test_eval_negate_ra_state() {
         let cie = make_test_cie();
         let ctx = UnwindContext::new();
@@ -6860,6 +6930,24 @@ mod tests {
         assert_eq!(
             resolve_cie_offset(&buf, buf.len() + 4 - cie_offset),
             Ok(cie_offset)
+        );
+    }
+
+    #[test]
+    fn test_eh_frame_resolve_cie_offset_out_of_bounds() {
+        let buf = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+        assert_eq!(
+            resolve_cie_offset(&buf, buf.len() + 4 + 2),
+            Err(Error::OffsetOutOfBounds(buf.len() as u64 + 4 + 2))
+        );
+    }
+
+    #[test]
+    fn test_eh_frame_resolve_cie_offset_underflow() {
+        let buf = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+        assert_eq!(
+            resolve_cie_offset(&buf, usize::MAX),
+            Err(Error::OffsetOutOfBounds(u32::MAX as u64))
         );
     }
 
