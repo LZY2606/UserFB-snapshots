@@ -60,19 +60,29 @@ func Open(name string) (*Package, error) {
 	return Read(bufio.NewReader(f))
 }
 
+// at returns the i-th element of s, or the zero value if i is out of range.
+// Package headers are untrusted input: the arrays describing a relationship or
+// a file are independent tags and may have inconsistent lengths.
+func at[T any](s []T, i int) T {
+	if i < 0 || i >= len(s) {
+		var zero T
+		return zero
+	}
+	return s[i]
+}
+
 // dependencies translates the given tag values into a slice of package
 // relationships such as provides, conflicts, obsoletes and requires.
 func (c *Package) dependencies(nevrsTagID, flagsTagID, namesTagID, versionsTagID int) []Dependency {
 	// TODO: Implement NEVRS tags
-	// TODO: error handling
 	flgs := c.Header.GetTag(flagsTagID).Int64Slice()
 	names := c.Header.GetTag(namesTagID).StringSlice()
 	vers := c.Header.GetTag(versionsTagID).StringSlice()
 	deps := make([]Dependency, len(names))
-	for i := 0; i < len(names); i++ {
-		epoch, ver, rel := parseVersion(vers[i])
+	for i := range names {
+		epoch, ver, rel := parseVersion(at(vers, i))
 		deps[i] = &dependency{
-			flags:   int(flgs[i]),
+			flags:   int(at(flgs, i)),
 			name:    names[i],
 			epoch:   epoch,
 			version: ver,
@@ -166,16 +176,22 @@ func (c *Package) Files() []FileInfo {
 	linknames := c.Header.GetTag(1036).StringSlice()
 	a := make([]FileInfo, len(names))
 	for i := 0; i < len(names); i++ {
+		var name string
+		if i < len(ixs) && ixs[i] >= 0 && ixs[i] < int64(len(dirs)) {
+			name = dirs[ixs[i]] + names[i]
+		} else {
+			name = names[i]
+		}
 		a[i] = FileInfo{
-			name:     dirs[ixs[i]] + names[i],
-			mode:     fileModeFromInt64(modes[i]),
-			size:     sizes[i],
-			modTime:  time.Unix(times[i], 0),
-			flags:    flags[i],
-			owner:    owners[i],
-			group:    groups[i],
-			digest:   digests[i],
-			linkname: linknames[i],
+			name:     name,
+			mode:     fileModeFromInt64(at(modes, i)),
+			size:     at(sizes, i),
+			modTime:  time.Unix(at(times, i), 0),
+			flags:    at(flags, i),
+			owner:    at(owners, i),
+			group:    at(groups, i),
+			digest:   at(digests, i),
+			linkname: at(linknames, i),
 		}
 	}
 	return a
