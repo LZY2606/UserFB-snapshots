@@ -9,6 +9,9 @@ pub mod hairline_aa;
 pub mod path;
 pub mod path_aa;
 
+mod coverage_aa;
+mod path_aa_rle;
+
 use crate::{IntRect, Rect};
 
 use crate::blitter::Blitter;

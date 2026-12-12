@@ -25,6 +25,18 @@ pub struct RasterPipelineBlitter<'a, 'b: 'a> {
     blit_rect_rp: RasterPipeline,
     blit_mask_rp: RasterPipeline,
     is_mask: bool,
+    /// Eligible solid-color anti-aliased rows can be blended per coverage pixel
+    /// with scalar integer math identical to the lowp raster pipeline, avoiding
+    /// one pipeline dispatch per run. `None` means "use the generic pipeline".
+    fast_solid: Option<FastSolid>,
+}
+
+/// A scalar, byte-exact replacement for the lowp coverage pipeline on a
+/// solid-color paint without a mask in the linear color space.
+#[derive(Copy, Clone)]
+struct FastSolid {
+    color: PremultipliedColorU8,
+    is_source_over: bool,
 }
 
 impl<'a, 'b: 'a> RasterPipelineBlitter<'a, 'b> {
@@ -199,6 +211,29 @@ impl<'a, 'b: 'a> RasterPipelineBlitter<'a, 'b> {
             _ => PixmapRef::from_bytes(&[0, 0, 0, 0], 1, 1).unwrap(),
         };
 
+        // The common chart/report case: a solid color in the linear color space,
+        // no mask, SourceOver/Source blending and the auto-selected lowp pipeline.
+        // Such coverage rows can be blended with scalar integer math that is
+        // bit-for-bit identical to the lowp stages, without dispatching the
+        // raster pipeline once per run.
+        let fast_solid = if mask.is_none()
+            && !paint.force_hq_pipeline
+            && paint.colorspace == crate::ColorSpace::Linear
+            && paint.is_solid_color()
+            && matches!(blend_mode, BlendMode::SourceOver | BlendMode::Source)
+        {
+            if let Shader::SolidColor(ref color) = paint.shader {
+                Some(FastSolid {
+                    color: color.premultiply().to_color_u8(),
+                    is_source_over: blend_mode == BlendMode::SourceOver,
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
         Some(RasterPipelineBlitter {
             mask,
             pixmap_src,
@@ -208,6 +243,7 @@ impl<'a, 'b: 'a> RasterPipelineBlitter<'a, 'b> {
             blit_rect_rp,
             blit_mask_rp,
             is_mask: false,
+            fast_solid,
         })
     }
 
@@ -250,6 +286,7 @@ impl<'a, 'b: 'a> RasterPipelineBlitter<'a, 'b> {
             blit_rect_rp,
             blit_mask_rp,
             is_mask: true,
+            fast_solid: None,
         })
     }
 }
@@ -258,6 +295,85 @@ impl Blitter for RasterPipelineBlitter<'_, '_> {
     fn blit_h(&mut self, x: u32, y: u32, width: LengthU32) {
         let r = ScreenIntRect::from_xywh_safe(x, y, width, LENGTH_U32_ONE);
         self.blit_rect(&r);
+    }
+
+    fn use_dense_coverage(&self) -> bool {
+        self.fast_solid.is_some()
+    }
+
+    fn blit_coverage_h(&mut self, x: u32, y: u32, coverage: &[AlphaU8]) {
+        let fast = match self.fast_solid {
+            Some(v) => v,
+            None => {
+                // Generic fallback: re-encode the row into sparse runs and use
+                // the full raster pipeline (masks, shaders, hq, other blends).
+                let mut runs: alloc::vec::Vec<AlphaRun> = alloc::vec![None; coverage.len() + 1];
+                let mut i = 0usize;
+                let mut run_offset = 0usize;
+                while i < coverage.len() {
+                    let alpha = coverage[i];
+                    let start = i;
+                    i += 1;
+                    while i < coverage.len() && coverage[i] == alpha {
+                        i += 1;
+                    }
+                    let len = (i - start) as u16;
+                    runs[run_offset] = core::num::NonZeroU16::new(len);
+                    run_offset += len as usize;
+                }
+                runs[run_offset] = None;
+                let mut aa = coverage.to_vec();
+                self.blit_anti_h(x, y, &mut aa, &mut runs);
+                return;
+            }
+        };
+
+        let offset = self.pixmap.offset(x as usize, y as usize);
+        let pixels = self.pixmap.pixels_mut();
+        let sr = u32::from(fast.color.red());
+        let sg = u32::from(fast.color.green());
+        let sb = u32::from(fast.color.blue());
+        let sa = u32::from(fast.color.alpha());
+
+        for (i, &cov) in coverage.iter().enumerate() {
+            if cov == ALPHA_U8_TRANSPARENT {
+                continue;
+            }
+
+            let c = u32::from(cov);
+            let dst = pixels[offset + i];
+            let dr = u32::from(dst.red());
+            let dg = u32::from(dst.green());
+            let db = u32::from(dst.blue());
+            let da = u32::from(dst.alpha());
+
+            let (r, g, b, a) = if fast.is_source_over {
+                // Mirrors Scale1Float (coverage prescaled) + SourceOver in lowp.
+                let sr_c = div255(sr * c);
+                let sg_c = div255(sg * c);
+                let sb_c = div255(sb * c);
+                let sa_c = div255(sa * c);
+                let inv_sa = 255 - sa_c;
+                (
+                    sr_c + div255(dr * inv_sa),
+                    sg_c + div255(dg * inv_sa),
+                    sb_c + div255(db * inv_sa),
+                    sa_c + div255(da * inv_sa),
+                )
+            } else {
+                // Mirrors Lerp1Float in lowp (Source blend).
+                let inv_c = 255 - c;
+                (
+                    div255(dr * inv_c + sr * c),
+                    div255(dg * inv_c + sg * c),
+                    div255(db * inv_c + sb * c),
+                    div255(da * inv_c + sa * c),
+                )
+            };
+
+            pixels[offset + i] =
+                PremultipliedColorU8::from_rgba_unchecked(r as u8, g as u8, b as u8, a as u8);
+        }
     }
 
     fn blit_anti_h(&mut self, mut x: u32, y: u32, aa: &mut [AlphaU8], runs: &mut [AlphaRun]) {
@@ -380,5 +496,27 @@ impl Blitter for RasterPipelineBlitter<'_, '_> {
 
         self.blit_mask_rp
             .run(clip, aa_mask_ctx, mask_ctx, self.pixmap_src, self.pixmap);
+    }
+}
+
+/// Integer `v / 255` with the exact rounding used by the lowp pipeline's
+/// `div255` helper, so the scalar fast path produces identical bytes.
+#[inline(always)]
+fn div255(v: u32) -> u32 {
+    (v + 255) >> 8
+}
+
+#[cfg(test)]
+mod tests {
+    // The scalar fast path assumes the lowp pipeline converts a coverage byte
+    // to its internal u16 weight and back without changing its integer value.
+    #[test]
+    fn coverage_roundtrip_is_identity() {
+        for cov in 0u16..=255 {
+            // lowp from_float: (f * 255.0 + 0.5) as u16
+            let f = cov as f32 * (1.0 / 255.0);
+            let back = (f * 255.0 + 0.5) as u16;
+            assert_eq!(back, cov, "coverage {} round-trips to {}", cov, back);
+        }
     }
 }
