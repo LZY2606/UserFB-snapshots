@@ -10,6 +10,12 @@ const (
 type pager interface {
 	// load a page from storage.
 	page(n int, pagesize int) ([]byte, error)
+	// scratchPage loads a page into a buffer which must be handed back with
+	// releasePage. It may be pooled, so the buffer must not be retained.
+	scratchPage(n int, pagesize int) ([]byte, error)
+	releasePage(b []byte)
+	// size returns the size of the database file in bytes.
+	size() int64
 	// as it says
 	Close() error
 	// read lock

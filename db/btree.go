@@ -9,7 +9,6 @@ package db
 
 import (
 	"encoding/binary"
-	"errors"
 	"sort"
 )
 
@@ -27,15 +26,27 @@ const (
 	maxRecursion = 31
 )
 
+// b-tree page type bytes, as stored in the first header byte.
+const (
+	pageTableLeaf     = 0x0d
+	pageTableInterior = 0x05
+	pageIndexLeaf     = 0x0a
+	pageIndexInterior = 0x02
+)
+
 // Iterate callback. Gets rowid and (possibly truncated) payload. Return true when done
 type iterCB func(rowid int64, pl cellPayload) (bool, error)
+
 type tableBtree interface {
 	// Iter goes over every record
-	Iter(int, *Database, iterCB) (bool, error)
+	Iter(treeWalk, *Database, iterCB) (bool, error)
 	// Scan starting from a rowid
-	IterMin(int, *Database, int64, iterCB) (bool, error)
+	IterMin(treeWalk, *Database, int64, iterCB) (bool, error)
 	// Count counts the number of records. For debugging.
 	Count(*Database) (int, error)
+
+	pin()
+	unpin()
 }
 
 // indexIterCB gets the Record. It returns true when the iter should be
@@ -44,41 +55,29 @@ type indexIterCB func(row Record) (bool, error)
 
 type indexBtree interface {
 	// Iter goes over every record
-	Iter(int, *Database, indexIterCB) (bool, error)
+	Iter(treeWalk, *Database, indexIterCB) (bool, error)
 	// Scan starting from a key
-	IterMin(int, *Database, Key, indexIterCB) (bool, error)
+	IterMin(treeWalk, *Database, Key, indexIterCB) (bool, error)
 	// Count counts the number of records. For debugging.
 	Count(*Database) (int, error)
+
+	pin()
+	unpin()
 }
 
 type tableLeafCell struct {
 	left    int64 // rowID
 	payload cellPayload
 }
-type tableLeaf struct {
-	cells []tableLeafCell
-}
 
 type tableInteriorCell struct {
 	left int
 	key  int64
 }
-type tableInterior struct {
-	cells     []tableInteriorCell
-	rightmost int
-}
-
-type indexLeaf struct {
-	cells []cellPayload
-}
 
 type indexInteriorCell struct {
 	left    int // pageID
 	payload cellPayload
-}
-type indexInterior struct {
-	cells     []indexInteriorCell
-	rightmost int
 }
 
 var (
@@ -88,208 +87,353 @@ var (
 	_ indexBtree = &indexInterior{}
 )
 
-func newBtree(b []byte, isFileHeader bool, pageSize int) (interface{}, error) {
-	hb := b
-	if isFileHeader {
-		hb = b[headerSize:]
+// pageData is the lazily parsed content of one b-tree page. Cells are read
+// from the underlying (pooled, cache-owned) buffer on demand instead of being
+// materialized up front, which keeps a point lookup free of per-cell
+// allocations.
+type pageData struct {
+	l  pager
+	id int
+
+	typ       byte
+	pageSize  int
+	cellCount int
+	rightmost int
+
+	pointers   []byte // cell pointer array region of buf
+	cellRegion []byte // region of buf the cell offsets are relative to
+	buf        []byte // full page, owned by the cache and pooled
+	pins       int
+	node       interface{} // lazily allocated node wrapper, reused on every open
+}
+
+// The four node types are thin, fixed-size wrappers over a shared pageData.
+// They exist only to give table and index b-trees distinct method sets.
+type tableLeaf struct{ *pageData }
+type tableInterior struct{ *pageData }
+type indexLeaf struct{ *pageData }
+type indexInterior struct{ *pageData }
+
+func (p *pageData) pin() { p.pins++ }
+func (p *pageData) unpin() {
+	if p.pins > 0 {
+		p.pins--
 	}
-	cells := int(binary.BigEndian.Uint16(hb[3:5]))
-	switch typ := int(hb[0]); typ {
-	case 0x0d:
-		return newLeafTableBtree(cells, hb[8:], b, pageSize)
-	case 0x05:
-		rightmostPointer := int(binary.BigEndian.Uint32(hb[8:12]))
-		return newInteriorTableBtree(cells, hb[12:], b, rightmostPointer)
-	case 0x0a:
-		return newLeafIndex(cells, b[8:], b, pageSize)
-	case 0x02:
-		rightmostPointer := int(binary.BigEndian.Uint32(b[8:12]))
-		return newInteriorIndex(cells, b[12:], b, rightmostPointer, pageSize)
-	default:
-		return nil, errors.New("unsupported page type")
+}
+func (p *pageData) isTable() bool {
+	return p.typ == pageTableLeaf || p.typ == pageTableInterior
+}
+func (p *pageData) isIndex() bool {
+	return p.typ == pageIndexLeaf || p.typ == pageIndexInterior
+}
+
+func (p *pageData) releaseBuffer() {
+	if p.buf != nil {
+		p.l.releasePage(p.buf)
+		p.buf = nil
 	}
 }
 
-func newLeafTableBtree(
-	count int,
-	pointers []byte,
-	content []byte,
-	pageSize int,
-) (*tableLeaf, error) {
-	cells, err := parseCellpointers(count, pointers, len(content))
-	if err != nil {
-		return nil, err
+// newPageData parses the fixed page header. Individual cells are parsed later.
+func newPageData(buf []byte, isFileHeader bool, pageSize int, id int, l pager) (*pageData, error) {
+	if len(buf) < headerSize {
+		return nil, ErrCorrupted
 	}
-	leafs := make([]tableLeafCell, len(cells))
-	for i, start := range cells {
-		leafs[i], err = parseTableLeaf(content[start:], pageSize)
-		if err != nil {
-			return nil, err
-		}
+	hb := buf
+	if isFileHeader {
+		hb = buf[headerSize:]
 	}
-	return &tableLeaf{
-		cells: leafs,
-	}, nil
+	if len(hb) < 12 {
+		return nil, ErrCorrupted
+	}
+	typ := hb[0]
+	switch typ {
+	case pageTableLeaf, pageTableInterior, pageIndexLeaf, pageIndexInterior:
+	default:
+		return nil, ErrCorrupted
+	}
+
+	p := &pageData{
+		l:          l,
+		id:         id,
+		typ:        typ,
+		pageSize:   pageSize,
+		buf:        buf,
+		cellRegion: buf,
+	}
+
+	// Cell pointer arrays start right after the fixed header: 8 bytes on leaf
+	// pages, 12 on interior pages. Cell offsets are relative to the whole
+	// page, except on page 1 where the 100-byte file header shifts everything.
+	pointerStart := 8
+	if typ == pageTableInterior || typ == pageIndexInterior {
+		pointerStart = 12
+		p.rightmost = int(binary.BigEndian.Uint32(hb[8:12]))
+	}
+	if isFileHeader {
+		pointerStart += headerSize
+	}
+	if pointerStart > len(buf) {
+		return nil, ErrCorrupted
+	}
+	p.pointers = buf[pointerStart:]
+	p.cellCount = int(binary.BigEndian.Uint16(hb[3:5]))
+	if p.cellCount < 0 || len(p.pointers) < p.cellCount*2 {
+		return nil, ErrCorrupted
+	}
+	return p, nil
 }
+
+// newNode wraps a parsed page in the node type matching its page type byte.
+// The wrapper is cached on the page and reused on every open, so a warm page
+// does not allocate a new node for each traversal.
+func newNode(p *pageData) interface{} {
+	if p.node != nil {
+		return p.node
+	}
+	switch p.typ {
+	case pageTableLeaf:
+		p.node = &tableLeaf{p}
+	case pageTableInterior:
+		p.node = &tableInterior{p}
+	case pageIndexLeaf:
+		p.node = &indexLeaf{p}
+	default:
+		p.node = &indexInterior{p}
+	}
+	return p.node
+}
+
+// cellOffset returns the start offset of cell i inside the page.
+func (p *pageData) cellOffset(i int) (int, error) {
+	if i < 0 || i >= p.cellCount || 2*i+2 > len(p.pointers) {
+		return 0, ErrCorrupted
+	}
+	start := int(binary.BigEndian.Uint16(p.pointers[2*i : 2*i+2]))
+	if start < 1 || start > len(p.cellRegion) {
+		return 0, ErrCorrupted
+	}
+	return start, nil
+}
+
+func (p *pageData) tableLeafCell(i int) (tableLeafCell, error) {
+	off, err := p.cellOffset(i)
+	if err != nil {
+		return tableLeafCell{}, err
+	}
+	return parseTableLeaf(p.cellRegion[off:], p.pageSize)
+}
+
+func (p *pageData) tableInteriorCell(i int) (tableInteriorCell, error) {
+	off, err := p.cellOffset(i)
+	if err != nil {
+		return tableInteriorCell{}, err
+	}
+	return parseTableInterior(p.cellRegion[off:])
+}
+
+func (p *pageData) indexLeafCell(i int) (cellPayload, error) {
+	off, err := p.cellOffset(i)
+	if err != nil {
+		return cellPayload{}, err
+	}
+	return parseIndexLeaf(p.cellRegion[off:], p.pageSize)
+}
+
+func (p *pageData) indexInteriorCell(i int) (indexInteriorCell, error) {
+	off, err := p.cellOffset(i)
+	if err != nil {
+		return indexInteriorCell{}, err
+	}
+	return parseIndexInterior(p.cellRegion[off:], p.pageSize)
+}
+
+// ---- table b-tree -------------------------------------------------------
 
 func (l *tableLeaf) Count(*Database) (int, error) {
-	return len(l.cells), nil
+	return l.cellCount, nil
 }
 
-func (l *tableLeaf) Iter(_ int, _ *Database, cb iterCB) (bool, error) {
-	for _, c := range l.cells {
-		if done, err := cb(c.left, c.payload); done || err != nil {
-			return done, err
-		}
-	}
-	return false, nil
-}
-
-func (l *tableLeaf) IterMin(_ int, db *Database, rowid int64, cb iterCB) (bool, error) {
-	n := sort.Search(len(l.cells), func(n int) bool {
-		return l.cells[n].left >= rowid
-	})
-	for _, c := range l.cells[n:] {
-		return cb(c.left, c.payload)
-	}
-	return false, nil
-}
-
-func newInteriorTableBtree(
-	count int,
-	pointers []byte,
-	content []byte,
-	rightmost int,
-) (*tableInterior, error) {
-	cells, err := parseCellpointers(count, pointers, len(content))
-	if err != nil {
-		return nil, err
-	}
-	cs := make([]tableInteriorCell, len(cells))
-	for i, start := range cells {
-		cs[i], err = parseTableInterior(content[start:])
+func (l *tableLeaf) Iter(_ treeWalk, _ *Database, cb iterCB) (bool, error) {
+	for i := 0; i < l.cellCount; i++ {
+		cell, err := l.tableLeafCell(i)
 		if err != nil {
-			return nil, err
+			return false, err
 		}
-	}
-	return &tableInterior{
-		cells:     cs,
-		rightmost: rightmost,
-	}, nil
-}
-
-type interiorIterCB func(page int) (bool, error)
-
-func (l *tableInterior) cellIter(db *Database, cb interiorIterCB) (bool, error) {
-	for _, c := range l.cells {
-		if done, err := cb(c.left); done || err != nil {
+		if done, err := cb(cell.left, cell.payload); done || err != nil {
 			return done, err
 		}
 	}
-	return cb(l.rightmost)
+	return false, nil
 }
 
-func (l *tableInterior) cellIterMin(db *Database, rowid int64, cb interiorIterCB) (bool, error) {
-	n := sort.Search(len(l.cells), func(n int) bool {
-		return l.cells[n].key >= rowid
+func (l *tableLeaf) IterMin(_ treeWalk, _ *Database, rowid int64, cb iterCB) (bool, error) {
+	n := sort.Search(l.cellCount, func(n int) bool {
+		cell, err := l.tableLeafCell(n)
+		if err != nil {
+			return false
+		}
+		return cell.left >= rowid
 	})
-	for _, c := range l.cells[n:] {
-		if done, err := cb(c.left); done || err != nil {
+	for i := n; i < l.cellCount; i++ {
+		cell, err := l.tableLeafCell(i)
+		if err != nil {
+			return false, err
+		}
+		if done, err := cb(cell.left, cell.payload); done || err != nil {
 			return done, err
 		}
 	}
-	return cb(l.rightmost)
+	return false, nil
 }
 
 func (l *tableInterior) Count(db *Database) (int, error) {
-	total := 0
-	l.cellIter(db, func(p int) (bool, error) {
-		page, err := db.openTable(p)
-		if err != nil {
-			return false, err
-		}
-		n, err := page.Count(db)
-		if err != nil {
-			return false, err
-		}
-		total += n
-		return false, nil
-	})
-	return total, nil
+	w := newTreeWalk(l.id)
+	defer w.release()
+	return l.count(w, db)
 }
 
-func (l *tableInterior) Iter(r int, db *Database, cb iterCB) (bool, error) {
-	if r == 0 {
-		return false, ErrRecursion
-	}
-	return l.cellIter(db, func(p int) (bool, error) {
-		page, err := db.openTable(p)
+func (l *tableInterior) count(w treeWalk, db *Database) (int, error) {
+	total := 0
+	err := l.walkChildren(w, db, func(child tableBtree, nw treeWalk) error {
+		n, err := countPage(nw, child, db)
+		total += n
+		return err
+	})
+	return total, err
+}
+
+func (l *tableInterior) Iter(w treeWalk, db *Database, cb iterCB) (bool, error) {
+	for i := 0; i < l.cellCount; i++ {
+		cell, err := l.tableInteriorCell(i)
 		if err != nil {
 			return false, err
 		}
-		if done, err := page.Iter(r-1, db, cb); done || err != nil {
+		done, err := l.descend(w, db, cell.left, func(child tableBtree, nw treeWalk) (bool, error) {
+			return child.Iter(nw, db, cb)
+		})
+		if done || err != nil {
 			return done, err
 		}
-		return false, nil
+	}
+	return l.descend(w, db, l.rightmost, func(child tableBtree, nw treeWalk) (bool, error) {
+		return child.Iter(nw, db, cb)
 	})
 }
 
-func (l *tableInterior) IterMin(r int, db *Database, rowid int64, cb iterCB) (bool, error) {
-	if r == 0 {
-		return false, ErrRecursion
-	}
-	return l.cellIterMin(db, rowid, func(pageID int) (bool, error) {
-		page, err := db.openTable(pageID)
+func (l *tableInterior) IterMin(w treeWalk, db *Database, rowid int64, cb iterCB) (bool, error) {
+	n := sort.Search(l.cellCount, func(n int) bool {
+		cell, err := l.tableInteriorCell(n)
+		if err != nil {
+			return false
+		}
+		return cell.key >= rowid
+	})
+	for i := n; i < l.cellCount; i++ {
+		cell, err := l.tableInteriorCell(i)
 		if err != nil {
 			return false, err
 		}
-		return page.IterMin(r-1, db, rowid, cb)
+		done, err := l.descend(w, db, cell.left, func(child tableBtree, nw treeWalk) (bool, error) {
+			return child.IterMin(nw, db, rowid, cb)
+		})
+		if done || err != nil {
+			return done, err
+		}
+	}
+	return l.descend(w, db, l.rightmost, func(child tableBtree, nw treeWalk) (bool, error) {
+		return child.IterMin(nw, db, rowid, cb)
 	})
 }
 
-func newLeafIndex(
-	count int,
-	pointers []byte,
-	content []byte,
-	pageSize int,
-) (*indexLeaf, error) {
-	cells, err := parseCellpointers(count, pointers, len(content))
+func (l *tableInterior) walkChildren(
+	w treeWalk,
+	db *Database,
+	fn func(child tableBtree, nw treeWalk) error,
+) error {
+	for i := 0; i < l.cellCount; i++ {
+		cell, err := l.tableInteriorCell(i)
+		if err != nil {
+			return err
+		}
+		if err := l.descendErr(w, db, cell.left, fn); err != nil {
+			return err
+		}
+	}
+	return l.descendErr(w, db, l.rightmost, fn)
+}
+
+func (l *tableInterior) descendErr(
+	w treeWalk,
+	db *Database,
+	childID int,
+	fn func(child tableBtree, nw treeWalk) error,
+) error {
+	nw, err := w.enter(childID)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	cs := make([]cellPayload, len(cells))
-	for i, start := range cells {
-		cs[i], err = parseIndexLeaf(content[start:], pageSize)
-		if err != nil {
-			return nil, err
-		}
+	child, err := db.openTable(childID)
+	if err != nil {
+		return err
 	}
-	return &indexLeaf{
-		cells: cs,
-	}, nil
+	err = fn(child, nw)
+	child.unpin()
+	return err
 }
 
-func (l *indexLeaf) Iter(_ int, db *Database, cb indexIterCB) (bool, error) {
-	for _, pl := range l.cells {
-		full, err := addOverflow(db, pl)
+func (l *tableInterior) descend(
+	w treeWalk,
+	db *Database,
+	childID int,
+	fn func(child tableBtree, nw treeWalk) (bool, error),
+) (bool, error) {
+	nw, err := w.enter(childID)
+	if err != nil {
+		return false, err
+	}
+	child, err := db.openTable(childID)
+	if err != nil {
+		return false, err
+	}
+	done, err := fn(child, nw)
+	child.unpin()
+	return done, err
+}
+
+// ---- index b-tree -------------------------------------------------------
+
+func (l *indexLeaf) Count(*Database) (int, error) {
+	return l.cellCount, nil
+}
+
+func (l *indexLeaf) Iter(_ treeWalk, db *Database, cb indexIterCB) (bool, error) {
+	for i := 0; i < l.cellCount; i++ {
+		pl, err := l.indexLeafCell(i)
 		if err != nil {
 			return false, err
 		}
-		rec, err := parseRecord(full)
-		if err != nil {
-			return false, err
-		}
-		if done, err := cb(rec); done || err != nil {
+		if done, err := indexLeafCallback(db, cb, pl); done || err != nil {
 			return done, err
 		}
 	}
 	return false, nil
 }
 
-func (l *indexLeaf) IterMin(_ int, db *Database, key Key, cb indexIterCB) (bool, error) {
+func (l *indexLeaf) IterMin(w treeWalk, db *Database, key Key, cb indexIterCB) (bool, error) {
+	var scratch Record
+	return l.iterMinScratch(w, db, key, cb, &scratch)
+}
+
+func (l *indexLeaf) iterMinScratch(_ treeWalk, db *Database, key Key, cb indexIterCB, scratch *Record) (bool, error) {
 	var searchErr error
-	n := sort.Search(len(l.cells), func(n int) bool {
-		r, err := indexBinSearch(db, l.cells[n], key)
+	n := sort.Search(l.cellCount, func(n int) bool {
+		pl, err := l.indexLeafCell(n)
+		if err != nil {
+			searchErr = err
+			return false
+		}
+		r, err := indexBinSearchScratch(db, pl, key, scratch)
 		if err != nil {
 			searchErr = err
 		}
@@ -298,95 +442,123 @@ func (l *indexLeaf) IterMin(_ int, db *Database, key Key, cb indexIterCB) (bool,
 	if searchErr != nil {
 		return false, searchErr
 	}
-
-	for _, pl := range l.cells[n:] {
-		full, err := addOverflow(db, pl)
+	for i := n; i < l.cellCount; i++ {
+		pl, err := l.indexLeafCell(i)
 		if err != nil {
 			return false, err
 		}
-		rec, err := parseRecord(full)
-		if err != nil {
-			return false, err
-		}
-
-		if done, err := cb(rec); done || err != nil {
+		if done, err := indexLeafCallback(db, cb, pl); done || err != nil {
 			return done, err
 		}
 	}
 	return false, nil
 }
 
-func (l *indexLeaf) Count(*Database) (int, error) {
-	return len(l.cells), nil
-}
-
-func newInteriorIndex(
-	count int,
-	pointers []byte,
-	content []byte,
-	rightmost int,
-	pageSize int,
-) (*indexInterior, error) {
-	cells, err := parseCellpointers(count, pointers, len(content))
-	if err != nil {
-		return nil, err
-	}
-	cs := make([]indexInteriorCell, len(cells))
-	for i, start := range cells {
-		cs[i], err = parseIndexInterior(content[start:], pageSize)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return &indexInterior{
-		cells:     cs,
-		rightmost: rightmost,
-	}, nil
-}
-
-func (l *indexInterior) Iter(r int, db *Database, cb indexIterCB) (bool, error) {
-	if r == 0 {
-		return false, ErrRecursion
-	}
-	for _, c := range l.cells {
-		page, err := db.openIndex(c.left)
-		if err != nil {
-			return false, err
-		}
-		if done, err := page.Iter(r-1, db, cb); done || err != nil {
-			return done, err
-		}
-
-		// the btree node also has a record
-		full, err := addOverflow(db, c.payload)
-		if err != nil {
-			return false, err
-		}
-		rec, err := parseRecord(full)
-		if err != nil {
-			return false, err
-		}
-		if done, err := cb(rec); done || err != nil {
-			return done, err
-		}
-	}
-
-	page, err := db.openIndex(l.rightmost)
+func indexLeafCallback(db *Database, cb indexIterCB, pl cellPayload) (bool, error) {
+	full, err := addOverflow(db, pl)
 	if err != nil {
 		return false, err
 	}
-	return page.Iter(r-1, db, cb)
+	rec, err := parseRecord(full)
+	if err != nil {
+		return false, err
+	}
+	return cb(rec)
 }
 
-func (l *indexInterior) IterMin(r int, db *Database, key Key, cb indexIterCB) (bool, error) {
-	if r == 0 {
-		return false, ErrRecursion
+func (l *indexInterior) Count(db *Database) (int, error) {
+	w := newTreeWalk(l.id)
+	defer w.release()
+	return l.count(w, db)
+}
+
+func (l *indexInterior) count(w treeWalk, db *Database) (int, error) {
+	total := 0
+	for i := 0; i < l.cellCount; i++ {
+		cell, err := l.indexInteriorCell(i)
+		if err != nil {
+			return 0, err
+		}
+		nw, err := w.enter(cell.left)
+		if err != nil {
+			return 0, err
+		}
+		child, err := db.openIndex(cell.left)
+		if err != nil {
+			return 0, err
+		}
+		n, err := countIndexPage(nw, child, db)
+		child.unpin()
+		if err != nil {
+			return 0, err
+		}
+		total += n + 1 // the interior cell itself holds a record
+	}
+	nw, err := w.enter(l.rightmost)
+	if err != nil {
+		return 0, err
+	}
+	child, err := db.openIndex(l.rightmost)
+	if err != nil {
+		return 0, err
+	}
+	n, err := countIndexPage(nw, child, db)
+	child.unpin()
+	return total + n, err
+}
+
+func (l *indexInterior) Iter(w treeWalk, db *Database, cb indexIterCB) (bool, error) {
+	for i := 0; i < l.cellCount; i++ {
+		cell, err := l.indexInteriorCell(i)
+		if err != nil {
+			return false, err
+		}
+		nw, err := w.enter(cell.left)
+		if err != nil {
+			return false, err
+		}
+		child, err := db.openIndex(cell.left)
+		if err != nil {
+			return false, err
+		}
+		done, err := child.Iter(nw, db, cb)
+		child.unpin()
+		if done || err != nil {
+			return done, err
+		}
+		// the interior cell itself holds a record
+		if done, err := indexLeafCallback(db, cb, cell.payload); done || err != nil {
+			return done, err
+		}
 	}
 
-	// binary search the page containing the range of the key
+	nw, err := w.enter(l.rightmost)
+	if err != nil {
+		return false, err
+	}
+	child, err := db.openIndex(l.rightmost)
+	if err != nil {
+		return false, err
+	}
+	done, err := child.Iter(nw, db, cb)
+	child.unpin()
+	return done, err
+}
+
+func (l *indexInterior) IterMin(w treeWalk, db *Database, key Key, cb indexIterCB) (bool, error) {
+	var scratch Record
+	return l.iterMinScratch(w, db, key, cb, &scratch)
+}
+
+func (l *indexInterior) iterMinScratch(w treeWalk, db *Database, key Key, cb indexIterCB, scratch *Record) (bool, error) {
 	var searchErr error
-	n := sort.Search(len(l.cells), func(n int) bool {
-		r, err := indexBinSearch(db, l.cells[n].payload, key)
+	n := sort.Search(l.cellCount, func(n int) bool {
+		cell, err := l.indexInteriorCell(n)
+		if err != nil {
+			searchErr = err
+			return false
+		}
+		r, err := indexBinSearchScratch(db, cell.payload, key, scratch)
 		if err != nil {
 			searchErr = err
 		}
@@ -397,69 +569,82 @@ func (l *indexInterior) IterMin(r int, db *Database, key Key, cb indexIterCB) (b
 	}
 
 	useIter := false
-	for _, c := range l.cells[n:] {
-		page, err := db.openIndex(c.left)
+	for i := n; i < l.cellCount; i++ {
+		cell, err := l.indexInteriorCell(i)
 		if err != nil {
 			return false, err
 		}
+		nw, err := w.enter(cell.left)
+		if err != nil {
+			return false, err
+		}
+		child, err := db.openIndex(cell.left)
+		if err != nil {
+			return false, err
+		}
+		var done bool
 		if useIter {
-			if done, err := page.Iter(r-1, db, cb); done || err != nil {
-				return done, err
-			}
+			done, err = child.Iter(nw, db, cb)
 		} else {
-			if done, err := page.IterMin(r-1, db, key, cb); done || err != nil {
-				return done, err
-			}
+			done, err = indexIterMinScratch(child, nw, db, key, cb, scratch)
+		}
+		child.unpin()
+		if done || err != nil {
+			return done, err
 		}
 		useIter = true // from now on we can simply scan
 
-		// the node has a record, too
-		full, err := addOverflow(db, c.payload)
-		if err != nil {
-			return false, err
-		}
-		rec, err := parseRecord(full)
-		if err != nil {
-			return false, err
-		}
-		if done, err := cb(rec); done || err != nil {
+		if done, err := indexLeafCallback(db, cb, cell.payload); done || err != nil {
 			return done, err
 		}
 	}
-	page, err := db.openIndex(l.rightmost)
+
+	nw, err := w.enter(l.rightmost)
 	if err != nil {
 		return false, err
 	}
-
-	if useIter {
-		return page.Iter(r-1, db, cb)
-	} else {
-		return page.IterMin(r-1, db, key, cb)
-	}
-}
-
-func (l *indexInterior) Count(db *Database) (int, error) {
-	total := 0
-	for _, c := range l.cells {
-		page, err := db.openIndex(c.left)
-		if err != nil {
-			return 0, err
-		}
-		n, err := page.Count(db)
-		if err != nil {
-			return 0, err
-		}
-		total += n
-		total += 1 // the btree node has a record, too
-	}
-
-	page, err := db.openIndex(l.rightmost)
+	child, err := db.openIndex(l.rightmost)
 	if err != nil {
-		return 0, err
+		return false, err
 	}
-	n, err := page.Count(db)
-	return total + n, err
+	var done bool
+	if useIter {
+		done, err = child.Iter(nw, db, cb)
+	} else {
+		done, err = indexIterMinScratch(child, nw, db, key, cb, scratch)
+	}
+	child.unpin()
+	return done, err
 }
+
+// indexIterMinScratch dispatches to the concrete node's scratch-aware search.
+func indexIterMinScratch(node indexBtree, w treeWalk, db *Database, key Key, cb indexIterCB, scratch *Record) (bool, error) {
+	switch n := node.(type) {
+	case *indexLeaf:
+		return n.iterMinScratch(w, db, key, cb, scratch)
+	case *indexInterior:
+		return n.iterMinScratch(w, db, key, cb, scratch)
+	default:
+		return node.IterMin(w, db, key, cb)
+	}
+}
+
+// countPage and countIndexPage thread a shared walk through Count().
+func countPage(w treeWalk, t tableBtree, db *Database) (int, error) {
+	if p, ok := t.(*tableInterior); ok {
+		return p.count(w, db)
+	}
+	return t.Count(db)
+}
+
+func countIndexPage(w treeWalk, i indexBtree, db *Database) (int, error) {
+	if p, ok := i.(*indexInterior); ok {
+		return p.count(w, db)
+	}
+	return i.Count(db)
+}
+
+// ---- cell parsing -------------------------------------------------------
 
 func calculateCellInPageBytes(l int64, pageSize int, maxInPagePayload int) int {
 	// Overflow calculation described in the file format spec. The
@@ -481,25 +666,30 @@ func calculateCellInPageBytes(l int64, pageSize int, maxInPagePayload int) int {
 
 // shared code for parsing payload from cells
 func parsePayload(l int64, c []byte, pageSize int, maxInPagePayload int) (cellPayload, error) {
-	overflow := 0
-	inPageBytes := calculateCellInPageBytes(l, pageSize, maxInPagePayload)
 	if l < 0 {
+		return cellPayload{}, ErrCorrupted
+	}
+	inPageBytes := calculateCellInPageBytes(l, pageSize, maxInPagePayload)
+	if inPageBytes < 0 || inPageBytes > len(c) {
 		return cellPayload{}, ErrCorrupted
 	}
 
 	if int64(inPageBytes) == l {
-		return cellPayload{l, c, 0}, nil
+		if l > int64(len(c)) {
+			return cellPayload{}, ErrCorrupted
+		}
+		return cellPayload{l, c[:inPageBytes], 0}, nil
 	}
 
 	if len(c) < inPageBytes+4 {
 		return cellPayload{}, ErrCorrupted
 	}
 
-	c, overflow = c[:inPageBytes], int(binary.BigEndian.Uint32(c[inPageBytes:inPageBytes+4]))
+	overflow := int(binary.BigEndian.Uint32(c[inPageBytes : inPageBytes+4]))
 	if overflow == 0 {
 		return cellPayload{}, ErrCorrupted
 	}
-	return cellPayload{l, c, overflow}, nil
+	return cellPayload{l, c[:inPageBytes], overflow}, nil
 }
 
 func parseTableLeaf(c []byte, pageSize int) (tableLeafCell, error) {
@@ -560,40 +750,41 @@ func parseIndexInterior(c []byte, pageSize int) (indexInteriorCell, error) {
 	}, err
 }
 
-// Parse the list of pointers to cells into byte offsets for each cell
-// This format is used in all four page types.
-// N is the nr of cells, pointers point to the start of the cells, until end of
-// the page, maxLen is the length of the page (because cell pointers use page
-// offsets).
-func parseCellpointers(
-	n int,
-	pointers []byte,
-	maxLen int,
-) ([]int, error) {
-	if len(pointers) < n*2 {
-		return nil, errors.New("invalid cell pointer array")
-	}
-	cs := make([]int, n)
-	// cell pointers go [p1, p2, p3], actual cell content can be in any order.
-	for i := range cs {
-		start := int(binary.BigEndian.Uint16(pointers[2*i : 2*i+2]))
-		if start > maxLen {
-			return nil, errors.New("invalid cell pointer")
-		}
-		cs[i] = start
-	}
-	return cs, nil
+func indexBinSearch(db *Database, pl cellPayload, key Key) (bool, error) {
+	return indexBinSearchScratch(db, pl, key, nil)
 }
 
-func indexBinSearch(db *Database, pl cellPayload, key Key) (bool, error) {
-	// It would be possible to not load the record by default but compare with
-	// what's available, and to only call addOverflow() when that data is
-	// needed.
-	full, err := addOverflow(db, pl)
-	if err != nil {
-		return true, err
+// indexBinSearchScratch is indexBinSearch with a reusable scratch record for
+// the comparison, so the many probes of a binary search do not each allocate.
+func indexBinSearchScratch(db *Database, pl cellPayload, key Key, scratch *Record) (bool, error) {
+	// Fast path: a payload without overflow already contains the complete
+	// record, so it can be parsed straight from the cached page bytes without
+	// allocating a full copy. Overflowing payloads fall back to the general
+	// path.
+	var rec Record
+	var err error
+	if pl.Overflow == 0 {
+		if pl.Length > int64(len(pl.Payload)) {
+			return true, ErrCorrupted
+		}
+		if scratch != nil {
+			rec, err = parseRecordInto(pl.Payload[:pl.Length], *scratch)
+			*scratch = rec
+		} else {
+			rec, err = parseRecord(pl.Payload[:pl.Length])
+		}
+	} else {
+		var full []byte
+		full, err = addOverflow(db, pl)
+		if err == nil {
+			if scratch != nil {
+				rec, err = parseRecordInto(full, *scratch)
+				*scratch = rec
+			} else {
+				rec, err = parseRecord(full)
+			}
+		}
 	}
-	rec, err := parseRecord(full)
 	if err != nil {
 		return true, err
 	}

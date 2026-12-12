@@ -77,6 +77,10 @@ func fuzz(data []byte) error {
 
 type bytePager []byte
 
+func (b *bytePager) size() int64 {
+	return int64(len(*b))
+}
+
 func (b *bytePager) page(n int, pagesize int) ([]byte, error) {
 	x := pagesize * (n - 1)
 	y := x + pagesize
@@ -85,6 +89,13 @@ func (b *bytePager) page(n int, pagesize int) ([]byte, error) {
 	}
 	return (*b)[x:y], nil
 }
+
+// bytePager pages are sub-slices of the input and need no pooling.
+func (b *bytePager) scratchPage(n int, pagesize int) ([]byte, error) {
+	return b.page(n, pagesize)
+}
+
+func (b *bytePager) releasePage([]byte) {}
 
 func (b *bytePager) RLock() error                     { return nil }
 func (b *bytePager) RUnlock() error                   { return nil }

@@ -1,3 +1,4 @@
+//go:build !windows
 // +build !windows
 
 // unix implementation of the `pager` interface (the file reader) with POSIX
@@ -21,11 +22,17 @@ type filePager struct {
 	f        *os.File
 	readLock *unix.Flock_t
 	mm       *mmap.ReaderAt
+	fileSize int64
 }
 
 func newFilePager(file string) (*filePager, error) {
 	f, err := os.Open(file)
 	if err != nil {
+		return nil, err
+	}
+	st, err := f.Stat()
+	if err != nil {
+		f.Close()
 		return nil, err
 	}
 	mm, err := mmap.Open(file)
@@ -34,16 +41,67 @@ func newFilePager(file string) (*filePager, error) {
 		return nil, err
 	}
 	return &filePager{
-		f:  f,
-		mm: mm,
+		f:        f,
+		mm:       mm,
+		fileSize: st.Size(),
 	}, nil
 }
 
-// pages start counting at 1
+func (f *filePager) size() int64 {
+	return f.fileSize
+}
+
+// inRange reports whether a full page of pagesize bytes at id is fully
+// contained in the file.
+func (f *filePager) inRange(id, pagesize int) bool {
+	if id < 1 || pagesize < 1 {
+		return false
+	}
+	start := int64(id-1) * int64(pagesize)
+	if start < 0 {
+		return false
+	}
+	return start+int64(pagesize) <= f.fileSize
+}
+
+// pages start counting at 1. The returned buffer is owned by the caller and
+// may be retained (it is not pooled).
 func (f *filePager) page(id int, pagesize int) ([]byte, error) {
+	// The 100-byte file header read keeps the historical behaviour
+	// (including io.EOF for a truncated header).
+	if pagesize < 512 {
+		buf := make([]byte, pagesize)
+		_, err := f.mm.ReadAt(buf, int64(id-1)*int64(pagesize))
+		return buf, err
+	}
+	if !f.inRange(id, pagesize) {
+		return nil, ErrCorrupted
+	}
 	buf := make([]byte, pagesize)
-	_, err := f.mm.ReadAt(buf[:], int64(id-1)*int64(pagesize))
-	return buf, err
+	if _, err := f.mm.ReadAt(buf, int64(id-1)*int64(pagesize)); err != nil {
+		// A fully in-range read failing means the mapped file changed or is
+		// damaged. Callers expect a corruption error, not a raw read error.
+		return nil, ErrCorrupted
+	}
+	return buf, nil
+}
+
+// scratchPage returns a page buffer which must be given back with
+// releasePage. It may come from a pool, so it must not be retained.
+func (f *filePager) scratchPage(id int, pagesize int) ([]byte, error) {
+	if pagesize < 512 || !f.inRange(id, pagesize) {
+		return nil, ErrCorrupted
+	}
+	buf := getPageBuffer(pagesize)
+	if _, err := f.mm.ReadAt(buf, int64(id-1)*int64(pagesize)); err != nil {
+		putPageBuffer(buf)
+		return nil, ErrCorrupted
+	}
+	return buf, nil
+}
+
+func (f *filePager) releasePage(b []byte) {
+	putPageBuffer(b)
 }
 
 func (f *filePager) lock(flock *unix.Flock_t) error {

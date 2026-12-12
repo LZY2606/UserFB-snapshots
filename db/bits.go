@@ -1,5 +1,8 @@
 package db
 
+// maxInt is the largest value an int can hold on this platform.
+const maxInt = int(^uint(0) >> 1)
+
 // Same as encoding.binary.ReadVarInt, but that one is little endian.
 // Returns: the number, bytes needed.
 // Will return (0, -1) if there are not enough bytes available.

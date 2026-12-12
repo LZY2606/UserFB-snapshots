@@ -17,6 +17,7 @@ func TestTablesSingle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer master.unpin()
 
 	rows, err := master.Count(f)
 	if err != nil {
@@ -38,6 +39,7 @@ func TestTablesFour(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer master.unpin()
 
 	rowCount, err := master.Count(db)
 	if err != nil {
@@ -55,10 +57,11 @@ func TestTablesFour(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer root.unpin()
 
 	var rows []Record
 	if _, err := root.Iter(
-		maxRecursion,
+		newTreeWalk(0),
 		db,
 		func(rowid int64, pl cellPayload) (bool, error) {
 			c, err := addOverflow(db, pl)
@@ -99,6 +102,7 @@ func TestTableLong(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer root.unpin()
 
 	rowCount, err := root.Count(db)
 	if err != nil {
@@ -110,7 +114,7 @@ func TestTableLong(t *testing.T) {
 
 	var rows []Record
 	if _, err := root.Iter(
-		maxRecursion,
+		newTreeWalk(0),
 		db,
 		func(rowid int64, pl cellPayload) (bool, error) {
 			c, err := addOverflow(db, pl)
@@ -161,6 +165,7 @@ func TestTableOverflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer root.unpin()
 
 	rowCount, err := root.Count(db)
 	if err != nil {
@@ -172,7 +177,7 @@ func TestTableOverflow(t *testing.T) {
 
 	var rows []Record
 	if _, err := root.Iter(
-		maxRecursion,
+		newTreeWalk(0),
 		db,
 		func(rowid int64, pl cellPayload) (bool, error) {
 			c, err := addOverflow(db, pl)
@@ -211,6 +216,7 @@ func TestTableValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer root.unpin()
 
 	rowCount, err := root.Count(db)
 	if err != nil {
@@ -222,7 +228,7 @@ func TestTableValues(t *testing.T) {
 
 	var rows []Record
 	if _, err := root.Iter(
-		maxRecursion,
+		newTreeWalk(0),
 		db,
 		func(rowid int64, pl cellPayload) (bool, error) {
 			c, err := addOverflow(db, pl)
@@ -277,6 +283,7 @@ func TestIndexSingle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer root.unpin()
 
 	rowCount, err := root.Count(db)
 	if err != nil {
@@ -288,7 +295,7 @@ func TestIndexSingle(t *testing.T) {
 
 	var rows []Record
 	if _, err := root.Iter(
-		maxRecursion,
+		newTreeWalk(0),
 		db,
 		func(rec Record) (bool, error) {
 			_, row, err := ChompRowid(rec)
@@ -322,6 +329,7 @@ func TestIndexWords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer root.unpin()
 
 	rowCount, err := root.Count(db)
 	if err != nil {
@@ -333,7 +341,7 @@ func TestIndexWords(t *testing.T) {
 
 	var rows []Record
 	if _, err := root.Iter(
-		maxRecursion,
+		newTreeWalk(0),
 		db,
 		func(rec Record) (bool, error) {
 			_, row, err := ChompRowid(rec)
@@ -370,10 +378,11 @@ func TestIndexIterMin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer root.unpin()
 
 	var rows []Record
 	if _, err := root.IterMin(
-		maxRecursion,
+		newTreeWalk(0),
 		db,
 		Key{KeyCol{V: "improvise"}},
 		func(r Record) (bool, error) {
@@ -409,11 +418,12 @@ func TestIndexIterMin2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer root.unpin()
 
 	// Load all rows >= 15 chars
 	var rows []Record
 	if _, err := root.IterMin(
-		maxRecursion,
+		newTreeWalk(0),
 		db,
 		Key{KeyCol{V: int64(15)}},
 		func(r Record) (bool, error) {
@@ -453,9 +463,10 @@ func TestScanNoRowid(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		defer root.unpin()
 		var rows []Record
 		if _, err := root.Iter(
-			maxRecursion,
+			newTreeWalk(0),
 			db,
 			func(rec Record) (bool, error) {
 				rows = append(rows, rec)

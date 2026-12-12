@@ -6,8 +6,18 @@ import (
 	"math"
 )
 
+// internalError keeps its historical identity and message, but reports itself
+// as a corruption so callers can recognise a malformed record with
+// errors.Is(err, ErrCorrupted) instead of matching a private sentinel.
+type internalError struct{}
+
+func (internalError) Error() string { return "unexpected record type found" }
+func (internalError) Is(target error) bool {
+	return target == ErrCorrupted
+}
+
 var (
-	errInternal = errors.New("unexpected record type found")
+	errInternal error = internalError{}
 )
 
 // Record is a row in the database.
@@ -15,7 +25,15 @@ var (
 type Record []interface{}
 
 func parseRecord(r []byte) (Record, error) {
-	var res Record
+	return parseRecordInto(r, nil)
+}
+
+// parseRecordInto parses into res, reusing its backing array when it is large
+// enough. The returned record is only valid until the next use of the same res;
+// callers that retain a record (the ones handed to user callbacks) must pass a
+// fresh slice, while comparison probes during a search can share one scratch.
+func parseRecordInto(r []byte, res Record) (Record, error) {
+	res = res[:0]
 	hSize, n := readVarint(r)
 	if n < 0 || hSize < int64(n) || hSize > int64(len(r)) {
 		return res, ErrCorrupted

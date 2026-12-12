@@ -55,18 +55,22 @@ func (t *Table) Def() (*sql.CreateTableStmt, error) {
 // Scan calls cb() for every row in the table. Will be called in 'database
 // order'.
 // The record is given as sqlite stores it; this means:
-//  - float64 columns might be stored as int64
-//  - after an alter table which adds columns a row might miss the new columns
-//  - an "integer primary key" column will be always be nil, and the rowid is
-//  the value
+//   - float64 columns might be stored as int64
+//   - after an alter table which adds columns a row might miss the new columns
+//   - an "integer primary key" column will be always be nil, and the rowid is
+//     the value
+//
 // If the callback returns true (done) the scan will be stopped.
 func (t *Table) Scan(cb TableScanCB) error {
 	root, err := t.db.openTable(t.root)
 	if err != nil {
 		return err
 	}
+	defer root.unpin()
+	w := newTreeWalk(t.root)
+	defer w.release()
 	_, err = root.Iter(
-		maxRecursion,
+		w,
 		t.db,
 		func(rowid int64, pl cellPayload) (bool, error) {
 			c, err := addOverflow(t.db, pl)
@@ -95,8 +99,11 @@ func (t *Table) Rowid(rowid int64) (Record, error) {
 	}
 
 	var recPl *cellPayload
+	defer root.unpin()
+	w := newTreeWalk(t.root)
+	defer w.release()
 	if _, err := root.IterMin(
-		maxRecursion,
+		w,
 		t.db,
 		rowid,
 		func(k int64, pl cellPayload) (bool, error) {
@@ -143,9 +150,12 @@ func (in *Index) Scan(cb RecordCB) error {
 	if err != nil {
 		return err
 	}
+	defer root.unpin()
+	w := newTreeWalk(in.root)
+	defer w.release()
 
 	_, err = root.Iter(
-		maxRecursion,
+		w,
 		in.db,
 		func(rec Record) (bool, error) {
 			return cb(rec), nil
@@ -160,9 +170,12 @@ func (in *Index) ScanEq(key Key, cb RecordCB) error {
 	if err != nil {
 		return err
 	}
+	defer root.unpin()
+	w := newTreeWalk(in.root)
+	defer w.release()
 
 	_, err = root.IterMin(
-		maxRecursion,
+		w,
 		in.db,
 		key,
 		func(rec Record) (bool, error) {
@@ -185,9 +198,12 @@ func (in *Index) ScanMin(from Key, cb RecordCB) error {
 	if err != nil {
 		return err
 	}
+	defer root.unpin()
+	w := newTreeWalk(in.root)
+	defer w.release()
 
 	_, err = root.IterMin(
-		maxRecursion,
+		w,
 		in.db,
 		from,
 		func(rec Record) (bool, error) {
@@ -200,15 +216,17 @@ func (in *Index) ScanMin(from Key, cb RecordCB) error {
 // Find all records where from(index) is true, and to(index) is false.
 //
 // You'll have to compensate for DESC columns.
-//
 func (in *Index) ScanRange(from, to Key, cb RecordCB) error {
 	root, err := in.db.openIndex(in.root)
 	if err != nil {
 		return err
 	}
+	defer root.unpin()
+	w := newTreeWalk(in.root)
+	defer w.release()
 
 	_, err = root.IterMin(
-		maxRecursion,
+		w,
 		in.db,
 		from,
 		func(rec Record) (bool, error) {

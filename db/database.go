@@ -100,14 +100,6 @@ func (db *Database) RUnlock() error {
 	return db.l.RUnlock()
 }
 
-// n starts at 1, sqlite style
-func (db *Database) page(id int) ([]byte, error) {
-	if id < 1 {
-		return nil, errors.New("invalid page number")
-	}
-	return db.l.page(id, db.header.PageSize)
-}
-
 // the file header, as described in "1.2. The Database Header"
 func parseHeader(b []byte) (header, error) {
 	hs := struct {
@@ -256,11 +248,13 @@ func (db *Database) resolveDirty() error {
 
 // master records are defined as:
 // CREATE TABLE sqlite_master(
-//     type text,
-//     name text,
-//     tbl_name text,
-//     rootpage integer,
-//     sql text
+//
+//	type text,
+//	name text,
+//	tbl_name text,
+//	rootpage integer,
+//	sql text
+//
 // );
 type sqliteMaster struct {
 	typ, name, tblName string
@@ -281,9 +275,12 @@ func (db *Database) master() ([]sqliteMaster, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer master.unpin()
 
 	var objects []sqliteMaster
-	_, err = master.Iter(maxRecursion, db, func(rowid int64, pl cellPayload) (bool, error) {
+	walk := newTreeWalk(1)
+	defer walk.release()
+	_, err = master.Iter(walk, db, func(rowid int64, pl cellPayload) (bool, error) {
 		c, err := addOverflow(db, pl)
 		if err != nil {
 			return false, err
@@ -337,49 +334,58 @@ func (db *Database) master() ([]sqliteMaster, error) {
 	return objects, err
 }
 
-// openPage returns a tableBtree or indexBtree
-func (db *Database) openPage(page int) (interface{}, error) {
+// openPage returns the cached b-tree page for page id, loading and parsing it
+// on first use. The returned page is pinned: the caller must call unpin() once
+// it no longer needs the page, so its (pooled) buffer can be recycled.
+func (db *Database) openPage(page int) (*pageData, error) {
 	if err := db.resolveDirty(); err != nil {
 		return nil, err
 	}
 
-	if p := db.btreeCache.get(page); p != nil {
+	if p := db.btreeCache.getPinned(page); p != nil {
 		return p, nil
 	}
 
-	buf, err := db.page(page)
+	buf, err := db.l.scratchPage(page, db.header.PageSize)
 	if err != nil {
 		return nil, err
 	}
-	p, err := newBtree(buf, page == 1, db.header.PageSize)
-	if err == nil {
-		db.btreeCache.set(page, p)
+	p, err := newPageData(buf, page == 1, db.header.PageSize, page, db.l)
+	if err != nil {
+		db.l.releasePage(buf)
+		return nil, err
 	}
-	return p, err
+	p.pin() // the caller holds one reference
+	db.btreeCache.set(page, p)
+	return p, nil
 }
 
+// openTable opens a page which must be a table b-tree. The returned page is
+// pinned and must be released with unpin().
 func (db *Database) openTable(page int) (tableBtree, error) {
 	p, err := db.openPage(page)
 	if err != nil {
 		return nil, err
 	}
-	tb, ok := p.(tableBtree)
-	if !ok {
-		return nil, errors.New("found an index, expected a table")
+	if !p.isTable() {
+		p.unpin()
+		return nil, ErrCorrupted
 	}
-	return tb, nil
+	return newNode(p).(tableBtree), nil
 }
 
+// openIndex opens a page which must be an index b-tree. The returned page is
+// pinned and must be released with unpin().
 func (db *Database) openIndex(page int) (indexBtree, error) {
 	p, err := db.openPage(page)
 	if err != nil {
 		return nil, err
 	}
-	tb, ok := p.(indexBtree)
-	if !ok {
-		return nil, errors.New("found a table, expected an index")
+	if !p.isIndex() {
+		p.unpin()
+		return nil, ErrCorrupted
 	}
-	return tb, nil
+	return newNode(p).(indexBtree), nil
 }
 
 // Tables lists all table names. Also sqlite internal ones.
@@ -412,8 +418,12 @@ func (db *Database) withoutRowid(name string) bool {
 	if err != nil {
 		return false
 	}
-	_, err = t.db.openIndex(t.root)
-	return err == nil
+	ix, err := t.db.openIndex(t.root)
+	if err != nil {
+		return false
+	}
+	ix.unpin()
+	return true
 }
 
 // Table opens the named table.
