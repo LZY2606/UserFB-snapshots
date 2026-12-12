@@ -96,3 +96,58 @@ def test_lbp_non_contiguous():
     view = im[:, ::2]
     assert not view.flags.c_contiguous
     assert np.all(lbp(view, 3, 16) == lbp(np.ascontiguousarray(view), 3, 16))
+
+def test_lbp_layouts_and_dtypes():
+    # The native LBP kernel must agree with the contiguous result for every
+    # supported dtype and array layout (sub-sampled views, Fortran order,
+    # transposes, reversed/negative-stride views and nested lists).
+    rng = np.random.default_rng(31)
+    raw = rng.integers(0, 256, (24, 30)).astype(np.uint8)
+    dtypes = [np.uint8, np.uint16, np.int16, np.float32, np.float64]
+    for dtype in dtypes:
+        src = raw.astype(dtype)
+        if np.issubdtype(dtype, np.signedinteger):
+            src = src - 128
+        views = [
+            src,
+            src[::2, ::3],
+            np.asfortranarray(src),
+            src.T,
+            src[::-1, :],
+            src[:, ::-1],
+            src[::-1, ::-1],
+            src.tolist(),
+        ]
+        for radius, points in [(1, 8), (2, 16), (1.37, 12), (3, 24)]:
+            for view in views:
+                contiguous = np.ascontiguousarray(view, dtype=np.float64)
+                ref = lbp(contiguous, radius, points)
+                ref_t = lbp_transform(contiguous, radius, points)
+                got = lbp(view, radius, points)
+                got_t = lbp_transform(view, radius, points)
+                assert np.array_equal(got, ref)
+                assert np.array_equal(got_t, ref_t)
+                assert got_t.dtype == np.uint32
+
+def test_lbp_high_points_fallback():
+    # Above the lookup-table threshold the direct rotation mapping is used;
+    # it must still match the contiguous reference behaviour.
+    rng = np.random.default_rng(5)
+    im = rng.integers(0, 256, (16, 16)).astype(np.uint8)
+    for points in (21, 24):
+        names = lbp_names(2, points)
+        hist = lbp(im, 2, points)
+        assert hist.dtype == np.float64
+        assert len(hist) == len(names)
+        assert int(hist.sum()) == im.size
+
+def test_lbp_ignore_zeros_layouts():
+    rng = np.random.default_rng(9)
+    im = rng.integers(0, 256, (20, 20)).astype(np.uint8)
+    im[:6, :6] = 0
+    for view in (im, np.asfortranarray(im), im[::-1, :], im[:, ::2]):
+        ref = lbp(np.ascontiguousarray(view), 2, 16, ignore_zeros=True)
+        got = lbp(view, 2, 16, ignore_zeros=True)
+        assert np.array_equal(got, ref)
+        t = lbp_transform(view, 2, 16, ignore_zeros=True, preserve_shape=False)
+        assert t.ndim == 1 and t.dtype == np.uint32

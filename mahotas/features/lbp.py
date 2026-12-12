@@ -15,6 +15,22 @@ __all__ = [
     'lbp_transform',
     ]
 
+# Canonical (rotation-invariant) codes depend only on the number of points, so
+# they are computed once and reused across calls. The workers process many
+# tiles per process but, previously, each call rebuilt an O(2**points) table;
+# for 24 points that table alone was hundreds of megabytes.
+_canonical_cache: dict[int, NDArray[np.uint32]] = {}
+
+
+def _canonical_codes(points: int) -> NDArray[np.uint32]:
+    from mahotas.features import _lbp
+    codes = _canonical_cache.get(points)
+    if codes is None:
+        codes = _lbp.canonical(points)
+        _canonical_cache[points] = codes
+    return codes
+
+
 def lbp_transform(
     image: ArrayLike, radius: float, points: int,
     ignore_zeros: bool = False, preserve_shape: bool = True,
@@ -60,7 +76,6 @@ def lbp_transform(
         Ojala, T. Pietikainen, M. Maenpaa, T. Lecture Notes in Computer Science (Springer)
         2000, ISSU 1842, pages 404-420
     '''
-    from ..interpolate import shift
     from mahotas.features import _lbp
 
     if ignore_zeros and preserve_shape:
@@ -70,24 +85,27 @@ def lbp_transform(
     if image.ndim != 2:
         raise ValueError('mahotas.features.lbp_transform: This function is only defined for two dimensional images')
 
-    if ignore_zeros:
-        Y,X = np.nonzero(image)
-        def select(im: Array) -> Array:
-            return im[Y,X].ravel()
-    else:
-        select = np.ravel
+    # The previous implementation normalised every input through
+    # interpolate.shift (which copies to a C-contiguous array). The native
+    # kernel reads arbitrary positive strides directly, but a reversed view
+    # carries negative strides, so normalise just that case.
+    if image.strides[0] < 0 or image.strides[1] < 0:
+        image = np.ascontiguousarray(image)
 
-    pixels = select(image)
+    if ignore_zeros:
+        yi, xi = np.nonzero(image)
+        yi = np.ascontiguousarray(yi, dtype=np.intp)
+        xi = np.ascontiguousarray(xi, dtype=np.intp)
+        nout = yi.size
+    else:
+        yi = xi = None
+        nout = image.size
+
     angles = np.linspace(0, 2*np.pi, points+1)[:-1]
-    data = []
-    for dy,dx in zip(np.sin(angles), np.cos(angles)):
-        data.append(
-            select(shift(image, [radius*dy,radius*dx], order=1)))
-    data = np.array(data)
-    codes = (data > pixels).astype(np.int32)
-    codes *= (2**np.arange(points)[:,np.newaxis])
-    codes = codes.sum(0)
-    codes = _lbp.map(codes.astype(np.uint32), points)
+    dys = np.ascontiguousarray(radius*np.sin(angles), dtype=np.float64)
+    dxs = np.ascontiguousarray(radius*np.cos(angles), dtype=np.float64)
+    codes = np.empty(nout, dtype=np.uint32)
+    _lbp.transform2d(image, dys, dxs, codes, yi, xi, points)
     if preserve_shape:
         codes = codes.reshape(image.shape)
     return codes
@@ -162,16 +180,12 @@ def lbp(image: ArrayLike, radius: float, points: int, ignore_zeros: bool = False
     '''
     from mahotas.features import _lbp
     codes = lbp_transform(image, radius, points, ignore_zeros=ignore_zeros, preserve_shape=False)
-    final = fullhistogram(codes.astype(np.uint32))
-
-    codes = np.arange(2**points, dtype=np.uint32)
-    iters = codes.copy()
-    codes = _lbp.map(codes.astype(np.uint32), points)
-    pivots = (codes == iters)
-    npivots = np.sum(pivots)
-    compressed = final[pivots[:len(final)]]
-    compressed = np.append(compressed, np.zeros(npivots - len(compressed)))
-    return compressed
+    if codes.size == 0:
+        # fullhistogram() raises ValueError on an empty array; preserve that
+        # behaviour for the all-zero + ignore_zeros=True case.
+        fullhistogram(codes)
+    canonical = _canonical_codes(points)
+    return _lbp.histogram(codes, canonical)
 
 def lbp_names(radius: float, points: int) -> list[str]:
     '''Return list of names (string) for LBP features
@@ -192,10 +206,6 @@ def lbp_names(radius: float, points: int) -> list[str]:
     lbp : function
         Compute LBP features
     '''
-    from mahotas.features import _lbp
-    codes = np.arange(2**points, dtype=np.uint32)
-    iters = codes.copy()
-    codes = _lbp.map(codes.astype(np.uint32), points)
-    pivots = (codes == iters)
-    npivots = np.sum(pivots)
+    canonical = _canonical_codes(points)
+    npivots = len(canonical)
     return [f'lbp_r{radius}_p{points}_{i}' for i in range(npivots)]
