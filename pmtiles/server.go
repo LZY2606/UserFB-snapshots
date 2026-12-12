@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/rs/cors"
 	"io"
 	"log"
@@ -36,6 +37,9 @@ type cachedValue struct {
 	etag      string
 	ok        bool
 	badEtag   bool
+	// parseErr is set when the bytes were fetched but could not be parsed,
+	// so corruption surfaces as a 5xx instead of a panic or a false 404.
+	parseErr error
 }
 
 type response struct {
@@ -179,11 +183,35 @@ func (server *Server) Start() {
 							if err != nil {
 								status = "error"
 								server.logger.Printf("parsing header failed: %v", err)
+								resps <- response{key: key, value: cachedValue{ok: false, parseErr: err}}
+								return
+							}
+							// Only the first 16 KiB are in hand, so validate the
+							// enum fields (which need no total size) here; section
+							// bounds are enforced per read via the directory and
+							// tile length checks below.
+							if err := validateHeaderEnums(header); err != nil {
+								status = "error"
+								server.logger.Printf("invalid header: %v", err)
+								resps <- response{key: key, value: cachedValue{ok: false, parseErr: err}}
 								return
 							}
 
 							// populate the root first before header
-							rootEntries := DeserializeEntries(bytes.NewBuffer(b[header.RootOffset:header.RootOffset+header.RootLength]), header.InternalCompression)
+							rootEnd, rootOverflow := checkedAdd(header.RootOffset, header.RootLength)
+							if rootOverflow || rootEnd > uint64(len(b)) {
+								err := fmt.Errorf("root directory extends beyond the initial read")
+								status = "error"
+								resps <- response{key: key, value: cachedValue{ok: false, parseErr: err}}
+								return
+							}
+							rootEntries, err := DeserializeEntriesChecked(b[header.RootOffset:rootEnd], header.InternalCompression)
+							if err != nil {
+								status = "error"
+								server.logger.Printf("parsing root directory failed: %v", err)
+								resps <- response{key: key, value: cachedValue{ok: false, parseErr: err}}
+								return
+							}
 							result2 := cachedValue{directory: rootEntries, ok: true, etag: etag}
 
 							rootKey := cacheKey{name: key.name, offset: header.RootOffset, length: header.RootLength}
@@ -192,7 +220,13 @@ func (server *Server) Start() {
 							result = cachedValue{header: header, ok: true, etag: etag}
 							resps <- response{key: key, value: result, size: 127, ok: true}
 						} else {
-							directory := DeserializeEntries(bytes.NewBuffer(b), req.compression)
+							directory, err := DeserializeEntriesChecked(b, req.compression)
+							if err != nil {
+								status = "error"
+								server.logger.Printf("parsing directory failed: %v", err)
+								resps <- response{key: key, value: cachedValue{ok: false, parseErr: err}}
+								return
+							}
 							result = cachedValue{directory: directory, ok: true, etag: etag}
 							resps <- response{key: key, value: result, size: 24 * len(directory), ok: true}
 						}
@@ -248,6 +282,9 @@ func (server *Server) getHeaderMetadataAttempt(ctx context.Context, name, purgeE
 	header := rootValue.header
 
 	if !rootValue.ok {
+		if rootValue.parseErr != nil {
+			return false, HeaderV3{}, nil, "", rootValue.parseErr
+		}
 		return false, HeaderV3{}, nil, "", nil
 	}
 
@@ -336,6 +373,10 @@ func (server *Server) getTileAttempt(ctx context.Context, httpHeaders map[string
 	header := rootValue.header
 
 	if !rootValue.ok {
+		if rootValue.parseErr != nil {
+			server.logger.Printf("archive %s is corrupted: %v", name, rootValue.parseErr)
+			return 500, httpHeaders, []byte("Archive is corrupted"), ""
+		}
 		return 404, httpHeaders, []byte("Archive not found"), ""
 	}
 
@@ -380,6 +421,10 @@ func (server *Server) getTileAttempt(ctx context.Context, httpHeaders map[string
 		if dirValue.badEtag {
 			return 500, httpHeaders, []byte("I/O Error"), rootValue.etag
 		}
+		if dirValue.parseErr != nil {
+			server.logger.Printf("directory %d-%d in archive %s is corrupted: %v", dirOffset, dirLen, name, dirValue.parseErr)
+			return 500, httpHeaders, []byte("Archive is corrupted"), ""
+		}
 		directory := dirValue.directory
 		entry, ok := FindTile(directory, tileID)
 		if !ok {
@@ -395,13 +440,14 @@ func (server *Server) getTileAttempt(ctx context.Context, httpHeaders map[string
 			if isRefreshRequiredError(err) {
 				return 500, httpHeaders, []byte("I/O Error"), rootValue.etag
 			}
-			// possible we have the header/directory cached but the archive has disappeared
+			// The directory references this tile, so a failure to read it is
+			// an I/O or integrity error, never an empty/missing tile.
 			if err != nil {
 				if isCanceled(ctx) {
 					return 499, httpHeaders, []byte("Canceled"), ""
 				}
 				server.logger.Printf("failed to fetch tile %s %d-%d %v", name, entry.Offset, entry.Length, err)
-				return 404, httpHeaders, []byte("Tile not found"), ""
+				return 500, httpHeaders, []byte("I/O Error"), ""
 			}
 			defer r.Close()
 			b, err := io.ReadAll(r)
@@ -411,6 +457,14 @@ func (server *Server) getTileAttempt(ctx context.Context, httpHeaders map[string
 					return 499, httpHeaders, []byte("Canceled"), ""
 				}
 				return 500, httpHeaders, []byte("I/O error"), ""
+			}
+			if int64(len(b)) != int64(entry.Length) {
+				server.logger.Printf("tile %s %d-%d is truncated: expected %d bytes, got %d", name, entry.Offset, entry.Length, entry.Length, len(b))
+				return 500, httpHeaders, []byte("Archive is corrupted"), ""
+			}
+			if err := verifyTileIntegrity(header, b); err != nil {
+				server.logger.Printf("tile %s %d-%d failed integrity check: %v", name, entry.Offset, entry.Length, err)
+				return 500, httpHeaders, []byte("Archive is corrupted"), ""
 			}
 
 			httpHeaders["ETag"] = generateEtag(b)

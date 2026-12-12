@@ -48,9 +48,9 @@ func TestRegex(t *testing.T) {
 	assert.Equal(t, key, "!-_.*'()")
 }
 
-func newServer(t *testing.T) (mockBucket, *Server) {
+func newServer(t *testing.T) (*mockBucket, *Server) {
 	prometheus.DefaultRegisterer = prometheus.NewRegistry()
-	bucket := mockBucket{make(map[string][]byte)}
+	bucket := &mockBucket{items: make(map[string][]byte)}
 	server, err := NewServerWithBucket(bucket, "", log.Default(), 10, "tiles.example.com")
 	assert.Nil(t, err)
 	server.Start()

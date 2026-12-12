@@ -1,7 +1,6 @@
 package pmtiles
 
 import (
-	"bytes"
 	"container/list"
 	"context"
 	"fmt"
@@ -385,7 +384,10 @@ func Extract(ctx context.Context, logger *log.Logger, bucketURL string, key stri
 		return err
 	}
 
-	rootDir := DeserializeEntries(bytes.NewBuffer(rootBytes), header.InternalCompression)
+	rootDir, err := DeserializeEntriesChecked(rootBytes, header.InternalCompression)
+	if err != nil {
+		return fmt.Errorf("failed to parse root directory: %w", err)
+	}
 
 	tileEntries, leaves := RelevantEntries(relevantSet, uint8(maxzoom), rootDir)
 
@@ -418,7 +420,10 @@ func Extract(ctx context.Context, logger *log.Logger, bucketURL string, key stri
 			if err != nil {
 				return err
 			}
-			leafdir := DeserializeEntries(bytes.NewBuffer(leafBytes), header.InternalCompression)
+			leafdir, err := DeserializeEntriesChecked(leafBytes, header.InternalCompression)
+			if err != nil {
+				return fmt.Errorf("failed to parse leaf directory: %w", err)
+			}
 			newEntries, newLeaves := RelevantEntries(relevantSet, uint8(maxzoom), leafdir)
 
 			if len(newLeaves) > 0 {

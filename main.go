@@ -142,6 +142,9 @@ func main() {
 	case "tile <path> <z> <x> <y>":
 		err := pmtiles.Show(logger, os.Stdout, cli.Tile.Bucket, cli.Tile.Path, false, false, false, "", true, cli.Tile.Z, cli.Tile.X, cli.Tile.Y)
 		if err != nil {
+			// stdout is reserved for tile bytes, so a failure must never write
+			// error text there; emit it on stderr and exit non-zero.
+			logger.SetOutput(os.Stderr)
 			logger.Fatalf("Failed to show tile, %v", err)
 		}
 	case "serve <path>":

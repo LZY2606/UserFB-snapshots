@@ -322,51 +322,121 @@ func SerializeEntries(entries []EntryV3, compression Compression) []byte {
 	return b.Bytes()
 }
 
+// DeserializeEntries parses a serialized directory. It is retained for callers
+// that only work with data they have themselves written; for data read from an
+// archive use DeserializeEntriesChecked, which returns an error instead of
+// panicking on truncated or corrupted input.
 func DeserializeEntries(data *bytes.Buffer, compression Compression) []EntryV3 {
+	entries, _ := DeserializeEntriesChecked(data.Bytes(), compression)
+	return entries
+}
+
+// DeserializeEntriesChecked parses a serialized directory, verifying that the
+// byte stream is complete and well-formed. It never panics on bad input.
+func DeserializeEntriesChecked(data []byte, compression Compression) ([]EntryV3, error) {
 	var reader io.Reader
 
-	if compression == NoCompression {
-		reader = data
-	} else if compression == Gzip {
-		reader, _ = gzip.NewReader(data)
-	} else {
-		panic("Compression not supported")
+	switch compression {
+	case NoCompression:
+		reader = bytes.NewReader(data)
+	case Gzip:
+		gzipReader, err := gzip.NewReader(bytes.NewReader(data))
+		if err != nil {
+			return nil, fmt.Errorf("directory is not valid gzip data: %w", err)
+		}
+		defer gzipReader.Close()
+		reader = gzipReader
+	default:
+		return nil, fmt.Errorf("unsupported directory compression: %d", compression)
 	}
 	byteReader := bufio.NewReader(reader)
 
-	numEntries, _ := binary.ReadUvarint(byteReader)
+	numEntriesU, err := binary.ReadUvarint(byteReader)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read directory entry count: %w", err)
+	}
+	// Bound the allocation before make(): a corrupted entry count must not be
+	// able to trigger an out-of-memory panic. Every entry occupies at least
+	// 4 bytes uncompressed (one varint per column). The gzip footer carries
+	// the uncompressed size modulo 2^32; directories larger than 4 GiB do not
+	// occur in practice.
+	switch compression {
+	case NoCompression:
+		if numEntriesU > uint64(len(data)) {
+			return nil, fmt.Errorf("directory claims %d entries in %d bytes", numEntriesU, len(data))
+		}
+	case Gzip:
+		if len(data) < 4 {
+			return nil, fmt.Errorf("gzip directory is too short to be valid")
+		}
+		isize := uint64(binary.LittleEndian.Uint32(data[len(data)-4:]))
+		if numEntriesU > isize/4 {
+			return nil, fmt.Errorf("directory claims %d entries in %d uncompressed bytes", numEntriesU, isize)
+		}
+	}
+	numEntries := int(numEntriesU)
 
 	// Preallocate the entries slice to the known count so the append loops below
 	// do not repeatedly reallocate and copy the backing array as it grows.
 	entries := make([]EntryV3, 0, numEntries)
 
 	lastID := uint64(0)
-	for i := uint64(0); i < numEntries; i++ {
-		tmp, _ := binary.ReadUvarint(byteReader)
-		entries = append(entries, EntryV3{lastID + tmp, 0, 0, 0})
-		lastID = lastID + tmp
+	for i := 0; i < numEntries; i++ {
+		tmp, err := binary.ReadUvarint(byteReader)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read tile ID %d: %w", i, err)
+		}
+		if i > 0 && tmp == 0 {
+			return nil, fmt.Errorf("directory tile IDs are not strictly increasing at entry %d", i)
+		}
+		lastID += tmp
+		entries = append(entries, EntryV3{TileID: lastID})
 	}
 
-	for i := uint64(0); i < numEntries; i++ {
-		runLength, _ := binary.ReadUvarint(byteReader)
+	for i := 0; i < numEntries; i++ {
+		runLength, err := binary.ReadUvarint(byteReader)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read run length for entry %d: %w", i, err)
+		}
+		if runLength > uint64(^uint32(0)) {
+			return nil, fmt.Errorf("run length %d overflows uint32 at entry %d", runLength, i)
+		}
 		entries[i].RunLength = uint32(runLength)
 	}
 
-	for i := uint64(0); i < numEntries; i++ {
-		length, _ := binary.ReadUvarint(byteReader)
+	for i := 0; i < numEntries; i++ {
+		length, err := binary.ReadUvarint(byteReader)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read length for entry %d: %w", i, err)
+		}
+		if length > uint64(^uint32(0)) {
+			return nil, fmt.Errorf("length %d overflows uint32 at entry %d", length, i)
+		}
 		entries[i].Length = uint32(length)
 	}
 
-	for i := uint64(0); i < numEntries; i++ {
-		tmp, _ := binary.ReadUvarint(byteReader)
+	for i := 0; i < numEntries; i++ {
+		tmp, err := binary.ReadUvarint(byteReader)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read offset for entry %d: %w", i, err)
+		}
 		if i > 0 && tmp == 0 {
 			entries[i].Offset = entries[i-1].Offset + uint64(entries[i-1].Length)
 		} else {
+			if tmp == 0 {
+				return nil, fmt.Errorf("first directory entry has an invalid offset")
+			}
 			entries[i].Offset = tmp - 1
 		}
 	}
 
-	return entries
+	// gzip streams carry a CRC32 and uncompressed size; reading to EOF verifies
+	// both, so trailing corruption or truncation cannot pass unnoticed.
+	if _, err := io.Copy(io.Discard, byteReader); err != nil {
+		return nil, fmt.Errorf("directory stream is truncated or corrupted: %w", err)
+	}
+
+	return entries, nil
 }
 
 func FindTile(entries []EntryV3, tileID uint64) (EntryV3, bool) {
@@ -432,6 +502,9 @@ func SerializeHeader(header HeaderV3) []byte {
 
 func DeserializeHeader(d []byte) (HeaderV3, error) {
 	h := HeaderV3{}
+	if len(d) < HeaderV3LenBytes {
+		return h, fmt.Errorf("archive is truncated: header needs %d bytes but only %d are available", HeaderV3LenBytes, len(d))
+	}
 	magicNumber := d[0:7]
 	if string(magicNumber) != "PMTiles" {
 		return h, fmt.Errorf("magic number not detected. confirm this is a PMTiles archive")
@@ -469,6 +542,84 @@ func DeserializeHeader(d []byte) (HeaderV3, error) {
 	h.CenterLatE7 = int32(binary.LittleEndian.Uint32(d[123 : 123+4]))
 
 	return h, nil
+}
+
+// section describes one of the variable-length sections located by the header.
+type section struct {
+	name   string
+	offset uint64
+	length uint64
+}
+
+// validateHeaderEnums checks the compression enum fields, which can be
+// validated without knowing the total archive size.
+func validateHeaderEnums(header HeaderV3) error {
+	switch header.InternalCompression {
+	case NoCompression, Gzip:
+	default:
+		return fmt.Errorf("header uses unsupported internal compression %d", header.InternalCompression)
+	}
+	switch header.TileCompression {
+	case UnknownCompression, NoCompression, Gzip, Brotli, Zstd:
+	default:
+		return fmt.Errorf("header uses unsupported tile compression %d", header.TileCompression)
+	}
+	return nil
+}
+
+// ValidateHeader checks that every section the header points at lies inside
+// an archive of archiveSize bytes, and that the enum fields are recognized.
+// A zero length is allowed for sections that the spec permits to be empty
+// (leaf directories in a single-directory archive).
+func ValidateHeader(header HeaderV3, archiveSize int64) error {
+	if archiveSize < HeaderV3LenBytes {
+		return fmt.Errorf("archive is truncated: %d bytes is smaller than the %d-byte header", archiveSize, HeaderV3LenBytes)
+	}
+	size := uint64(archiveSize)
+
+	if err := validateHeaderEnums(header); err != nil {
+		return err
+	}
+
+	sections := []section{
+		{"root directory", header.RootOffset, header.RootLength},
+		{"metadata", header.MetadataOffset, header.MetadataLength},
+		{"leaf directories", header.LeafDirectoryOffset, header.LeafDirectoryLength},
+		{"tile data", header.TileDataOffset, header.TileDataLength},
+	}
+	// maxEnd is the end of the last byte the header says the archive
+	// contains. A valid archive ends exactly there: bytes missing means
+	// truncation, trailing bytes mean inserted/overwritten data that would
+	// shift every later offset and make a directory resolve to the wrong
+	// tile. This is the same total-length invariant the verify command uses.
+	var maxEnd uint64
+	for _, s := range sections {
+		if s.length == 0 {
+			// An absent section (commonly leaf directories in a
+			// single-directory archive) is valid regardless of its offset.
+			continue
+		}
+		if s.offset < HeaderV3LenBytes {
+			return fmt.Errorf("%s offset %d overlaps the fixed header", s.name, s.offset)
+		}
+		end, overflow := checkedAdd(s.offset, s.length)
+		if overflow || end > size {
+			return fmt.Errorf("%s section (offset=%d length=%d) extends past the end of the %d-byte archive", s.name, s.offset, s.length, archiveSize)
+		}
+		if end > maxEnd {
+			maxEnd = end
+		}
+	}
+	if maxEnd != size {
+		return fmt.Errorf("archive length %d does not match the %d bytes described by its header: data is missing or has been inserted", archiveSize, maxEnd)
+	}
+	return nil
+}
+
+// checkedAdd returns the sum and whether it overflowed uint64.
+func checkedAdd(a, b uint64) (uint64, bool) {
+	sum := a + b
+	return sum, sum < a
 }
 
 func buildRootsLeaves(entries []EntryV3, leafSize int, compression Compression) ([]byte, []byte, int) {
@@ -531,12 +682,17 @@ func IterateEntries(header HeaderV3, fetch func(uint64, uint64) ([]byte, error),
 			return err
 		}
 
-		directory := DeserializeEntries(bytes.NewBuffer(data), header.InternalCompression)
+		directory, err := DeserializeEntriesChecked(data, header.InternalCompression)
+		if err != nil {
+			return fmt.Errorf("failed to parse directory at offset %d: %w", dir_offset, err)
+		}
 		for _, entry := range directory {
 			if entry.RunLength > 0 {
 				operation(entry)
 			} else {
-				CollectEntries(header.LeafDirectoryOffset+entry.Offset, uint64(entry.Length))
+				if err := CollectEntries(header.LeafDirectoryOffset+entry.Offset, uint64(entry.Length)); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
