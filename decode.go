@@ -8,9 +8,9 @@ import (
 	"bytes"
 	"compress/zlib"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -25,6 +25,11 @@ const (
 
 	// MaxBlobSize is maximum supported blob size.
 	MaxBlobSize = 32 * 1024 * 1024
+
+	// maxRawBlobSize bounds the decompressed size of a single Blob payload.
+	// It only guards against decompression bombs and bogus size declarations;
+	// ordinary OSM PrimitiveBlocks are orders of magnitude smaller.
+	maxRawBlobSize = 64 * 1024 * 1024
 )
 
 var (
@@ -113,10 +118,19 @@ type Decoder struct {
 	header *Header
 	// synchronize header deserialization
 	headerOnce sync.Once
+	headerErr  error
 
 	// for data decoders
 	inputs  []chan<- pair
 	outputs []<-chan pair
+
+	// done is closed once the pipeline has reached a terminal state
+	// (clean EOF or the first error). Every decoder-spawned goroutine
+	// selects on it while blocked on channel operations so that a failing
+	// file never leaves workers or the reader/pump behind.
+	done     chan struct{}
+	stopOnce sync.Once
+	wg       sync.WaitGroup
 }
 
 // NewDecoder returns a new decoder that reads from r.
@@ -124,6 +138,7 @@ func NewDecoder(r io.Reader) *Decoder {
 	d := &Decoder{
 		r:          r,
 		serializer: make(chan pair, 8000), // typical PrimitiveBlock contains 8k OSM entities
+		done:       make(chan struct{}),
 	}
 	d.SetBufferSize(initialBlobBufSize)
 	return d
@@ -142,6 +157,14 @@ func (dec *Decoder) Header() (*Header, error) {
 	return dec.header, dec.readOSMHeader()
 }
 
+// shutdown signals all pipeline goroutines to stop. It is safe to call more
+// than once; the pump calls it exactly when the terminal pair is observed.
+func (dec *Decoder) shutdown() {
+	dec.stopOnce.Do(func() {
+		close(dec.done)
+	})
+}
+
 // Start decoding process using n goroutines.
 func (dec *Decoder) Start(n int) error {
 	if n < 1 {
@@ -156,73 +179,135 @@ func (dec *Decoder) Start(n int) error {
 	for i := 0; i < n; i++ {
 		input := make(chan pair)
 		output := make(chan pair)
-		go func() {
-			dd := new(dataDecoder)
-			for p := range input {
-				if p.e == nil {
-					// send decoded objects or decoding error
-					objects, err := dd.Decode(p.i.(*OSMPBF.Blob))
-					output <- pair{objects, err}
-				} else {
-					// send input error as is
-					output <- pair{nil, p.e}
-				}
-			}
-			close(output)
-		}()
 
 		dec.inputs = append(dec.inputs, input)
 		dec.outputs = append(dec.outputs, output)
+
+		dec.wg.Add(1)
+		go dec.decodeWorker(input, output)
 	}
 
 	// start reading OSMData
-	go func() {
-		var inputIndex int
-		for {
-			input := dec.inputs[inputIndex]
-			inputIndex = (inputIndex + 1) % n
+	dec.wg.Add(1)
+	go dec.readBlocks()
 
-			blobHeader, blob, err := dec.readFileBlock()
-			if err == nil && blobHeader.GetType() != "OSMData" {
-				err = fmt.Errorf("unexpected fileblock of type %s", blobHeader.GetType())
-			}
-			if err == nil {
-				// send blob for decoding
-				input <- pair{blob, nil}
-			} else {
-				// send input error as is
-				input <- pair{nil, err}
-				for _, input := range dec.inputs {
-					close(input)
-				}
-				return
-			}
-		}
-	}()
-
-	go func() {
-		var outputIndex int
-		for {
-			output := dec.outputs[outputIndex]
-			outputIndex = (outputIndex + 1) % n
-
-			p := <-output
-			if p.i != nil {
-				// send decoded objects one by one
-				for _, o := range p.i.([]interface{}) {
-					dec.serializer <- pair{o, nil}
-				}
-			}
-			if p.e != nil {
-				// send input or decoding error
-				dec.serializer <- pair{nil, p.e}
-				close(dec.serializer)
-				return
-			}
-		}
-	}()
+	// start collecting decoded results in file order
+	dec.wg.Add(1)
+	go dec.collectResults()
 
 	return nil
+}
+
+// decodeWorker decodes Blobs sent on input and forwards the result on output.
+// A panic while parsing an untrusted block is converted into an error so a
+// malformed file can never crash the whole process and take other in-flight
+// uploads with it.
+func (dec *Decoder) decodeWorker(input <-chan pair, output chan<- pair) {
+	defer dec.wg.Done()
+
+	dd := new(dataDecoder)
+	for {
+		select {
+		case p, ok := <-input:
+			if !ok {
+				return
+			}
+
+			var result pair
+			func() {
+				defer func() {
+					if rec := recover(); rec != nil {
+						result = pair{nil, fmt.Errorf("osmpbf: recovered from malformed PBF block: %v\n%s",
+							rec, debug.Stack())}
+					}
+				}()
+				if p.e == nil {
+					// send decoded objects or decoding error
+					objects, err := dd.Decode(p.i.(*OSMPBF.Blob))
+					result = pair{objects, err}
+				} else {
+					// send input error as is
+					result = pair{nil, p.e}
+				}
+			}()
+
+			select {
+			case output <- result:
+			case <-dec.done:
+				return
+			}
+
+		case <-dec.done:
+			return
+		}
+	}
+}
+
+// readBlocks is the single reader of the underlying stream. It dispatches
+// blocks to workers round-robin and forwards the terminal read error/EOF to
+// the next worker in the same rotation used for block dispatch.
+func (dec *Decoder) readBlocks() {
+	defer dec.wg.Done()
+
+	var inputIndex int
+	for {
+		input := dec.inputs[inputIndex]
+		inputIndex = (inputIndex + 1) % len(dec.inputs)
+
+		blobHeader, blob, err := dec.readFileBlock()
+		if err == nil && blobHeader.GetType() != "OSMData" {
+			err = fmt.Errorf("unexpected fileblock of type %q", blobHeader.GetType())
+		}
+
+		var p pair
+		if err == nil {
+			p = pair{i: blob}
+		} else {
+			p = pair{e: err}
+		}
+
+		select {
+		case input <- p:
+		case <-dec.done:
+			return
+		}
+
+		if err != nil {
+			// The terminal pair (clean EOF or a framing error) continues
+			// through a worker to the collector, which broadcasts shutdown.
+			return
+		}
+	}
+}
+
+// collectResults reads worker outputs in strict round-robin order. Because
+// blocks are dispatched in the same rotation, results reach the serializer in
+// file order. The first terminal pair is forwarded to the consumer, the
+// serializer is closed (so Decode reports io.EOF afterwards) and the whole
+// pipeline is torn down.
+func (dec *Decoder) collectResults() {
+	defer dec.wg.Done()
+
+	var outputIndex int
+	for {
+		output := dec.outputs[outputIndex]
+		outputIndex = (outputIndex + 1) % len(dec.outputs)
+
+		p := <-output
+		if p.i != nil {
+			// send decoded objects one by one
+			for _, o := range p.i.([]interface{}) {
+				dec.serializer <- pair{i: o}
+			}
+		}
+		if p.e != nil {
+			// send input or decoding error (or the clean io.EOF)
+			dec.serializer <- pair{e: p.e}
+			close(dec.serializer)
+			dec.shutdown()
+			return
+		}
+	}
 }
 
 // Decode reads the next object from the input stream and returns either a
@@ -258,64 +343,109 @@ func (dec *Decoder) readFileBlock() (*OSMPBF.BlobHeader, *OSMPBF.Blob, error) {
 	return blobHeader, blob, err
 }
 
+// readBlobHeaderSize reads the 4-byte big-endian BlobHeader length prefix.
+// A clean end of stream with zero bytes left is reported as io.EOF (the
+// normal end of a well-formed file). A partially written prefix is reported
+// as io.ErrUnexpectedEOF so callers can distinguish a truncated upload.
 func (dec *Decoder) readBlobHeaderSize() (uint32, error) {
-	dec.buf.Reset()
-	if _, err := io.CopyN(dec.buf, dec.r, 4); err != nil {
+	var prefix [4]byte
+	if _, err := io.ReadFull(dec.r, prefix[:]); err != nil {
 		return 0, err
 	}
 
-	size := binary.BigEndian.Uint32(dec.buf.Bytes())
+	size := binary.BigEndian.Uint32(prefix[:])
 
 	if size >= maxBlobHeaderSize {
-		return 0, errors.New("BlobHeader size >= 64Kb")
+		return 0, fmt.Errorf("BlobHeader size %d >= 64Kb", size)
 	}
 	return size, nil
 }
 
 func (dec *Decoder) readBlobHeader(size uint32) (*OSMPBF.BlobHeader, error) {
-	dec.buf.Reset()
-	if _, err := io.CopyN(dec.buf, dec.r, int64(size)); err != nil {
+	raw, err := dec.readExact(int64(size), "BlobHeader")
+	if err != nil {
 		return nil, err
 	}
 
 	blobHeader := new(OSMPBF.BlobHeader)
-	if err := proto.Unmarshal(dec.buf.Bytes(), blobHeader); err != nil {
-		return nil, err
+	if err := proto.Unmarshal(raw, blobHeader); err != nil {
+		return nil, fmt.Errorf("unmarshal BlobHeader: %w", err)
 	}
 
-	if blobHeader.GetDatasize() >= MaxBlobSize {
-		return nil, errors.New("Blob size >= 32Mb")
+	datasize := blobHeader.GetDatasize()
+	if datasize < 0 {
+		return nil, fmt.Errorf("BlobHeader datasize %d is negative", datasize)
+	}
+	if datasize >= MaxBlobSize {
+		return nil, fmt.Errorf("Blob size %d >= 32Mb", datasize)
 	}
 	return blobHeader, nil
 }
 
 func (dec *Decoder) readBlob(blobHeader *OSMPBF.BlobHeader) (*OSMPBF.Blob, error) {
-	dec.buf.Reset()
-	if _, err := io.CopyN(dec.buf, dec.r, int64(blobHeader.GetDatasize())); err != nil {
+	raw, err := dec.readExact(int64(blobHeader.GetDatasize()), "Blob")
+	if err != nil {
 		return nil, err
 	}
 
 	blob := new(OSMPBF.Blob)
-	if err := proto.Unmarshal(dec.buf.Bytes(), blob); err != nil {
-		return nil, err
+	if err := proto.Unmarshal(raw, blob); err != nil {
+		return nil, fmt.Errorf("unmarshal Blob: %w", err)
 	}
 	return blob, nil
+}
+
+// readExact reads exactly n bytes from the underlying reader into dec.buf.
+// The buffer grows only with bytes actually arriving: a length declared by a
+// malicious file is never used as an allocation capacity, so a huge declared
+// size backed by a tiny file cannot trigger a large allocation. A short read
+// is normalized to io.ErrUnexpectedEOF (wrapped with context).
+func (dec *Decoder) readExact(n int64, what string) ([]byte, error) {
+	if n < 0 {
+		return nil, fmt.Errorf("%s length %d is negative", what, n)
+	}
+
+	dec.buf.Reset()
+	// bytes.Buffer.ReadFrom swallows io.EOF and grows lazily; the length
+	// check below is what detects a truncated framing element.
+	if _, err := dec.buf.ReadFrom(io.LimitReader(dec.r, n)); err != nil {
+		return nil, fmt.Errorf("read %s: %w", what, err)
+	}
+	if int64(dec.buf.Len()) != n {
+		return nil, fmt.Errorf("read %s: %w: declared %d bytes but only %d available",
+			what, io.ErrUnexpectedEOF, n, dec.buf.Len())
+	}
+	return dec.buf.Bytes(), nil
 }
 
 func getData(blob *OSMPBF.Blob) ([]byte, error) {
 	switch blob.Data.(type) {
 	case *OSMPBF.Blob_Raw:
-		return blob.GetRaw(), nil
+		raw := blob.GetRaw()
+		// raw_size documents the uncompressed size even for raw blobs on
+		// some writers; when present it must match the payload.
+		if rawSize := blob.GetRawSize(); rawSize != 0 && int64(rawSize) != int64(len(raw)) {
+			return nil, fmt.Errorf("raw blob data size %d but expected %d", len(raw), rawSize)
+		}
+		return raw, nil
 
 	case *OSMPBF.Blob_ZlibData:
 		r, err := zlib.NewReader(bytes.NewReader(blob.GetZlibData()))
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("open zlib blob: %w", err)
 		}
-		buf := bytes.NewBuffer(make([]byte, 0, blob.GetRawSize()+bytes.MinRead))
-		_, err = buf.ReadFrom(r)
-		if err != nil {
-			return nil, err
+		defer r.Close()
+
+		// Decompress into a lazily growing buffer capped at maxRawBlobSize.
+		// Do NOT size the buffer from blob.raw_size: an attacker-controlled
+		// raw_size of 1.5 GiB used to make the decoder allocate that much
+		// before noticing the mismatch.
+		var buf bytes.Buffer
+		if _, err := buf.ReadFrom(io.LimitReader(r, maxRawBlobSize+1)); err != nil {
+			return nil, fmt.Errorf("decompress zlib blob: %w", err)
+		}
+		if buf.Len() > maxRawBlobSize {
+			return nil, fmt.Errorf("decompressed blob exceeds limit of %d bytes", maxRawBlobSize)
 		}
 		if buf.Len() != int(blob.GetRawSize()) {
 			err = fmt.Errorf("raw blob data size %d but expected %d", buf.Len(), blob.GetRawSize())
@@ -329,21 +459,20 @@ func getData(blob *OSMPBF.Blob) ([]byte, error) {
 }
 
 func (dec *Decoder) readOSMHeader() error {
-	var err error
 	dec.headerOnce.Do(func() {
 		var blobHeader *OSMPBF.BlobHeader
 		var blob *OSMPBF.Blob
-		blobHeader, blob, err = dec.readFileBlock()
-		if err == nil {
+		blobHeader, blob, dec.headerErr = dec.readFileBlock()
+		if dec.headerErr == nil {
 			if blobHeader.GetType() == "OSMHeader" {
-				err = dec.decodeOSMHeader(blob)
+				dec.headerErr = dec.decodeOSMHeader(blob)
 			} else {
-				err = fmt.Errorf("unexpected first fileblock of type %s", blobHeader.GetType())
+				dec.headerErr = fmt.Errorf("unexpected first fileblock of type %q", blobHeader.GetType())
 			}
 		}
 	})
 
-	return err
+	return dec.headerErr
 }
 
 func (dec *Decoder) decodeOSMHeader(blob *OSMPBF.Blob) error {

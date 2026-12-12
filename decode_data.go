@@ -1,6 +1,7 @@
 package osmpbf
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/qedus/osmpbf/OSMPBF"
@@ -22,27 +23,38 @@ func (dec *dataDecoder) Decode(blob *OSMPBF.Blob) ([]interface{}, error) {
 
 	primitiveBlock := &OSMPBF.PrimitiveBlock{}
 	if err := proto.Unmarshal(data, primitiveBlock); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("unmarshal PrimitiveBlock: %w", err)
 	}
 
-	dec.parsePrimitiveBlock(primitiveBlock)
+	if err := dec.parsePrimitiveBlock(primitiveBlock); err != nil {
+		return nil, err
+	}
 	return dec.q, nil
 }
 
-func (dec *dataDecoder) parsePrimitiveBlock(pb *OSMPBF.PrimitiveBlock) {
+func (dec *dataDecoder) parsePrimitiveBlock(pb *OSMPBF.PrimitiveBlock) error {
 	for _, pg := range pb.GetPrimitivegroup() {
-		dec.parsePrimitiveGroup(pb, pg)
+		if err := dec.parsePrimitiveGroup(pb, pg); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
-func (dec *dataDecoder) parsePrimitiveGroup(pb *OSMPBF.PrimitiveBlock, pg *OSMPBF.PrimitiveGroup) {
-	dec.parseNodes(pb, pg.GetNodes())
-	dec.parseDenseNodes(pb, pg.GetDense())
-	dec.parseWays(pb, pg.GetWays())
-	dec.parseRelations(pb, pg.GetRelations())
+func (dec *dataDecoder) parsePrimitiveGroup(pb *OSMPBF.PrimitiveBlock, pg *OSMPBF.PrimitiveGroup) error {
+	if err := dec.parseNodes(pb, pg.GetNodes()); err != nil {
+		return err
+	}
+	if err := dec.parseDenseNodes(pb, pg.GetDense()); err != nil {
+		return err
+	}
+	if err := dec.parseWays(pb, pg.GetWays()); err != nil {
+		return err
+	}
+	return dec.parseRelations(pb, pg.GetRelations())
 }
 
-func (dec *dataDecoder) parseNodes(pb *OSMPBF.PrimitiveBlock, nodes []*OSMPBF.Node) {
+func (dec *dataDecoder) parseNodes(pb *OSMPBF.PrimitiveBlock, nodes []*OSMPBF.Node) error {
 	st := pb.GetStringtable().GetS()
 	granularity := int64(pb.GetGranularity())
 	dateGranularity := int64(pb.GetDateGranularity())
@@ -58,15 +70,26 @@ func (dec *dataDecoder) parseNodes(pb *OSMPBF.PrimitiveBlock, nodes []*OSMPBF.No
 		latitude := 1e-9 * float64((latOffset + (granularity * lat)))
 		longitude := 1e-9 * float64((lonOffset + (granularity * lon)))
 
-		tags := extractTags(st, node.GetKeys(), node.GetVals())
-		info := extractInfo(st, node.GetInfo(), dateGranularity)
+		tags, err := extractTags(st, node.GetKeys(), node.GetVals())
+		if err != nil {
+			return fmt.Errorf("node %d: %w", id, err)
+		}
+		info, err := extractInfo(st, node.GetInfo(), dateGranularity)
+		if err != nil {
+			return fmt.Errorf("node %d: %w", id, err)
+		}
 
 		dec.q = append(dec.q, &Node{id, latitude, longitude, tags, info})
 	}
 
+	return nil
 }
 
-func (dec *dataDecoder) parseDenseNodes(pb *OSMPBF.PrimitiveBlock, dn *OSMPBF.DenseNodes) {
+func (dec *dataDecoder) parseDenseNodes(pb *OSMPBF.PrimitiveBlock, dn *OSMPBF.DenseNodes) error {
+	if dn == nil {
+		return nil
+	}
+
 	st := pb.GetStringtable().GetS()
 	granularity := int64(pb.GetGranularity())
 	latOffset := pb.GetLatOffset()
@@ -77,6 +100,19 @@ func (dec *dataDecoder) parseDenseNodes(pb *OSMPBF.PrimitiveBlock, dn *OSMPBF.De
 	lons := dn.GetLon()
 	di := dn.GetDenseinfo()
 
+	// The three coordinate/id columns are parallel and must have one entry
+	// per dense node. A mismatch is exactly the condition that used to make
+	// the decoder index past the end of a slice and panic the process.
+	if len(ids) != len(lats) || len(ids) != len(lons) {
+		return fmt.Errorf("%w: DenseNodes id/lat/lon column lengths mismatch: ids=%d lat=%d lon=%d",
+			errMalformedPBF, len(ids), len(lats), len(lons))
+	}
+	if di != nil {
+		if err := validateDenseInfoColumns(di, len(ids)); err != nil {
+			return err
+		}
+	}
+
 	tu := tagUnpacker{st, dn.GetKeysVals(), 0}
 	var id, lat, lon int64
 	var state denseInfoState
@@ -86,21 +122,60 @@ func (dec *dataDecoder) parseDenseNodes(pb *OSMPBF.PrimitiveBlock, dn *OSMPBF.De
 		lon = lons[index] + lon
 		latitude := 1e-9 * float64((latOffset + (granularity * lat)))
 		longitude := 1e-9 * float64((lonOffset + (granularity * lon)))
-		tags := tu.next()
-		info := extractDenseInfo(st, &state, di, index, dateGranularity)
+		tags, err := tu.next()
+		if err != nil {
+			return fmt.Errorf("dense node %d (index %d): %w", id, index, err)
+		}
+		info, err := extractDenseInfo(st, &state, di, index, dateGranularity)
+		if err != nil {
+			return fmt.Errorf("dense node %d (index %d): %w", id, index, err)
+		}
 
 		dec.q = append(dec.q, &Node{id, latitude, longitude, tags, info})
 	}
+
+	if tu.index != len(dn.GetKeysVals()) {
+		return fmt.Errorf("%w: DenseNodes keys_vals consumed %d of %d entries for %d nodes",
+			errMalformedPBF, tu.index, len(dn.GetKeysVals()), len(ids))
+	}
+	return nil
 }
 
-func (dec *dataDecoder) parseWays(pb *OSMPBF.PrimitiveBlock, ways []*OSMPBF.Way) {
+// validateDenseInfoColumns checks that every present DenseInfo column has one
+// value per dense node. Columns that are entirely absent (length 0) are the
+// normal "metadata omitted" encoding and are left to the per-field defaults.
+func validateDenseInfoColumns(di *OSMPBF.DenseInfo, nodeCount int) error {
+	columns := []struct {
+		name string
+		n    int
+	}{
+		{"version", len(di.GetVersion())},
+		{"timestamp", len(di.GetTimestamp())},
+		{"changeset", len(di.GetChangeset())},
+		{"uid", len(di.GetUid())},
+		{"user_sid", len(di.GetUserSid())},
+		{"visible", len(di.GetVisible())},
+	}
+	for _, c := range columns {
+		if c.n != 0 && c.n != nodeCount {
+			return fmt.Errorf("%w: DenseInfo %s column has %d entries but DenseNodes has %d nodes",
+				errMalformedPBF, c.name, c.n, nodeCount)
+		}
+	}
+	return nil
+}
+
+func (dec *dataDecoder) parseWays(pb *OSMPBF.PrimitiveBlock, ways []*OSMPBF.Way) error {
 	st := pb.GetStringtable().GetS()
 	dateGranularity := int64(pb.GetDateGranularity())
 
 	for _, way := range ways {
 		id := way.GetId()
 
-		tags := extractTags(st, way.GetKeys(), way.GetVals())
+		tags, err := extractTags(st, way.GetKeys(), way.GetVals())
+		if err != nil {
+			return fmt.Errorf("way %d: %w", id, err)
+		}
 
 		refs := way.GetRefs()
 		var nodeID int64
@@ -110,17 +185,26 @@ func (dec *dataDecoder) parseWays(pb *OSMPBF.PrimitiveBlock, ways []*OSMPBF.Way)
 			nodeIDs[index] = nodeID
 		}
 
-		info := extractInfo(st, way.GetInfo(), dateGranularity)
+		info, err := extractInfo(st, way.GetInfo(), dateGranularity)
+		if err != nil {
+			return fmt.Errorf("way %d: %w", id, err)
+		}
 
 		dec.q = append(dec.q, &Way{id, tags, nodeIDs, info})
 	}
+	return nil
 }
 
 // Make relation members from stringtable and three parallel arrays of IDs.
-func extractMembers(stringTable []string, rel *OSMPBF.Relation) []Member {
+func extractMembers(stringTable []string, rel *OSMPBF.Relation) ([]Member, error) {
 	memIDs := rel.GetMemids()
 	types := rel.GetTypes()
 	roleIDs := rel.GetRolesSid()
+
+	if len(memIDs) != len(types) || len(memIDs) != len(roleIDs) {
+		return nil, fmt.Errorf("%w: relation %d member arrays length mismatch: memids=%d types=%d roles_sid=%d",
+			errMalformedPBF, rel.GetId(), len(memIDs), len(types), len(roleIDs))
+	}
 
 	var memID int64
 	members := make([]Member, len(memIDs))
@@ -135,31 +219,47 @@ func extractMembers(stringTable []string, rel *OSMPBF.Relation) []Member {
 			memType = WayType
 		case OSMPBF.Relation_RELATION:
 			memType = RelationType
+		default:
+			return nil, fmt.Errorf("%w: relation %d member %d has unknown member type %d",
+				errMalformedPBF, rel.GetId(), index, types[index])
 		}
 
-		role := stringTable[roleIDs[index]]
+		role, err := stringAt(stringTable, int64(roleIDs[index]), "relation role")
+		if err != nil {
+			return nil, fmt.Errorf("relation %d member %d: %w", rel.GetId(), index, err)
+		}
 
 		members[index] = Member{memID, memType, role}
 	}
 
-	return members
+	return members, nil
 }
 
-func (dec *dataDecoder) parseRelations(pb *OSMPBF.PrimitiveBlock, relations []*OSMPBF.Relation) {
+func (dec *dataDecoder) parseRelations(pb *OSMPBF.PrimitiveBlock, relations []*OSMPBF.Relation) error {
 	st := pb.GetStringtable().GetS()
 	dateGranularity := int64(pb.GetDateGranularity())
 
 	for _, rel := range relations {
 		id := rel.GetId()
-		tags := extractTags(st, rel.GetKeys(), rel.GetVals())
-		members := extractMembers(st, rel)
-		info := extractInfo(st, rel.GetInfo(), dateGranularity)
+		tags, err := extractTags(st, rel.GetKeys(), rel.GetVals())
+		if err != nil {
+			return fmt.Errorf("relation %d: %w", id, err)
+		}
+		members, err := extractMembers(st, rel)
+		if err != nil {
+			return err
+		}
+		info, err := extractInfo(st, rel.GetInfo(), dateGranularity)
+		if err != nil {
+			return fmt.Errorf("relation %d: %w", id, err)
+		}
 
 		dec.q = append(dec.q, &Relation{id, tags, members, info})
 	}
+	return nil
 }
 
-func extractInfo(stringTable []string, i *OSMPBF.Info, dateGranularity int64) Info {
+func extractInfo(stringTable []string, i *OSMPBF.Info, dateGranularity int64) (Info, error) {
 	info := Info{Visible: true}
 
 	if i != nil {
@@ -172,14 +272,18 @@ func extractInfo(stringTable []string, i *OSMPBF.Info, dateGranularity int64) In
 
 		info.Uid = i.GetUid()
 
-		info.User = stringTable[i.GetUserSid()]
+		user, err := stringAt(stringTable, int64(i.GetUserSid()), "info user")
+		if err != nil {
+			return Info{}, err
+		}
+		info.User = user
 
 		if i.Visible != nil {
 			info.Visible = i.GetVisible()
 		}
 	}
 
-	return info
+	return info, nil
 }
 
 type denseInfoState struct {
@@ -189,8 +293,12 @@ type denseInfoState struct {
 	userSid   int32
 }
 
-func extractDenseInfo(stringTable []string, state *denseInfoState, di *OSMPBF.DenseInfo, index int, dateGranularity int64) Info {
+func extractDenseInfo(stringTable []string, state *denseInfoState, di *OSMPBF.DenseInfo, index int, dateGranularity int64) (Info, error) {
 	info := Info{Visible: true}
+
+	if di == nil {
+		return info, nil
+	}
 
 	versions := di.GetVersion()
 	if len(versions) > 0 {
@@ -219,7 +327,11 @@ func extractDenseInfo(stringTable []string, state *denseInfoState, di *OSMPBF.De
 	usersids := di.GetUserSid()
 	if len(usersids) > 0 {
 		state.userSid = usersids[index] + state.userSid
-		info.User = stringTable[state.userSid]
+		user, err := stringAt(stringTable, int64(state.userSid), "dense info user")
+		if err != nil {
+			return Info{}, err
+		}
+		info.User = user
 	}
 
 	visibleArray := di.GetVisible()
@@ -227,5 +339,5 @@ func extractDenseInfo(stringTable []string, state *denseInfoState, di *OSMPBF.De
 		info.Visible = visibleArray[index]
 	}
 
-	return info
+	return info, nil
 }
