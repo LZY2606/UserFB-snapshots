@@ -13,6 +13,15 @@ class NoDataBlockWarning(Warning):
     pass
 
 
+def _index_to_nanoseconds(index: pd.Index) -> np.ndarray:
+    """Return datetime `index` as int64 nanoseconds since the epoch.
+
+    Normalizing through ``datetime64[ns]`` makes the block assignment
+    independent of the timestamp resolution used by the pandas version.
+    """
+    return np.asarray(index, dtype="datetime64[ns]").view(np.int64)
+
+
 def get_extremes_block_maxima(
     ts: pd.Series,
     extremes_type: Literal["high", "low"],
@@ -88,7 +97,9 @@ def get_extremes_block_maxima(
             f"'min_block_count' must be a positive integer, not {min_block_count}"
         )
 
-    # Get extreme value extraction function
+    # Get extreme value extraction function (used by the non-chronological
+    # fallback path; the fast path uses np.argmax/argmin with the same
+    # first-occurrence tie-breaking as Series.idxmax/idxmin).
     if extremes_type == "high":
         extremes_func = pd.Series.idxmax
     else:
@@ -104,7 +115,8 @@ def get_extremes_block_maxima(
                 f"for the 'block_size' argument"
             )
 
-    # Prepare date-time intervals
+    # Prepare date-time intervals. Blocks always start at the first timestamp
+    # of the record, exactly as in the original implementation.
     periods = int((ts.index.max() - ts.index.min()) / block_size) + 1
     date_time_intervals = pd.interval_range(
         start=ts.index[0],
@@ -124,14 +136,58 @@ def get_extremes_block_maxima(
             )
             date_time_intervals = date_time_intervals[:-1]
 
+    # Fast path: a chronologically ordered, NaN-free index lets us locate each
+    # half-open block [left, right) with two searchsorted calls over the
+    # integer nanosecond timeline and reduce every block in one vectorized
+    # pass. This is O(n + n_blocks) instead of O(n_blocks * n) boolean masks.
+    # Anything else keeps the original per-block pandas slicing semantics.
+    use_vectorized = ts.index.is_monotonic_increasing and not bool(
+        pd.isna(np.asarray(ts.values)).any()
+    )
+    if use_vectorized:
+        time_ns = _index_to_nanoseconds(ts.index)
+        block_left_ns = np.array(
+            [interval.left.value for interval in date_time_intervals],
+            dtype=np.int64,
+        )
+        block_right_ns = np.array(
+            [interval.right.value for interval in date_time_intervals],
+            dtype=np.int64,
+        )
+        block_row_starts = np.searchsorted(time_ns, block_left_ns, side="left")
+        block_row_ends = np.searchsorted(time_ns, block_right_ns, side="left")
+        values = np.asarray(ts.values)
+    else:
+        block_row_starts = None
+        block_row_ends = None
+        values = None
+
     # Collect extreme events
     empty_intervals = 0
     extreme_indices, extreme_values = [], []
-    for interval in date_time_intervals:
-        ts_slice = ts.loc[(ts.index >= interval.left) & (ts.index < interval.right)]
-        if len(ts_slice) >= min_block_count:
-            extreme_indices.append(extremes_func(ts_slice))
-            extreme_values.append(ts_slice.loc[extreme_indices[-1]])
+    for block_number, interval in enumerate(date_time_intervals):
+        if use_vectorized:
+            row_start = int(block_row_starts[block_number])
+            row_end = int(block_row_ends[block_number])
+            n_observations = row_end - row_start
+        else:
+            ts_slice = ts.loc[(ts.index >= interval.left) & (ts.index < interval.right)]
+            n_observations = len(ts_slice)
+
+        if n_observations >= min_block_count:
+            if use_vectorized:
+                block_values = values[row_start:row_end]
+                if extremes_type == "high":
+                    event_row = row_start + int(np.argmax(block_values))
+                else:
+                    event_row = row_start + int(np.argmin(block_values))
+                # argmax/argmin keep the first occurrence of a tie, matching
+                # pandas idxmax/idxmin on the chronologically ordered slice.
+                extreme_indices.append(ts.index[event_row])
+                extreme_values.append(values[event_row])
+            else:
+                extreme_indices.append(extremes_func(ts_slice))
+                extreme_values.append(ts_slice.loc[extreme_indices[-1]])
         else:
             empty_intervals += 1
             if errors == "coerce":
@@ -152,7 +208,7 @@ def get_extremes_block_maxima(
                 count_note = (
                     ""
                     if min_block_count == 1
-                    else f" ({len(ts_slice)} observations, "
+                    else f" ({n_observations} observations, "
                     f"min_block_count={min_block_count})"
                 )
                 raise ValueError(
