@@ -62,6 +62,17 @@ class ULog(object):
         'char':     ['c', 1, np.int8]
         }
 
+    # a data message is 3 header bytes + a uint16 msg_id + at most 65535
+    # payload bytes; no valid flattened record can ever be this large
+    _MAX_RECORD_SIZE = 0xFFFF
+    # guard against pathological nested definitions: real logs use at most a
+    # handful of nesting levels and a few hundred flattened fields
+    _MAX_NESTING_DEPTH = 100
+    _MAX_FLAT_FIELDS = 100000
+    # size of the chunks read while looking for the next valid frame; small
+    # enough to keep duplicated IO close to the actual corruption gap
+    _RESYNC_CHUNK_SIZE = 4096
+
 
     @staticmethod
     def get_field_size(type_str):
@@ -133,6 +144,9 @@ class ULog(object):
         self._appended_offsets = [] # file offsets for appended data
         self._has_sync = True # set to false when first file search for sync fails
         self._sync_seq_cnt = 0 # number of sync packets found in file
+        # bytes read more than once while resynchronizing after corruption;
+        # capped at 5% of the file size so logs on slow media stay cheap
+        self._re_read_bytes = 0
 
         ULog._disable_str_exceptions = disable_str_exceptions
 
@@ -792,6 +806,9 @@ class ULog(object):
             self.field_data = [] # list of _FieldData
             self.timestamp_idx = -1
 
+            # flatten the (possibly nested) message format; invalid definitions
+            # raise ValueError instead of recursing forever or expanding into
+            # gigabytes of field data
             self._parse_format(message_formats)
 
             self.timestamp_offset = 0
@@ -811,40 +828,25 @@ class ULog(object):
 
 
         def _parse_format(self, message_formats):
-            self._parse_nested_type('', self.message_name, message_formats)
+            # flatten the (possibly nested) message format; invalid
+            # definitions (cycles, missing references, oversized records,
+            # ...) raise ValueError instead of recursing forever or
+            # expanding into gigabytes of field data
+            leaves, total_size = ULog._flatten_format(
+                self.message_name, message_formats)
+
+            for field_name, type_name_fmt in leaves:
+                self.field_data.append(ULog._FieldData(field_name, type_name_fmt))
+                if field_name == 'timestamp':
+                    self.timestamp_idx = len(self.field_data) - 1
 
             # Calculate the maximum size (including optional padding at the end)
-            self.max_data_size = 0
-            for field in self.field_data:
-                self.max_data_size += ULog._UNPACK_TYPES[field.type_str][1]
+            self.max_data_size = total_size
 
             # remove padding fields at the end
             while (len(self.field_data) > 0 and
                    self.field_data[-1].field_name.startswith('_padding')):
                 self.field_data.pop()
-
-        def _parse_nested_type(self, prefix_str, type_name, message_formats):
-            # we flatten nested types
-            message_format = message_formats[type_name]
-            for (type_name_fmt, array_size, field_name) in message_format.fields:
-                if type_name_fmt in ULog._UNPACK_TYPES:
-                    if array_size > 0:
-                        for i in range(array_size):
-                            self.field_data.append(ULog._FieldData(
-                                prefix_str+field_name+'['+str(i)+']', type_name_fmt))
-                    else:
-                        self.field_data.append(ULog._FieldData(
-                            prefix_str+field_name, type_name_fmt))
-                    if prefix_str+field_name == 'timestamp':
-                        self.timestamp_idx = len(self.field_data) - 1
-                else: # nested type
-                    if array_size > 0:
-                        for i in range(array_size):
-                            self._parse_nested_type(prefix_str+field_name+'['+str(i)+'].',
-                                                    type_name_fmt, message_formats)
-                    else:
-                        self._parse_nested_type(prefix_str+field_name+'.',
-                                                type_name_fmt, message_formats)
 
     class _MessageData(object):
         def __init__(self):
@@ -882,6 +884,135 @@ class ULog(object):
                     has_corruption = True
                 self.timestamp = 0
             return has_corruption
+
+    @staticmethod
+    def _flatten_format(message_name, message_formats):
+        """
+        flatten a message format into an ordered list of
+        (flattened_field_name, basic_type_str) and compute its total size.
+
+        Raises ValueError for definitions that cannot be expanded: referenced
+        formats that do not exist, reference cycles (self or mutual), nesting
+        that is too deep, or expansions that exceed the field/size guards.
+
+        The expansion is validated structurally first (each referenced format
+        evaluated once) so that a pathological definition is rejected before
+        anything proportional to its expansion is allocated; only valid
+        definitions reach the leaf materialization. Fully iterative, no
+        recursion, and all work is bounded by the guards.
+        """
+        # phase 1: validate the definition graph and compute the flattened
+        # leaf count / byte size of every reachable format
+        leaf_count, total_size = ULog._validate_format_expansion(
+            message_name, message_formats)
+        if leaf_count > ULog._MAX_FLAT_FIELDS or \
+                total_size > ULog._MAX_RECORD_SIZE:
+            raise ValueError(
+                "message format %s expands beyond the size limits" %
+                message_name)
+
+        # phase 2: materialize the ordered, flattened leaves
+        basic_types = ULog._UNPACK_TYPES
+        leaves = []
+        stack = [('', message_name)]
+        while stack:
+            prefix_str, type_name = stack.pop()
+            if type_name in basic_types:
+                leaves.append((prefix_str, type_name))
+                continue
+
+            children = []
+            for (type_name_fmt, array_size, field_name) in \
+                    message_formats[type_name].fields:
+                if type_name_fmt in basic_types:
+                    if array_size > 0:
+                        for i in range(array_size):
+                            children.append((prefix_str + field_name + '[' +
+                                             str(i) + ']', type_name_fmt))
+                    else:
+                        children.append((prefix_str + field_name,
+                                         type_name_fmt))
+                else:
+                    if array_size > 0:
+                        for i in range(array_size):
+                            children.append((prefix_str + field_name + '[' +
+                                             str(i) + '].', type_name_fmt))
+                    else:
+                        children.append((prefix_str + field_name + '.',
+                                         type_name_fmt))
+            # push in reverse so declaration order is preserved when popping
+            for child in reversed(children):
+                stack.append(child)
+
+        return leaves, total_size
+
+    @staticmethod
+    def _validate_format_expansion(message_name, message_formats):
+        """
+        return (flattened_leaf_count, total_size_in_bytes) for message_name.
+
+        Iterative post-order traversal with memoization; rejects unknown
+        references, reference cycles, excessive nesting and expansions past
+        the field/size guards. The work is proportional to the number of
+        distinct format definitions, not to the (potentially huge) expansion.
+        """
+        basic_types = ULog._UNPACK_TYPES
+        memo = {} # type_name -> (leaf_count, size)
+        # entries are (type_name, depth, is_exit_frame)
+        stack = [(message_name, 0, False)]
+        active = set()
+        while stack:
+            type_name, depth, is_exit = stack.pop()
+            if type_name in basic_types:
+                continue
+            if is_exit:
+                active.discard(type_name)
+                if type_name in memo:
+                    continue
+                leaf_count = 0
+                total_size = 0
+                for (type_name_fmt, array_size, _) in \
+                        message_formats[type_name].fields:
+                    multiplier = array_size if array_size > 0 else 1
+                    if type_name_fmt in basic_types:
+                        leaf_count += multiplier
+                        total_size += (multiplier *
+                                       basic_types[type_name_fmt][1])
+                    else:
+                        nested_count, nested_size = memo[type_name_fmt]
+                        leaf_count += multiplier * nested_count
+                        total_size += multiplier * nested_size
+                    if leaf_count > ULog._MAX_FLAT_FIELDS or \
+                            total_size > ULog._MAX_RECORD_SIZE:
+                        raise ValueError(
+                            "message format %s expands beyond the size limits"
+                            % message_name)
+                memo[type_name] = (leaf_count, total_size)
+                continue
+
+            if type_name in memo:
+                # shared sub-format already evaluated: nothing to expand
+                continue
+            if type_name in active:
+                raise ValueError("cyclic message format reference: %s" %
+                                 type_name)
+            if type_name not in message_formats:
+                raise ValueError("unknown message format: %s" % type_name)
+            if depth > ULog._MAX_NESTING_DEPTH:
+                raise ValueError("message format nesting too deep: %s" %
+                                 message_name)
+
+            active.add(type_name)
+            stack.append((type_name, depth, True))
+            referenced = set()
+            for (type_name_fmt, _, _) in \
+                    message_formats[type_name].fields:
+                if type_name_fmt not in basic_types and \
+                        type_name_fmt not in referenced:
+                    referenced.add(type_name_fmt)
+                    stack.append((type_name_fmt, depth + 1, False))
+
+        return memo[message_name]
 
     def _add_parameter_default(self, msg_param):
         """ add a _MessageParameterDefault object """
@@ -1099,103 +1230,297 @@ class ULog(object):
 
         if read_until is None:
             read_until = 1 << 50 # make it larger than any possible log file
+            bounded_section = False
+        else:
+            # an appended-data section ends at an explicit offset: a message
+            # cut at that boundary is a normal section end, not corruption
+            bounded_section = True
 
-        try:
-            # pre-init reusable objects
-            header = self._MessageHeader()
-            msg_data = self._MessageData()
+        # pre-init reusable objects
+        header = self._MessageHeader()
+        msg_data = self._MessageData()
 
+        section_end = min(read_until, self._file_size())
+
+        while True:
             curr_file_pos = self._file_handle.tell()
+            if curr_file_pos >= section_end:
+                break
 
-            while True:
-                data = self._file_handle.read(3)
-                curr_file_pos += len(data)
+            data = self._file_handle.read(3)
+            if len(data) < 3:
+                if not bounded_section:
+                    # truncated message header in the final section: data lost
+                    self._mark_corrupt("reading file data")
+                break
+            try:
                 header.initialize(data)
-                data = self._file_handle.read(header.msg_size)
-                curr_file_pos += len(data)
-                if len(data) < header.msg_size:
-                    break # less data than expected. File is most likely cut
+            except struct.error:
+                self._mark_corrupt("reading file data")
+                break
 
-                if curr_file_pos > read_until:
-                    if self._debug:
-                        print('read until offset=%i done, current pos=%i' %
-                              (read_until, curr_file_pos))
+            frame_end = curr_file_pos + 3 + header.msg_size
+            # a zero length, or a length pointing past the section, means
+            # framing is lost at this position (or the section ends with a
+            # cut message)
+            if header.msg_size == 0 or frame_end > section_end:
+                if bounded_section and frame_end > section_end:
+                    break # the appended section simply ends here
+                if not self._resynchronize(curr_file_pos, section_end):
                     break
+                continue
 
-                try:
-                    if header.msg_type == self.MSG_TYPE_INFO:
-                        msg_info = self._MessageInfo(data, header)
-                        self._msg_info_dict[msg_info.key] = msg_info.value
-                        self._msg_info_dict_types[msg_info.key] = msg_info.type
-                    elif header.msg_type == self.MSG_TYPE_INFO_MULTIPLE:
-                        msg_info = self._MessageInfo(data, header, is_info_multiple=True)
-                        self._add_message_info_multiple(msg_info)
-                    elif header.msg_type == self.MSG_TYPE_PARAMETER:
-                        msg_info = self._MessageInfo(data, header)
-                        self._changed_parameters.append((self._last_timestamp,
-                                                         msg_info.key, msg_info.value))
-                    elif header.msg_type == self.MSG_TYPE_PARAMETER_DEFAULT:
-                        msg_param = self._MessageParameterDefault(data, header)
-                        self._add_parameter_default(msg_param)
-                    elif header.msg_type == self.MSG_TYPE_ADD_LOGGED_MSG:
-                        msg_add_logged = self._MessageAddLogged(data, header,
-                                                                self._message_formats)
-                        if (message_name_filter_list is None or
-                                msg_add_logged.message_name in message_name_filter_list):
-                            self._subscriptions[msg_add_logged.msg_id] = msg_add_logged
-                        else:
-                            self._filtered_message_ids.add(msg_add_logged.msg_id)
-                    elif header.msg_type == self.MSG_TYPE_LOGGING:
-                        msg_logging = self.MessageLogging(data, header)
-                        self._logged_messages.append(msg_logging)
-                    elif header.msg_type == self.MSG_TYPE_LOGGING_TAGGED:
-                        msg_log_tagged = self.MessageLoggingTagged(data, header)
-                        if msg_log_tagged.tag in self._logged_messages_tagged:
-                            self._logged_messages_tagged[msg_log_tagged.tag].append(msg_log_tagged)
-                        else:
-                            self._logged_messages_tagged[msg_log_tagged.tag] = [msg_log_tagged]
-                    elif header.msg_type == self.MSG_TYPE_DATA:
-                        has_corruption = msg_data.initialize(data, header, self._subscriptions,
-                                                             self)
-                        if has_corruption:
-                            self._file_corrupt = True
-                        elif msg_data.timestamp > self._last_timestamp:
-                            self._last_timestamp = msg_data.timestamp
-                    elif header.msg_type == self.MSG_TYPE_DROPOUT:
-                        msg_dropout = self.MessageDropout(data, header,
-                                                          self._last_timestamp)
-                        self._dropouts.append(msg_dropout)
-                    elif header.msg_type == self.MSG_TYPE_SYNC:
-                        self._sync_seq_cnt = self._sync_seq_cnt + 1
-                    else:
-                        if self._debug:
-                            print('_read_file_data: unknown message type: %i (%s)' %
-                                  (header.msg_type, chr(header.msg_type)))
-                            print('file position: %i msg size: %i' % (
-                                curr_file_pos, header.msg_size))
+            payload = self._file_handle.read(header.msg_size)
+            if len(payload) < header.msg_size:
+                if not bounded_section:
+                    self._mark_corrupt("reading file data")
+                break # less data than expected. File is most likely cut
 
-                        if self._check_packet_corruption(header):
-                            # seek back to advance only by a single byte instead of
-                            # skipping the message
-                            curr_file_pos = self._file_handle.seek(-2-header.msg_size, 1)
+            if self._file_handle.tell() > read_until:
+                if self._debug:
+                    print('read until offset=%i done, current pos=%i' %
+                          (read_until, self._file_handle.tell()))
+                break
 
-                            # try recovery with sync sequence in case of unknown msg_type
-                            if self._has_sync:
-                                self._find_sync()
-                        else:
-                            # seek back msg_size to look for sync sequence in payload
-                            if self._has_sync:
-                                self._find_sync(header.msg_size)
+            try:
+                known_type = self._handle_data_message(header, payload, msg_data,
+                                                       message_name_filter_list)
+                if not known_type and self._check_packet_corruption(header):
+                    # implausible unknown header: framing is gone
+                    if bounded_section:
+                        break
+                    if not self._resynchronize(self._file_handle.tell(),
+                                               section_end):
+                        break
+                    # otherwise it is most likely a newer, unknown message
+                    # type: framing is intact, skip just this message
+            except UnicodeDecodeError:
+                raise # strict string parsing (disable_str_exceptions=False)
+            except (IndexError, KeyError, ValueError, OverflowError,
+                    struct.error, RecursionError):
+                # any malformed message is corruption; framing is still intact
+                # (we consumed exactly msg_size bytes), so parsing continues
+                # with the next message
+                self._mark_corrupt("reading file data")
 
-                except UnicodeDecodeError:
-                    raise # strict string parsing (disable_str_exceptions=False)
-                except (IndexError, KeyError, ValueError, OverflowError):
-                    if not self._file_corrupt:
-                        print("File corruption detected while reading file data!")
-                        self._file_corrupt = True
+    def _handle_data_message(self, header, data, msg_data,
+                             message_name_filter_list) -> bool:
+        """
+        dispatch one fully read data-section message.
 
-        except struct.error:
-            pass #we read past the end of the file
+        returns True if the message type is known, False otherwise.
+        """
+        if header.msg_type == self.MSG_TYPE_INFO:
+            msg_info = self._MessageInfo(data, header)
+            self._msg_info_dict[msg_info.key] = msg_info.value
+            self._msg_info_dict_types[msg_info.key] = msg_info.type
+        elif header.msg_type == self.MSG_TYPE_INFO_MULTIPLE:
+            msg_info = self._MessageInfo(data, header, is_info_multiple=True)
+            self._add_message_info_multiple(msg_info)
+        elif header.msg_type == self.MSG_TYPE_PARAMETER:
+            msg_info = self._MessageInfo(data, header)
+            self._changed_parameters.append((self._last_timestamp,
+                                             msg_info.key, msg_info.value))
+        elif header.msg_type == self.MSG_TYPE_PARAMETER_DEFAULT:
+            msg_param = self._MessageParameterDefault(data, header)
+            self._add_parameter_default(msg_param)
+        elif header.msg_type == self.MSG_TYPE_ADD_LOGGED_MSG:
+            try:
+                msg_add_logged = self._MessageAddLogged(data, header,
+                                                        self._message_formats)
+            except (ValueError, KeyError) as error:
+                # invalid message format definition (cycle, missing reference,
+                # oversized record, ...): skip this topic, keep every other
+                # topic and all other messages of the log intact
+                if self._debug:
+                    print("Skipping topic with invalid format definition:", error)
+                self._file_corrupt = True
+                return True
+            if (message_name_filter_list is None or
+                    msg_add_logged.message_name in message_name_filter_list):
+                self._subscriptions[msg_add_logged.msg_id] = msg_add_logged
+            else:
+                self._filtered_message_ids.add(msg_add_logged.msg_id)
+        elif header.msg_type == self.MSG_TYPE_LOGGING:
+            msg_logging = self.MessageLogging(data, header)
+            self._logged_messages.append(msg_logging)
+        elif header.msg_type == self.MSG_TYPE_LOGGING_TAGGED:
+            msg_log_tagged = self.MessageLoggingTagged(data, header)
+            if msg_log_tagged.tag in self._logged_messages_tagged:
+                self._logged_messages_tagged[msg_log_tagged.tag].append(msg_log_tagged)
+            else:
+                self._logged_messages_tagged[msg_log_tagged.tag] = [msg_log_tagged]
+        elif header.msg_type == self.MSG_TYPE_DATA:
+            has_corruption = msg_data.initialize(data, header, self._subscriptions,
+                                                 self)
+            if has_corruption:
+                self._file_corrupt = True
+            elif msg_data.timestamp > self._last_timestamp:
+                self._last_timestamp = msg_data.timestamp
+        elif header.msg_type == self.MSG_TYPE_DROPOUT:
+            msg_dropout = self.MessageDropout(data, header,
+                                              self._last_timestamp)
+            self._dropouts.append(msg_dropout)
+        elif header.msg_type == self.MSG_TYPE_SYNC:
+            self._sync_seq_cnt = self._sync_seq_cnt + 1
+        else:
+            if self._debug:
+                print('_read_file_data: unknown message type: %i (%s)' %
+                      (header.msg_type, chr(header.msg_type)))
+                print('file position: %i msg size: %i' % (
+                    self._file_handle.tell(), header.msg_size))
+            return False
+        return True
+
+    def _file_size(self):
+        """ size of the underlying file/stream without reading any bytes;
+        the stream position is restored. Not cached as an attribute because
+        ULog.__eq__ compares all instance attributes. """
+        current_pos = self._file_handle.tell()
+        try:
+            size = self._file_handle.seek(0, 2)
+        except (OSError, ValueError):
+            size = 1 << 50
+        finally:
+            self._file_handle.seek(current_pos)
+        return size
+
+    def _mark_corrupt(self, where):
+        if not self._file_corrupt:
+            print("File corruption detected while %s!" % where)
+        self._file_corrupt = True
+
+    def _resynchronize(self, start_pos, section_end) -> bool:
+        """
+        re-establish message framing after a corrupt message.
+
+        The next well-defined position is, in order:
+        - the header of a SYNC message (the spec-defined resync point),
+        - the start of two consecutive DATA frames whose msg_ids are known
+          subscriptions and whose sizes match those subscriptions,
+        - the start of a run of generically well-framed messages.
+
+        Scanning is incremental: bytes after the corrupt position are read in
+        small chunks and the search stops at the first resume point, so the
+        duplicated IO stays proportional to the actual corruption gap. A scan
+        reads its window once and the main loop parses part of it a second
+        time, which costs at most twice the window length; the cumulative
+        duplicated total is conservatively kept below 5% of the file size.
+        On success the stream is positioned at the resume point.
+        Returns False if no resume point exists before the end of the section.
+        """
+        self._mark_corrupt("resynchronizing file data")
+
+        # 5% of the file; each scanned byte can cost at most two reads
+        reread_budget = self._file_size() // 20
+        chunk_size = self._RESYNC_CHUNK_SIZE
+        known_types = {
+            self.MSG_TYPE_INFO, self.MSG_TYPE_INFO_MULTIPLE,
+            self.MSG_TYPE_PARAMETER, self.MSG_TYPE_PARAMETER_DEFAULT,
+            self.MSG_TYPE_ADD_LOGGED_MSG, self.MSG_TYPE_LOGGING,
+            self.MSG_TYPE_LOGGING_TAGGED, self.MSG_TYPE_DATA,
+            self.MSG_TYPE_DROPOUT, self.MSG_TYPE_SYNC,
+        }
+        subscription_sizes = {
+            msg_id: (sub.dtype.itemsize, sub.max_data_size)
+            for msg_id, sub in self._subscriptions.items()}
+
+        def frame_at(window, pos):
+            if pos + 3 > len(window):
+                return None
+            msg_size, msg_type = self._unpack_ushort_byte(window[pos:pos+3])
+            return msg_size, msg_type
+
+        def data_frame_matches(window, pos):
+            frame = frame_at(window, pos)
+            if frame is None or frame[1] != self.MSG_TYPE_DATA:
+                return False
+            msg_size, _ = frame
+            if msg_size < 2 or pos + 5 > len(window):
+                return False
+            msg_id, = self._unpack_ushort(window[pos+3:pos+5])
+            bounds = subscription_sizes.get(msg_id)
+            return bounds is not None and bounds[0] <= msg_size - 2 <= bounds[1]
+
+        def anchor_in(window):
+            """ return a resume offset relative to start_pos, or None """
+            limit = len(window)
+
+            # 1) explicit SYNC message: resume at its 3-byte header so the
+            #    main loop parses and counts it normally
+            sync_idx = window.find(self.SYNC_BYTES)
+            if sync_idx >= 3:
+                sync_header = sync_idx - 3
+                size, mtype = frame_at(window, sync_header)
+                if mtype == self.MSG_TYPE_SYNC and size == len(self.SYNC_BYTES):
+                    return sync_header
+
+            # 2/3) strong subscription anchor, then a generic framed run
+            for cand in range(limit):
+                first = frame_at(window, cand)
+                if first is None or first[1] == 0 or first[0] == 0:
+                    continue
+                size1, type1 = first
+                end1 = cand + 3 + size1
+                if end1 > limit:
+                    continue
+
+                anchored = False
+                if type1 == self.MSG_TYPE_DATA and \
+                        data_frame_matches(window, cand):
+                    # require the next frame to be a matching DATA frame too,
+                    # which makes a false anchor inside payload very unlikely
+                    if data_frame_matches(window, end1):
+                        anchored = True
+
+                if not anchored:
+                    pos = cand
+                    valid = True
+                    for _ in range(3):
+                        frame = frame_at(window, pos)
+                        if frame is None or frame[1] not in known_types or \
+                                frame[0] == 0:
+                            valid = False
+                            break
+                        pos += 3 + frame[0]
+                        if pos > limit:
+                            valid = False
+                            break
+                    anchored = valid
+
+                if anchored:
+                    return cand
+            return None
+
+        self._file_handle.seek(start_pos)
+        window = b''
+        scan_pos = start_pos
+        while scan_pos < section_end:
+            # worst case the whole chunk is read twice (scan + re-parse), so
+            # never let the conservative total exceed the 5% budget
+            remaining = reread_budget - self._re_read_bytes
+            read_size = min(chunk_size, section_end - scan_pos, remaining // 2)
+            if read_size <= 0:
+                break
+            chunk = self._file_handle.read(read_size)
+            if not chunk:
+                break
+            window += chunk
+            scan_pos += len(chunk)
+            # account the worst-case duplicated cost of this chunk up front
+            self._re_read_bytes += 2 * len(chunk)
+
+            anchor = anchor_in(window)
+            if anchor is not None:
+                resume = start_pos + anchor
+                self._file_handle.seek(resume)
+                if self._debug:
+                    print("Resynchronized at offset %i" % resume)
+                return True
+
+        # nothing usable found: stop this section without re-reading anything
+        self._file_handle.seek(section_end)
+        return False
 
     def _convert_subscriptions(self):
         """

@@ -210,6 +210,218 @@ class TestULog(unittest.TestCase):
                 pyulog.ULog(self._build_ulog((msg_type, payload)), disable_str_exceptions=False)
             assert not pyulog.ULog(self._build_ulog((msg_type, payload))).file_corruption
 
+
+class _CountingBytesIO(BytesIO):
+    ''' BytesIO that counts the total number of bytes handed to read(). '''
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.bytes_read = 0
+
+    def read(self, size=-1):
+        chunk = super().read(size)
+        self.bytes_read += len(chunk)
+        return chunk
+
+
+class TestCorruptLogs(unittest.TestCase):
+    '''
+    Tests for graceful handling of corrupt logs: invalid format definitions
+    are skipped and flagged, damaged messages are recovered from the next
+    valid position, and nothing ever raises a non-ULogException or hangs.
+    '''
+
+    @staticmethod
+    def _message(msg_type, payload):
+        return struct.pack('<HB', len(payload), ord(msg_type)) + payload
+
+    def _data_msg(self, msg_id, timestamp, payload=b''):
+        return self._message('D', struct.pack('<HQ', msg_id, timestamp) + payload)
+
+    def _build(self, *messages):
+        content = pyulog.ULog.HEADER_BYTES + b'\x01' + struct.pack('<Q', 0)
+        for msg_type, payload in messages:
+            content += self._message(msg_type, payload)
+        return content
+
+    def test_self_referencing_format_is_skipped(self):
+        ''' A format referencing itself must not recurse; the topic is
+        dropped, the log is flagged, and every other topic is kept. '''
+        good = ('F', b'good:uint64_t timestamp;uint8_t x;')
+        cyclic = ('F', b'loop:uint64_t timestamp;loop x;')
+        add_good = ('A', struct.pack('<BH', 0, 1) + b'good')
+        add_loop = ('A', struct.pack('<BH', 0, 2) + b'loop')
+        rows = [('D', struct.pack('<HQB', 1, t, t & 0xFF)) for t in range(10)]
+        logged = ('L', b'5' + struct.pack('<Q', 5) + b'kept')
+        ulog = pyulog.ULog(BytesIO(self._build(
+            good, cyclic, add_good, add_loop, logged, *rows)))
+        assert ulog.file_corruption
+        assert [d.name for d in ulog.data_list] == ['good']
+        np.testing.assert_array_equal(
+            ulog.get_dataset('good').data['timestamp'], np.arange(10))
+        assert len(ulog.logged_messages) == 1
+
+    def test_mutual_format_cycle_is_skipped(self):
+        ''' A cycle spread over several formats is rejected as well. '''
+        content = self._build(
+            ('F', b'a:b x;'),
+            ('F', b'b:a y;'),
+            ('A', struct.pack('<BH', 0, 1) + b'a'))
+        ulog = pyulog.ULog(BytesIO(content))
+        assert ulog.file_corruption
+        assert not ulog.data_list
+        # the format definitions themselves remain available for inspection
+        assert set(ulog.message_formats) == {'a', 'b'}
+
+    def test_missing_format_reference_is_skipped(self):
+        ''' A subscription whose format references an unknown type is dropped. '''
+        content = self._build(
+            ('F', b'top:uint64_t timestamp;missing x;'),
+            ('A', struct.pack('<BH', 0, 1) + b'top'))
+        ulog = pyulog.ULog(BytesIO(content))
+        assert ulog.file_corruption
+        assert not ulog.data_list
+
+    def test_oversized_record_is_skipped(self):
+        ''' A flattened record larger than any ULog message is rejected. '''
+        # each array fits the 16-bit array cap, together they exceed 65535
+        content = self._build(
+            ('F', b'big:uint64_t timestamp;uint8_t[40000] a;uint8_t[40000] b;'),
+            ('A', struct.pack('<BH', 0, 1) + b'big'))
+        ulog = pyulog.ULog(BytesIO(content))
+        assert ulog.file_corruption
+        assert not ulog.data_list
+
+    def test_valid_wide_nested_format_parses(self):
+        ''' Legal, deeply/wide nested formats still parse, field for field. '''
+        content = self._build(
+            ('F', b'inner:uint8_t[4] v;'),
+            ('F', b'outer:uint64_t timestamp;inner[3] x;'),
+            ('A', struct.pack('<BH', 0, 1) + b'outer'))
+        # 8 byte timestamp + 3 * 4 bytes = 20 byte record
+        record = struct.pack('<Q', 42) + bytes(range(12))
+        content += self._data_msg(1, 42, bytes(range(12)))
+        assert len(record) == 20
+        ulog = pyulog.ULog(BytesIO(content))
+        assert not ulog.file_corruption
+        dataset = ulog.get_dataset('outer')
+        assert dataset.data['timestamp'][0] == 42
+        assert dataset.data['x[2].v[3]'][0] == 11
+        assert len(dataset.field_data) == 13
+
+    def test_valid_deep_nesting_parses(self):
+        ''' A legal 50-level nesting chain (below the guard) is accepted. '''
+        messages = [('F', b't0:uint8_t v;')]
+        for i in range(1, 50):
+            messages.append(('F', ('t%d:t%d a;' % (i, i - 1)).encode()))
+        messages.append(('F', b'top:uint64_t timestamp;t49 root;'))
+        messages.append(('A', struct.pack('<BH', 0, 1) + b'top'))
+        ulog = pyulog.ULog(BytesIO(self._build(*messages)))
+        assert not ulog.file_corruption
+        assert [d.name for d in ulog.data_list] == []  # no data messages yet
+
+    def _two_topic_log(self, rows=200):
+        messages = [
+            ('F', b't1:uint64_t timestamp;uint8_t x;'),
+            ('F', b't2:uint64_t timestamp;uint16_t y;'),
+            ('A', struct.pack('<BH', 0, 1) + b't1'),
+            ('A', struct.pack('<BH', 0, 2) + b't2'),
+        ]
+        frames = []
+        for i in range(rows):
+            frames.append(self._data_msg(1, 1000 + i, bytes([i & 0xFF])))
+            frames.append(self._data_msg(2, 2000 + i, struct.pack('<H', i)))
+        messages.extend(('D', f[3:]) for f in frames)
+        content = self._build(*messages)
+        return content, frames
+
+    def test_corrupt_message_resynchronizes(self):
+        ''' After a destroyed frame, data before it and data from the next
+        valid frame onward are all retained, and the log is flagged. '''
+        content, frames = self._two_topic_log()
+        victim = frames[60]
+        # locate the victim frame inside the serialized file
+        offset = content.find(victim)
+        assert offset >= 0
+        bad = bytearray(content)
+        bad[offset] = 0
+        bad[offset + 1] = 0  # zero msg_size: framing is destroyed
+
+        handle = _CountingBytesIO(bytes(bad))
+        ulog = pyulog.ULog(handle)
+        assert ulog.file_corruption
+
+        topic1 = set(ulog.get_dataset('t1').data['timestamp'].tolist())
+        topic2 = set(ulog.get_dataset('t2').data['timestamp'].tolist())
+        # frames[60] is t1's 30th record (timestamp 1030): only that single
+        # record is lost; the very next frame resynchronizes the stream
+        assert topic1 == {1000 + i for i in range(200)} - {1030}
+        assert topic2 == {2000 + i for i in range(200)}
+
+        # duplicated reads stay below 5% of the file size
+        assert handle.bytes_read - len(bad) <= len(bad) * 0.05
+
+    def test_resync_via_sync_marker(self):
+        ''' A SYNC sequence is used as the explicit resynchronization point. '''
+        content, frames = self._two_topic_log()
+        victim = frames[80]
+        offset = content.find(victim)
+        victim_size = struct.unpack('<H', victim[:2])[0]
+        bad = bytearray(content)
+        # zero length: framing is lost immediately, without swallowing more
+        # frames, so the resync window starts exactly at the corrupt frame
+        bad[offset] = 0
+        bad[offset + 1] = 0
+        # a full SYNC message (header + 8 sync bytes) right after the victim
+        sync_message = self._message('S', pyulog.ULog.SYNC_BYTES)
+        insert_at = offset + 3 + victim_size
+        bad[insert_at:insert_at] = sync_message
+
+        ulog = pyulog.ULog(BytesIO(bytes(bad)))
+        assert ulog.file_corruption
+        assert ulog._sync_seq_cnt == 1  # pylint: disable=protected-access
+        topic1 = set(ulog.get_dataset('t1').data['timestamp'].tolist())
+        # only the victim row (ts 1040) is lost; everything else is retained
+        assert topic1 == {1000 + i for i in range(200)} - {1040}
+        assert set(ulog.get_dataset('t2').data['timestamp'].tolist()) == \
+            {2000 + i for i in range(200)}
+
+    def test_trailing_garbage_is_recovered_from(self):
+        ''' Garbage appended after valid data does not lose the valid data. '''
+        content, _ = self._two_topic_log(rows=50)
+        bad = content + bytes((i * 37) & 0xFF for i in range(300))
+        ulog = pyulog.ULog(BytesIO(bad))
+        assert ulog.file_corruption
+        assert len(ulog.get_dataset('t1').data['timestamp']) == 50
+        assert len(ulog.get_dataset('t2').data['timestamp']) == 50
+
+    def test_truncated_message_is_flagged(self):
+        ''' A file cut in the middle of a message keeps all earlier rows. '''
+        content, frames = self._two_topic_log()
+        cut = content.find(frames[120]) + 5
+        ulog = pyulog.ULog(BytesIO(content[:cut]))
+        assert ulog.file_corruption
+        topic1 = set(ulog.get_dataset('t1').data['timestamp'].tolist())
+        assert {1000 + i for i in range(60)} <= topic1
+
+    def test_malformed_logs_never_raise(self):
+        ''' A battery of malformed definitions returns normally or raises
+        ULogException, never RecursionError or other exceptions. '''
+        variants = [
+            self._build(('F', b'loop:loop x;'),
+                        ('A', struct.pack('<BH', 0, 1) + b'loop')),
+            self._build(('F', b'a:b[2] x;'), ('F', b'b:a[2] y;'),
+                        ('A', struct.pack('<BH', 0, 1) + b'a')),
+            self._build(('F', b'big:uint8_t[40000] a;uint8_t[40000] b;'),
+                        ('A', struct.pack('<BH', 0, 1) + b'big')),
+        ]
+        for blob in variants:
+            try:
+                ulog = pyulog.ULog(BytesIO(blob))
+            except pyulog.ULogException:
+                continue
+            assert ulog.file_corruption
+
+
 class TestDataStringFields(unittest.TestCase):
     '''
     Tests the ULog.Data helpers that combine char array fields into strings.
