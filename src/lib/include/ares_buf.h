@@ -731,6 +731,25 @@ CARES_EXTERN ares_bool_t ares_buf_peek_equal(const ares_buf_t *buf,
  */
 CARES_EXTERN size_t ares_buf_len(const ares_buf_t *buf);
 
+/*! Restrict reads (fetch/peek/len/consume) to the next len bytes starting at
+ *  the current position.  This is an internal parsing aid: it confines parsing
+ *  of a record's RDATA to its declared length without copying the data.  The
+ *  limit is absolute, so moving the position backwards (as DNS name
+ *  decompression does) may expose bytes before the restricted range again;
+ *  callers are expected to clear it before continuing past the record.
+ *
+ *  \param[in] buf  Initialized buffer object
+ *  \param[in] len  Number of bytes from the current position that may be read
+ *  \return ARES_SUCCESS or one of the c-ares error codes
+ */
+CARES_EXTERN ares_status_t ares_buf_limit_len(ares_buf_t *buf, size_t len);
+
+/*! Remove any read limit set by ares_buf_limit_len().
+ *
+ *  \param[in] buf  Initialized buffer object
+ */
+CARES_EXTERN void ares_buf_limit_clear(ares_buf_t *buf);
+
 /*! Length of unprocessed remaining data in Unicode codepoints; the data is
  *  validated as UTF-8 while counting.
  *

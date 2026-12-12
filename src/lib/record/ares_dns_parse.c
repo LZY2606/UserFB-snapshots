@@ -1352,6 +1352,8 @@ static ares_status_t ares_dns_parse_rr(ares_buf_t *buf, unsigned int flags,
   size_t              remaining_len = 0;
   size_t              processed_len = 0;
   ares_bool_t         namecomp;
+  ares_bool_t         strict_rdlength = ARES_FALSE;
+  ares_bool_t         limit_set       = ARES_FALSE;
 
   /* All RRs have the same top level format shown below:
    *                                 1  1  1  1  1  1
@@ -1448,17 +1450,20 @@ static ares_status_t ares_dns_parse_rr(ares_buf_t *buf, unsigned int flags,
 
   if (type == ARES_REC_TYPE_SRV || type == ARES_REC_TYPE_NAPTR ||
       type == ARES_REC_TYPE_CAA) {
-    ares_buf_t *rdbuf = NULL;
-
-    status = ares_buf_split_record(buf, rdlength, &rdbuf);
+    /* Confine reads to the declared RDATA length without copying it, then use
+     * the same strict length accounting as every other record type below.
+     * Because ares_buf_len() honours the limit, "rest of RDATA" fields (the
+     * CAA value) end exactly at the RDATA boundary, while DNS name
+     * decompression can still jump backwards into the message to follow
+     * compression pointers. */
+    status = ares_buf_limit_len(buf, rdlength);
     if (status != ARES_SUCCESS) {
       goto done;
     }
-
-    status = ares_dns_parse_rr_data(rdbuf, rdlength, rr, type, raw_type,
-                                    (unsigned short)qclass, ttl);
-    ares_buf_destroy(rdbuf);
-    goto done;
+    limit_set       = ARES_TRUE;
+    strict_rdlength = ARES_TRUE;
+  } else {
+    strict_rdlength = ARES_FALSE;
   }
 
   /* Record the current remaining length in the buffer so we can tell how
@@ -1481,14 +1486,28 @@ static ares_status_t ares_dns_parse_rr(ares_buf_t *buf, unsigned int flags,
     goto done;
   }
 
+  /* SRV/NAPTR/CAA RDATA must be consumed exactly and by exactly its declared
+   * length; a short read means a field crossed the RDATA boundary and a long
+   * one means trailing bytes were present. */
+  if (strict_rdlength && processed_len != rdlength) {
+    status = ARES_EBADRESP;
+    goto done;
+  }
+
   /* If too few bytes were processed, consume the unprocessed data for this
    * record as the parser may not have wanted/needed to use it */
   if (processed_len < rdlength) {
-    ares_buf_consume(buf, rdlength - processed_len);
+    status = ares_buf_consume(buf, rdlength - processed_len);
+    if (status != ARES_SUCCESS) {
+      goto done;
+    }
   }
 
 
 done:
+  if (limit_set) {
+    ares_buf_limit_clear(buf);
+  }
   ares_free(name);
   return status;
 }
