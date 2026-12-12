@@ -39,15 +39,14 @@ func parseTextFrame(br *bufReader) (Framer, error) {
 		return nil, br.Err()
 	}
 
-	buf := getBytesBuffer()
-	defer putBytesBuffer(buf)
-	if _, err := buf.ReadFrom(br); err != nil {
-		return nil, err
+	raw := br.ReadAll()
+	if br.Err() != nil {
+		return nil, br.Err()
 	}
 
 	tf := TextFrame{
 		Encoding: encoding,
-		Text:     decodeText(buf.Bytes(), encoding),
+		Text:     decodeText(raw, encoding),
 	}
 
 	return tf, nil

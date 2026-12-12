@@ -96,8 +96,12 @@ func parseChapterFrame(br *bufReader, version byte) (Framer, error) {
 	buf := getByteSlice(32 * 1024)
 	defer putByteSlice(buf)
 
+	// Subframe reads are already bounded by the limited reader of the
+	// whole chapter body, so a plain size can never escape the tag area.
+	const subframeRemaining = int64(1<<62 - 1)
+
 	for {
-		header, err := parseFrameHeader(buf, br, synchSafe)
+		header, err := parseFrameHeader(buf, br, synchSafe, subframeRemaining)
 		if err == io.EOF || err == errBlankFrame || err == ErrInvalidSizeFormat {
 			break
 		}
@@ -106,11 +110,11 @@ func parseChapterFrame(br *bufReader, version byte) (Framer, error) {
 		}
 		id, bodySize := header.ID, header.BodySize
 		if id == "TIT2" || id == "TIT3" {
-			bodyRd := getLimitedReader(br, bodySize)
-			br := newBufReader(bodyRd)
-			frame, err := parseTextFrame(br)
+			bodyRd := getLimitedReader(br, bodySize, false)
+			subBR := newBufReader(bodyRd)
+			frame, err := parseTextFrame(subBR)
+			putLimitedReader(bodyRd)
 			if err != nil {
-				putLimitedReader(bodyRd)
 				return nil, err
 			}
 			if id == "TIT2" {
@@ -118,7 +122,14 @@ func parseChapterFrame(br *bufReader, version byte) (Framer, error) {
 			} else if id == "TIT3" {
 				description = frame.(TextFrame)
 			}
-
+		} else {
+			// Skip subframes we don't understand, otherwise the next
+			// frame header would be read from the middle of the body.
+			bodyRd := getLimitedReader(br, bodySize, false)
+			if err := skipReaderBuf(bodyRd, buf); err != nil {
+				putLimitedReader(bodyRd)
+				return nil, err
+			}
 			putLimitedReader(bodyRd)
 		}
 	}

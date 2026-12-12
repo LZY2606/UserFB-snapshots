@@ -35,17 +35,12 @@ func parseUserDefinedTextFrame(br *bufReader, version byte) (Framer, error) {
 		return nil, br.Err()
 	}
 
-	value := getBytesBuffer()
-	defer putBytesBuffer(value)
-
-	if _, err := value.ReadFrom(br); err != nil {
-		return nil, err
-	}
+	value := br.ReadAll()
 
 	udtf := UserDefinedTextFrame{
 		Encoding:    encoding,
 		Description: decodeText(description, encoding),
-		Value:       decodeText(value.Bytes(), encoding),
+		Value:       decodeText(value, encoding),
 	}
 
 	return udtf, nil

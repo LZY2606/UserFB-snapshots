@@ -14,6 +14,11 @@ import (
 type bufReader struct {
 	buf *bufio.Reader
 	err error
+
+	// bodyCap is a capacity hint for ReadAll: the wire size of the frame
+	// body currently being read. It lets ReadAll allocate the result in
+	// one shot instead of growing it repeatedly.
+	bodyCap int64
 }
 
 // newBufReader returns *bufReader with specified rd.
@@ -44,21 +49,66 @@ func (br *bufReader) Read(p []byte) (n int, err error) {
 	return br.buf.Read(p)
 }
 
-// ReadAll reads from r until an error or EOF and returns the data it read.
+// exactBodyAllocLimit is the largest frame body that ReadAll allocates in
+// one shot of the declared size. Larger declared sizes start in a small
+// buffer instead: a truncated file that claims a hundreds-of-MB body but
+// contains only a few dozen bytes never fills that buffer and so never
+// pays for the claimed size, while a genuinely large body that does fill
+// it grows to the exact declared size in one step.
+const exactBodyAllocLimit = 256 * 1024 // 256 KiB
+
+// largeBodyStartSize is the starting buffer for a body larger than
+// exactBodyAllocLimit. It is no bigger than the slack the memory budget
+// allows a tiny file that declares a huge size.
+const largeBodyStartSize = 64 * 1024 // 64 KiB
+
+// ReadAll reads until EOF and returns the data it read.
 // A successful call returns err == nil, not err == EOF.
-// Because ReadAll is defined to read from src until EOF,
-// it does not treat an EOF from Read as an error to be reported.
+//
+// Bodies up to exactBodyAllocLimit are allocated with the exact final
+// capacity in one shot, so even a large attached picture costs a single
+// allocation instead of a repeatedly growing buffer. A body that declares
+// a size above that limit starts small and only commits to the full size
+// once real data has proven the start of the body is present, which keeps
+// a malformed, truncated file from reserving the size it merely claims.
 func (br *bufReader) ReadAll() []byte {
 	if br.err != nil {
 		return nil
 	}
-	buf := bytes.NewBuffer(make([]byte, 0, bytes.MinRead))
-	_, err := buf.ReadFrom(br)
-	if err != nil && br.err == nil {
-		br.err = err
-		return nil
+
+	initial := int(br.bodyCap)
+	if initial < bytes.MinRead {
+		initial = bytes.MinRead
 	}
-	return buf.Bytes()
+	if initial > exactBodyAllocLimit {
+		initial = largeBodyStartSize
+	}
+	data := make([]byte, 0, initial)
+
+	for {
+		n, err := br.Read(data[len(data):cap(data)])
+		data = data[:len(data)+n]
+		if err == io.EOF {
+			return data
+		}
+		if err != nil {
+			if br.err == nil {
+				br.err = err
+			}
+			return nil
+		}
+		if len(data) == cap(data) {
+			// The whole current buffer is real data. If a larger body was
+			// declared, reserve exactly that now; otherwise double.
+			next := cap(data) * 2
+			if br.bodyCap > int64(cap(data)) {
+				next = int(br.bodyCap)
+			}
+			grown := make([]byte, len(data), next)
+			copy(grown, data)
+			data = grown
+		}
+	}
 }
 
 func (br *bufReader) ReadByte() byte {
@@ -184,4 +234,14 @@ func (br *bufReader) ReadText(encoding Encoding) []byte {
 func (br *bufReader) Reset(rd io.Reader) {
 	br.buf.Reset(rd)
 	br.err = nil
+	br.bodyCap = 0
+}
+
+// ResetBody prepares br to parse one frame body of bodySize wire bytes
+// served by rd (a *limitedReader that already enforces the boundary and,
+// if needed, de-unsynchronisation).
+func (br *bufReader) ResetBody(rd io.Reader, bodySize int64) {
+	br.buf.Reset(rd)
+	br.err = nil
+	br.bodyCap = bodySize
 }

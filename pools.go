@@ -5,7 +5,6 @@
 package id3v2
 
 import (
-	"bytes"
 	"io"
 	"sync"
 )
@@ -48,17 +47,22 @@ func putBufWriter(bw *bufWriter) {
 }
 
 var lrPool = sync.Pool{
-	New: func() interface{} { return new(io.LimitedReader) },
+	New: func() interface{} { return new(limitedReader) },
 }
 
-func getLimitedReader(rd io.Reader, n int64) *io.LimitedReader {
-	r := lrPool.Get().(*io.LimitedReader)
+// getLimitedReader returns a limitedReader that reads at most n wire bytes
+// from rd. When unsync is true, ID3v2 unsynchronisation is reversed while
+// reading. n must not exceed the number of bytes left in the tag area.
+func getLimitedReader(rd io.Reader, n int64, unsync bool) *limitedReader {
+	r := lrPool.Get().(*limitedReader)
 	r.R = rd
 	r.N = n
+	r.unsync = unsync
+	r.pendingFF = false
 	return r
 }
 
-func putLimitedReader(r *io.LimitedReader) {
+func putLimitedReader(r *limitedReader) {
 	r.N = 0
 	r.R = nil
 	lrPool.Put(r)
@@ -76,17 +80,4 @@ func getBufReader(rd io.Reader) *bufReader {
 
 func putBufReader(rd *bufReader) {
 	rdPool.Put(rd)
-}
-
-var bbPool = sync.Pool{
-	New: func() interface{} { return new(bytes.Buffer) },
-}
-
-func getBytesBuffer() *bytes.Buffer {
-	return bbPool.Get().(*bytes.Buffer)
-}
-
-func putBytesBuffer(buf *bytes.Buffer) {
-	buf.Reset()
-	bbPool.Put(buf)
 }

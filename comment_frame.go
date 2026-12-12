@@ -51,17 +51,13 @@ func parseCommentFrame(br *bufReader, version byte) (Framer, error) {
 		return nil, br.Err()
 	}
 
-	text := getBytesBuffer()
-	defer putBytesBuffer(text)
-	if _, err := text.ReadFrom(br); err != nil {
-		return nil, err
-	}
+	text := br.ReadAll()
 
 	cf := CommentFrame{
 		Encoding:    encoding,
 		Language:    string(language),
 		Description: decodeText(description, encoding),
-		Text:        decodeText(text.Bytes(), encoding),
+		Text:        decodeText(text, encoding),
 	}
 
 	return cf, nil

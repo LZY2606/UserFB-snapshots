@@ -51,18 +51,13 @@ func parseUnsynchronisedLyricsFrame(br *bufReader, version byte) (Framer, error)
 		return nil, br.Err()
 	}
 
-	lyrics := getBytesBuffer()
-	defer putBytesBuffer(lyrics)
-
-	if _, err := lyrics.ReadFrom(br); err != nil {
-		return nil, err
-	}
+	lyrics := br.ReadAll()
 
 	uslf := UnsynchronisedLyricsFrame{
 		Encoding:          encoding,
 		Language:          string(language),
 		ContentDescriptor: decodeText(contentDescriptor, encoding),
-		Lyrics:            decodeText(lyrics.Bytes(), encoding),
+		Lyrics:            decodeText(lyrics, encoding),
 	}
 
 	return uslf, nil
