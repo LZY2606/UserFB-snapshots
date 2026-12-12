@@ -167,7 +167,9 @@ mod packing;
 mod ptr;
 mod threading;
 
+#[cfg(any(not(feature = "std"), test))]
 mod aligned_alloc;
+mod scratch;
 mod util;
 
 #[cfg(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64"))]
@@ -182,6 +184,9 @@ mod x86;
 #[cfg(target_arch = "aarch64")]
 #[macro_use]
 mod aarch64;
+
+// The direct narrow-shape path uses the architecture feature macros above.
+mod direct;
 
 
 mod dgemm_kernel;

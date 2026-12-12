@@ -100,6 +100,10 @@ pub(crate) trait Element : Copy + Send + Sync {
     fn is_zero(&self) -> bool;
     fn add_assign(&mut self, rhs: Self);
     fn mul_assign(&mut self, rhs: Self);
+    fn add(self, rhs: Self) -> Self;
+    fn mul(self, rhs: Self) -> Self;
+    /// `self + a * b`
+    fn mul_add(self, a: Self, b: Self) -> Self;
 }
 
 impl Element for f32 {
@@ -109,6 +113,9 @@ impl Element for f32 {
     fn is_zero(&self) -> bool { *self == 0. }
     fn add_assign(&mut self, rhs: Self) { *self += rhs; }
     fn mul_assign(&mut self, rhs: Self) { *self *= rhs; }
+    fn add(self, rhs: Self) -> Self { self + rhs }
+    fn mul(self, rhs: Self) -> Self { self * rhs }
+    fn mul_add(self, a: Self, b: Self) -> Self { self + a * b }
 }
 
 impl Element for f64 {
@@ -118,6 +125,9 @@ impl Element for f64 {
     fn is_zero(&self) -> bool { *self == 0. }
     fn add_assign(&mut self, rhs: Self) { *self += rhs; }
     fn mul_assign(&mut self, rhs: Self) { *self *= rhs; }
+    fn add(self, rhs: Self) -> Self { self + rhs }
+    fn mul(self, rhs: Self) -> Self { self * rhs }
+    fn mul_add(self, a: Self, b: Self) -> Self { self + a * b }
 }
 
 /// Kernel selector
@@ -153,6 +163,22 @@ impl Element for c32 {
     fn mul_assign(&mut self, rhs: Self) {
         *self = c32_mul(*self, rhs);
     }
+
+    #[inline(always)]
+    fn add(self, rhs: Self) -> Self {
+        [self[0] + rhs[0], self[1] + rhs[1]]
+    }
+
+    #[inline(always)]
+    fn mul(self, rhs: Self) -> Self {
+        c32_mul(self, rhs)
+    }
+
+    #[inline(always)]
+    fn mul_add(self, a: Self, b: Self) -> Self {
+        self.add(c32_mul(a, b))
+    }
+
 }
 
 #[cfg(feature = "cgemm")]
@@ -172,6 +198,22 @@ impl Element for c64 {
     fn mul_assign(&mut self, rhs: Self) {
         *self = c64_mul(*self, rhs);
     }
+
+    #[inline(always)]
+    fn add(self, rhs: Self) -> Self {
+        [self[0] + rhs[0], self[1] + rhs[1]]
+    }
+
+    #[inline(always)]
+    fn mul(self, rhs: Self) -> Self {
+        c64_mul(self, rhs)
+    }
+
+    #[inline(always)]
+    fn mul_add(self, a: Self, b: Self) -> Self {
+        self.add(c64_mul(a, b))
+    }
+
 }
 
 #[cfg(feature = "cgemm")]

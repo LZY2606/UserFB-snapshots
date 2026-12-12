@@ -12,7 +12,8 @@ use core::cmp::min;
 use core::mem::size_of;
 use core::slice;
 
-use crate::aligned_alloc::Alloc;
+use crate::direct;
+use crate::scratch;
 
 use crate::ptr::Ptr;
 use crate::util::range_chunk;
@@ -57,6 +58,10 @@ pub unsafe fn sgemm(
     beta: f32,
     c: *mut f32, rsc: isize, csc: isize)
 {
+    if use_direct_path(m, k, n, rsa, csa, rsb, csb, rsc, csc) {
+        return direct::sgemm_direct(m, k, n, alpha,
+            a, rsa, csa, b, rsb, csb, beta, c, rsc, csc);
+    }
     sgemm_kernel::detect(GemmParameters { m, k, n,
                 alpha,
                 a, rsa, csa,
@@ -89,6 +94,10 @@ pub unsafe fn dgemm(
     beta: f64,
     c: *mut f64, rsc: isize, csc: isize)
 {
+    if use_direct_path(m, k, n, rsa, csa, rsb, csb, rsc, csc) {
+        return direct::dgemm_direct(m, k, n, alpha,
+            a, rsa, csa, b, rsb, csb, beta, c, rsc, csc);
+    }
     dgemm_kernel::detect(GemmParameters { m, k, n,
                 alpha,
                 a, rsa, csa,
@@ -180,6 +189,17 @@ pub unsafe fn zgemm(
                 b, rsb, csb,
                 beta,
                 c, rsc, csc})
+}
+
+/// Should this call use the direct (unpacked) narrow-shape path?
+#[inline]
+fn use_direct_path(
+    m: usize, k: usize, n: usize,
+    rsa: isize, csa: isize, rsb: isize, csb: isize,
+    rsc: isize, csc: isize,
+) -> bool {
+    m != 0 && k != 0 && n != 0
+        && direct::use_direct(m, k, n, rsa, csa, rsb, csb, rsc, csc)
 }
 
 struct GemmParameters<T> {
@@ -291,7 +311,11 @@ unsafe fn gemm_loop<K>(
     let thread_config = LoopThreadConfig::new::<K>(m, k, n, nthreads);
     let nap = thread_config.num_pack_a();
 
-    let (mut packing_buffer, ap_size, bp_size) = make_packing_buffer::<K>(m, k, n, nap);
+    let (ap_size, bp_size) = make_packing_buffer::<K>(m, k, n, nap);
+    // The packing buffers are scratch space; reuse a per-thread buffer
+    // instead of allocating on every call.
+    let mut packing_buffer =
+        scratch::scratch_buf::<K::Elem>(ap_size * nap + bp_size, K::ALIGNMENT);
     let app = Ptr(packing_buffer.ptr_mut());
     let bpp = app.add(ap_size * nap);
 
@@ -451,7 +475,8 @@ unsafe fn gemm_packed<K>(nc: usize, kc: usize, mc: usize,
         });
 }
 
-/// Allocate a vector of uninitialized data to be used for both packing buffers.
+
+/// Size up the packing buffers, in elements.
 ///
 /// + A~ needs be KC x MC
 /// + B~ needs be KC x NC
@@ -460,9 +485,9 @@ unsafe fn gemm_packed<K>(nc: usize, kc: usize, mc: usize,
 ///
 /// na: Number of buffers to alloc for A
 ///
-/// Return packing buffer and size of A~ (The offset to B~ is A~ size times `na`), size of B~.
+/// Return size of A~ (The offset to B~ is A~ size times `na`), size of B~.
 unsafe fn make_packing_buffer<K>(m: usize, k: usize, n: usize, na: usize)
-    -> (Alloc<K::Elem>, usize, usize)
+    -> (usize, usize)
     where K: GemmKernel,
 {
     // max alignment requirement is a multiple of min(MR, NR) * sizeof<Elem>
@@ -476,14 +501,11 @@ unsafe fn make_packing_buffer<K>(m: usize, k: usize, n: usize, na: usize)
     debug_assert!(na <= 128);
     let apack_size = k * round_up_to(m, K::MR);
     let bpack_size = k * round_up_to(n, K::NR);
-    let nelem = apack_size * na + bpack_size;
 
-    dprint!("packed nelem={}, apack={}, bpack={},
-             m={} k={} n={}, na={}",
-             nelem, apack_size, bpack_size,
-             m,k,n, na);
+    dprint!("packed apack={}, bpack={}, m={} k={} n={}, na={}",
+             apack_size, bpack_size, m,k,n, na);
 
-    (Alloc::new(nelem, K::ALIGNMENT), apack_size, bpack_size)
+    (apack_size, bpack_size)
 }
 
 /// offset the ptr forwards to align to a specific byte count
