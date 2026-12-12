@@ -1,0 +1,2680 @@
+banana
+apple
+elderberry
+date
+date
+cherry
+banana
+banana
+grape
+apple
+apple
+banana
+date
+date
+apple
+date
+grape
+date
+kiwi
+elderberry
+apple
+cherry
+grape
+fig
+elderberry
+cherry
+date
+fig
+banana
+banana
+grape
+banana
+fig
+fig
+elderberry
+apple
+kiwi
+banana
+grape
+banana
+elderberry
+fig
+date
+banana
+apple
+date
+elderberry
+banana
+date
+banana
+grape
+elderberry
+kiwi
+fig
+cherry
+fig
+fig
+date
+elderberry
+banana
+cherry
+date
+cherry
+kiwi
+grape
+elderberry
+date
+fig
+apple
+date
+apple
+fig
+grape
+elderberry
+banana
+date
+fig
+date
+kiwi
+grape
+kiwi
+cherry
+elderberry
+cherry
+date
+elderberry
+grape
+grape
+fig
+date
+cherry
+kiwi
+banana
+apple
+banana
+cherry
+cherry
+grape
+grape grape kiwi elderberry apple
+elderberry  fig  banana  elderberry  grape  cherry  kiwi  apple  elderberry  cherry  banana  elderberry  date  cherry  fig  cherry  apple  fig  kiwi  apple  banana  fig  elderberry  date  apple  date  banana  banana  kiwi  banana  cherry  cherry  kiwi  cherry  elderberry  grape  date  date  elderberry  grape  fig  kiwi  kiwi  banana
+banana 	 fig 	 apple 	 date 	 date 	 apple 	 banana 	 apple 	 date 	 banana 	 apple 	 fig 	 banana 	 date 	 elderberry
+cherry kiwi date kiwi grape date banana banana grape fig grape grape kiwi apple
+grape  fig  banana  date
+kiwi  cherry  grape  cherry  elderberry  kiwi  date  banana  kiwi  banana  apple  apple  banana
+grape 	 kiwi 	 kiwi 	 date 	 grape 	 apple 	 cherry 	 grape 	 apple 	 grape 	 elderberry
+grape 	 kiwi 	 cherry 	 date 	 elderberry 	 date 	 apple 	 apple 	 fig 	 apple 	 apple 	 kiwi 	 cherry 	 apple 	 banana 	 cherry 	 banana 	 banana 	 date
+date  apple  banana  grape  fig  elderberry  date  fig
+grape	cherry	elderberry	kiwi	fig	banana	apple	kiwi	banana	banana	date	elderberry	cherry	fig	banana	date	fig
+kiwi	elderberry	apple	elderberry	banana	cherry	elderberry	banana	banana	cherry	elderberry
+date  fig  date  elderberry  kiwi  elderberry  apple  banana  grape  elderberry  apple  apple  fig  cherry  elderberry  cherry  kiwi  grape  apple  banana  banana  cherry  apple  fig  cherry  grape  cherry  apple  elderberry  fig  apple  fig  date  date  banana  fig  grape  cherry  date
+cherry	grape	apple	cherry	fig	grape	date	elderberry	cherry	banana	grape	apple	kiwi	date	date	kiwi	fig	elderberry	date	date	apple	date	grape	fig	elderberry	banana	elderberry	fig	grape	fig	apple	banana	elderberry	cherry	elderberry	apple	banana	grape	fig	fig	grape	banana	grape	date	elderberry	apple	grape	apple	date	fig	grape	banana
+fig
+banana
+elderberry
+elderberry
+grape
+fig
+grape
+elderberry
+cherry
+date
+grape
+grape
+cherry
+elderberry
+grape
+apple
+elderberry
+elderberry
+date
+grape
+fig
+kiwi
+kiwi
+kiwi
+date
+kiwi
+cherry
+banana
+elderberry
+fig
+banana
+date
+elderberry
+date
+date
+cherry
+apple
+apple
+date
+kiwi
+banana  kiwi  grape  date  grape  kiwi  grape  date  cherry  apple  banana  grape  date  cherry  kiwi  apple  date  banana  kiwi  cherry  kiwi  fig  kiwi  grape  kiwi  cherry  kiwi  kiwi  elderberry  date  elderberry  kiwi  date  elderberry  kiwi  banana  elderberry  date  elderberry  fig  fig  banana  cherry  cherry  date  grape  cherry  date  banana  grape  grape  fig  kiwi  grape  apple
+grape grape apple grape kiwi apple fig elderberry grape grape date kiwi date elderberry grape kiwi apple grape fig grape cherry kiwi cherry apple grape apple banana grape cherry kiwi cherry apple elderberry grape fig date kiwi fig fig grape elderberry grape elderberry banana kiwi apple apple fig date banana apple apple date date
+cherry
+date
+cherry
+kiwi
+banana
+date
+kiwi
+elderberry
+fig
+cherry
+banana
+cherry
+elderberry
+banana
+apple
+elderberry
+grape
+grape
+date
+banana
+date
+banana
+elderberry
+banana
+apple
+fig
+grape
+fig
+banana
+fig
+apple
+grape
+kiwi
+banana
+grape
+fig
+kiwi
+cherry
+grape
+cherry
+elderberry
+kiwi
+kiwi
+grape
+elderberry
+fig
+date
+banana
+elderberry
+kiwi
+date
+kiwi
+grape
+fig
+apple
+kiwi
+fig
+cherry
+kiwi
+date
+fig
+elderberry
+fig
+elderberry
+elderberry
+apple
+date
+banana
+date
+grape
+kiwi
+date
+kiwi
+kiwi
+kiwi
+apple
+banana
+elderberry
+date
+grape
+date
+elderberry
+kiwi	fig	grape	fig	fig	kiwi	elderberry	elderberry	elderberry	date	banana	date	fig	banana	cherry	date	date	kiwi	elderberry	elderberry	banana	date	elderberry	date
+elderberry 	 apple 	 cherry 	 elderberry 	 apple 	 apple 	 elderberry 	 cherry 	 kiwi 	 banana 	 apple 	 elderberry
+kiwi fig cherry apple elderberry kiwi banana banana grape kiwi banana apple cherry cherry elderberry banana date banana grape date grape kiwi kiwi elderberry grape elderberry apple banana date date elderberry
+date	cherry	banana	cherry	apple	grape	kiwi	kiwi	elderberry	apple	date
+elderberry 	 kiwi 	 banana 	 date 	 elderberry 	 date 	 grape 	 banana 	 date 	 cherry 	 elderberry 	 cherry 	 banana 	 apple 	 cherry 	 elderberry 	 elderberry 	 kiwi 	 banana 	 kiwi 	 elderberry 	 grape 	 elderberry 	 kiwi 	 kiwi 	 banana 	 apple 	 grape 	 fig 	 elderberry 	 apple 	 banana 	 date 	 apple 	 elderberry 	 apple 	 cherry 	 kiwi 	 kiwi 	 elderberry 	 cherry 	 grape 	 kiwi 	 banana 	 kiwi 	 fig
+fig
+banana
+cherry
+fig
+grape
+kiwi
+elderberry
+grape
+apple
+kiwi
+banana
+fig
+elderberry
+fig
+banana
+grape
+apple
+kiwi
+grape
+apple
+date
+fig
+kiwi 	 kiwi 	 apple 	 date 	 elderberry 	 cherry 	 elderberry 	 kiwi 	 kiwi 	 banana 	 apple 	 date 	 cherry 	 elderberry 	 apple 	 grape 	 banana 	 date 	 banana 	 kiwi 	 banana 	 cherry 	 kiwi 	 elderberry 	 elderberry 	 grape 	 kiwi 	 kiwi 	 date 	 kiwi 	 cherry 	 grape 	 date 	 cherry 	 banana 	 elderberry 	 grape 	 fig 	 elderberry 	 apple 	 elderberry 	 elderberry 	 kiwi 	 cherry 	 kiwi 	 kiwi 	 fig 	 fig 	 grape
+fig date date grape date grape apple fig kiwi grape grape cherry kiwi apple cherry fig banana kiwi banana kiwi apple cherry grape cherry banana kiwi elderberry fig grape banana fig grape fig kiwi apple banana date elderberry date banana grape banana banana kiwi cherry elderberry apple apple fig apple elderberry fig fig grape cherry date grape cherry cherry cherry
+grape  date  kiwi  cherry  date  kiwi  elderberry  kiwi  elderberry  apple  kiwi  elderberry  cherry  banana  kiwi  fig  elderberry  grape  elderberry  kiwi  elderberry  date  grape  kiwi  banana  date  grape  fig  elderberry  elderberry  apple  grape  elderberry  apple  apple  kiwi  elderberry  date  fig  date
+elderberry cherry banana apple elderberry kiwi apple fig cherry banana elderberry fig grape cherry date cherry fig elderberry cherry elderberry kiwi elderberry fig banana kiwi banana cherry date grape fig banana grape apple elderberry banana kiwi fig elderberry grape fig
+date 	 kiwi 	 apple 	 fig 	 date 	 banana 	 kiwi 	 elderberry 	 grape 	 banana 	 cherry 	 apple 	 apple 	 elderberry 	 kiwi 	 banana 	 banana 	 date 	 cherry 	 grape 	 kiwi 	 fig 	 grape 	 cherry 	 grape 	 banana 	 kiwi 	 grape 	 elderberry 	 apple 	 fig 	 date 	 kiwi 	 kiwi 	 date 	 fig 	 banana 	 fig 	 fig 	 apple 	 grape 	 elderberry 	 date 	 banana
+date
+apple
+apple
+fig
+date
+cherry
+banana  date  date  date  fig  cherry  apple  elderberry  cherry  cherry  elderberry  cherry  banana  apple
+fig
+fig apple cherry elderberry apple cherry grape banana banana kiwi kiwi fig banana kiwi date apple elderberry kiwi apple apple kiwi grape grape banana kiwi kiwi banana banana fig cherry banana cherry elderberry fig grape elderberry kiwi grape
+banana  date  grape  kiwi  date  grape  fig  kiwi  grape  grape  banana  fig  grape  fig  elderberry  fig  cherry  kiwi  banana  banana  banana  banana  grape  banana  fig  cherry  apple  fig  banana  grape  fig  grape  apple  elderberry  elderberry  fig  banana  date  cherry  kiwi  date  banana  fig  fig  banana  elderberry  date  grape  apple  elderberry  apple
+elderberry	fig	fig	apple	cherry	cherry	grape	banana	cherry	apple	banana	date	grape	grape	kiwi	fig	cherry	fig
+fig banana apple cherry cherry apple banana elderberry kiwi grape kiwi kiwi grape elderberry date banana fig grape banana elderberry kiwi elderberry apple date grape apple apple date elderberry date cherry elderberry elderberry fig banana apple kiwi grape cherry cherry grape date fig banana grape apple grape
+banana	fig	grape	grape	grape	elderberry	banana	grape	apple	fig	cherry	kiwi	fig	banana	grape	banana	date	grape	grape	banana	grape	elderberry	fig	date	fig	cherry	banana	banana	date	fig
+cherry
+date
+banana
+cherry
+elderberry
+date
+cherry
+cherry
+banana
+cherry
+kiwi
+kiwi
+kiwi
+fig
+fig
+cherry
+kiwi
+banana
+kiwi
+kiwi
+elderberry
+elderberry
+apple
+fig
+banana
+elderberry
+kiwi
+kiwi
+apple
+apple
+fig
+elderberry
+banana
+banana
+grape
+kiwi
+apple
+kiwi
+date
+fig
+kiwi
+cherry
+apple
+kiwi
+banana
+fig
+banana
+cherry 	 apple 	 date 	 kiwi 	 kiwi 	 cherry 	 fig 	 fig 	 elderberry 	 grape 	 grape 	 fig 	 apple 	 fig 	 banana 	 fig 	 banana 	 grape 	 elderberry 	 elderberry 	 cherry 	 fig 	 banana 	 cherry 	 fig 	 elderberry 	 grape 	 cherry 	 banana 	 elderberry 	 grape 	 fig 	 cherry 	 banana 	 grape 	 fig 	 apple 	 fig 	 elderberry 	 cherry 	 date 	 fig
+date
+cherry
+cherry
+banana
+elderberry
+banana
+apple
+fig
+cherry
+grape
+cherry
+cherry
+cherry
+cherry kiwi apple grape fig date kiwi elderberry kiwi date date elderberry kiwi date fig kiwi kiwi elderberry grape grape cherry date cherry elderberry apple kiwi fig banana banana elderberry banana cherry elderberry kiwi cherry grape banana date kiwi fig apple grape apple grape fig date grape banana fig date apple fig
+fig
+cherry
+cherry
+apple
+elderberry
+kiwi
+cherry
+kiwi
+kiwi
+apple
+banana
+apple
+elderberry
+date
+cherry
+grape
+banana
+elderberry
+date
+elderberry
+banana
+apple
+date
+grape
+kiwi
+banana
+banana
+kiwi
+apple
+date
+cherry
+elderberry
+grape
+apple
+fig
+date
+grape
+cherry
+banana
+fig
+banana
+apple
+grape
+kiwi
+apple
+grape
+fig
+elderberry
+apple
+fig
+banana
+fig
+date
+banana
+fig	cherry	apple	fig	fig	cherry	kiwi	kiwi	cherry	cherry	banana	kiwi	apple	elderberry	date	apple	date	apple	fig	elderberry	grape	kiwi	elderberry	apple	date	elderberry	fig	apple	fig	elderberry	banana	fig	grape	grape	kiwi	grape	fig	cherry	kiwi	kiwi	fig	elderberry	banana	grape	banana	grape	cherry	elderberry
+banana 	 fig 	 elderberry 	 elderberry 	 kiwi 	 grape 	 cherry
+kiwi	apple	fig	grape	elderberry	apple	banana	grape	fig	cherry	apple	cherry	kiwi	apple	cherry	banana	date	fig	fig	grape	apple	cherry	kiwi
+kiwi 	 banana 	 cherry 	 fig 	 grape 	 fig 	 elderberry 	 date 	 banana 	 apple 	 cherry 	 kiwi 	 grape 	 banana 	 elderberry 	 elderberry 	 kiwi 	 date 	 elderberry 	 kiwi 	 date 	 banana 	 cherry 	 banana
+kiwi  banana  fig  fig  banana  elderberry  elderberry  cherry  cherry  fig  date  banana
+cherry
+date
+kiwi
+apple
+fig
+fig
+kiwi
+cherry
+banana
+banana
+elderberry
+grape
+kiwi
+grape
+grape
+banana
+cherry
+fig
+banana
+kiwi
+kiwi
+fig
+cherry
+cherry
+cherry
+grape
+apple
+banana
+cherry
+elderberry
+cherry
+cherry
+fig
+date
+fig
+elderberry
+banana
+elderberry
+date
+elderberry
+cherry
+elderberry
+banana
+cherry
+cherry
+cherry
+fig
+apple
+apple
+banana
+apple
+date 	 grape 	 apple 	 kiwi 	 elderberry 	 elderberry 	 kiwi 	 date 	 grape 	 elderberry 	 kiwi 	 banana 	 apple 	 cherry 	 kiwi 	 grape 	 kiwi
+fig 	 cherry 	 fig 	 fig 	 fig 	 grape 	 cherry 	 fig 	 banana 	 fig 	 date 	 kiwi 	 banana 	 elderberry
+cherry 	 banana 	 apple 	 elderberry 	 grape 	 grape 	 date 	 cherry 	 fig 	 fig 	 date 	 cherry 	 kiwi 	 kiwi 	 kiwi 	 elderberry
+banana
+grape
+date 	 date 	 fig 	 apple 	 apple 	 elderberry 	 kiwi 	 kiwi 	 elderberry 	 apple 	 banana 	 grape 	 cherry 	 elderberry 	 fig 	 grape 	 fig 	 apple 	 grape 	 apple 	 date 	 fig 	 elderberry 	 banana 	 grape 	 kiwi 	 elderberry 	 banana 	 cherry 	 banana
+fig	fig	cherry	date	grape	apple	apple	apple	cherry	fig	kiwi	kiwi	cherry	cherry	fig	fig	cherry	grape	elderberry	fig	kiwi	elderberry	kiwi	apple
+banana  grape  elderberry  apple  kiwi  elderberry  date  apple  kiwi  cherry  grape  cherry  date  apple  banana  date  apple  kiwi  fig  grape  cherry  grape
+kiwi	apple	cherry	date	fig	kiwi	grape	fig	cherry	kiwi	fig	fig	elderberry	kiwi	date	date	elderberry	elderberry	date	elderberry	elderberry	date	kiwi	fig	kiwi	fig	elderberry
+grape	grape	fig	cherry	elderberry	apple	elderberry	banana
+kiwi elderberry kiwi date date elderberry elderberry cherry banana date date apple date date apple banana grape fig kiwi banana cherry apple cherry grape kiwi kiwi date elderberry fig elderberry apple banana date apple cherry grape cherry apple grape kiwi cherry elderberry apple apple elderberry banana fig elderberry kiwi kiwi cherry kiwi elderberry date banana fig cherry kiwi elderberry cherry
+fig
+elderberry
+date
+cherry
+grape
+grape
+fig
+banana
+grape
+banana
+cherry
+cherry
+kiwi
+fig
+date
+apple
+elderberry
+grape
+date
+kiwi
+elderberry
+fig
+elderberry
+apple
+elderberry
+fig
+date
+apple
+banana
+kiwi
+elderberry
+cherry
+grape
+elderberry
+banana
+elderberry
+fig
+date
+date
+cherry
+kiwi
+cherry
+kiwi
+fig
+grape
+kiwi
+date
+date
+banana kiwi fig banana banana apple date cherry cherry fig kiwi banana date kiwi banana kiwi apple kiwi cherry grape kiwi apple kiwi elderberry apple grape elderberry apple date banana apple grape fig banana apple banana kiwi apple elderberry grape cherry cherry grape fig grape kiwi grape grape banana cherry fig banana cherry grape cherry date
+apple
+elderberry
+kiwi
+grape
+grape
+date
+date
+kiwi
+fig
+cherry
+elderberry
+date
+banana
+apple
+grape
+apple
+date
+date
+banana
+banana
+apple
+kiwi
+apple
+date
+apple
+grape
+kiwi
+date
+date
+apple
+cherry
+elderberry
+date
+fig
+fig
+date
+elderberry
+cherry
+date
+grape
+elderberry
+elderberry
+apple
+cherry
+grape
+kiwi
+apple
+fig
+grape
+grape grape cherry elderberry grape cherry kiwi date date elderberry cherry kiwi apple grape grape cherry grape date elderberry date fig
+kiwi  fig  banana  date  apple  elderberry  grape  apple  banana  date  date  kiwi  date  fig  elderberry  apple  date  date  banana  kiwi  date  date  grape  date  fig  elderberry  grape  kiwi  fig  elderberry  elderberry  fig  kiwi  kiwi  banana  kiwi  fig  date  fig  fig  grape  apple  date  cherry  apple  elderberry  grape  elderberry  cherry  date  fig  date  grape  date  kiwi  fig  elderberry  kiwi  kiwi  kiwi
+fig	cherry	cherry	kiwi	cherry	apple	apple	banana	apple	apple	grape	cherry	date	banana	cherry	apple	date	kiwi	fig	apple	kiwi	kiwi	apple	apple	grape	apple	apple	elderberry	elderberry	apple	grape	cherry	banana	banana	cherry	date	date	elderberry	fig	elderberry	grape	banana	fig	grape	kiwi	date	date
+banana apple banana grape grape grape kiwi apple apple cherry banana kiwi grape fig banana apple date date kiwi elderberry apple banana elderberry apple cherry fig apple date cherry grape banana elderberry cherry date grape fig grape cherry banana fig apple banana grape date
+grape	fig	apple	elderberry	kiwi	kiwi	date	fig	grape	grape	cherry	grape	banana	elderberry	date	banana	banana	elderberry	cherry	grape	cherry	grape
+banana 	 banana 	 apple 	 elderberry 	 kiwi 	 fig 	 elderberry 	 banana 	 cherry 	 banana 	 cherry 	 grape 	 kiwi 	 grape 	 banana 	 apple 	 banana 	 fig 	 banana 	 fig 	 grape 	 apple 	 elderberry 	 grape
+banana	date	cherry	grape	cherry	cherry	elderberry	elderberry	elderberry	kiwi	cherry	banana	cherry	grape	elderberry	grape	elderberry	kiwi	banana	fig	elderberry	date	kiwi	date	kiwi	banana	cherry	elderberry	apple	grape	fig	grape	fig	kiwi	fig	grape	cherry	elderberry	fig	date	kiwi	fig	cherry	grape	fig	elderberry	kiwi	date	fig	grape
+grape fig banana date cherry apple kiwi date kiwi elderberry banana grape kiwi cherry elderberry date elderberry cherry grape grape banana kiwi kiwi grape grape apple fig banana banana date fig cherry apple grape fig grape banana apple banana elderberry date date kiwi fig grape kiwi cherry fig apple kiwi banana elderberry grape
+cherry 	 fig 	 elderberry 	 fig 	 kiwi 	 date 	 kiwi 	 fig
+kiwi kiwi fig banana elderberry apple banana
+fig
+banana
+cherry
+date
+cherry
+cherry
+fig
+grape
+kiwi
+date
+grape
+cherry
+cherry
+grape
+grape
+apple
+date
+kiwi
+grape
+grape
+apple
+date
+date
+elderberry
+banana
+banana
+cherry
+fig
+fig
+date
+kiwi
+banana
+elderberry
+kiwi
+fig
+grape
+grape
+banana
+fig
+fig
+kiwi
+cherry
+elderberry
+banana
+cherry
+fig
+banana
+date
+elderberry
+banana
+cherry
+fig
+cherry
+grape
+grape
+grape  grape  cherry  kiwi  cherry  cherry  kiwi  elderberry  cherry
+kiwi  apple  fig  apple  kiwi  cherry  date  grape  kiwi  grape  kiwi  grape  kiwi  kiwi  cherry  banana  apple  date  elderberry  apple  elderberry
+elderberry	cherry	kiwi	kiwi	banana	banana	elderberry	fig	apple	kiwi	date	grape	banana	date	elderberry	apple	kiwi	elderberry	fig	banana	kiwi	banana	date	date	fig	grape	cherry	cherry	date	date	apple	fig	elderberry	cherry	fig
+elderberry banana cherry grape apple elderberry cherry cherry date cherry fig date grape kiwi cherry elderberry grape grape kiwi
+banana	grape	elderberry	fig	kiwi	kiwi	fig	apple	banana	kiwi	fig	banana	grape	date	grape	date	kiwi	elderberry	fig	elderberry	fig	cherry	kiwi	fig	apple	apple	banana	kiwi	apple	banana	cherry	kiwi	kiwi	apple	grape	date	cherry	elderberry	cherry	elderberry	banana
+banana fig cherry apple grape elderberry date grape banana banana apple date kiwi banana cherry date kiwi
+fig
+grape	cherry	kiwi	banana	date	grape	banana	banana	banana	fig	fig	elderberry	cherry	grape	cherry	cherry	banana	apple	cherry	kiwi	fig	date	cherry	grape	kiwi	date	banana	banana	cherry	banana	grape	fig	grape	fig	cherry	date	elderberry	banana	date	elderberry	apple	elderberry	date	date	grape	elderberry	apple	date	kiwi	grape	banana	date	kiwi	banana	apple	fig
+grape	grape	fig	cherry	kiwi	banana	apple	banana	apple
+apple  apple  grape  elderberry  grape  grape  grape  banana  cherry  elderberry  banana  elderberry  banana  date
+fig 	 grape 	 banana 	 elderberry 	 grape 	 date 	 apple 	 date 	 banana 	 grape 	 banana 	 kiwi 	 apple 	 elderberry 	 cherry 	 banana 	 apple 	 cherry 	 apple 	 cherry 	 kiwi 	 fig 	 elderberry 	 cherry 	 fig 	 cherry 	 elderberry 	 banana 	 apple 	 fig 	 grape 	 elderberry 	 banana 	 elderberry 	 banana
+fig apple kiwi cherry fig cherry elderberry banana banana date apple apple apple date apple kiwi fig grape cherry cherry apple grape date fig date grape fig elderberry banana fig
+apple	cherry	date	apple	grape	banana	kiwi	elderberry	elderberry	fig	banana	kiwi	apple	fig	date	elderberry	elderberry	date	kiwi	fig	kiwi	date	date	cherry	apple	grape	apple	date	fig	apple	fig	apple	grape
+date date grape kiwi apple cherry elderberry
+date 	 grape 	 fig
+banana
+banana
+cherry
+grape
+banana
+apple
+grape
+cherry
+date
+elderberry
+elderberry
+fig
+grape
+fig
+fig
+kiwi
+elderberry
+date
+banana
+date
+cherry
+banana
+cherry
+banana
+cherry
+kiwi
+kiwi
+fig
+grape
+banana
+fig
+date
+kiwi
+elderberry
+kiwi
+elderberry
+banana
+banana
+cherry
+elderberry
+apple
+date
+fig
+cherry
+banana
+date
+fig
+grape
+elderberry 	 elderberry 	 cherry 	 apple
+kiwi  date  banana  kiwi  banana  cherry  banana  apple  apple  date  cherry  date  grape  fig  banana  elderberry  banana  apple  banana  date  kiwi  cherry  banana  fig  banana  apple  kiwi  apple  cherry  grape  grape  kiwi  apple  grape  grape  cherry  fig  date  cherry  elderberry  elderberry  kiwi  cherry  apple  date  elderberry  kiwi  grape  kiwi  apple  banana  elderberry  grape  cherry  grape
+date apple grape fig kiwi kiwi fig fig grape elderberry cherry apple fig date apple elderberry apple kiwi fig date cherry banana date date elderberry apple date grape fig cherry cherry date fig fig apple fig cherry date kiwi elderberry cherry kiwi
+apple	date	date	apple	kiwi	apple
+date cherry fig cherry fig apple apple cherry cherry banana fig banana fig grape banana fig elderberry fig cherry cherry grape kiwi fig cherry fig date cherry grape elderberry elderberry cherry cherry apple grape apple cherry fig date banana kiwi cherry fig banana date fig fig cherry banana fig kiwi apple elderberry date date banana fig elderberry banana apple
+kiwi grape cherry grape kiwi grape fig grape banana kiwi date cherry kiwi banana apple elderberry apple fig elderberry banana banana fig cherry grape cherry
+banana fig kiwi apple grape cherry grape cherry apple banana fig date date grape elderberry elderberry elderberry date banana apple grape kiwi cherry apple fig apple grape banana elderberry kiwi date banana apple date cherry elderberry
+banana
+elderberry
+grape
+kiwi
+kiwi
+elderberry
+banana
+grape
+cherry
+fig
+grape
+fig
+cherry
+kiwi
+apple
+elderberry
+kiwi
+kiwi
+elderberry
+date
+elderberry
+apple
+cherry
+banana
+banana
+fig
+grape
+date
+apple
+grape
+grape
+kiwi 	 date 	 kiwi 	 elderberry 	 banana 	 grape 	 apple 	 cherry 	 banana 	 kiwi 	 cherry 	 cherry 	 date 	 date 	 cherry 	 apple 	 grape 	 banana 	 grape 	 date 	 cherry 	 elderberry 	 fig 	 banana 	 banana 	 grape 	 grape 	 fig 	 elderberry 	 kiwi 	 apple 	 grape 	 banana 	 grape 	 cherry 	 cherry 	 banana 	 banana 	 banana 	 elderberry 	 fig 	 grape 	 elderberry 	 grape
+kiwi
+apple
+cherry
+elderberry
+grape
+cherry
+grape
+apple
+grape
+fig
+date
+apple
+kiwi
+elderberry
+fig
+apple
+fig
+elderberry
+elderberry
+elderberry
+kiwi
+banana
+date
+cherry
+elderberry
+kiwi
+fig
+elderberry
+grape
+banana
+date
+kiwi
+date
+grape
+kiwi
+fig
+apple
+cherry	banana	elderberry	grape	cherry	apple	cherry	date	date	apple	date	apple	kiwi	apple	fig	date	elderberry	fig	kiwi	grape	banana	apple	date	fig	kiwi	kiwi	cherry	kiwi	fig	fig	cherry	elderberry	banana	elderberry	apple	grape	apple	cherry	date	date	date	date	elderberry	grape	apple	apple	kiwi	cherry	cherry	apple	date
+elderberry elderberry grape grape fig kiwi elderberry date kiwi elderberry grape banana apple fig elderberry elderberry banana kiwi banana fig elderberry fig elderberry elderberry elderberry date cherry date apple grape fig cherry apple kiwi elderberry elderberry grape grape grape
+date  fig  date  kiwi  fig  elderberry  cherry  cherry  elderberry  banana  kiwi  cherry  elderberry  cherry  fig  banana  date  fig  date  elderberry  grape  fig  fig  elderberry  elderberry  kiwi  banana  kiwi  apple  banana  kiwi  date  banana  grape  elderberry  grape  apple  cherry
+fig 	 grape 	 kiwi 	 cherry 	 fig 	 cherry 	 banana 	 kiwi 	 fig 	 cherry 	 fig 	 apple 	 apple
+date
+cherry
+cherry
+kiwi
+banana
+cherry
+grape
+grape
+grape
+grape
+kiwi
+grape
+apple
+apple
+date
+fig
+apple
+fig
+apple	apple	date	date	fig	elderberry	cherry	banana	grape	elderberry	cherry	banana	apple
+kiwi fig grape cherry fig kiwi fig date cherry grape apple date date cherry date apple cherry banana fig
+elderberry apple apple banana apple apple banana grape kiwi grape banana elderberry kiwi cherry date apple elderberry grape banana elderberry cherry grape banana banana elderberry
+banana	kiwi	date	date	elderberry	date	fig	grape	elderberry	cherry	apple	kiwi	date	kiwi	fig	date	apple	apple	banana	banana	kiwi	cherry	banana	banana	banana	elderberry	date	kiwi	elderberry	elderberry	kiwi	apple	banana	cherry	apple	elderberry	fig	fig	grape	banana	banana	apple	apple	cherry	cherry	fig	fig	kiwi	elderberry	banana	fig
+banana  grape  grape  kiwi  elderberry  grape  kiwi  grape  cherry  banana  cherry  apple
+grape  kiwi  kiwi  cherry  grape  fig  apple
+kiwi
+banana
+grape
+kiwi
+apple
+banana
+elderberry
+fig
+apple
+date
+fig
+banana
+grape
+date
+kiwi
+fig
+grape
+cherry
+apple
+apple
+cherry
+kiwi
+kiwi
+cherry
+banana
+kiwi
+fig
+date
+fig
+elderberry
+apple
+grape 	 grape 	 date 	 banana 	 kiwi 	 kiwi 	 kiwi 	 banana 	 kiwi 	 kiwi 	 fig 	 banana 	 kiwi 	 apple 	 banana
+apple  apple  banana  elderberry  date  kiwi  fig  fig  apple  date  kiwi  fig  kiwi  fig  kiwi  banana  banana  date  apple  fig  fig  elderberry  fig  banana  apple  cherry  kiwi
+grape
+banana
+elderberry
+date
+date
+banana
+grape
+date
+kiwi
+date
+fig
+banana
+grape
+apple
+banana
+kiwi
+kiwi
+cherry
+kiwi
+apple
+apple
+grape
+kiwi
+cherry
+cherry
+cherry
+banana
+grape
+fig
+grape
+grape
+date
+elderberry
+grape
+fig
+elderberry
+kiwi
+cherry
+cherry
+grape
+elderberry
+fig
+date
+date
+date
+elderberry
+fig
+cherry
+cherry
+fig
+banana
+fig
+kiwi
+grape  elderberry  grape  apple  banana  apple  grape  cherry  apple  apple  date  elderberry  cherry  elderberry  elderberry  cherry  apple  elderberry  date  apple  fig  kiwi  banana  date  grape  date  elderberry  apple  grape  grape  grape  fig  apple  apple  elderberry  date  kiwi
+fig
+date
+date
+elderberry
+kiwi
+cherry
+banana
+cherry
+cherry
+banana
+grape
+apple
+grape
+elderberry
+elderberry
+cherry
+cherry
+elderberry
+apple
+fig
+kiwi
+cherry
+apple
+cherry
+fig
+apple
+elderberry
+kiwi
+fig
+banana
+fig
+date
+cherry
+banana
+cherry
+grape
+grape
+banana
+fig
+date
+date
+fig
+fig
+fig
+elderberry
+date
+kiwi
+apple
+banana
+fig
+kiwi
+date
+date
+apple
+fig
+grape
+banana
+grape
+elderberry
+elderberry	apple	fig	kiwi	kiwi	apple	elderberry	date	fig	banana	banana	cherry	apple	banana	date	date	grape	banana	date	grape	banana	cherry	apple	kiwi	fig	apple	banana	banana	apple	cherry	elderberry	banana	date	elderberry	grape	grape	kiwi	grape	grape	fig	apple	grape	banana	apple	banana	apple	banana
+banana
+elderberry
+elderberry
+banana
+elderberry
+kiwi
+grape
+grape
+apple
+kiwi
+cherry
+date
+cherry
+grape
+elderberry
+cherry
+elderberry
+fig
+apple
+cherry
+banana
+apple
+apple
+grape
+banana
+elderberry
+date
+fig
+date
+grape
+cherry
+cherry
+cherry
+date
+elderberry
+date
+banana
+cherry
+apple
+kiwi
+banana
+elderberry
+banana
+elderberry
+banana
+date
+kiwi
+fig
+fig
+cherry
+date
+banana
+elderberry
+banana
+date
+fig
+kiwi
+kiwi
+fig
+elderberry
+fig	fig	grape	cherry	apple	fig	date	date	grape	elderberry
+fig
+kiwi
+kiwi
+kiwi
+fig
+elderberry
+kiwi
+banana
+cherry
+elderberry cherry date elderberry banana banana
+apple	grape	date	apple	elderberry	kiwi	cherry	fig	grape	date	elderberry	cherry	kiwi	banana	grape	fig	apple	date	cherry	cherry	kiwi	cherry	cherry	cherry	kiwi	fig	apple	date	kiwi	date	banana	elderberry	fig	date	apple	date	fig	grape	kiwi	kiwi	apple	apple	fig	banana	elderberry	elderberry	cherry	grape	grape	fig	banana	elderberry	grape	date	grape
+fig	kiwi	kiwi	apple	cherry	kiwi	cherry	date	banana	elderberry	date	cherry	cherry	cherry	fig	banana	date	grape	fig	banana	kiwi	kiwi	kiwi	date	cherry	grape	apple	date	apple	cherry	cherry	cherry	apple	cherry	apple	cherry	elderberry	cherry	grape	apple	elderberry	banana	date	kiwi	kiwi	kiwi	cherry	date	grape	cherry	cherry	elderberry	cherry
+kiwi
+banana
+date
+grape
+grape
+cherry
+banana
+apple
+date
+grape
+cherry
+banana
+cherry
+kiwi
+apple
+banana
+banana
+kiwi
+cherry
+apple
+grape
+grape
+fig
+apple
+grape
+date
+kiwi
+grape
+fig
+banana
+grape
+cherry
+elderberry
+kiwi
+date
+banana
+elderberry
+grape
+elderberry
+date
+apple
+apple
+banana
+apple
+grape
+date
+fig
+grape
+fig
+banana
+cherry
+grape
+elderberry
+elderberry
+grape
+fig
+elderberry
+grape
+date
+grape
+kiwi cherry fig kiwi elderberry elderberry fig grape cherry banana date kiwi cherry banana date grape fig apple cherry grape apple banana cherry kiwi grape banana banana elderberry date fig banana apple grape grape elderberry apple cherry kiwi kiwi apple date elderberry date apple date cherry apple fig date apple cherry
+grape  fig  grape  grape  date  apple  banana  banana  elderberry  fig  fig  elderberry  date  date  kiwi  grape  apple  elderberry
+banana  banana  elderberry  fig  banana  elderberry  elderberry  kiwi  grape  kiwi  date  fig  kiwi  kiwi  apple  kiwi  banana  elderberry  banana  grape  date  date  fig  grape  fig  apple  elderberry
+banana  grape  fig  banana  cherry  kiwi  fig  fig  date  elderberry  cherry  date  kiwi  date  date  date  elderberry  date  date
+date	fig	cherry	banana	banana	banana	kiwi	apple	apple	kiwi	fig	fig	kiwi	elderberry	kiwi	cherry	elderberry	grape	date	cherry	apple	grape	kiwi	apple	fig	grape	cherry	kiwi	banana	kiwi	fig	apple	apple	date	grape	banana	fig	fig	elderberry	cherry	elderberry	date	elderberry	kiwi	fig	fig	cherry	kiwi	grape	date	grape	fig	fig	grape
+cherry cherry date banana elderberry date grape grape date cherry cherry kiwi apple cherry grape kiwi cherry fig kiwi elderberry elderberry apple grape banana cherry apple date elderberry kiwi
+fig	elderberry	fig	fig	elderberry	fig	apple	grape	banana	fig	date	cherry	elderberry	fig	fig	kiwi	kiwi	banana	grape	elderberry	kiwi	cherry	cherry	fig	grape	grape	banana	banana	cherry
+fig	fig	elderberry	elderberry	grape	elderberry	kiwi	fig	kiwi	grape	cherry	cherry	apple	cherry	date
+banana	date	cherry	grape	banana	banana	banana	kiwi	apple	apple	grape	banana	banana	elderberry	cherry	banana	grape	elderberry	date	date	elderberry	kiwi	cherry	cherry	cherry	apple	apple	fig	fig	kiwi	kiwi	elderberry	kiwi	cherry	cherry	kiwi	grape	elderberry	fig	kiwi	date	banana	kiwi	elderberry	fig	grape	elderberry	cherry
+apple
+cherry fig elderberry kiwi apple kiwi kiwi elderberry apple grape elderberry date apple fig date grape grape grape date cherry grape grape date elderberry banana grape date elderberry elderberry elderberry grape date banana cherry cherry elderberry banana kiwi kiwi elderberry kiwi date fig apple cherry apple apple cherry banana elderberry elderberry cherry kiwi
+banana cherry apple kiwi date fig grape elderberry kiwi fig kiwi apple fig banana cherry
+grape 	 banana 	 kiwi 	 cherry 	 date 	 elderberry 	 grape 	 apple 	 banana 	 date 	 grape 	 kiwi 	 date 	 apple 	 date 	 kiwi 	 banana 	 date
+elderberry
+fig
+cherry
+apple
+banana
+elderberry
+kiwi
+elderberry
+date
+fig
+apple
+date
+banana
+date
+grape
+fig
+apple
+cherry
+elderberry
+banana
+grape
+date
+apple
+apple
+kiwi
+fig  banana  date  cherry  kiwi  banana  fig  apple  apple  fig
+banana	cherry	kiwi	date	fig	fig	kiwi	date	apple	grape	fig	cherry	elderberry	apple	kiwi	kiwi	elderberry	kiwi	date	cherry	fig	fig	kiwi	elderberry	cherry	banana	cherry	kiwi	elderberry	elderberry	fig	kiwi	apple	grape	cherry	apple	fig	date	fig	banana	grape	date	kiwi	cherry	elderberry
+fig	banana	banana	banana	apple	cherry	cherry	apple	date	banana	kiwi	date	banana	apple	grape	kiwi	elderberry	apple	fig	date	banana	apple	date	kiwi	banana	kiwi	apple
+grape
+fig
+apple
+elderberry
+apple
+banana
+elderberry
+banana
+date
+banana
+banana
+date
+grape
+date
+date
+date
+cherry
+grape
+banana
+fig
+kiwi
+grape
+banana
+cherry
+cherry
+grape
+fig
+cherry
+kiwi
+fig
+fig
+fig
+fig
+grape
+grape
+fig
+date  grape  elderberry  fig  kiwi  kiwi  grape  apple  apple  elderberry  apple  cherry  elderberry  apple  elderberry  date
+fig  apple  elderberry  cherry  banana  apple  kiwi  fig  cherry  cherry  elderberry  fig  date  date  elderberry  elderberry  banana  grape  date  banana  fig  kiwi  cherry  kiwi  banana  elderberry  apple  grape  banana  apple  fig  fig  grape  grape  banana  date  apple  grape  apple  elderberry  apple  fig  cherry  fig  date  cherry  apple  grape  kiwi  banana  date  grape  elderberry  grape  cherry
+banana kiwi apple grape elderberry banana grape grape cherry cherry kiwi date kiwi grape date date date banana elderberry grape fig banana
+grape  grape  fig  fig  date  fig  fig  apple  elderberry  cherry  fig  kiwi  cherry  kiwi  apple  date  date  fig  cherry  banana  banana  apple  date  cherry  elderberry  apple  fig  banana  elderberry  kiwi  kiwi  apple  fig  date  date  date  elderberry  kiwi  cherry  apple  grape  apple  elderberry
+elderberry 	 date 	 elderberry 	 apple
+apple  banana  grape  elderberry  fig  banana  apple  elderberry  grape  date  grape  banana  fig  kiwi  banana  cherry  date  kiwi  apple  apple  date  elderberry  fig  kiwi  grape  cherry  apple  fig  fig  fig  elderberry  date  elderberry  apple  elderberry  grape  apple  elderberry  date  cherry  fig  grape
+grape	date	grape	date	cherry	grape
+fig  kiwi  cherry  date  cherry  date  cherry  elderberry  cherry  grape  cherry  cherry  fig  banana  banana  cherry  fig  cherry  apple  fig  grape  grape  elderberry  kiwi  elderberry  cherry  date  banana  cherry  cherry  apple  elderberry  date  date  date  apple  fig  banana  kiwi  cherry  kiwi  fig  cherry  grape  kiwi  kiwi  cherry  cherry  date  date  apple  grape  apple  elderberry  grape  date  date  date  banana
+kiwi 	 kiwi 	 fig 	 kiwi 	 date 	 grape 	 grape 	 apple 	 grape 	 fig 	 grape 	 apple 	 banana 	 kiwi 	 kiwi 	 apple 	 date 	 grape 	 apple 	 grape 	 apple 	 date 	 elderberry 	 kiwi 	 grape 	 elderberry 	 elderberry 	 kiwi 	 cherry 	 grape 	 elderberry 	 apple 	 cherry 	 kiwi 	 kiwi 	 banana 	 banana 	 cherry 	 cherry 	 grape 	 grape 	 fig 	 kiwi 	 apple 	 cherry 	 kiwi 	 date 	 kiwi 	 banana 	 elderberry 	 fig 	 cherry 	 banana 	 banana 	 banana 	 kiwi 	 fig 	 banana 	 grape 	 cherry
+grape
+apple
+cherry
+fig
+cherry
+cherry
+cherry
+cherry
+apple
+grape
+elderberry
+elderberry
+kiwi
+elderberry
+cherry
+banana
+cherry
+date
+apple
+elderberry
+apple
+kiwi
+kiwi
+kiwi
+apple
+kiwi
+date
+date
+kiwi
+kiwi
+grape
+kiwi
+banana
+apple
+date
+elderberry
+date
+apple
+cherry
+cherry
+apple
+fig
+apple
+cherry
+apple
+elderberry
+fig
+banana
+apple
+banana
+grape
+cherry
+cherry
+elderberry
+cherry
+kiwi
+fig
+apple
+banana
+elderberry
+fig
+fig
+grape
+banana
+grape
+banana
+elderberry
+kiwi
+cherry
+banana
+elderberry
+fig
+grape
+date
+date
+apple
+banana
+banana kiwi elderberry grape fig elderberry fig cherry kiwi kiwi kiwi cherry date elderberry date apple banana apple kiwi banana date grape grape apple fig fig date apple date elderberry elderberry banana elderberry elderberry fig apple banana fig fig grape apple cherry date fig fig kiwi kiwi
+cherry kiwi cherry kiwi fig kiwi grape apple elderberry fig apple date fig fig banana cherry elderberry apple fig grape cherry grape cherry banana elderberry fig apple elderberry grape banana kiwi date fig kiwi elderberry date elderberry cherry banana fig apple date
+apple  kiwi  cherry  date  fig  kiwi  elderberry  fig  cherry  banana  cherry  date  apple  kiwi  grape  banana  apple  elderberry  apple  banana  fig  kiwi  apple  banana  elderberry  apple  elderberry  date  fig
+elderberry
+elderberry
+fig
+kiwi
+banana
+elderberry
+cherry
+cherry
+elderberry
+banana
+apple
+banana
+date
+fig
+elderberry
+cherry
+elderberry
+date
+cherry
+banana
+elderberry
+fig
+kiwi
+apple
+cherry
+apple
+kiwi
+apple
+banana
+grape
+apple
+banana
+grape
+grape
+cherry
+kiwi
+elderberry 	 fig 	 date 	 banana 	 kiwi 	 cherry 	 banana 	 kiwi 	 banana 	 kiwi 	 elderberry 	 kiwi 	 kiwi 	 date 	 date 	 cherry 	 elderberry 	 fig 	 grape 	 cherry 	 fig 	 fig 	 kiwi
+banana kiwi
+kiwi
+kiwi
+cherry
+elderberry
+fig
+cherry
+banana
+grape
+banana
+fig
+banana
+elderberry
+kiwi
+grape
+grape
+date
+date
+cherry
+kiwi
+grape
+banana
+fig
+date
+grape 	 fig 	 date 	 cherry 	 banana 	 kiwi 	 banana 	 kiwi 	 fig 	 banana 	 kiwi 	 cherry 	 elderberry 	 grape 	 banana 	 banana 	 grape 	 fig 	 kiwi 	 apple 	 banana 	 date 	 cherry 	 apple 	 cherry 	 cherry 	 kiwi 	 elderberry
+kiwi  date  date  fig  elderberry  elderberry  grape  fig  banana  apple  grape  cherry  elderberry  apple  fig  apple  apple  fig  banana  elderberry  apple  date  grape  grape  fig  grape  grape  grape  grape  date  cherry  kiwi  cherry  date  grape  fig  grape  cherry  elderberry  cherry
+banana
+kiwi
+grape
+cherry
+banana
+cherry
+grape
+kiwi
+grape
+cherry
+kiwi
+kiwi
+grape
+fig
+date
+cherry
+grape
+apple
+kiwi
+date
+elderberry
+grape
+fig
+apple
+apple
+kiwi
+fig
+banana
+kiwi
+banana
+cherry
+elderberry
+kiwi
+banana
+banana
+date
+kiwi
+banana
+elderberry
+fig
+apple
+kiwi
+kiwi
+kiwi 	 fig 	 grape 	 fig 	 elderberry 	 elderberry 	 cherry 	 apple 	 elderberry 	 elderberry 	 apple 	 kiwi 	 cherry 	 apple 	 elderberry 	 apple 	 elderberry 	 kiwi 	 banana 	 cherry 	 banana 	 elderberry 	 elderberry 	 cherry 	 elderberry 	 elderberry 	 elderberry 	 apple 	 banana 	 cherry 	 cherry 	 kiwi 	 fig 	 cherry 	 elderberry 	 date 	 kiwi 	 cherry 	 apple 	 fig 	 banana 	 cherry 	 cherry 	 kiwi 	 grape 	 grape 	 date 	 kiwi 	 cherry 	 date 	 fig 	 apple 	 elderberry 	 banana 	 apple 	 cherry 	 kiwi 	 grape
+kiwi	date	grape	grape	kiwi	elderberry	cherry	grape	apple	elderberry	kiwi	grape	fig	apple	banana	fig	grape	elderberry	fig	elderberry
+banana	elderberry	grape	kiwi	date	date	fig	cherry	fig	apple	apple	banana	apple	grape	banana	banana	kiwi	fig	date	elderberry	elderberry	date	apple	apple	banana	apple	date	banana	banana	banana	cherry	grape	cherry	banana	cherry	elderberry	elderberry	kiwi	banana	kiwi	elderberry	grape	fig	elderberry	cherry	banana	elderberry	apple	grape	grape	fig	apple
+elderberry	cherry	kiwi	banana	kiwi	date	grape	cherry	kiwi	banana	cherry	grape	date	banana	kiwi	elderberry	banana	apple	banana	banana	elderberry	kiwi	apple	kiwi	cherry	apple	apple	grape	elderberry	cherry	fig	grape	apple	kiwi	kiwi	grape	grape	banana	date	apple	grape	kiwi	banana	fig	fig	elderberry	grape	apple	banana	fig	fig	banana	kiwi
+date
+cherry
+apple
+grape
+date
+elderberry
+grape
+banana
+fig
+kiwi
+banana
+kiwi
+date
+cherry
+apple
+date
+apple
+date
+kiwi
+grape
+banana
+elderberry
+kiwi
+kiwi
+apple
+apple
+fig
+apple
+fig
+apple
+grape
+banana
+date
+kiwi
+cherry
+date
+banana
+apple
+cherry
+kiwi
+apple
+kiwi
+date  cherry  apple
+apple elderberry banana kiwi cherry banana banana banana kiwi date banana date grape fig grape fig banana cherry fig date apple cherry fig banana banana elderberry cherry grape cherry fig cherry kiwi date apple cherry banana grape cherry apple kiwi banana
+cherry
+elderberry grape kiwi cherry date cherry elderberry kiwi grape date cherry apple cherry kiwi banana elderberry fig grape apple date date banana banana fig date kiwi date elderberry apple date banana cherry kiwi kiwi cherry cherry apple apple fig elderberry date grape elderberry fig kiwi apple
+apple 	 cherry 	 cherry 	 apple 	 kiwi 	 banana 	 banana 	 date 	 kiwi 	 fig 	 grape 	 date 	 fig 	 date 	 banana 	 fig 	 date 	 banana 	 date 	 grape 	 date 	 grape 	 date 	 banana 	 kiwi 	 kiwi 	 apple 	 grape 	 cherry 	 date 	 kiwi 	 cherry 	 grape 	 fig 	 cherry 	 kiwi 	 date 	 fig 	 elderberry 	 date 	 fig 	 cherry 	 apple 	 apple 	 elderberry 	 cherry 	 banana 	 kiwi
+cherry
+fig
+date
+elderberry
+cherry
+cherry
+date
+banana
+grape
+kiwi
+date
+kiwi
+kiwi
+elderberry
+apple
+grape
+date
+date
+fig
+grape
+date
+cherry
+apple
+grape
+apple
+apple
+kiwi
+grape grape kiwi
+kiwi	date	banana	apple	grape	date	cherry	fig	elderberry	date	banana	apple	kiwi	elderberry	cherry	kiwi	apple	kiwi	kiwi	cherry	grape	cherry	fig	kiwi	apple	banana	grape	fig	apple
+elderberry	date	banana	fig	apple	fig	apple	banana	grape	fig	kiwi	apple	fig	fig	cherry	banana	date	cherry	fig	date	banana	kiwi	date	date	fig	fig	elderberry	grape
+banana 	 fig 	 fig 	 kiwi
+banana kiwi elderberry kiwi fig banana date kiwi banana banana grape cherry elderberry banana banana cherry elderberry banana cherry kiwi cherry date apple elderberry grape cherry kiwi fig grape kiwi apple elderberry date
+date 	 fig
+fig	fig	kiwi	kiwi	kiwi	elderberry	cherry	elderberry	cherry	elderberry	date	kiwi	fig	elderberry	apple	cherry	fig	elderberry	kiwi	cherry	cherry	elderberry	cherry	cherry	cherry	cherry	date	banana	apple	fig	cherry	kiwi	elderberry	fig	cherry	date	apple	fig
+fig	kiwi	cherry	elderberry	banana	apple	grape	kiwi	cherry	kiwi
+apple fig elderberry kiwi elderberry cherry kiwi fig banana kiwi
+banana elderberry apple grape date kiwi fig banana fig
+date	date	elderberry	date	apple	banana	kiwi	banana	grape	date	kiwi	fig	apple	fig	grape	cherry	grape	fig	grape	fig	apple	elderberry	fig	fig	elderberry	kiwi	banana	date	kiwi	grape	kiwi	elderberry	cherry	grape	grape	cherry	banana	cherry	date
+fig  banana  grape  banana  apple  grape  elderberry  grape  cherry  kiwi  cherry  date  cherry  grape  elderberry  kiwi  apple  elderberry  elderberry  kiwi  kiwi  date  apple  apple  cherry  elderberry  elderberry  kiwi  banana  elderberry  grape
+date
+apple
+banana
+elderberry
+kiwi
+banana
+fig
+kiwi
+grape
+elderberry
+kiwi
+banana
+fig
+apple
+elderberry
+cherry
+apple
+cherry
+fig
+kiwi
+cherry
+fig
+cherry
+apple
+elderberry
+fig
+grape
+fig
+apple
+elderberry
+elderberry
+banana
+cherry
+banana
+cherry
+fig
+fig
+elderberry
+elderberry
+fig
+banana
+fig
+cherry
+apple
+cherry
+fig	kiwi	grape	fig	cherry	banana	date	cherry	date	date	banana	grape	kiwi	banana	banana	cherry	apple	kiwi	fig
+fig
+cherry
+kiwi
+fig
+cherry
+elderberry
+apple
+banana
+date
+cherry
+cherry
+date
+elderberry
+cherry
+date
+cherry
+banana
+grape
+banana
+banana
+apple
+kiwi
+grape
+apple
+date
+banana
+apple
+apple
+kiwi
+banana
+elderberry
+apple
+banana
+elderberry
+apple
+banana
+banana
+date
+date
+cherry
+fig
+apple
+banana
+cherry
+elderberry
+fig
+cherry
+date
+banana
+banana
+apple
+date
+date
+elderberry
+cherry
+apple
+banana
+date
+kiwi
+fig
+cherry
+kiwi
+banana
+cherry
+fig
+grape
+grape
+date
+grape 	 banana 	 fig 	 banana 	 kiwi 	 banana 	 cherry 	 kiwi 	 fig 	 elderberry 	 apple 	 banana 	 fig 	 kiwi 	 banana
+kiwi  elderberry  kiwi  date  grape  elderberry  grape  date  banana  kiwi  fig  cherry  apple  kiwi  banana  grape  kiwi  banana  banana
+grape 	 banana 	 cherry 	 banana 	 fig 	 date 	 fig 	 date 	 grape 	 banana 	 date 	 grape 	 kiwi 	 elderberry 	 elderberry 	 grape 	 fig 	 kiwi 	 grape 	 kiwi 	 elderberry 	 cherry 	 kiwi 	 banana 	 banana 	 elderberry
+date 	 cherry 	 apple 	 banana 	 apple 	 banana 	 kiwi 	 apple 	 cherry 	 grape 	 fig 	 cherry 	 elderberry 	 banana 	 banana 	 kiwi 	 kiwi 	 date 	 elderberry 	 kiwi 	 kiwi 	 elderberry 	 fig 	 apple 	 apple 	 grape 	 banana 	 grape 	 kiwi 	 fig 	 grape 	 kiwi
+apple  cherry  elderberry
+grape	cherry	elderberry	grape	kiwi	banana	kiwi	kiwi	kiwi	cherry	apple	grape	elderberry	kiwi	grape	fig	elderberry	fig	apple	apple	apple	cherry	fig	fig	apple	fig	grape	banana	grape	fig	fig	grape
+date
+date
+date
+elderberry
+banana
+elderberry
+banana
+fig
+cherry
+apple
+apple	kiwi	grape	grape	elderberry	apple	kiwi	apple	fig	grape	grape	fig	banana	kiwi	banana	date	fig	kiwi	fig	cherry	elderberry
+date
+kiwi
+banana
+date
+elderberry
+elderberry
+apple
+elderberry
+grape
+date
+banana
+banana
+fig
+elderberry
+banana
+kiwi
+grape
+date
+fig
+banana
+elderberry
+elderberry
+grape
+fig
+date
+grape
+grape
+elderberry
+kiwi cherry apple cherry kiwi date kiwi elderberry grape apple date fig kiwi cherry date cherry elderberry grape grape fig banana date grape elderberry elderberry cherry elderberry date grape date banana cherry date
+elderberry kiwi kiwi grape grape apple date cherry elderberry cherry apple elderberry elderberry cherry apple kiwi
+banana 	 fig 	 elderberry 	 banana
+fig	banana	grape	cherry	date	banana	banana	elderberry	kiwi	banana	date	banana	fig	fig	grape	date	grape	date	cherry	banana	cherry	date	elderberry	kiwi	grape	elderberry	apple	kiwi	fig	banana	fig	grape	kiwi	date	elderberry	cherry	fig	kiwi	fig	elderberry	apple	apple	apple	date	elderberry	grape	elderberry	fig	banana	date	kiwi	grape	apple	grape	elderberry	elderberry	banana	date
+cherry	kiwi	fig	grape	apple	elderberry	banana	kiwi	kiwi	grape	fig	grape	banana	cherry
+banana  fig  grape  fig  kiwi  apple  apple  cherry  kiwi  cherry  apple  grape  date  elderberry  fig  banana  banana  cherry  date  cherry  grape  fig  kiwi  kiwi  cherry  elderberry  cherry  fig  elderberry  date  banana  grape  fig
+grape  date  apple  apple  date  banana  kiwi  date  elderberry  cherry  apple  grape  grape  elderberry  cherry  banana  fig  cherry  banana  apple  grape  kiwi  kiwi  banana  date  date
+elderberry elderberry kiwi grape cherry grape date date elderberry date grape cherry grape cherry apple elderberry elderberry date kiwi date fig kiwi banana apple kiwi cherry fig grape date grape grape elderberry banana banana apple apple fig date kiwi fig apple apple elderberry grape elderberry grape fig cherry apple cherry elderberry cherry kiwi fig kiwi cherry
+grape cherry elderberry banana fig apple cherry kiwi elderberry fig grape elderberry elderberry elderberry fig grape cherry fig kiwi cherry kiwi
+cherry 	 apple 	 date 	 cherry 	 apple 	 kiwi 	 elderberry 	 cherry 	 kiwi 	 grape 	 banana 	 kiwi 	 apple
+kiwi	kiwi	kiwi	banana	cherry	banana	fig	banana	date	elderberry	cherry	cherry	elderberry	date	apple	cherry	grape	banana	date	kiwi	banana	fig	apple
+banana
+grape
+fig
+banana
+fig
+cherry
+apple
+banana
+kiwi
+kiwi
+kiwi
+elderberry
+apple
+fig
+apple
+kiwi
+fig
+cherry
+date
+apple
+elderberry
+fig
+apple
+banana
+grape
+banana
+grape
+elderberry
+cherry
+date
+grape
+banana
+apple
+date
+cherry
+grape
+grape
+elderberry
+cherry
+banana
+elderberry
+kiwi
+grape
+elderberry
+fig
+banana
+fig
+date
+kiwi
+kiwi
+grape
+kiwi
+elderberry
+grape
+banana
+grape
+fig
+cherry
+grape
+grape
+banana
+apple
+fig
+kiwi
+date
+cherry
+kiwi
+banana
+elderberry
+kiwi
+grape
+banana
+kiwi
+elderberry
+cherry
+cherry
+elderberry
+date
+grape
+elderberry
+apple
+banana
+apple
+banana
+grape
+grape
+banana
+kiwi
+elderberry
+fig
+elderberry
+banana
+banana  kiwi
+cherry 	 grape 	 apple 	 banana 	 grape 	 elderberry 	 fig 	 kiwi 	 kiwi 	 elderberry 	 fig 	 cherry 	 date 	 cherry 	 banana 	 elderberry 	 banana 	 grape 	 apple 	 apple 	 grape 	 banana 	 apple 	 cherry 	 kiwi 	 kiwi 	 grape 	 kiwi 	 elderberry 	 fig 	 grape 	 elderberry 	 banana 	 cherry 	 cherry 	 apple 	 date 	 banana 	 apple 	 date 	 apple 	 date 	 kiwi 	 cherry 	 date 	 grape 	 date 	 banana 	 elderberry 	 kiwi 	 cherry
+apple
+banana
+cherry
+cherry
+kiwi
+kiwi
+kiwi
+apple
+kiwi
+date
+date
+elderberry
+grape
+apple
+fig
+apple
+banana
+grape
+grape
+kiwi
+elderberry
+apple
+kiwi
+grape
+kiwi
+kiwi
+date
+apple
+grape
+fig
+elderberry
+grape
+kiwi
+banana
+kiwi
+fig  kiwi  grape  apple  cherry  elderberry  date  kiwi  fig  kiwi  date  date  fig  kiwi  cherry  elderberry  grape  grape  fig  kiwi  cherry  date  elderberry  banana  kiwi  cherry  cherry  date  cherry  kiwi  banana  grape  kiwi  elderberry  date  date  apple  apple  fig  elderberry  fig  cherry
+apple  banana  fig  grape  banana  date  banana  date  kiwi  elderberry  fig  fig  apple  elderberry  cherry  banana  apple  kiwi  kiwi  banana  banana  banana  apple  banana  cherry  banana  date  fig  cherry  elderberry  kiwi  kiwi  banana  cherry  fig  fig  cherry  banana  date  kiwi  grape  apple  date  kiwi  fig  elderberry  cherry  banana  elderberry  fig  grape  fig  date
+grape
+date
+cherry
+grape
+grape
+grape
+kiwi
+fig
+apple
+kiwi
+cherry
+apple
+banana
+banana
+fig
+fig
+grape
+cherry
+grape
+apple
+grape
+apple
+cherry
+apple
+elderberry
+grape
+grape
+elderberry
+fig
+fig
+apple
+elderberry
+cherry
+grape
+kiwi
+date
+kiwi
+fig
+grape
+date
+elderberry
+banana
+apple
+fig
+grape
+cherry
+elderberry
+date
+banana
+elderberry  fig  cherry  apple  apple  elderberry  date  elderberry  grape  banana  apple  fig  elderberry  fig  banana  apple  banana  kiwi  elderberry  apple  kiwi  fig  date  date  fig  elderberry  elderberry  cherry  grape  date  banana  fig  date  fig  kiwi  banana
+grape	grape	banana	banana	apple	grape	cherry	kiwi	date	kiwi	banana	fig	grape	grape	elderberry	kiwi	grape	kiwi	kiwi	grape	cherry	cherry	cherry	kiwi	kiwi	cherry	banana	date	kiwi	kiwi	apple	cherry	fig	banana	grape	banana	banana	fig	elderberry	apple	cherry	banana	fig	elderberry	fig	elderberry
+apple  cherry  cherry  grape  apple  elderberry  elderberry  date  cherry  kiwi  apple  banana  fig  banana  apple  grape  kiwi  elderberry  kiwi  fig  grape  kiwi  cherry  cherry  kiwi  kiwi  kiwi  cherry  fig  banana  grape  grape
+grape	fig	apple	kiwi	elderberry	banana	cherry	apple	elderberry	banana	banana	date	apple	date	kiwi	apple	banana	cherry	apple	elderberry	date	date	kiwi	banana	fig	grape	apple	kiwi	apple	fig	grape	cherry	grape	apple	fig	grape	elderberry	banana	banana	banana	cherry	elderberry	cherry	cherry	elderberry	banana	cherry	elderberry	grape	cherry	apple	fig	cherry	apple	apple	elderberry	grape	banana
+grape
+fig
+elderberry
+grape
+banana
+apple
+date
+date
+date
+kiwi
+grape  banana  elderberry  apple  fig  kiwi  grape  banana  kiwi  apple  grape  date  apple  elderberry  banana  date  cherry  elderberry  grape  kiwi  banana  date  cherry  fig  cherry  date  grape  kiwi  apple  apple  kiwi  elderberry  cherry  apple  apple  kiwi  elderberry  elderberry  grape  fig  date  elderberry  apple  cherry  banana  elderberry  banana  grape  banana
+elderberry
+grape
+date
+fig
+fig
+elderberry
+kiwi
+elderberry
+date
+fig
+fig
+date
+kiwi
+fig
+apple
+cherry
+apple
+kiwi
+apple
+apple
+cherry
+grape
+kiwi
+grape
+banana
+banana
+apple
+kiwi
+banana
+fig
+grape
+fig
+grape
+cherry
+apple
+banana
+kiwi
+fig
+date
+kiwi
+apple
+date
+apple
+elderberry
+fig
+date
+banana
+elderberry  date  date  kiwi  fig  apple  elderberry  kiwi  date  apple  date  grape  banana  elderberry  kiwi  cherry  date  cherry  banana  cherry  banana  cherry  elderberry  date  elderberry  date  apple  elderberry  kiwi  apple  grape  apple  fig  grape  grape  elderberry  banana  kiwi  kiwi  fig  apple
+elderberry grape kiwi fig
+date	fig	banana	apple	date	grape	banana	date	date	cherry	fig	elderberry	banana	banana	apple	kiwi	grape	apple	fig	elderberry	date	banana	kiwi	date	fig	apple
+date	banana	kiwi	banana	kiwi	banana	banana	apple	apple	grape	fig	banana	cherry	apple	kiwi	apple	elderberry	grape	banana	banana	apple	apple	elderberry	grape	grape	banana	grape	date	apple	kiwi	grape	kiwi	grape	banana
+apple kiwi fig date banana banana apple banana date cherry elderberry fig grape kiwi kiwi cherry date cherry apple apple cherry elderberry grape fig elderberry cherry cherry kiwi elderberry fig elderberry fig apple cherry apple date apple grape fig date date date
+date 	 kiwi 	 kiwi 	 fig 	 fig 	 elderberry 	 grape 	 fig 	 cherry 	 banana 	 kiwi 	 apple 	 kiwi 	 date 	 apple 	 date 	 date 	 kiwi 	 date 	 date 	 kiwi 	 fig
+grape cherry apple fig apple banana fig apple banana cherry elderberry kiwi date fig
+date	date
+date  elderberry  cherry  fig  date  cherry  date  apple  cherry  elderberry  banana  apple
+banana	fig	date	elderberry	kiwi	date	fig	fig	cherry	grape	banana	banana	cherry	cherry	date	date	grape	fig	fig	grape	date	apple	date	elderberry	cherry
+apple
+elderberry
+cherry
+kiwi
+date
+banana
+kiwi
+banana
+cherry
+grape
+fig
+kiwi
+kiwi
+cherry
+fig
+fig
+kiwi	kiwi	kiwi	elderberry	grape	apple	date	date	date	kiwi	date	grape	date	elderberry	grape	grape	cherry	fig	elderberry	banana	cherry	banana	elderberry	kiwi	fig	date	apple	kiwi	fig	grape	kiwi	kiwi	grape	grape	fig	kiwi	fig	elderberry	grape	apple	cherry	kiwi	date	elderberry	banana
+banana 	 elderberry 	 banana 	 elderberry 	 date 	 banana 	 banana 	 banana 	 fig 	 apple 	 date 	 fig 	 date 	 fig 	 elderberry 	 elderberry 	 elderberry 	 date 	 cherry 	 elderberry 	 apple 	 elderberry 	 elderberry 	 fig 	 grape 	 grape 	 apple 	 kiwi 	 cherry 	 grape 	 date 	 date 	 date 	 kiwi 	 date 	 kiwi 	 kiwi 	 fig 	 banana 	 fig 	 date 	 grape 	 grape 	 date 	 kiwi 	 kiwi 	 apple 	 fig 	 cherry 	 cherry 	 elderberry 	 apple 	 kiwi 	 fig 	 fig 	 date 	 grape 	 grape
+elderberry 	 fig 	 apple 	 apple 	 cherry 	 cherry 	 fig 	 grape 	 grape 	 date 	 grape 	 banana 	 grape 	 date 	 kiwi 	 banana 	 fig 	 kiwi 	 elderberry 	 banana 	 cherry 	 banana 	 cherry 	 apple 	 kiwi 	 apple 	 cherry 	 date 	 banana 	 grape 	 elderberry 	 date 	 date 	 elderberry 	 banana 	 kiwi 	 apple 	 fig 	 apple 	 cherry 	 fig 	 grape 	 grape 	 cherry 	 banana 	 cherry 	 grape 	 kiwi 	 banana
+date
+cherry
+date
+elderberry
+grape
+kiwi
+cherry
+elderberry
+date
+kiwi
+elderberry
+date
+apple
+cherry
+kiwi
+banana
+grape
+date
+fig
+kiwi
+kiwi
+kiwi
+apple
+banana
+elderberry
+kiwi
+fig
+elderberry
+grape
+cherry
+grape
+date
+cherry
+grape
+kiwi
+grape
+cherry
+banana
+grape
+apple
+date
+cherry
+elderberry
+elderberry
+banana
+date
+kiwi
+grape
+banana
+fig
+banana
+banana
+fig
+grape
+kiwi
+cherry
+elderberry
+date
+kiwi 	 apple 	 banana
+fig	grape	date	grape	apple	apple	elderberry	banana	cherry	fig	kiwi	kiwi	kiwi	banana	banana	date	kiwi	cherry	kiwi	elderberry	cherry	cherry	apple	banana	cherry
+grape  cherry  banana  apple  elderberry  cherry  kiwi  fig
+apple	date	kiwi	apple	banana	grape	elderberry	kiwi	apple	apple	apple	grape	date	date
+date	date	banana	apple	grape	apple	apple	fig	date	banana	date	banana	cherry	cherry	apple	grape	banana	fig	fig	date	date	grape	grape	banana	date	date	banana	fig	fig	cherry	apple	grape	fig	apple	grape	date	kiwi	date	banana	elderberry	fig	apple	banana	date	grape	elderberry	kiwi	banana	cherry	elderberry	banana	fig	grape	cherry	fig	cherry	fig	kiwi	banana
+kiwi
+grape
+date 	 apple 	 date 	 apple 	 banana 	 elderberry 	 date 	 grape 	 date 	 banana 	 apple 	 cherry 	 fig 	 kiwi 	 elderberry 	 date 	 cherry 	 grape 	 date 	 apple 	 date 	 kiwi 	 fig 	 cherry 	 elderberry 	 fig 	 apple 	 grape 	 elderberry 	 apple 	 date 	 fig 	 fig 	 date 	 date 	 apple 	 date 	 date 	 grape 	 fig 	 cherry
+apple 	 banana 	 kiwi 	 banana 	 date 	 apple 	 cherry 	 date 	 cherry 	 banana 	 cherry 	 date 	 date 	 banana 	 grape 	 kiwi 	 elderberry 	 cherry 	 date 	 date 	 grape 	 cherry 	 date 	 elderberry 	 elderberry 	 kiwi 	 date 	 elderberry 	 kiwi 	 banana 	 fig 	 grape 	 grape 	 cherry 	 kiwi 	 kiwi 	 grape 	 grape 	 cherry 	 kiwi 	 apple
+banana 	 elderberry 	 cherry 	 cherry 	 elderberry 	 grape 	 kiwi 	 elderberry 	 kiwi 	 elderberry 	 grape 	 kiwi 	 banana 	 fig 	 cherry 	 kiwi 	 date 	 cherry 	 date 	 apple 	 apple 	 fig 	 kiwi 	 grape 	 grape 	 grape 	 fig 	 grape
+banana grape apple banana grape cherry date grape elderberry fig kiwi fig apple grape grape date date kiwi apple fig
+cherry  elderberry  kiwi  cherry  elderberry  date  cherry  apple  banana  banana  grape  grape  banana  date  grape  cherry  grape  elderberry  elderberry  grape  elderberry  grape  banana  banana  fig  cherry  elderberry  date  grape  elderberry  apple  cherry  kiwi  apple  banana  banana  grape  grape  elderberry  grape  cherry  cherry  fig  cherry  cherry
+cherry banana kiwi date cherry date apple cherry date elderberry grape kiwi banana cherry banana elderberry banana grape banana elderberry banana fig apple date kiwi kiwi banana apple apple elderberry apple apple
+apple 	 grape 	 elderberry 	 kiwi 	 kiwi 	 fig 	 grape 	 fig 	 fig 	 fig 	 fig 	 date 	 fig 	 grape
+apple	fig	fig	banana	apple	kiwi	grape	cherry	apple	banana	elderberry	date	fig	kiwi	kiwi	grape	date	apple	fig	apple	fig	apple	fig	kiwi	date	kiwi	grape	banana	fig	grape	kiwi	banana	grape	elderberry	date	cherry	apple	cherry	kiwi	banana
+kiwi  cherry  kiwi  banana  kiwi  date  date  date  cherry  banana  banana  grape  apple  cherry  fig  grape  elderberry  date  elderberry  kiwi  banana  cherry  kiwi  banana  fig  date  banana  fig  grape  grape  grape  date  date  elderberry  banana  elderberry  banana  banana  banana  fig  date  banana  fig  cherry  fig  grape  apple  elderberry  apple  date  grape  grape  fig  fig
+date  banana  grape  apple  kiwi  fig  cherry  elderberry  date  kiwi  kiwi  cherry  elderberry  cherry  apple  fig  elderberry  banana  elderberry  kiwi  date  kiwi  elderberry  grape  apple  fig  cherry  date  date  apple  cherry  kiwi  grape  elderberry
+grape 	 fig
+kiwi fig grape grape banana elderberry elderberry date grape banana cherry fig apple elderberry kiwi cherry cherry kiwi kiwi elderberry cherry date date date apple fig banana cherry grape grape cherry apple banana fig kiwi cherry apple banana fig grape cherry grape date apple
+grape 	 kiwi 	 elderberry 	 cherry 	 grape 	 banana 	 kiwi 	 grape 	 elderberry 	 kiwi 	 fig 	 apple 	 banana 	 banana 	 banana 	 banana
+date apple kiwi elderberry banana cherry grape kiwi grape elderberry cherry banana fig banana cherry grape apple grape kiwi banana banana date banana cherry cherry apple kiwi fig banana apple cherry date cherry banana elderberry apple banana banana elderberry fig cherry grape
+elderberry  apple  elderberry  kiwi  cherry  kiwi  fig  fig  date  banana  apple  date  apple  date  cherry  elderberry
+date  fig  elderberry  cherry  grape  banana  elderberry  elderberry  grape
+kiwi	banana	elderberry	grape	cherry	date	banana	elderberry	date	fig	cherry	grape	cherry	fig	grape	grape	apple	date	banana	elderberry	banana	banana	grape	banana	fig	banana
+fig  elderberry  cherry  date  elderberry  apple  banana  grape  date  grape  banana  banana  cherry  elderberry  kiwi  banana  fig  elderberry  elderberry  banana  apple  cherry  fig  grape  cherry  fig  grape  kiwi  cherry  elderberry  apple  cherry  cherry  cherry  grape  elderberry  apple  fig  date  grape  kiwi  cherry  kiwi  fig  kiwi  elderberry  elderberry  grape  date  elderberry  banana  elderberry  grape  fig  banana  banana  banana  date  banana
+apple	banana	elderberry	kiwi	apple	grape	cherry	kiwi	kiwi	banana	grape	apple	date	apple	grape	fig	date	apple	kiwi	cherry	date	cherry	banana	fig	cherry	fig	apple	grape	kiwi	grape	cherry	fig	banana	fig	date	banana	elderberry
+elderberry elderberry date apple grape date elderberry apple kiwi kiwi apple fig apple kiwi fig elderberry fig banana apple fig cherry grape fig apple banana grape kiwi date banana cherry grape
+kiwi	apple	cherry	elderberry	date	kiwi	grape	fig	elderberry	fig	grape	cherry	elderberry	banana	kiwi	kiwi	cherry	cherry	fig	grape	apple	fig	date	banana	date	elderberry	apple	cherry	grape	grape	fig	apple	cherry	date	kiwi	elderberry	banana	grape	kiwi	kiwi	cherry	fig	grape	grape	cherry	banana	banana	apple	cherry	cherry	fig	apple	date	apple	fig	grape	apple	grape	kiwi
+kiwi banana grape date cherry cherry date elderberry banana elderberry date grape date kiwi banana cherry date cherry date
+grape apple elderberry date cherry grape apple date banana
+grape  elderberry  date  date  fig  grape  kiwi  apple  grape  apple  elderberry  banana  elderberry  fig  elderberry  fig  grape  date  fig  apple  cherry  apple  apple  apple  fig
+kiwi	elderberry	banana	grape	cherry	elderberry	kiwi	fig	fig	elderberry	banana	banana	apple	cherry	fig	fig	fig	fig	date
+grape  banana  banana  cherry  banana  apple  date  date  kiwi  banana  banana  fig  elderberry  kiwi
+cherry
+apple
+cherry
+date
+grape
+elderberry
+fig
+fig
+kiwi
+banana
+grape
+banana
+kiwi
+grape
+apple
+cherry
+elderberry
+cherry
+elderberry
+apple
+apple
+date
+grape
+kiwi
+banana
+cherry
+kiwi
+grape
+grape
+grape
+elderberry
+date
+cherry
+apple
+cherry
+apple  kiwi  elderberry  elderberry  date  elderberry  elderberry  banana  cherry  date  apple  date  elderberry  apple
+elderberry
+cherry
+elderberry
+apple
+date
+date
+banana
+apple
+fig
+fig
+fig
+banana
+elderberry
+cherry
+grape
+elderberry
+fig
+apple
+apple
+fig
+date
+elderberry
+cherry
+elderberry
+apple
+banana
+grape
+elderberry
+date
+kiwi
+date
+fig
+elderberry
+date
+grape
+cherry
+kiwi
+date
+grape
+fig
+cherry
+kiwi
+banana
+kiwi
+cherry
+kiwi
+cherry
+cherry
+date
+kiwi
+cherry
+elderberry
+apple
+elderberry
+cherry
+cherry
+grape
+banana cherry banana grape date kiwi grape banana cherry apple banana grape grape
+apple apple cherry date banana elderberry cherry apple
+banana
+fig
+banana
+date
+cherry
+kiwi
+kiwi
+cherry
+elderberry
+fig
+kiwi
+cherry
+date
+apple
+elderberry
+banana
+apple
+apple
+banana
+elderberry
+banana
+grape
+cherry
+apple
+date
+apple
+date
+grape
+grape
+cherry
+fig
+elderberry
+date
+grape
+banana
+kiwi
+cherry
+banana
+date
+banana
+elderberry
+fig
+banana
+fig
+banana
+fig
+banana
+apple
+cherry
+cherry
+grape
+cherry
+grape
+cherry
+elderberry
+elderberry
+fig
+banana
+elderberry
+kiwi
+fig
+elderberry
+banana
+apple
+cherry
+cherry
+fig
+cherry
+grape
+kiwi
+kiwi
+banana
+banana
+elderberry cherry banana fig cherry cherry grape fig fig kiwi grape kiwi grape fig cherry date grape grape kiwi kiwi date grape banana grape date banana date fig
+apple  fig  kiwi  cherry  banana  apple  fig  fig  cherry  elderberry  kiwi  cherry  grape  date
+date  apple  cherry  banana  cherry  grape  apple  grape  fig  apple  banana  banana  kiwi  cherry  apple  cherry  fig  cherry  banana  date  banana  apple  grape  cherry  cherry  kiwi  cherry  elderberry  kiwi  grape  fig  kiwi  apple  elderberry  banana  cherry  apple  apple  cherry  cherry  apple  grape  grape  kiwi  elderberry  elderberry  date  grape  cherry  elderberry  banana  grape  cherry
+apple date grape cherry banana kiwi kiwi fig grape grape cherry apple fig grape date elderberry banana banana banana fig fig apple date elderberry cherry banana
+apple	elderberry	date	date	apple	date	elderberry	banana	apple	kiwi	apple	apple	fig	banana
+fig
+date  fig  grape  fig  cherry  banana  fig  grape  banana  cherry  apple  grape  kiwi  apple  elderberry  cherry  cherry  kiwi  banana  banana  date  date  cherry  cherry  fig  kiwi
+elderberry fig grape apple grape date date banana cherry kiwi banana apple cherry elderberry banana kiwi banana kiwi fig cherry elderberry cherry
+fig
+fig
+banana
+banana
+cherry
+kiwi
+elderberry
+kiwi
+elderberry
+kiwi
+cherry
+banana
+kiwi
+apple
+fig
+elderberry
+grape
+grape
+cherry kiwi fig fig fig banana grape kiwi elderberry apple apple date apple cherry banana elderberry grape cherry grape banana date grape kiwi banana fig kiwi kiwi kiwi banana banana cherry banana grape grape date grape fig banana fig fig kiwi date kiwi banana elderberry kiwi apple cherry kiwi cherry date fig apple grape apple fig grape kiwi date
+apple
+grape
+elderberry
+elderberry
+cherry
+banana
+cherry
+banana
+elderberry
+grape
+banana
+elderberry
+kiwi
+grape
+elderberry 	 cherry 	 apple 	 banana 	 grape 	 fig 	 elderberry 	 cherry 	 date 	 fig 	 grape 	 kiwi 	 kiwi 	 cherry
+grape  apple  date  banana  cherry  fig  fig  apple  cherry  kiwi  cherry  kiwi  fig  banana  grape  elderberry  apple  kiwi  cherry  kiwi  banana  apple  date
+cherry
+grape
+date
+fig
+date
+date
+apple
+fig
+fig
+apple
+elderberry
+elderberry
+banana
+kiwi
+kiwi
+grape
+grape
+fig
+fig
+grape
+fig
+banana
+cherry
+kiwi
+grape
+fig
+cherry
+cherry  grape  grape  elderberry  grape  elderberry  banana  banana  banana  banana  apple  grape  banana  kiwi  banana  kiwi  apple  elderberry  grape  date  date  kiwi  grape  banana  date  kiwi  banana  fig  kiwi  grape  grape  apple  fig  date  elderberry  elderberry  elderberry  elderberry  grape
+grape
+apple
+fig  fig  fig  cherry  grape  date  grape  date  grape  apple  grape  cherry  grape  cherry  grape  fig  cherry  grape  date  banana  cherry  banana  grape  elderberry  cherry  fig  date  banana  banana  apple  grape  apple  cherry  apple  banana  grape  apple  cherry  kiwi  fig  cherry  date  date  elderberry  date  date  grape  elderberry  apple  elderberry  banana
+apple banana banana kiwi banana banana cherry elderberry elderberry cherry banana banana kiwi fig date grape banana kiwi apple grape banana kiwi banana date grape grape fig kiwi cherry cherry elderberry apple cherry apple banana fig fig kiwi apple cherry elderberry
+apple	apple	cherry	date	fig	banana	date	apple	fig	cherry	date	banana	cherry
+kiwi  date  banana  fig  elderberry  kiwi  kiwi  grape  grape  date  elderberry  cherry  date  elderberry  grape  banana  elderberry  cherry
+kiwi
+grape
+kiwi
+grape
+elderberry
+fig
+banana
+grape
+grape
+date
+fig
+fig
+banana
+kiwi
+cherry
+apple
+elderberry
+grape
+elderberry
+fig
+grape
+apple
+banana
+cherry
+fig
+grape
+cherry
+fig
+date
+banana
+date
+fig
+fig
+cherry
+fig
+banana
+apple
+fig
+apple
+fig
+date
+kiwi
+fig
+date
+banana
+grape
+elderberry
+date	banana	elderberry	banana	grape	grape	fig	fig	date	date	apple	kiwi	kiwi	apple
+banana 	 banana 	 kiwi 	 cherry 	 fig 	 grape 	 date 	 apple 	 elderberry 	 apple 	 apple 	 kiwi 	 elderberry 	 cherry 	 grape 	 apple 	 apple 	 fig 	 apple 	 banana 	 kiwi 	 banana 	 grape 	 elderberry 	 elderberry 	 fig 	 fig
+fig 	 kiwi 	 apple 	 grape 	 elderberry 	 kiwi
+banana fig banana apple date apple apple cherry banana fig grape date cherry banana date fig apple apple elderberry apple banana apple elderberry banana elderberry fig grape elderberry cherry cherry kiwi banana cherry fig cherry grape kiwi banana date kiwi kiwi elderberry fig kiwi date banana elderberry elderberry banana fig date date banana banana kiwi
+apple  date  kiwi  grape  date  kiwi  banana  fig  date  fig  elderberry  kiwi  cherry  banana
+fig grape kiwi date grape date banana elderberry grape cherry elderberry banana cherry kiwi banana
+apple
+kiwi
+cherry
+elderberry
+apple
+kiwi
+kiwi
+fig
+elderberry
+banana
+banana
+fig
+grape
+date
+cherry
+grape
+fig
+apple
+kiwi
+elderberry
+fig
+banana
+apple
+grape
+grape
+date
+elderberry
+date
+grape
+cherry
+elderberry
+kiwi
+grape
+banana
+apple
+date
+banana
+date
+banana
+apple
+apple
+elderberry
+date
+banana
+elderberry	date	grape	grape	grape	banana	date
+date
+cherry
+date
+fig
+elderberry
+elderberry
+apple
+banana
+cherry
+kiwi
+elderberry
+date
+cherry
+fig
+banana
+cherry
+cherry
+fig
+kiwi
+cherry
+apple
+kiwi
+grape
+fig
+apple
+cherry
+elderberry
+banana
+cherry
+apple
+fig
+kiwi
+kiwi
+banana	apple	apple	elderberry	date	cherry	cherry	banana	banana	elderberry	fig	kiwi	kiwi	fig	elderberry	kiwi	elderberry	fig	kiwi	apple	fig	elderberry	fig	kiwi	banana	elderberry	apple	cherry	grape	date	cherry
+apple  date  grape  fig  date  banana  date  grape  banana  elderberry  kiwi  cherry  elderberry  fig  fig  grape  grape  elderberry  elderberry  date  apple  fig  banana  grape  kiwi  fig  elderberry  banana  apple  kiwi  cherry  kiwi
+elderberry cherry elderberry kiwi elderberry banana elderberry apple kiwi apple date elderberry banana apple kiwi elderberry apple grape fig apple apple elderberry cherry fig elderberry cherry banana elderberry cherry date grape banana elderberry date
+fig 	 date 	 grape 	 grape 	 grape 	 banana 	 elderberry 	 elderberry 	 elderberry 	 cherry 	 grape 	 fig 	 cherry 	 date 	 elderberry 	 cherry 	 grape 	 date 	 elderberry 	 elderberry 	 banana 	 elderberry 	 kiwi 	 cherry 	 grape 	 grape 	 banana 	 cherry 	 kiwi 	 fig 	 fig
+grape kiwi grape grape kiwi apple apple grape banana cherry elderberry date fig cherry elderberry apple grape cherry grape apple kiwi kiwi apple
+elderberry	banana	fig	banana
+kiwi
+fig
+apple
+banana
+apple
+date
+cherry
+kiwi
+cherry
+date
+cherry
+elderberry
+elderberry
+apple
+kiwi
+date
+banana
+banana
+apple
+cherry
+banana
+banana
+date
+date
+banana
+kiwi
+apple
+kiwi
+grape
+apple
+banana
+elderberry
+grape
+kiwi
+cherry
+date
+elderberry
+kiwi	banana	grape	cherry	apple	cherry	cherry	date	cherry	date	kiwi	kiwi	elderberry	elderberry	banana	kiwi	fig	elderberry	grape	grape	banana	kiwi	grape	grape	cherry	apple	elderberry	kiwi	banana	grape	apple	elderberry	apple	kiwi	apple	fig	cherry	kiwi	kiwi	elderberry	apple	cherry	fig	date
+grape  banana  cherry  cherry  fig  fig  kiwi  cherry  elderberry  elderberry  grape  banana  kiwi  grape  kiwi  cherry  elderberry  cherry  fig  fig  grape  banana  apple  apple  cherry  date  banana  banana  kiwi  kiwi  fig  date  date  banana  cherry  grape  grape  banana  apple  elderberry  banana  apple  banana  kiwi  fig  apple  cherry  fig  banana  kiwi  grape  cherry  date  date  elderberry  kiwi  kiwi  elderberry
+cherry	grape	date	banana	apple	banana	date	apple	cherry	apple	fig	grape	banana
+kiwi
+date
+date
+kiwi
+fig
+fig
+cherry
+banana
+kiwi
+grape
+grape
+banana
+cherry elderberry banana banana kiwi date
+fig  apple  date  elderberry  elderberry  grape  fig  banana  cherry  elderberry  banana  date  elderberry  grape  apple  banana  kiwi  elderberry  apple  apple  fig  grape  elderberry  date  fig  apple  cherry  date  fig  apple  date  kiwi  banana  apple  fig  banana  grape  banana  kiwi
+apple 	 banana 	 apple 	 kiwi 	 date 	 fig 	 grape 	 kiwi 	 elderberry 	 date 	 apple 	 apple 	 apple 	 date 	 grape 	 apple 	 kiwi 	 apple
+grape  cherry  grape  grape  cherry  banana  kiwi  banana  fig  fig  date  fig  grape  apple  date  date  banana  apple  date  grape  apple  apple  date  apple  banana  apple  cherry  kiwi  cherry  elderberry  apple  fig  fig  date  elderberry  cherry  grape  kiwi  banana  banana  banana  elderberry  date  kiwi  fig  date  kiwi  elderberry  fig  elderberry
+elderberry fig banana apple fig grape kiwi elderberry banana date cherry date elderberry date banana fig cherry apple date kiwi kiwi banana apple kiwi apple elderberry elderberry grape elderberry banana apple elderberry grape kiwi
+grape grape kiwi apple date date grape cherry grape apple elderberry apple fig apple fig elderberry date apple fig grape grape apple banana grape elderberry kiwi grape elderberry cherry grape kiwi date cherry apple elderberry elderberry banana date elderberry fig grape apple elderberry fig elderberry elderberry apple banana elderberry fig elderberry cherry kiwi kiwi apple kiwi
+apple	fig	kiwi	date	grape	apple	banana	elderberry	fig	banana	kiwi	cherry	elderberry	elderberry	elderberry	kiwi	cherry	date	cherry	cherry	apple	date	banana	apple	cherry	kiwi	fig	apple	date	apple
+apple	fig	apple	date	fig	banana	banana	kiwi	banana	banana	date	date	fig	fig	grape	banana	grape
+apple	fig	fig	fig	grape	fig	kiwi	elderberry	apple	cherry
+elderberry cherry apple
+date 	 fig 	 fig 	 date 	 grape 	 apple 	 cherry 	 grape 	 banana 	 banana 	 date 	 grape 	 banana 	 apple 	 kiwi 	 kiwi 	 fig 	 elderberry 	 date 	 elderberry 	 date 	 fig 	 date 	 fig 	 date 	 kiwi 	 fig 	 banana 	 date 	 kiwi 	 grape 	 fig 	 banana 	 fig 	 banana 	 fig 	 kiwi 	 date 	 kiwi
+cherry  date  grape  cherry  elderberry  elderberry  fig  fig  banana  banana  grape  grape  cherry  kiwi  date
+kiwi	apple	cherry	banana	grape	elderberry	kiwi	banana	cherry	apple	grape	apple	cherry	banana	cherry	grape	grape	fig	cherry	grape	date	elderberry	banana	fig	fig	banana	apple	banana	fig	kiwi	grape	kiwi	grape	elderberry	kiwi	cherry	cherry	banana	cherry	apple	fig	kiwi	grape	fig	kiwi	cherry	elderberry	banana	date	elderberry	kiwi	fig	apple	grape	elderberry	fig	grape
+cherry	cherry	apple	date	grape	elderberry	fig	banana	fig	elderberry	cherry	banana	elderberry	elderberry	kiwi	kiwi	date	cherry	elderberry	elderberry	banana	date	elderberry	cherry	banana	date	cherry	apple	apple	date	apple	kiwi	apple	fig	date	elderberry	grape	kiwi	cherry	kiwi	elderberry	banana	banana	kiwi	grape	kiwi	elderberry	banana	cherry
+banana 	 fig 	 banana 	 date 	 banana 	 fig 	 cherry 	 fig 	 elderberry 	 kiwi 	 banana 	 fig 	 apple 	 grape 	 banana 	 fig 	 date 	 apple 	 apple 	 date 	 cherry 	 grape 	 date 	 date 	 elderberry 	 kiwi 	 cherry 	 kiwi 	 cherry 	 kiwi 	 elderberry 	 cherry 	 date 	 banana 	 date 	 apple 	 grape 	 banana 	 kiwi 	 date 	 cherry 	 apple 	 grape 	 elderberry 	 grape 	 date 	 fig
+cherry
+elderberry
+date
+elderberry
+kiwi
+kiwi
+grape
+fig
+kiwi
+elderberry
+banana
+date
+banana
+elderberry
+grape
+kiwi
+fig
+date
+grape
+banana
+cherry
+kiwi
+fig
+banana
+fig
+grape
+cherry
+kiwi
+kiwi
+grape
+date
+apple
+elderberry
+elderberry
+grape  apple  fig  elderberry  fig  grape  grape  kiwi  grape  grape  elderberry  apple  elderberry  kiwi
+apple
+elderberry
+kiwi
+grape
+date
+cherry
+date
+banana
+fig
+cherry
+apple
+apple
+grape
+banana
+fig
+fig
+banana
+apple
+date
+fig
+date
+cherry
+date  elderberry  cherry  fig  fig  grape  date  date  apple  apple  apple  banana  grape  kiwi  apple  cherry  elderberry  elderberry  apple  date  date  apple  elderberry  banana  grape  grape
+elderberry  banana  banana  banana  grape  apple  apple  cherry  banana  grape  date  elderberry  fig  grape  apple  elderberry  elderberry  kiwi  date  banana  elderberry  kiwi  grape  elderberry  grape  banana  date  grape  elderberry  kiwi  elderberry  date  grape  apple  kiwi  grape  fig  banana  kiwi  date  apple  grape  date  kiwi  fig  kiwi  banana  elderberry  fig  cherry  banana  banana  cherry
+kiwi
+date
+banana
+cherry
+grape
+kiwi
+date
+apple
+kiwi
+elderberry
+grape
+elderberry
+fig
+cherry
+apple
+fig
+grape
+apple
+elderberry
+date
+kiwi
+kiwi
+fig
+date
+fig
+kiwi
+kiwi
+banana
+banana
+grape
+banana
+grape
+cherry
+apple
+cherry
+banana
+cherry
+date
+kiwi
+banana
+apple
+grape
+kiwi
+cherry
+kiwi
+cherry
+grape
+grape
+apple
+elderberry
+banana
+grape
+elderberry
+elderberry
+fig
+fig
+cherry
+cherry
+elderberry
+date
+fig
+elderberry
+kiwi
+kiwi
+date
+fig
+cherry
+cherry
+kiwi
+apple
+fig
+grape
+cherry
+cherry
+kiwi
+banana
+apple
+elderberry
+date
+date
+banana
+kiwi
+fig
+banana
+apple
+kiwi
+cherry
+banana
+fig
+date
+fig
+apple
+date
+elderberry
+elderberry
+grape
+elderberry
+fig
+grape 	 elderberry 	 date 	 banana 	 cherry 	 banana 	 date 	 elderberry 	 cherry 	 elderberry 	 banana 	 cherry 	 grape 	 fig 	 elderberry 	 kiwi 	 date 	 cherry 	 apple 	 date 	 date 	 banana 	 cherry 	 cherry 	 cherry 	 kiwi 	 apple 	 fig 	 banana 	 apple 	 cherry 	 kiwi 	 grape 	 kiwi 	 fig 	 elderberry 	 banana 	 date 	 grape 	 grape 	 grape 	 kiwi 	 fig 	 elderberry 	 fig 	 banana 	 date 	 cherry 	 elderberry 	 cherry
+kiwi	kiwi	elderberry	banana	grape	fig	cherry	apple	fig	kiwi	fig	grape	date	date	grape	fig	cherry	apple	date	kiwi	fig	date	apple	elderberry	fig	banana	fig	elderberry	apple	elderberry	apple	elderberry	kiwi	grape	apple	elderberry
+apple	apple	kiwi	kiwi	kiwi	cherry	kiwi	banana	apple	fig	apple	cherry	cherry	cherry	banana	grape	banana	apple	kiwi	apple	fig	banana	elderberry	date	apple	fig	fig	cherry	fig	apple	grape	grape	apple	banana	date	cherry	elderberry	banana	cherry	kiwi	apple
+date  grape  cherry  apple  elderberry  elderberry  fig  banana  fig  kiwi  banana  kiwi  banana  banana  banana  cherry  banana  cherry  fig  apple  cherry  apple  date  fig  kiwi  banana  date  elderberry  date  cherry  elderberry  apple  grape  elderberry  cherry  elderberry  cherry  fig  grape
+date  elderberry  date  cherry  elderberry  elderberry  kiwi  elderberry  banana  kiwi  fig  fig  fig  kiwi  cherry  apple  grape  cherry  date  grape  fig  elderberry  date  fig  elderberry  banana  date  elderberry  date  kiwi  elderberry  apple  banana  cherry  kiwi  cherry  kiwi  fig  fig  grape  apple  fig  banana  fig  apple  cherry  grape  kiwi  fig  fig  banana  cherry  fig  elderberry
+cherry apple kiwi kiwi grape grape kiwi date elderberry fig fig kiwi grape elderberry apple date banana grape grape elderberry grape apple cherry cherry elderberry date cherry cherry fig apple
+cherry
+fig
+kiwi
+grape
+cherry
+kiwi
+apple
+cherry
+date
+cherry
+elderberry
+elderberry
+banana
+cherry
+date
+date
+grape
+banana
+date
+cherry
+fig	apple	kiwi	cherry	fig	banana	kiwi	grape	date	kiwi	grape	kiwi	date	banana	grape	cherry	fig	cherry	grape	fig	elderberry	grape	grape	banana	fig	kiwi	apple	date	cherry	date	fig	fig	fig	apple	grape	banana	date	cherry	kiwi	date	apple	date	elderberry	grape	banana	fig	grape	cherry	grape	cherry	elderberry	elderberry	grape	kiwi	apple
+cherry	cherry	grape	banana	kiwi	banana	fig	banana	grape	apple	cherry	fig	cherry	grape	kiwi	apple	kiwi	grape	grape	apple	elderberry	grape	elderberry	banana	kiwi	fig	kiwi
+fig banana cherry grape grape banana cherry apple fig elderberry date kiwi grape apple kiwi elderberry apple banana kiwi kiwi fig apple fig elderberry grape fig elderberry apple elderberry cherry elderberry fig grape apple kiwi fig elderberry apple banana fig apple grape date cherry banana banana cherry cherry kiwi grape elderberry fig kiwi date kiwi
+fig 	 fig 	 apple 	 cherry 	 banana
+banana  fig  elderberry  grape  grape  apple  cherry  elderberry  banana  grape  banana  date  elderberry  elderberry  date  apple  fig  kiwi  date  grape  elderberry  cherry  elderberry  apple  grape  cherry  elderberry  elderberry  apple  grape  date  apple  grape
+elderberry	kiwi	fig	banana	date	date	apple	fig	date	banana	elderberry	kiwi	grape	fig	grape	kiwi	apple	fig
+fig 	 kiwi 	 cherry 	 kiwi 	 kiwi 	 date 	 cherry 	 grape 	 elderberry 	 grape 	 apple 	 banana 	 kiwi 	 fig 	 banana 	 date 	 fig 	 elderberry 	 elderberry 	 fig 	 kiwi
+cherry
+cherry
+grape
+grape
+apple
+elderberry
+kiwi
+date
+grape
+cherry
+grape
+banana
+banana
+grape
+date
+date
+banana
+elderberry
+cherry
+cherry
+grape
+grape
+fig
+date
+grape
+fig  fig  banana  fig  grape  date  grape  kiwi  kiwi  elderberry  kiwi  cherry  cherry  grape  elderberry  apple  fig  kiwi
+banana  grape  grape  grape  grape  date  apple  date  cherry  banana  grape  apple  fig  date  cherry  kiwi  banana  fig  apple  grape  date  cherry  kiwi  fig  date  cherry  kiwi  date  fig  cherry  elderberry  banana  apple  date  kiwi  kiwi  date  kiwi  date  cherry  kiwi  banana  fig  cherry
+banana  apple  apple  grape  kiwi  grape  banana  grape  elderberry  banana  apple  kiwi  kiwi  apple  elderberry  grape  apple  fig  grape  kiwi  grape  banana  banana  cherry  elderberry  banana  cherry  fig  grape  fig
+date 	 kiwi 	 date 	 elderberry 	 banana 	 fig 	 banana 	 kiwi 	 kiwi 	 date 	 elderberry 	 fig 	 elderberry 	 kiwi 	 fig 	 kiwi 	 elderberry 	 elderberry 	 apple 	 cherry 	 cherry 	 elderberry 	 apple 	 date 	 fig 	 fig 	 elderberry 	 elderberry 	 cherry 	 elderberry 	 kiwi 	 kiwi 	 elderberry 	 cherry 	 cherry 	 cherry 	 elderberry 	 grape 	 elderberry 	 date 	 apple 	 date 	 elderberry 	 cherry 	 apple 	 elderberry 	 fig 	 grape 	 kiwi 	 cherry 	 fig 	 cherry 	 fig 	 fig 	 grape 	 kiwi 	 cherry 	 kiwi 	 cherry
+grape apple banana fig date elderberry date date cherry elderberry banana date fig kiwi kiwi apple date date fig apple grape banana fig banana elderberry banana apple kiwi date date elderberry cherry date date kiwi cherry apple elderberry elderberry banana date banana cherry elderberry apple date date date kiwi kiwi banana apple fig banana date kiwi banana kiwi
+date	banana	date	kiwi	elderberry	apple	grape	banana	kiwi	date	kiwi	apple	elderberry	grape	elderberry	kiwi	cherry	fig	kiwi	elderberry	elderberry	elderberry	date	fig	elderberry	elderberry	kiwi	banana	cherry	kiwi	apple
+kiwi  kiwi  cherry  cherry  banana  grape  elderberry  banana  kiwi  fig  cherry  date  banana  date  date  elderberry  elderberry  fig  kiwi  banana  elderberry  date  cherry  fig  cherry  date  grape  cherry  cherry  cherry  fig  kiwi  grape  elderberry  date  elderberry  kiwi  elderberry  fig  cherry  elderberry  fig  fig  fig  kiwi  elderberry  grape  grape  grape  apple  grape  apple  grape  fig  cherry  kiwi  elderberry  apple
+elderberry  elderberry  fig  apple  fig  grape  grape  fig  date  date  kiwi  elderberry  banana  banana
+fig kiwi kiwi apple grape kiwi date elderberry grape apple banana
+fig 	 elderberry 	 fig 	 kiwi 	 elderberry 	 banana 	 kiwi 	 cherry 	 banana 	 fig 	 grape 	 cherry 	 cherry 	 elderberry 	 date 	 banana 	 kiwi 	 date 	 fig 	 elderberry 	 elderberry 	 apple 	 cherry 	 banana 	 fig 	 fig 	 kiwi 	 date 	 cherry 	 fig 	 kiwi 	 date 	 kiwi 	 fig 	 fig 	 date 	 elderberry 	 elderberry 	 apple 	 cherry 	 banana
+grape  kiwi  apple  apple  fig  apple  grape  apple  fig  kiwi  elderberry  fig  banana  banana  banana  banana  cherry  banana  kiwi  date  banana  grape  elderberry  kiwi  kiwi  cherry  fig  banana
+fig  kiwi  grape  apple  grape  elderberry  apple  grape  apple  apple  date  fig  grape  cherry  elderberry  date  fig  kiwi  date  fig  cherry  date  cherry  date  elderberry  cherry  banana  apple  apple  cherry  fig  banana  fig  fig  date  date  date  elderberry  cherry  grape  elderberry  date
+fig 	 apple 	 cherry 	 kiwi 	 banana 	 grape 	 apple 	 kiwi 	 date 	 grape 	 apple 	 kiwi 	 kiwi 	 grape 	 date 	 date 	 grape 	 banana 	 banana 	 cherry 	 banana 	 cherry 	 date 	 banana 	 kiwi 	 fig 	 fig 	 grape 	 date 	 date 	 banana 	 fig 	 kiwi 	 elderberry 	 banana 	 kiwi 	 apple 	 apple 	 grape 	 grape 	 grape 	 banana 	 fig 	 fig 	 elderberry 	 banana 	 grape 	 elderberry 	 date 	 banana
+kiwi 	 apple 	 elderberry 	 fig 	 apple 	 cherry 	 date 	 cherry 	 apple 	 cherry 	 cherry 	 cherry 	 kiwi 	 apple 	 apple 	 date 	 elderberry 	 fig 	 grape 	 cherry 	 grape 	 cherry 	 cherry 	 cherry 	 cherry 	 fig 	 banana 	 cherry 	 apple 	 kiwi 	 date 	 elderberry 	 grape 	 fig 	 elderberry 	 fig 	 apple 	 apple 	 fig 	 apple 	 kiwi 	 apple 	 cherry 	 grape 	 apple 	 grape 	 cherry 	 cherry 	 banana 	 apple 	 fig 	 date 	 banana 	 grape 	 banana 	 banana 	 kiwi
+kiwi  cherry  apple  elderberry  kiwi  kiwi  elderberry  cherry  fig  fig  banana  kiwi  kiwi  date  cherry  date  cherry  cherry  date  banana  banana  grape  elderberry  banana  date  date  elderberry
+elderberry fig kiwi elderberry cherry fig grape fig cherry apple grape apple date cherry apple cherry apple date cherry grape fig apple kiwi kiwi fig date grape kiwi date kiwi elderberry kiwi banana elderberry fig fig cherry elderberry fig kiwi kiwi banana fig elderberry banana fig grape
+cherry banana date kiwi banana banana elderberry cherry fig elderberry kiwi grape banana cherry grape date cherry date apple date fig cherry apple fig date cherry fig cherry banana cherry date cherry grape date elderberry
+elderberry  grape  grape  kiwi  kiwi  fig  cherry  elderberry  apple  banana  elderberry  elderberry  date  banana  apple  grape  cherry  cherry  kiwi  cherry  date  grape  cherry  grape  grape  date
+fig banana date elderberry cherry grape banana cherry date kiwi cherry elderberry fig apple banana elderberry banana kiwi date kiwi elderberry banana kiwi cherry banana fig elderberry apple grape elderberry banana kiwi grape cherry kiwi elderberry date banana banana fig date kiwi grape grape apple banana elderberry elderberry elderberry fig grape elderberry fig banana
+kiwi 	 date 	 kiwi 	 date 	 grape 	 elderberry 	 banana
+grape	grape	apple	banana	banana	banana	banana	date	fig	grape	grape	apple	fig	kiwi	kiwi	apple	grape	grape	apple	date	cherry	apple	fig	banana	elderberry	grape	apple	kiwi	elderberry	fig	fig	fig	date	elderberry	kiwi	apple
+elderberry	cherry	date	fig	grape	fig	cherry	kiwi	banana	fig	fig	date	fig	elderberry	banana	banana	grape	fig	kiwi	cherry	grape	date	elderberry	kiwi	fig	fig	kiwi	fig	cherry	cherry
+banana
+date
+elderberry 	 cherry 	 grape 	 banana 	 date 	 banana 	 banana 	 grape 	 elderberry 	 cherry 	 fig 	 fig 	 grape 	 cherry 	 grape 	 banana 	 elderberry 	 banana 	 fig 	 date
+apple date cherry elderberry apple kiwi date date date date kiwi date cherry apple elderberry date apple kiwi kiwi grape date grape cherry grape grape elderberry fig elderberry grape fig fig date fig fig banana cherry fig date cherry banana kiwi fig banana date fig date kiwi elderberry apple kiwi kiwi kiwi grape
+apple kiwi apple fig kiwi cherry banana fig banana elderberry elderberry
+kiwi grape cherry grape date kiwi elderberry elderberry fig date grape cherry fig apple apple fig banana banana banana grape cherry date date cherry cherry apple kiwi banana fig banana banana grape grape grape grape kiwi cherry fig cherry banana elderberry fig cherry grape elderberry kiwi
+elderberry
+grape
+date
+date
+fig
+banana
+fig
+kiwi
+banana
+elderberry
+apple
+apple
+fig
+banana
+cherry
+apple
+apple apple fig grape elderberry apple fig banana cherry date kiwi cherry date fig banana cherry fig cherry kiwi cherry cherry kiwi apple apple banana elderberry elderberry banana fig cherry cherry banana kiwi date cherry fig kiwi grape kiwi banana banana fig date fig cherry date kiwi date grape apple fig apple kiwi banana banana fig grape date elderberry fig cherry kiwi date elderberry grape grape grape grape banana kiwi apple kiwi banana fig kiwi grape elderberry kiwi elderberry apple apple date banana elderberry cherry fig apple apple apple elderberry grape date fig apple grape cherry fig apple date banana kiwi cherry date fig banana date kiwi date apple apple grape date banana elderberry apple date fig cherry grape date fig grape apple cherry cherry date elderberry grape elderberry date elderberry grape apple grape grape grape elderberry date kiwi elderberry apple grape apple kiwi cherry date banana banana banana cherry kiwi banana cherry fig cherry elderberry grape elderberry elderberry elderberry elderberry banana banana grape date banana kiwi date cherry apple kiwi kiwi banana banana date apple grape cherry banana banana date grape fig kiwi cherry kiwi apple date date fig apple apple cherry fig elderberry cherry fig kiwi date apple grape grape cherry elderberry banana date cherry date fig kiwi apple kiwi banana date elderberry cherry cherry fig apple banana banana grape apple cherry fig fig apple cherry banana date apple grape apple apple grape banana date apple banana apple kiwi grape elderberry grape kiwi date kiwi elderberry fig kiwi kiwi cherry kiwi fig date cherry elderberry cherry grape elderberry cherry fig apple grape elderberry cherry apple kiwi grape date grape cherry fig date grape grape grape kiwi kiwi kiwi grape kiwi fig fig fig grape cherry date date date date date fig kiwi grape fig elderberry date grape cherry kiwi banana kiwi elderberry grape apple date date fig cherry grape grape cherry kiwi apple date grape cherry elderberry cherry grape date cherry grape fig kiwi date cherry kiwi fig apple banana banana banana apple apple apple fig banana fig fig date cherry date elderberry banana fig fig kiwi kiwi fig cherry elderberry elderberry banana cherry cherry cherry grape banana grape cherry kiwi elderberry date banana cherry kiwi banana apple cherry grape kiwi grape kiwi cherry apple fig kiwi cherry kiwi apple kiwi fig fig banana fig banana cherry cherry elderberry grape cherry banana date fig elderberry banana fig kiwi apple grape cherry fig elderberry date elderberry apple kiwi fig cherry apple date elderberry elderberry kiwi grape fig apple elderberry kiwi banana fig apple cherry apple apple elderberry grape date kiwi grape grape apple elderberry grape fig fig grape grape fig cherry fig elderberry date kiwi elderberry elderberry banana kiwi banana fig banana apple cherry banana date banana cherry fig banana cherry date banana banana apple apple fig banana cherry kiwi fig banana banana apple cherry date banana cherry banana banana apple grape date date apple banana grape fig date kiwi date kiwi cherry kiwi elderberry apple kiwi cherry apple banana cherry date elderberry cherry date banana banana date cherry fig date cherry grape elderberry grape elderberry date grape elderberry fig date apple elderberry elderberry cherry banana apple banana kiwi fig apple grape banana kiwi apple banana fig fig banana elderberry fig kiwi fig kiwi fig kiwi elderberry kiwi fig date date cherry apple fig grape kiwi kiwi fig grape kiwi kiwi kiwi cherry cherry grape grape apple cherry fig grape cherry grape fig apple grape cherry cherry cherry date banana apple grape kiwi cherry elderberry fig date apple kiwi grape cherry elderberry elderberry date date kiwi kiwi grape grape cherry kiwi apple fig banana banana fig kiwi elderberry cherry date kiwi date grape kiwi apple elderberry cherry fig elderberry grape banana cherry elderberry fig fig cherry fig kiwi banana apple kiwi fig grape date date fig date fig kiwi elderberry fig fig date cherry fig date date date kiwi kiwi apple fig banana grape cherry fig banana kiwi kiwi elderberry banana kiwi grape date elderberry cherry fig apple kiwi date date apple fig fig kiwi cherry elderberry fig kiwi fig date date banana elderberry apple date elderberry date grape grape apple elderberry elderberry date cherry elderberry apple apple grape banana fig kiwi cherry kiwi grape cherry kiwi fig banana elderberry kiwi elderberry date kiwi elderberry cherry cherry fig apple banana apple fig kiwi fig cherry fig grape apple grape fig grape cherry fig apple elderberry fig apple apple cherry kiwi banana banana cherry cherry banana cherry date banana fig fig fig banana grape fig banana kiwi grape apple grape grape cherry banana date kiwi cherry banana elderberry date date apple apple apple date kiwi apple apple date date cherry cherry fig fig grape grape apple elderberry kiwi apple grape banana apple date apple date date kiwi apple fig banana fig cherry grape date cherry apple elderberry elderberry fig grape cherry date elderberry fig date fig elderberry grape banana elderberry kiwi apple kiwi grape date cherry banana apple grape banana date date elderberry date elderberry fig kiwi apple date elderberry date apple elderberry apple date cherry fig date kiwi grape fig kiwi grape cherry kiwi kiwi elderberry date banana banana apple apple apple apple elderberry apple elderberry kiwi grape cherry banana apple fig date date grape fig banana elderberry grape apple elderberry apple banana elderberry cherry elderberry kiwi date banana apple kiwi cherry apple banana banana date kiwi elderberry elderberry apple kiwi banana cherry date banana grape grape apple apple kiwi grape kiwi grape cherry apple apple banana elderberry elderberry kiwi date elderberry apple elderberry date date kiwi apple apple grape kiwi date apple elderberry fig banana fig kiwi kiwi cherry fig fig cherry fig fig grape cherry grape fig kiwi fig elderberry cherry kiwi grape fig grape banana elderberry cherry fig fig kiwi kiwi cherry apple fig cherry fig cherry cherry date grape banana grape banana apple banana apple elderberry cherry date fig kiwi banana fig fig grape grape date fig grape banana date kiwi cherry date apple banana kiwi cherry banana elderberry date grape elderberry date banana date apple apple apple elderberry banana date cherry banana banana elderberry kiwi banana grape fig grape apple elderberry fig grape fig date elderberry grape kiwi apple kiwi apple kiwi fig fig apple elderberry kiwi grape banana grape fig kiwi apple grape apple kiwi banana kiwi elderberry banana banana date banana kiwi grape fig date kiwi apple fig elderberry kiwi date grape banana apple cherry apple kiwi banana cherry kiwi elderberry grape apple elderberry banana kiwi cherry kiwi elderberry cherry apple elderberry fig grape banana cherry banana date kiwi kiwi date apple grape cherry grape apple elderberry cherry date fig kiwi date kiwi banana banana cherry cherry cherry apple kiwi kiwi fig grape apple fig banana grape kiwi apple elderberry grape grape banana banana banana elderberry fig kiwi grape date cherry banana apple cherry banana cherry date kiwi fig elderberry kiwi banana cherry grape banana apple date date cherry elderberry cherry grape apple fig apple apple banana elderberry apple elderberry cherry fig date kiwi date date kiwi kiwi kiwi date banana cherry grape banana cherry cherry cherry banana kiwi banana cherry date grape fig date elderberry grape apple grape apple fig grape apple date fig grape kiwi date cherry kiwi grape cherry date elderberry kiwi banana grape apple grape banana banana cherry apple fig elderberry grape elderberry kiwi fig elderberry fig elderberry kiwi kiwi grape cherry kiwi fig banana kiwi fig banana elderberry elderberry elderberry elderberry date fig fig date date fig elderberry date fig grape elderberry elderberry grape date cherry elderberry date fig fig date kiwi cherry banana elderberry date date fig cherry kiwi fig date grape kiwi elderberry kiwi fig cherry elderberry banana elderberry banana grape grape apple banana date elderberry kiwi kiwi elderberry grape date elderberry apple grape kiwi banana kiwi grape grape fig banana cherry cherry banana fig apple apple banana elderberry banana elderberry cherry banana grape date apple apple apple banana fig elderberry elderberry grape date date date elderberry fig date cherry apple fig date cherry grape date apple cherry banana elderberry kiwi banana banana date grape date date kiwi cherry cherry date elderberry banana apple date elderberry grape grape kiwi date date banana banana grape kiwi kiwi cherry grape grape apple elderberry date kiwi grape fig fig apple kiwi grape kiwi date fig cherry banana grape cherry grape date date fig fig grape elderberry date elderberry date grape kiwi apple date banana kiwi apple grape fig fig grape apple kiwi grape kiwi grape banana grape elderberry fig date elderberry fig elderberry kiwi cherry cherry date date apple grape fig apple date banana cherry banana apple elderberry banana elderberry kiwi cherry elderberry cherry grape elderberry cherry date grape elderberry cherry banana date banana apple cherry elderberry kiwi grape cherry date apple date banana banana banana elderberry cherry banana kiwi fig cherry cherry cherry date apple fig cherry elderberry apple apple grape cherry cherry apple kiwi cherry cherry date fig elderberry kiwi date kiwi cherry banana date cherry apple banana grape cherry apple elderberry kiwi kiwi grape grape kiwi fig grape elderberry grape cherry kiwi cherry apple date banana fig elderberry banana grape grape grape elderberry fig apple fig kiwi date apple date grape cherry kiwi cherry elderberry grape date cherry apple date kiwi elderberry kiwi grape kiwi kiwi fig date kiwi cherry grape apple date cherry banana elderberry fig apple fig kiwi grape grape banana elderberry fig kiwi apple kiwi banana fig fig date elderberry cherry apple banana cherry elderberry apple apple date fig apple kiwi grape fig kiwi fig fig elderberry fig apple banana kiwi kiwi grape apple banana cherry grape fig kiwi elderberry cherry cherry date banana grape elderberry grape date apple apple elderberry apple cherry date grape date grape cherry grape elderberry date apple banana cherry apple elderberry kiwi banana date kiwi cherry kiwi banana banana kiwi fig fig kiwi elderberry fig fig cherry elderberry date date apple grape kiwi elderberry fig elderberry kiwi grape apple elderberry elderberry banana cherry date date date kiwi cherry banana fig grape grape grape fig elderberry banana date cherry kiwi banana fig apple grape grape grape cherry grape kiwi apple fig fig banana elderberry date kiwi kiwi grape date grape grape date elderberry date cherry fig cherry fig grape banana banana banana banana apple cherry grape kiwi banana cherry apple apple kiwi cherry apple cherry elderberry fig fig banana apple cherry elderberry fig banana apple banana apple apple date cherry grape kiwi banana elderberry elderberry banana elderberry cherry banana kiwi elderberry cherry banana kiwi date elderberry apple grape fig cherry kiwi kiwi fig elderberry elderberry grape grape date elderberry fig date date kiwi cherry cherry apple banana apple banana cherry banana kiwi cherry cherry banana elderberry fig fig date kiwi grape grape banana elderberry date kiwi apple fig cherry grape date fig banana apple apple elderberry grape cherry kiwi kiwi grape fig kiwi cherry fig grape fig cherry apple cherry elderberry grape banana kiwi fig cherry apple cherry date kiwi elderberry date cherry grape apple apple fig fig fig fig apple banana kiwi date date cherry fig elderberry grape date grape apple kiwi elderberry kiwi apple elderberry fig apple grape banana kiwi grape kiwi date fig date kiwi elderberry elderberry apple date elderberry grape elderberry apple date apple date kiwi date grape apple grape apple banana elderberry grape apple elderberry apple kiwi date elderberry banana date grape fig cherry date apple grape banana fig date kiwi apple banana cherry elderberry cherry elderberry elderberry grape cherry grape date cherry fig banana elderberry elderberry banana banana cherry banana apple date banana elderberry cherry banana kiwi fig banana kiwi banana kiwi elderberry banana fig banana fig cherry grape date elderberry apple banana banana cherry cherry fig cherry date kiwi fig apple fig grape grape banana grape date cherry date kiwi banana date kiwi kiwi grape fig fig date apple apple kiwi date apple fig apple fig fig grape apple fig kiwi banana cherry banana banana cherry kiwi kiwi fig banana apple fig date elderberry grape elderberry apple banana apple elderberry cherry elderberry grape cherry elderberry fig grape banana fig banana kiwi elderberry elderberry grape apple apple elderberry fig cherry banana cherry banana fig banana banana elderberry fig fig banana cherry date banana date apple elderberry elderberry banana elderberry elderberry banana grape apple elderberry grape banana fig elderberry apple cherry banana banana apple banana kiwi apple kiwi fig grape banana elderberry cherry date banana fig cherry cherry banana apple kiwi date cherry cherry date grape apple elderberry date kiwi date apple grape date grape date elderberry fig cherry grape grape elderberry elderberry date banana grape elderberry kiwi apple banana grape date elderberry cherry cherry banana date cherry apple date date apple banana grape cherry date elderberry banana apple date banana apple grape banana fig date kiwi cherry cherry banana fig fig grape grape elderberry kiwi date cherry date grape fig date date kiwi kiwi elderberry grape apple elderberry apple grape kiwi cherry apple apple kiwi elderberry date grape banana elderberry cherry elderberry elderberry cherry grape apple kiwi banana kiwi fig elderberry date kiwi date elderberry kiwi grape elderberry cherry kiwi date kiwi cherry apple date kiwi grape date cherry banana elderberry fig elderberry banana elderberry elderberry grape apple banana banana date elderberry elderberry date cherry kiwi apple cherry apple fig grape fig apple kiwi date cherry banana elderberry grape elderberry elderberry date grape fig banana grape kiwi date date fig apple fig fig kiwi date fig kiwi date grape apple banana banana cherry date grape apple date kiwi grape banana banana kiwi cherry date date date fig banana apple elderberry apple grape banana elderberry kiwi date banana fig date banana banana elderberry date apple kiwi elderberry cherry apple kiwi date grape fig banana banana date elderberry apple grape fig fig kiwi cherry apple banana apple elderberry date cherry cherry date apple cherry date date date cherry elderberry kiwi apple kiwi date cherry apple banana date fig elderberry grape cherry banana cherry kiwi grape apple cherry fig apple cherry grape banana banana cherry date banana cherry grape banana grape date cherry elderberry fig kiwi cherry date kiwi grape cherry kiwi elderberry fig elderberry date apple date grape elderberry grape kiwi banana banana cherry apple date banana kiwi grape cherry apple cherry date cherry date apple banana date banana fig banana elderberry elderberry fig cherry cherry apple grape kiwi date cherry date banana cherry kiwi banana grape banana fig kiwi cherry elderberry fig apple apple apple apple apple apple banana fig cherry banana banana date kiwi banana kiwi fig apple apple cherry fig fig grape banana elderberry elderberry elderberry cherry banana cherry kiwi elderberry kiwi banana cherry cherry elderberry apple fig grape kiwi apple grape kiwi apple apple apple apple elderberry date grape fig fig banana fig elderberry cherry grape grape banana date grape cherry elderberry date fig fig apple fig elderberry cherry grape apple apple kiwi apple grape date date grape kiwi fig apple cherry cherry banana apple elderberry apple banana grape elderberry banana apple elderberry elderberry cherry kiwi kiwi date date grape date banana grape elderberry date cherry banana cherry grape elderberry cherry elderberry grape elderberry cherry apple date grape cherry fig grape date banana elderberry elderberry banana kiwi apple grape elderberry grape cherry fig fig elderberry apple cherry grape date fig fig cherry elderberry date apple banana kiwi grape elderberry grape elderberry elderberry apple date banana fig date cherry elderberry fig cherry kiwi apple fig apple elderberry apple elderberry date date date date fig date elderberry fig banana grape date cherry banana banana banana kiwi kiwi banana apple date date banana date kiwi date cherry grape fig date apple grape apple banana banana kiwi fig grape banana kiwi grape apple apple cherry date apple apple banana fig grape banana cherry apple date grape fig kiwi kiwi elderberry elderberry banana grape apple date grape fig fig cherry apple banana elderberry banana banana elderberry banana elderberry date date grape kiwi fig apple cherry grape date cherry cherry date cherry banana date kiwi elderberry fig fig grape banana banana elderberry apple elderberry cherry grape apple fig apple fig date kiwi grape grape grape apple banana banana cherry grape apple apple date apple date fig grape grape banana apple grape cherry kiwi banana fig date banana cherry date elderberry fig fig apple grape cherry grape banana kiwi kiwi grape cherry date elderberry elderberry apple banana date elderberry apple kiwi date fig elderberry date kiwi cherry grape apple date date fig banana apple banana fig kiwi apple apple fig banana elderberry elderberry cherry apple kiwi elderberry cherry grape grape grape elderberry kiwi banana elderberry cherry fig grape date cherry fig banana elderberry apple elderberry date cherry date banana cherry date elderberry cherry grape grape apple grape apple kiwi cherry grape banana kiwi grape apple kiwi cherry date elderberry date date fig fig date cherry apple elderberry apple fig grape banana cherry grape fig apple cherry grape fig cherry grape elderberry banana grape grape fig grape banana date apple kiwi grape banana cherry date fig fig banana elderberry date elderberry grape cherry date elderberry elderberry apple apple cherry kiwi date apple apple grape grape grape banana apple banana grape date banana banana date fig apple apple banana grape apple elderberry banana elderberry banana fig apple kiwi grape cherry date kiwi grape cherry apple fig date elderberry elderberry apple kiwi kiwi kiwi elderberry grape cherry apple kiwi cherry grape grape cherry cherry fig apple banana kiwi kiwi grape apple cherry banana elderberry apple grape elderberry banana date date date kiwi date banana cherry fig fig cherry date fig grape banana kiwi banana kiwi apple date cherry banana banana cherry apple grape banana date grape date fig cherry kiwi kiwi fig grape banana date date kiwi banana elderberry elderberry elderberry apple cherry fig apple cherry grape elderberry apple banana grape elderberry elderberry apple date kiwi date elderberry banana grape kiwi banana cherry kiwi kiwi cherry cherry banana apple cherry banana kiwi cherry banana date elderberry grape cherry fig kiwi
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz
+applebanana
+cherry	date  grape   fig
+apple banana cherry

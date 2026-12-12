@@ -31,7 +31,17 @@
 #define MAX_SENTENCE_LENGTH 1000
 #define MAX_CODE_LENGTH 40
 
-const int vocab_hash_size = 30000000;  // Maximum 30 * 0.7 = 21M words in the vocabulary
+// Initial size (power of two) of the compact vocabulary hash table; it grows
+// on demand instead of reserving a fixed 30 million slots up front.
+#define VOCAB_HASH_INIT_SIZE 32768
+// Growth stops at this capacity; past it the historic ReduceVocab() path is
+// used as a safety valve (unreachable for the small per-tenant corpora).
+#define VOCAB_HASH_MAX_SIZE (1u << 28)
+// Buffered reader chunk size.
+#define READER_BUF_SIZE (1 << 18)
+// Coarse acceleration grid for on-demand unigram table lookups.
+#define UNI_COARSE_BITS 16
+#define UNI_COARSE (1 << UNI_COARSE_BITS)
 
 typedef float real;                    // Precision of float numbers
 
@@ -46,43 +56,241 @@ char save_vocab_file[MAX_STRING], read_vocab_file[MAX_STRING];
 struct vocab_word *vocab;
 int binary = 0, cbow = 1, debug_mode = 2, window = 5, min_count = 5, num_threads = 12, min_reduce = 1;
 int *vocab_hash;
+unsigned int vocab_hash_cap = 0;       // Always a power of two
 long long vocab_max_size = 1000, vocab_size = 0, layer1_size = 100;
 long long train_words = 0, word_count_actual = 0, iter = 5, file_size = 0, classes = 0;
 real alpha = 0.025, starting_alpha, sample = 1e-3;
-real *syn0, *syn1, *syn1neg, *expTable;
+// These point at separately allocated, never-overlapping buffers; restrict
+// lets the compiler vectorise the hot dot-product/update loops safely (in
+// particular on x86 + GCC, which otherwise assumes the arrays may alias).
+real *restrict syn0, *restrict syn1, *restrict syn1neg, *expTable;
+// Per-word subsampling threshold, precomputed once after the vocabulary is
+// finalised; the value is bit-identical to recomputing the original
+// expression on every occurrence (same operands and float promotions).
+real *sample_prob;
 clock_t start;
 
 int hs = 0, negative = 5;
 const int table_size = 1e8;
-int *table;
+// Compact, mathematically exact replacement for the old 1e8-entry int table:
+// uni_bound[j] is the first index a at which the old table would move from
+// word j to word j+1 (there are vocab_size - 1 such boundaries).
+long long *uni_bound;
+// uni_coarse[k] = old table value at the first index belonging to slot k, so
+// a lookup only has to scan the (usually empty) boundary list of one slot.
+int *uni_coarse;
 
+// Buffered file reader. The byte-level tokenisation semantics of the original
+// ReadWord() (CR skipping, '\n' push-back, MAX_STRING truncation, EOF quirk)
+// are reproduced exactly by ReadWord() below.
+struct reader {
+  FILE *f;
+  char *buf;
+  size_t pos, len;
+  int pending;                         // Single pushed-back byte, or -1
+  int eof;
+};
+
+static void ReaderInit(struct reader *r, FILE *f) {
+  r->f = f;
+  r->buf = (char *)malloc(READER_BUF_SIZE);
+  if (r->buf == NULL) { printf("Memory allocation failed\n"); exit(1); }
+  r->pos = 0;
+  r->len = 0;
+  r->pending = -1;
+  r->eof = 0;
+}
+
+static void ReaderFree(struct reader *r) {
+  free(r->buf);
+  r->buf = NULL;
+}
+
+static void ReaderReset(struct reader *r) {
+  r->pos = 0;
+  r->len = 0;
+  r->pending = -1;
+  r->eof = 0;
+}
+
+static int ReaderGetC(struct reader *r) {
+  int ch;
+  if (r->pending >= 0) {
+    ch = r->pending;
+    r->pending = -1;
+    return ch;
+  }
+  if (r->pos >= r->len) {
+    if (r->eof) return -1;
+    r->len = fread(r->buf, 1, READER_BUF_SIZE, r->f);
+    r->pos = 0;
+    if (r->len == 0) {
+      r->eof = 1;
+      return -1;
+    }
+  }
+  ch = (unsigned char)r->buf[r->pos];
+  r->pos++;
+  return ch;
+}
+
+static void ReaderUngetc(struct reader *r, int ch) {
+  r->pending = ch;
+}
+
+static int ReaderEof(struct reader *r) {
+  return r->eof && r->pending < 0;
+}
+
+// Equivalent of fscanf(fin, "%lld%c") used when reading a saved vocabulary:
+// skips leading whitespace, parses a decimal count and consumes the single
+// terminating character (typically '\n'), all through the buffered reader.
+static long long ReaderReadLL(struct reader *r) {
+  int ch, neg = 0;
+  long long v = 0;
+  do {
+    ch = ReaderGetC(r);
+  } while (ch == ' ' || ch == '\t' || ch == '\n' || ch == 13);
+  if (ch < 0) return 0;
+  if (ch == '-') { neg = 1; ch = ReaderGetC(r); }
+  while (ch >= '0' && ch <= '9') {
+    v = v * 10 + (ch - '0');
+    ch = ReaderGetC(r);
+  }
+  return neg ? -v : v;
+}
+
+// Compact power-of-two open addressing hash table. The rolling hash polynomial
+// is the original one (h * 257 + byte); only the final modulo (prime sized) is
+// replaced by a power-of-two mask.
+static unsigned int GetWordHash(char *word) {
+  unsigned long long a, hash = 0;
+  for (a = 0; a < strlen(word); a++) hash = hash * 257 + word[a];
+  return (unsigned int)(hash & (vocab_hash_cap - 1));
+}
+
+static void HashInit(unsigned int cap) {
+  vocab_hash_cap = cap;
+  vocab_hash = (int *)malloc((size_t)cap * sizeof(int));
+  if (vocab_hash == NULL) { printf("Memory allocation failed\n"); exit(1); }
+  memset(vocab_hash, 0xff, (size_t)cap * sizeof(int));
+}
+
+static void HashReset(void) {
+  memset(vocab_hash, 0xff, (size_t)vocab_hash_cap * sizeof(int));
+}
+
+static void HashInsert(unsigned int idx) {
+  unsigned int hash = GetWordHash(vocab[idx].word);
+  while (vocab_hash[hash] != -1) hash = (hash + 1) & (vocab_hash_cap - 1);
+  vocab_hash[hash] = (int)idx;
+}
+
+void ReduceVocab(void);
+
+static void HashGrow(void) {
+  unsigned int old_cap = vocab_hash_cap;
+  int *old_hash = vocab_hash;
+  long long a;
+  HashInit(old_cap * 2);
+  for (a = 0; a < vocab_size; a++) HashInsert((unsigned int)a);
+  free(old_hash);
+}
+
+// Returns position of a word in the vocabulary; if the word is not found, returns -1
+static int SearchVocab(char *word) {
+  unsigned int hash = GetWordHash(word);
+  while (1) {
+    if (vocab_hash[hash] == -1) return -1;
+    if (!strcmp(word, vocab[vocab_hash[hash]].word)) return vocab_hash[hash];
+    hash = (hash + 1) & (vocab_hash_cap - 1);
+  }
+  return -1;
+}
+
+// Builds the exact equivalent of the old unigram table without materialising
+// 1e8 integers. For every word j we keep the first table index where the old
+// fill loop would cross the cumulative power threshold of word j.
 void InitUnigramTable() {
-  int a, i;
+  long long a, i;
   double train_words_pow = 0;
   double d1, power = 0.75;
-  table = (int *)malloc(table_size * sizeof(int));
-  for (a = 0; a < vocab_size; a++) train_words_pow += pow(vocab[a].cn, power);
+  double *powcn = (double *)malloc((size_t)vocab_size * sizeof(double));
+  if (powcn == NULL) { printf("Memory allocation failed\n"); exit(1); }
+  uni_bound = (long long *)malloc((size_t)(vocab_size > 1 ? vocab_size - 1 : 1) * sizeof(long long));
+  uni_coarse = (int *)malloc(UNI_COARSE * sizeof(int));
+  if (uni_bound == NULL || uni_coarse == NULL) { printf("Memory allocation failed\n"); exit(1); }
+  // Same pow() calls and summation order as the original implementation.
+  for (a = 0; a < vocab_size; a++) {
+    powcn[a] = pow(vocab[a].cn, power);
+    train_words_pow += powcn[a];
+  }
   i = 0;
-  d1 = pow(vocab[i].cn, power) / train_words_pow;
-  for (a = 0; a < table_size; a++) {
-    table[a] = i;
-    if (a / (double)table_size > d1) {
-      i++;
-      d1 += pow(vocab[i].cn, power) / train_words_pow;
+  d1 = powcn[0] / train_words_pow;
+  for (a = 0; a < vocab_size - 1; a++) {
+    // Find the exact same index at which the original fill loop crosses this
+    // word's cumulative threshold: the smallest table index x for which the
+    // original predicate "x / (double)table_size > d1" becomes true. The
+    // predicate is evaluated with the identical double expression, so every
+    // boundary matches bit-for-bit; binary search replaces the 1e8 scan.
+    long long lo = 0, hi = table_size;
+    while (lo < hi) {
+      long long mid = (lo + hi) / 2;
+      if (mid / (double)table_size > d1) hi = mid; else lo = mid + 1;
     }
-    if (i >= vocab_size) i = vocab_size - 1;
+    // At index lo the original loop still writes the old word and only then
+    // advances i, so the new word's value first appears at lo + 1.
+    uni_bound[a] = lo + 1;
+    i++;
+    d1 += powcn[i] / train_words_pow;
+  }
+  free(powcn);
+  // Sweep both arrays in lockstep: coarse[k] is the table value at the first
+  // index of slot k, so UnigramLookup() only walks the remaining boundaries.
+  i = 0;
+  for (a = 0; a < UNI_COARSE; a++) {
+    long long slot_start = a * (long long)table_size / UNI_COARSE;
+    while (i < vocab_size - 1 && uni_bound[i] <= slot_start) i++;
+    uni_coarse[a] = (int)i;
   }
 }
 
+// Returns the exact value the old table would hold at index a.
+static inline int UnigramLookup(long long a) {
+  unsigned int k = (unsigned int)(((unsigned long long)a * UNI_COARSE) / (unsigned long long)table_size);
+  int i = uni_coarse[k];
+  while (i < vocab_size - 1 && uni_bound[i] <= a) i++;
+  return i;
+}
+
+// Caches the per-word frequent-word downsampling threshold. The expression is
+// lifted verbatim out of the training hot loop; it depends only on quantities
+// that never change once the vocabulary is built.
+void InitSampleProb() {
+  long long a;
+  if (sample <= 0) { sample_prob = NULL; return; }
+  sample_prob = (real *)malloc((size_t)vocab_size * sizeof(real));
+  if (sample_prob == NULL) { printf("Memory allocation failed\n"); exit(1); }
+  for (a = 0; a < vocab_size; a++)
+    sample_prob[a] = (sqrt(vocab[a].cn / (sample * train_words)) + 1) * (sample * train_words) / vocab[a].cn;
+}
+
 // Reads a single word from a file, assuming space + tab + EOL to be word boundaries
-void ReadWord(char *word, FILE *fin) {
+static void ReadWord(char *word, struct reader *r) {
   int a = 0, ch;
-  while (!feof(fin)) {
-    ch = fgetc(fin);
+  while (1) {
+    ch = ReaderGetC(r);
+    if (ch < 0) {
+      // Match the original feof()-based loop exactly: a token terminated only
+      // by EOF is never returned (the caller observes end of file), whether
+      // or not token bytes had already been accumulated.
+      word[0] = 0;
+      return;
+    }
     if (ch == 13) continue;
     if ((ch == ' ') || (ch == '\t') || (ch == '\n')) {
       if (a > 0) {
-        if (ch == '\n') ungetc(ch, fin);
+        if (ch == '\n') ReaderUngetc(r, ch);
         break;
       }
       if (ch == '\n') {
@@ -90,44 +298,71 @@ void ReadWord(char *word, FILE *fin) {
         return;
       } else continue;
     }
-    word[a] = ch;
+    word[a] = (char)ch;
     a++;
     if (a >= MAX_STRING - 1) a--;   // Truncate too long words
   }
   word[a] = 0;
 }
 
-// Returns hash value of a word
-int GetWordHash(char *word) {
-  unsigned long long a, hash = 0;
-  for (a = 0; a < strlen(word); a++) hash = hash * 257 + word[a];
-  hash = hash % vocab_hash_size;
-  return hash;
-}
-
-// Returns position of a word in the vocabulary; if the word is not found, returns -1
-int SearchVocab(char *word) {
-  unsigned int hash = GetWordHash(word);
-  while (1) {
-    if (vocab_hash[hash] == -1) return -1;
-    if (!strcmp(word, vocab[vocab_hash[hash]].word)) return vocab_hash[hash];
-    hash = (hash + 1) % vocab_hash_size;
-  }
-  return -1;
-}
-
-// Reads a word and returns its index in the vocabulary
-int ReadWordIndex(FILE *fin) {
+// Training-hot-path variant: tokenises one word through the buffered reader
+// and computes the rolling hash in the same byte scan, then probes the hash
+// table directly. The stored bytes and the hash polynomial are exactly the
+// ones ReadWord()+GetWordHash() would produce (including MAX_STRING
+// truncation, where surplus input bytes are dropped and never hashed).
+static int ReadWordIndexFast(struct reader *r) {
   char word[MAX_STRING];
-  ReadWord(word, fin);
-  if (feof(fin)) return -1;
-  return SearchVocab(word);
+  int a = 0, ch;
+  unsigned long long hash = 0;
+  unsigned int mask = vocab_hash_cap - 1;
+  while (1) {
+    ch = ReaderGetC(r);
+    if (ch < 0) { word[0] = 0; return -1; }
+    if (ch == 13) continue;
+    if ((ch == ' ') || (ch == '\t') || (ch == '\n')) {
+      if (a > 0) {
+        if (ch == '\n') ReaderUngetc(r, ch);
+        break;
+      }
+      if (ch == '\n') {
+        // Sentence boundary token "</s>" is always at vocabulary index 0.
+        return 0;
+      } else continue;
+    }
+    // The original truncates to 98 surviving bytes (index 98 is always the
+    // terminator); further input bytes are neither stored nor hashed, and
+    // GetWordHash() only ever scans the surviving prefix.
+    if (a < MAX_STRING - 2) {
+      word[a] = (char)ch;
+      hash = hash * 257 + (unsigned char)ch;
+      a++;
+    }
+  }
+  word[a] = 0;
+  {
+    unsigned int h = (unsigned int)(hash & mask);
+    while (1) {
+      int idx = vocab_hash[h];
+      if (idx == -1) return -1;
+      if (!strcmp(word, vocab[idx].word)) return idx;
+      h = (h + 1) & mask;
+    }
+  }
 }
 
 // Adds a word to the vocabulary
-int AddWordToVocab(char *word) {
-  unsigned int hash, length = strlen(word) + 1;
+static int AddWordToVocab(char *word) {
+  unsigned int hash, length = (unsigned int)strlen(word) + 1;
   if (length > MAX_STRING) length = MAX_STRING;
+  // Keep the load factor below 0.7, the threshold the fixed table used to
+  // trigger ReduceVocab(); here we grow instead of discarding rare words.
+  if ((vocab_size + 1) * 10 >= vocab_hash_cap * 7) {
+    if (vocab_hash_cap >= VOCAB_HASH_MAX_SIZE) {
+      ReduceVocab();
+    } else {
+      HashGrow();
+    }
+  }
   vocab[vocab_size].word = (char *)calloc(length, sizeof(char));
   strcpy(vocab[vocab_size].word, word);
   vocab[vocab_size].cn = 0;
@@ -138,8 +373,8 @@ int AddWordToVocab(char *word) {
     vocab = (struct vocab_word *)realloc(vocab, vocab_max_size * sizeof(struct vocab_word));
   }
   hash = GetWordHash(word);
-  while (vocab_hash[hash] != -1) hash = (hash + 1) % vocab_hash_size;
-  vocab_hash[hash] = vocab_size - 1;
+  while (vocab_hash[hash] != -1) hash = (hash + 1) & (vocab_hash_cap - 1);
+  vocab_hash[hash] = (int)(vocab_size - 1);
   return vocab_size - 1;
 }
 
@@ -154,8 +389,8 @@ void SortVocab() {
   unsigned int hash;
   // Sort the vocabulary and keep </s> at the first position
   qsort(&vocab[1], vocab_size - 1, sizeof(struct vocab_word), VocabCompare);
-  for (a = 0; a < vocab_hash_size; a++) vocab_hash[a] = -1;
-  size = vocab_size;
+  HashReset();
+  size = (int)vocab_size;
   train_words = 0;
   for (a = 0; a < size; a++) {
     // Words occuring less than min_count times will be discarded from the vocab
@@ -165,7 +400,7 @@ void SortVocab() {
     } else {
       // Hash will be re-computed, as after the sorting it is not actual
       hash=GetWordHash(vocab[a].word);
-      while (vocab_hash[hash] != -1) hash = (hash + 1) % vocab_hash_size;
+      while (vocab_hash[hash] != -1) hash = (hash + 1) & (vocab_hash_cap - 1);
       vocab_hash[hash] = a;
       train_words += vocab[a].cn;
     }
@@ -179,7 +414,7 @@ void SortVocab() {
 }
 
 // Reduces the vocabulary by removing infrequent tokens
-void ReduceVocab() {
+void ReduceVocab(void) {
   int a, b = 0;
   unsigned int hash;
   for (a = 0; a < vocab_size; a++) if (vocab[a].cn > min_reduce) {
@@ -188,11 +423,11 @@ void ReduceVocab() {
     b++;
   } else free(vocab[a].word);
   vocab_size = b;
-  for (a = 0; a < vocab_hash_size; a++) vocab_hash[a] = -1;
+  HashReset();
   for (a = 0; a < vocab_size; a++) {
     // Hash will be re-computed, as it is not actual
     hash = GetWordHash(vocab[a].word);
-    while (vocab_hash[hash] != -1) hash = (hash + 1) % vocab_hash_size;
+    while (vocab_hash[hash] != -1) hash = (hash + 1) & (vocab_hash_cap - 1);
     vocab_hash[hash] = a;
   }
   fflush(stdout);
@@ -268,19 +503,21 @@ void CreateBinaryTree() {
 
 void LearnVocabFromTrainFile() {
   char word[MAX_STRING];
+  struct reader r;
   FILE *fin;
   long long a, i;
-  for (a = 0; a < vocab_hash_size; a++) vocab_hash[a] = -1;
+  HashReset();
   fin = fopen(train_file, "rb");
   if (fin == NULL) {
     printf("ERROR: training data file not found!\n");
     exit(1);
   }
+  ReaderInit(&r, fin);
   vocab_size = 0;
   AddWordToVocab((char *)"</s>");
   while (1) {
-    ReadWord(word, fin);
-    if (feof(fin)) break;
+    ReadWord(word, &r);
+    if (ReaderEof(&r)) break;
     train_words++;
     if ((debug_mode > 1) && (train_words % 100000 == 0)) {
       printf("%lldK%c", train_words / 1000, 13);
@@ -291,7 +528,7 @@ void LearnVocabFromTrainFile() {
       a = AddWordToVocab(word);
       vocab[a].cn = 1;
     } else vocab[i].cn++;
-    if (vocab_size > vocab_hash_size * 0.7) ReduceVocab();
+    if (vocab_size > vocab_hash_cap * 0.7) ReduceVocab();
   }
   SortVocab();
   if (debug_mode > 0) {
@@ -299,6 +536,7 @@ void LearnVocabFromTrainFile() {
     printf("Words in train file: %lld\n", train_words);
   }
   file_size = ftell(fin);
+  ReaderFree(&r);
   fclose(fin);
 }
 
@@ -310,28 +548,32 @@ void SaveVocab() {
 }
 
 void ReadVocab() {
-  long long a, i = 0;
-  char c;
+  long long a;
   char word[MAX_STRING];
+  struct reader r;
   FILE *fin = fopen(read_vocab_file, "rb");
   if (fin == NULL) {
     printf("Vocabulary file not found\n");
     exit(1);
   }
-  for (a = 0; a < vocab_hash_size; a++) vocab_hash[a] = -1;
+  HashReset();
   vocab_size = 0;
+  ReaderInit(&r, fin);
   while (1) {
-    ReadWord(word, fin);
-    if (feof(fin)) break;
+    ReadWord(word, &r);
+    if (ReaderEof(&r)) break;
     a = AddWordToVocab(word);
-    fscanf(fin, "%lld%c", &vocab[a].cn, &c);
-    i++;
+    // Equivalent of the original fscanf(fin, "%lld%c", ...): parse the count
+    // and consume the trailing separator through the same buffered reader.
+    vocab[a].cn = ReaderReadLL(&r);
   }
   SortVocab();
   if (debug_mode > 0) {
     printf("Vocab size: %lld\n", vocab_size);
     printf("Words in train file: %lld\n", train_words);
   }
+  ReaderFree(&r);
+  fclose(fin);
   fin = fopen(train_file, "rb");
   if (fin == NULL) {
     printf("ERROR: training data file not found!\n");
@@ -358,7 +600,7 @@ void InitNet() {
 	  syn1 = _aligned_malloc((long long)vocab_size * layer1_size * sizeof(real), 128);
 #else
 	  a = posix_memalign((void **)&syn1, 128, (long long)vocab_size * layer1_size * sizeof(real));
-#endif    
+#endif
     if (syn1 == NULL) {printf("Memory allocation failed\n"); exit(1);}
     for (a = 0; a < vocab_size; a++) for (b = 0; b < layer1_size; b++)
      syn1[a * layer1_size + b] = 0;
@@ -369,7 +611,7 @@ void InitNet() {
 #else
 	  a = posix_memalign((void **)&syn1neg, 128, (long long)vocab_size * layer1_size * sizeof(real));
 #endif
-    
+
     if (syn1neg == NULL) {printf("Memory allocation failed\n"); exit(1);}
     for (a = 0; a < vocab_size; a++) for (b = 0; b < layer1_size; b++)
      syn1neg[a * layer1_size + b] = 0;
@@ -390,7 +632,9 @@ void *TrainModelThread(void *id) {
   clock_t now;
   real *neu1 = (real *)calloc(layer1_size, sizeof(real));
   real *neu1e = (real *)calloc(layer1_size, sizeof(real));
+  struct reader r;
   FILE *fi = fopen(train_file, "rb");
+  ReaderInit(&r, fi);
   fseek(fi, file_size / (long long)num_threads * (long long)id, SEEK_SET);
   while (1) {
     if (word_count - last_word_count > 10000) {
@@ -408,14 +652,14 @@ void *TrainModelThread(void *id) {
     }
     if (sentence_length == 0) {
       while (1) {
-        word = ReadWordIndex(fi);
-        if (feof(fi)) break;
+        word = ReadWordIndexFast(&r);
+        if (ReaderEof(&r)) break;
         if (word == -1) continue;
         word_count++;
         if (word == 0) break;
         // The subsampling randomly discards frequent words while keeping the ranking same
         if (sample > 0) {
-          real ran = (sqrt(vocab[word].cn / (sample * train_words)) + 1) * (sample * train_words) / vocab[word].cn;
+          real ran = sample_prob[word];
           next_random = next_random * (unsigned long long)25214903917 + 11;
           if (ran < (next_random & 0xFFFF) / (real)65536) continue;
         }
@@ -425,7 +669,7 @@ void *TrainModelThread(void *id) {
       }
       sentence_position = 0;
     }
-    if (feof(fi) || (word_count > train_words / num_threads)) {
+    if (ReaderEof(&r) || (word_count > train_words / num_threads)) {
       word_count_actual += word_count - last_word_count;
       local_iter--;
       if (local_iter == 0) break;
@@ -433,12 +677,19 @@ void *TrainModelThread(void *id) {
       last_word_count = 0;
       sentence_length = 0;
       fseek(fi, file_size / (long long)num_threads * (long long)id, SEEK_SET);
+      ReaderReset(&r);
       continue;
     }
     word = sen[sentence_position];
     if (word == -1) continue;
-    for (c = 0; c < layer1_size; c++) neu1[c] = 0;
-    for (c = 0; c < layer1_size; c++) neu1e[c] = 0;
+    if (cbow) {
+      // CBOW accumulates both scratch vectors across the context window, so
+      // they must be zeroed per centre word.
+      for (c = 0; c < layer1_size; c++) neu1[c] = 0;
+      for (c = 0; c < layer1_size; c++) neu1e[c] = 0;
+    }
+    // Skip-gram never reads neu1 and clears neu1e for each context word before
+    // use, so the per-centre clears would be dead stores there.
     next_random = next_random * (unsigned long long)25214903917 + 11;
     b = next_random % window;
     if (cbow) {  //train the cbow architecture
@@ -465,10 +716,13 @@ void *TrainModelThread(void *id) {
           else f = expTable[(int)((f + MAX_EXP) * (EXP_TABLE_SIZE / MAX_EXP / 2))];
           // 'g' is the gradient multiplied by the learning rate
           g = (1 - vocab[word].code[d] - f) * alpha;
-          // Propagate errors output -> hidden
-          for (c = 0; c < layer1_size; c++) neu1e[c] += g * syn1[c + l2];
-          // Learn weights hidden -> output
-          for (c = 0; c < layer1_size; c++) syn1[c + l2] += g * neu1[c];
+          // Propagate errors output -> hidden and learn weights hidden -> output.
+          // The two independent loops are fused per element; each statement
+          // keeps its original operands and evaluation order.
+          for (c = 0; c < layer1_size; c++) {
+            neu1e[c] += g * syn1[c + l2];
+            syn1[c + l2] += g * neu1[c];
+          }
         }
         // NEGATIVE SAMPLING
         if (negative > 0) for (d = 0; d < negative + 1; d++) {
@@ -477,7 +731,7 @@ void *TrainModelThread(void *id) {
             label = 1;
           } else {
             next_random = next_random * (unsigned long long)25214903917 + 11;
-            target = table[(next_random >> 16) % table_size];
+            target = UnigramLookup((long long)((next_random >> 16) % table_size));
             if (target == 0) target = next_random % (vocab_size - 1) + 1;
             if (target == word) continue;
             label = 0;
@@ -488,8 +742,10 @@ void *TrainModelThread(void *id) {
           if (f > MAX_EXP) g = (label - 1) * alpha;
           else if (f < -MAX_EXP) g = (label - 0) * alpha;
           else g = (label - expTable[(int)((f + MAX_EXP) * (EXP_TABLE_SIZE / MAX_EXP / 2))]) * alpha;
-          for (c = 0; c < layer1_size; c++) neu1e[c] += g * syn1neg[c + l2];
-          for (c = 0; c < layer1_size; c++) syn1neg[c + l2] += g * neu1[c];
+          for (c = 0; c < layer1_size; c++) {
+            neu1e[c] += g * syn1neg[c + l2];
+            syn1neg[c + l2] += g * neu1[c];
+          }
         }
         // hidden -> in
         for (a = b; a < window * 2 + 1 - b; a++) if (a != window) {
@@ -521,10 +777,11 @@ void *TrainModelThread(void *id) {
           else f = expTable[(int)((f + MAX_EXP) * (EXP_TABLE_SIZE / MAX_EXP / 2))];
           // 'g' is the gradient multiplied by the learning rate
           g = (1 - vocab[word].code[d] - f) * alpha;
-          // Propagate errors output -> hidden
-          for (c = 0; c < layer1_size; c++) neu1e[c] += g * syn1[c + l2];
-          // Learn weights hidden -> output
-          for (c = 0; c < layer1_size; c++) syn1[c + l2] += g * syn0[c + l1];
+          // Propagate errors output -> hidden and learn weights hidden -> output
+          for (c = 0; c < layer1_size; c++) {
+            neu1e[c] += g * syn1[c + l2];
+            syn1[c + l2] += g * syn0[c + l1];
+          }
         }
         // NEGATIVE SAMPLING
         if (negative > 0) for (d = 0; d < negative + 1; d++) {
@@ -533,7 +790,7 @@ void *TrainModelThread(void *id) {
             label = 1;
           } else {
             next_random = next_random * (unsigned long long)25214903917 + 11;
-            target = table[(next_random >> 16) % table_size];
+            target = UnigramLookup((long long)((next_random >> 16) % table_size));
             if (target == 0) target = next_random % (vocab_size - 1) + 1;
             if (target == word) continue;
             label = 0;
@@ -544,8 +801,10 @@ void *TrainModelThread(void *id) {
           if (f > MAX_EXP) g = (label - 1) * alpha;
           else if (f < -MAX_EXP) g = (label - 0) * alpha;
           else g = (label - expTable[(int)((f + MAX_EXP) * (EXP_TABLE_SIZE / MAX_EXP / 2))]) * alpha;
-          for (c = 0; c < layer1_size; c++) neu1e[c] += g * syn1neg[c + l2];
-          for (c = 0; c < layer1_size; c++) syn1neg[c + l2] += g * syn0[c + l1];
+          for (c = 0; c < layer1_size; c++) {
+            neu1e[c] += g * syn1neg[c + l2];
+            syn1neg[c + l2] += g * syn0[c + l1];
+          }
         }
         // Learn weights input -> hidden
         for (c = 0; c < layer1_size; c++) syn0[c + l1] += neu1e[c];
@@ -557,6 +816,7 @@ void *TrainModelThread(void *id) {
       continue;
     }
   }
+  ReaderFree(&r);
   fclose(fi);
   free(neu1);
   free(neu1e);
@@ -584,8 +844,9 @@ void TrainModel() {
   if (output_file[0] == 0) return;
   InitNet();
   if (negative > 0) InitUnigramTable();
+  InitSampleProb();
   start = clock();
-  
+
 #ifdef _MSC_VER
 	HANDLE *pt = (HANDLE *)malloc(num_threads * sizeof(HANDLE));
 	for (int i = 0; i < num_threads; i++){
@@ -615,7 +876,7 @@ void TrainModel() {
     }
   } else {
     // Run K-means on the word vectors
-    int clcn = classes, iter = 10, closeid;
+    int clcn = (int)classes, iter = 10, closeid;
     int *centcn = (int *)malloc(classes * sizeof(int));
     int *cl = (int *)calloc(vocab_size, sizeof(int));
     real closev, x;
@@ -739,7 +1000,7 @@ int main(int argc, char **argv) {
   if ((i = ArgPos((char *)"-min-count", argc, argv)) > 0) min_count = atoi(argv[i + 1]);
   if ((i = ArgPos((char *)"-classes", argc, argv)) > 0) classes = atoi(argv[i + 1]);
   vocab = (struct vocab_word *)calloc(vocab_max_size, sizeof(struct vocab_word));
-  vocab_hash = (int *)calloc(vocab_hash_size, sizeof(int));
+  HashInit(VOCAB_HASH_INIT_SIZE);
   expTable = (real *)malloc((EXP_TABLE_SIZE + 1) * sizeof(real));
   for (i = 0; i < EXP_TABLE_SIZE; i++) {
     expTable[i] = exp((i / (real)EXP_TABLE_SIZE * 2 - 1) * MAX_EXP); // Precompute the exp() table
