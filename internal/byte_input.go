@@ -27,9 +27,12 @@ type ByteInput interface {
 
 // NewByteInputFromReader creates reader wrapper
 func NewByteInputFromReader(reader io.Reader) ByteInput {
+	remaining, known := knownRemaining(reader)
 	return &ByteInputAdapter{
-		r:         reader,
-		readBytes: 0,
+		r:              reader,
+		readBytes:      0,
+		remaining:      remaining,
+		remainingKnown: known,
 	}
 }
 
@@ -140,14 +143,55 @@ type ByteInputAdapter struct {
 	r         io.Reader
 	readBytes int
 	buf       [4]byte
+	// remaining is the number of bytes still unread in r, tracked from the
+	// position at Reset and decremented as bytes are consumed. It is only
+	// meaningful when remainingKnown is true.
+	remaining      int64
+	remainingKnown bool
 }
 
 var _ io.Reader = (*ByteInputAdapter)(nil)
+
+// knownRemaining reports the number of unread bytes of r when that can be
+// determined cheaply and exactly, without allocating. Byte-backed readers
+// (bytes.Reader, bytes.Buffer, io.SectionReader) expose Len; seekable readers
+// such as *os.File report the distance from the current offset to the end.
+func knownRemaining(r io.Reader) (int64, bool) {
+	if l, ok := r.(interface{ Len() int }); ok {
+		return int64(l.Len()), true
+	}
+	if seeker, ok := r.(io.Seeker); ok {
+		current, err := seeker.Seek(0, io.SeekCurrent)
+		if err != nil {
+			return 0, false
+		}
+		end, err := seeker.Seek(0, io.SeekEnd)
+		if err != nil {
+			_, _ = seeker.Seek(current, io.SeekStart)
+			return 0, false
+		}
+		if _, err := seeker.Seek(current, io.SeekStart); err != nil {
+			return 0, false
+		}
+		remaining := end - current
+		if remaining < 0 {
+			remaining = 0
+		}
+		return remaining, true
+	}
+	return 0, false
+}
 
 // Read implements io.Reader.
 func (b *ByteInputAdapter) Read(buf []byte) (int, error) {
 	m, err := io.ReadAtLeast(b.r, buf, len(buf))
 	b.readBytes += m
+	if b.remainingKnown {
+		b.remaining -= int64(m)
+		if b.remaining < 0 {
+			b.remaining = 0
+		}
+	}
 
 	if err != nil {
 		return 0, err
@@ -159,6 +203,17 @@ func (b *ByteInputAdapter) Read(buf []byte) (int, error) {
 // Next returns a slice containing the next n bytes from the buffer,
 // advancing the buffer as if the bytes had been returned by Read.
 func (b *ByteInputAdapter) Next(n int) ([]byte, error) {
+	if n < 0 {
+		return nil, io.ErrUnexpectedEOF
+	}
+	// A corrupt header can declare a container or run count far larger than
+	// the stream actually holds (e.g. a truncated upload). If the number of
+	// remaining bytes is known and the request exceeds it, fail before
+	// allocating the full n-byte destination: otherwise every failed read
+	// would first allocate hundreds of KiB that are immediately discarded.
+	if b.remainingKnown && int64(n) > b.remaining {
+		return nil, io.ErrUnexpectedEOF
+	}
 	buf := make([]byte, n)
 	_, err := b.Read(buf)
 
@@ -212,4 +267,5 @@ func (b *ByteInputAdapter) SkipBytes(n int) error {
 func (b *ByteInputAdapter) Reset(stream io.Reader) {
 	b.r = stream
 	b.readBytes = 0
+	b.remaining, b.remainingKnown = knownRemaining(stream)
 }

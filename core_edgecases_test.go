@@ -45,6 +45,7 @@ func TestAddOffsetAllContainerTypes(t *testing.T) {
 				}
 			}
 			got := AddOffset64(rb, offset)
+			require.NoError(t, got.Validate(), "offset %d", offset)
 			assert.Equal(t, uint64(len(expected)), got.GetCardinality(), "offset %d", offset)
 			if len(expected) == 0 {
 				assert.True(t, got.IsEmpty(), "offset %d", offset)

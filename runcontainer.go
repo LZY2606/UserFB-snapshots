@@ -65,9 +65,12 @@ var (
 	ErrRunNonSorted       = errors.New("runs were not sorted")
 	ErrRunIntervalEqual   = errors.New("intervals were equal")
 	ErrRunIntervalOverlap = errors.New("intervals overlapped or were continguous")
-	ErrRunIntervalSize    = errors.New("too many intervals relative to data")
-	MaxNumIntervals       = 2048
-	MaxIntervalsSum       = 2048
+	// Deprecated: validate no longer requires a run container to be the smallest
+	// encoding of its values, so this error is not returned.
+	ErrRunIntervalSize       = errors.New("too many intervals relative to data")
+	ErrRunIntervalOutOfRange = errors.New("interval extends past the end of the container")
+	MaxNumIntervals          = 2048
+	MaxIntervalsSum          = 2048
 )
 
 // maxRunsInRunContainer is the most runs a run container may hold. With
@@ -3063,57 +3066,43 @@ func (rc *runContainer16) validate() error {
 		return ErrRunIntervalsEmpty
 	}
 
-	intervalsSum := 0
-	for outeridx := range rc.iv {
-		// The length being stored is the actual length - 1.
-		// So we need to add 1 to get the actual length.
-		// It is not possible to have a run with length 0.
+	// Check this first: interval16.last() wraps around past the end of the
+	// container, so a run such as {start: 65000, length: 2000} would otherwise
+	// make Maximum() report a wrapped value that Contains() denies.
+	for _, iv := range rc.iv {
+		if int(iv.start)+int(iv.length) > int(MaxUint16) {
+			return ErrRunIntervalOutOfRange
+		}
+	}
 
-		outerInterval := rc.iv[outeridx]
-
-		intervalsSum += outerInterval.runlen()
-		for inneridx := outeridx + 1; inneridx < len(rc.iv); inneridx++ {
-
-			innerInterval := rc.iv[inneridx]
-
-			if outerInterval.equal(innerInterval) {
-				return ErrRunIntervalEqual
-			}
-
-			// only check the start of runs
-			// if the run length overlap the next check will catch that.
-			if outerInterval.start >= innerInterval.start {
-				return ErrRunNonSorted
-			}
-
-			err := isNonContiguousDisjoint(outerInterval, innerInterval)
-			if err != nil {
-				return err
-			}
+	// The ordering, disjointness and non-contiguity checks are transitive: if
+	// each interval is ordered, disjoint and non-contiguous with the one before
+	// it, then every pair is, so a single adjacent pass is enough. Comparing
+	// every pair was quadratic in the number of runs and made valid containers
+	// with tens of thousands of runs take hundreds of milliseconds to validate.
+	previous := rc.iv[0]
+	for _, next := range rc.iv[1:] {
+		if previous.equal(next) {
+			return ErrRunIntervalEqual
 		}
 
-	}
-	/*
-			if number of distinct values in the container >= 2048 then
-		    check that the number of runs is no more than 2047
-		    (otherwise you could use a bitset container)
-			else
-		    check that the number of runs < (number of distinct values) / 2
-		    (otherwise you could use an array container)
-	*/
+		// only check the start of runs
+		// if the run length overlap the next check will catch that.
+		if previous.start >= next.start {
+			return ErrRunNonSorted
+		}
 
-	sizeAsRunContainer := runContainer16SerializedSizeInBytes(len(rc.iv))
-	sizeAsBitmapContainer := bitmapContainerSizeInBytes()
-	sizeAsArrayContainer := arrayContainerSizeInBytes(intervalsSum)
-	// this is always ok:
-	if sizeAsRunContainer < minOfInt(sizeAsBitmapContainer, sizeAsArrayContainer) {
-		return nil
+		err := isNonContiguousDisjoint(previous, next)
+		if err != nil {
+			return err
+		}
+
+		previous = next
 	}
-	if sizeAsRunContainer >= sizeAsBitmapContainer {
-		return ErrRunIntervalSize
-	}
-	if sizeAsRunContainer >= sizeAsArrayContainer {
-		return ErrRunIntervalSize
-	}
+
+	// A run container need not be the smallest encoding of its values: writers
+	// such as Java/CRoaring and operations such as AddOffset can produce run
+	// containers that RunOptimize would convert. Representation compactness is
+	// not a validity condition.
 	return nil
 }
