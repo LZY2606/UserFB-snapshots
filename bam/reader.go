@@ -33,6 +33,11 @@ type Reader struct {
 
 	lastChunk bgzf.Chunk
 
+	// err is the first non-EOF error encountered by a Read. It is
+	// sticky because the underlying stream position is not advanced
+	// past a malformed record, so repeating the call cannot succeed.
+	err error
+
 	// buf is used to read the block data for each record.
 	// The size is chosen to be small, but large enough to
 	// be able to contain the majority of reasonable BAM
@@ -47,6 +52,10 @@ type Reader struct {
 func NewReader(r io.Reader, rd int) (*Reader, error) {
 	bg, err := bgzf.NewReader(r, rd)
 	if err != nil {
+		if err == io.EOF {
+			// An empty stream cannot hold a BAM header.
+			err = io.ErrUnexpectedEOF
+		}
 		return nil, err
 	}
 	h, _ := sam.NewHeader(nil, nil)
@@ -118,6 +127,17 @@ const (
 // prior to the Read call and will not contain the auxiliary tag data
 // if Omit(AuxTags) has been called.
 func (br *Reader) Read() (*sam.Record, error) {
+	if br.err != nil {
+		return nil, br.err
+	}
+	rec, err := br.read()
+	if err != nil && err != io.EOF {
+		br.err = err
+	}
+	return rec, err
+}
+
+func (br *Reader) read() (*sam.Record, error) {
 	if br.c != nil && vOffset(br.r.LastChunk().End) >= vOffset(br.c.End) {
 		return nil, io.EOF
 	}
@@ -139,25 +159,45 @@ func (br *Reader) Read() (*sam.Record, error) {
 	nextRefID := b.readInt32()
 	rec.MatePos = int(b.readInt32())
 	rec.TempLen = int(b.readInt32())
+	if b.err != nil {
+		return nil, b.err
+	}
 
 	// Read variable length data.
 	if nLen < 1 {
 		return nil, fmt.Errorf("bam: invalid read name length: %d", nLen)
 	}
-	rec.Name = string(b.unsafeBytes(int(nLen) - 1))
-	b.discard(1)
+	if lSeq < 0 {
+		return nil, fmt.Errorf("bam: invalid sequence length: %d", lSeq)
+	}
+	// Check that the variable length fields described by the record fit
+	// within the record block. This is done even when those fields are
+	// not decoded so that contradictory records are never accepted.
+	need := int64(nLen) + int64(nCigar)*4 + int64(lSeq>>1) + int64(lSeq&1) + int64(lSeq)
+	if need > int64(b.len()) {
+		return nil, errCorruptRecord
+	}
+	name := b.unsafeBytes(int(nLen))
+	if b.err == nil {
+		if name[len(name)-1] != 0 {
+			return nil, errors.New("bam: invalid record: unterminated read name")
+		}
+		rec.Name = string(name[:len(name)-1])
+	}
 
 	// bytes are safe since readCigarOps does not retain the returned buffer.
 	rec.Cigar = readCigarOps(b.unsafeBytes(int(nCigar) * 4))
+	for _, co := range rec.Cigar {
+		if co.Type() > sam.CigarBack {
+			return nil, fmt.Errorf("bam: invalid record: unknown CIGAR operation type: %d", co.Type())
+		}
+	}
 
 	var seq, auxTags []byte
 	if br.omit >= AllVariableLengthData {
 		goto done
 	}
 
-	if lSeq < 0 {
-		return nil, fmt.Errorf("bam: invalid sequence length: %d", lSeq)
-	}
 	seq = b.bytes((lSeq >> 1) + (lSeq & 0x1))
 	rec.Seq = sam.Seq{Length: lSeq, Seq: *(*doublets)(unsafe.Pointer(&seq))}
 	rec.Qual = b.bytes(lSeq)
@@ -166,12 +206,18 @@ func (br *Reader) Read() (*sam.Record, error) {
 		goto done
 	}
 	auxTags = b.bytes(b.len())
+	if b.err != nil {
+		return nil, b.err
+	}
 	rec.AuxFields, err = parseAux(auxTags)
 	if err != nil {
 		return nil, err
 	}
 
 done:
+	if b.err != nil {
+		return nil, b.err
+	}
 	refs := int32(len(br.h.Refs()))
 	if refID != -1 {
 		if refID < -1 || refID >= refs {
@@ -200,6 +246,7 @@ func (bg *Reader) SetCache(c bgzf.Cache) {
 
 // Seek performs a seek to the specified bgzf.Offset.
 func (br *Reader) Seek(off bgzf.Offset) error {
+	br.err = nil
 	return br.r.Seek(off)
 }
 
@@ -207,6 +254,7 @@ func (br *Reader) Seek(off bgzf.Offset) error {
 // seeking to the start of the given chunk. It may be used to iterate over
 // a defined genomic interval.
 func (br *Reader) SetChunk(c *bgzf.Chunk) error {
+	br.err = nil
 	if c != nil {
 		err := br.r.Seek(c.Begin)
 		if err != nil {
@@ -334,11 +382,15 @@ func parseAux(aux []byte) ([]sam.Aux, error) {
 	// with the cost being over-allocation.
 	aa := make([]sam.Aux, 0, len(aux)/4)
 
-	for i := 0; i+2 < len(aux); {
+	i := 0
+	for i+2 < len(aux) {
 		t := aux[i+2]
 		switch j := jumps[t]; {
 		case j > 0:
 			j += 3
+			if i+j > len(aux) {
+				return nil, errors.New("bam: truncated fixed-size aux field")
+			}
 			aa = append(aa, sam.Aux(aux[i:i+j:i+j]))
 			i += j
 		case j < 0:
@@ -351,20 +403,41 @@ func parseAux(aux []byte) ([]sam.Aux, error) {
 				aa = append(aa, sam.Aux(aux[i:i+j:i+j]))
 				i += j + 1
 			case 'B':
+				// An array field requires a tag, type, subtype,
+				// count and at least one value.
+				if i+8 > len(aux) {
+					return nil, errors.New("bam: truncated array aux data")
+				}
+				sub := jumps[aux[i+3]]
+				if sub == 0 {
+					return nil, fmt.Errorf("bam: unrecognised array subtype: %q", aux[i+3])
+				}
 				length := binary.LittleEndian.Uint32(aux[i+4 : i+8])
-				j = int(length)*jumps[aux[i+3]] + int(unsafe.Sizeof(length)) + 4
+				j = int(length)*sub + int(unsafe.Sizeof(length)) + 4
 				if j < 0 || i+j < 0 || i+j > len(aux) {
 					return nil, fmt.Errorf("bam: invalid array length for aux data: %d", length)
 				}
 				aa = append(aa, sam.Aux(aux[i:i+j:i+j]))
 				i += j
+			default:
+				return nil, fmt.Errorf("bam: unrecognised optional field type: %q", t)
 			}
 		default:
 			return nil, fmt.Errorf("bam: unrecognised optional field type: %q", t)
 		}
 	}
+	if i != len(aux) {
+		// Trailing bytes too short to form an optional field.
+		return nil, errors.New("bam: truncated aux data")
+	}
 	return aa, nil
 }
+
+// errCorruptRecord indicates that a record's fixed block was read in full
+// but its internal field lengths do not describe a coherent record. This is
+// distinct from a truncated stream: the input ended at a record boundary and
+// the record itself is malformed.
+var errCorruptRecord = errors.New("bam: inconsistent record data")
 
 // buffer is light-weight read buffer.
 type buffer struct {
@@ -392,8 +465,8 @@ func (b *buffer) unsafeBytes(n int) []byte {
 	if b.err != nil {
 		return nil
 	}
-	if b.len() < n {
-		b.err = io.ErrUnexpectedEOF
+	if n < 0 || b.len() < n {
+		b.err = errCorruptRecord
 		return nil
 	}
 	s := b.off
@@ -409,8 +482,8 @@ func (b *buffer) discard(n int) {
 	if b.err != nil {
 		return
 	}
-	if b.len() < n {
-		b.err = io.ErrUnexpectedEOF
+	if n < 0 || b.len() < n {
+		b.err = errCorruptRecord
 		return
 	}
 	b.off += n
@@ -421,7 +494,7 @@ func (b *buffer) readUint8() uint8 {
 		return 0
 	}
 	if b.len() < 1 {
-		b.err = io.ErrUnexpectedEOF
+		b.err = errCorruptRecord
 		return 0
 	}
 	b.off++
@@ -433,7 +506,7 @@ func (b *buffer) readUint16() uint16 {
 		return 0
 	}
 	if b.len() < 2 {
-		b.err = io.ErrUnexpectedEOF
+		b.err = errCorruptRecord
 		return 0
 	}
 	return binary.LittleEndian.Uint16(b.unsafeBytes(2))
@@ -444,7 +517,7 @@ func (b *buffer) readInt32() int32 {
 		return 0
 	}
 	if b.len() < 4 {
-		b.err = io.ErrUnexpectedEOF
+		b.err = errCorruptRecord
 		return 0
 	}
 	return int32(binary.LittleEndian.Uint32(b.unsafeBytes(4)))
@@ -461,6 +534,18 @@ func newBuffer(br *Reader) (*buffer, error) {
 		br.lastChunk = tx.End()
 	}()
 	if err != nil {
+		if err == io.EOF && n == 0 {
+			if br.atStreamEnd() {
+				// A clean end of stream between records.
+				return nil, io.EOF
+			}
+			// The compressed stream ended without the BGZF EOF marker
+			// block, so the file has been truncated at a block boundary.
+			return nil, io.ErrUnexpectedEOF
+		}
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
 		return nil, err
 	}
 	if n != 4 {
@@ -468,13 +553,22 @@ func newBuffer(br *Reader) (*buffer, error) {
 	}
 	b := &buffer{data: br.buf[:4]}
 	size := int(b.readInt32())
-	if size == 0 {
-		return nil, io.EOF
-	}
 	if size < 0 {
 		return nil, errors.New("bam: invalid record: invalid block size")
 	}
+	if size == 0 {
+		return nil, errors.New("bam: invalid record: zero block size")
+	}
+	if size < bamFixedRemainder {
+		// Every BAM record contains at least the fixed-size fields; a
+		// smaller block cannot describe a record at all.
+		return nil, fmt.Errorf("bam: invalid record: block size too small: %d", size)
+	}
 	if size > cap(br.buf) {
+		if size > maxDirectAlloc {
+			// The declared size is too large to allocate on trust.
+			return readLargeRecord(br, size)
+		}
 		b.off, b.data = 0, make([]byte, size)
 	} else {
 		b.off, b.data = 0, br.buf[:size]
@@ -482,12 +576,66 @@ func newBuffer(br *Reader) (*buffer, error) {
 	}
 	n, err = io.ReadFull(br.r, b.data)
 	if err != nil {
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
 		return nil, err
 	}
 	if n != size {
-		return nil, errors.New("bam: truncated record")
+		return nil, io.ErrUnexpectedEOF
 	}
 	return b, nil
+}
+
+// bgzfMagicExtra is the gzip extra field of the BGZF magic EOF marker block.
+var bgzfMagicExtra = []byte("BC\x02\x00\x1b\x00")
+
+// atStreamEnd reports whether the underlying BGZF stream finished with the
+// magic EOF marker block. If it did not, the stream was truncated at a block
+// boundary; this can only be determined once the read of the next record has
+// failed at the end of the stream.
+func (br *Reader) atStreamEnd() bool {
+	return bytes.Equal(br.r.Header.Extra, bgzfMagicExtra)
+}
+
+// maxDirectAlloc is the largest record block size that will be allocated
+// in a single operation from a size read from the input. Larger blocks are
+// read incrementally so that a bogus size field in a short or truncated
+// stream cannot force a large allocation.
+const maxDirectAlloc = 1 << 20
+
+// readLargeRecord reads a record whose declared block size is larger than
+// maxDirectAlloc. The declared size is not trusted, so the buffer is grown
+// as data are actually read rather than allocated up front; a short stream
+// therefore only allocates proportionally to the data available.
+func readLargeRecord(br *Reader, size int) (*buffer, error) {
+	const bootstrap = 4 << 10
+	capacity := bootstrap
+	if capacity > size {
+		capacity = size
+	}
+	buf := make([]byte, 0, capacity)
+	for len(buf) < size {
+		if len(buf) == cap(buf) {
+			capacity *= 2
+			if capacity > size {
+				capacity = size
+			}
+			grown := make([]byte, len(buf), capacity)
+			copy(grown, buf)
+			buf = grown
+		}
+		free := buf[len(buf):cap(buf)]
+		read, err := io.ReadFull(br.r, free)
+		buf = buf[:len(buf)+read]
+		if err != nil {
+			if err == io.EOF {
+				err = io.ErrUnexpectedEOF
+			}
+			return nil, err
+		}
+	}
+	return &buffer{data: buf}, nil
 }
 
 // buildAux constructs a single byte slice that represents a slice of sam.Aux.

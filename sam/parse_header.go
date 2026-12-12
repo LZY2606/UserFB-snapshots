@@ -38,33 +38,29 @@ func (bh *Header) DecodeBinary(r io.Reader) error {
 		err         error
 	)
 	var magic [4]byte
-	err = binary.Read(r, binary.LittleEndian, &magic)
+	err = readFull(r, magic[:])
 	if err != nil {
 		return err
 	}
 	if magic != bamMagic {
 		return errors.New("sam: magic number mismatch")
 	}
-	err = binary.Read(r, binary.LittleEndian, &lText)
+	err = readInt32(r, &lText)
 	if err != nil {
 		return err
 	}
 	if lText < 0 {
 		return errors.New("sam: invalid text length")
 	}
-	text := make([]byte, lText)
-	n, err := r.Read(text)
+	text, err := readHeaderBytes(r, lText)
 	if err != nil {
 		return err
-	}
-	if n != int(lText) {
-		return errors.New("sam: truncated header")
 	}
 	err = bh.UnmarshalText(text)
 	if err != nil {
 		return err
 	}
-	err = binary.Read(r, binary.LittleEndian, &nRef)
+	err = readInt32(r, &nRef)
 	if err != nil {
 		return err
 	}
@@ -84,6 +80,58 @@ func (bh *Header) DecodeBinary(r io.Reader) error {
 	return nil
 }
 
+// readFull fills b from r, converting a clean end of file before any data
+// has been read into io.ErrUnexpectedEOF. A short read is similarly
+// reported as io.ErrUnexpectedEOF by io.ReadFull. This ensures that a
+// truncated stream is never mistaken for a complete one.
+func readFull(r io.Reader, b []byte) error {
+	_, err := io.ReadFull(r, b)
+	if err == io.EOF {
+		return io.ErrUnexpectedEOF
+	}
+	return err
+}
+
+// readInt32 reads a little endian int32 from r into p.
+func readInt32(r io.Reader, p *int32) error {
+	var b [4]byte
+	err := readFull(r, b[:])
+	if err != nil {
+		return err
+	}
+	*p = int32(binary.LittleEndian.Uint32(b[:]))
+	return nil
+}
+
+// readHeaderBytes reads n bytes from r. Lengths encoded in the input are
+// not trusted: large reads are performed incrementally so that a bogus
+// length field in a short or truncated stream cannot result in a large
+// allocation.
+func readHeaderBytes(r io.Reader, n int32) ([]byte, error) {
+	if n == 0 {
+		return nil, nil
+	}
+	const bootstrap = 64 << 10
+	if n <= bootstrap {
+		b := make([]byte, n)
+		err := readFull(r, b)
+		if err != nil {
+			return nil, err
+		}
+		return b, nil
+	}
+	b := new(bytes.Buffer)
+	b.Grow(bootstrap)
+	_, err := io.CopyN(b, r, int64(n))
+	if err != nil {
+		if err == io.EOF {
+			err = io.ErrUnexpectedEOF
+		}
+		return nil, err
+	}
+	return b.Bytes(), nil
+}
+
 func readRefRecords(r io.Reader, n int32) ([]*Reference, error) {
 	// bootstrapSize is the maximum number of
 	// reference records to pre-allocate.
@@ -92,27 +140,25 @@ func readRefRecords(r io.Reader, n int32) ([]*Reference, error) {
 	rr := make([]*Reference, 0, min(n, bootstrapSize))
 	var (
 		lName int32
-		err   error
 	)
 	for i := 0; i < int(n); i++ {
 		rr = append(rr, &Reference{id: int32(i)})
-		err = binary.Read(r, binary.LittleEndian, &lName)
+		err := readInt32(r, &lName)
 		if err != nil {
 			return nil, err
 		}
 		if lName < 1 {
 			return nil, errors.New("sam: invalid name length")
 		}
-		name := make([]byte, lName)
-		n, err := r.Read(name)
+		name, err := readHeaderBytes(r, lName)
 		if err != nil {
 			return nil, err
 		}
-		if n != int(lName) || name[n-1] != 0 {
+		if name[len(name)-1] != 0 {
 			return nil, errors.New("sam: truncated reference name")
 		}
-		rr[i].name = string(name[:n-1])
-		err = binary.Read(r, binary.LittleEndian, &rr[i].lRef)
+		rr[i].name = string(name[:len(name)-1])
+		err = readInt32(r, &rr[i].lRef)
 		if err != nil {
 			return nil, err
 		}
@@ -173,19 +219,29 @@ func (bh *Header) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// splitTagField splits a SAM header field of the form XX:value into its
+// tag and value. It reports false if the field is too short to be valid.
+func splitTagField(f []byte) (Tag, []byte, bool) {
+	if len(f) < 3 || f[2] != ':' {
+		return Tag{}, nil, false
+	}
+	var t Tag
+	copy(t[:], f[:2])
+	return t, f[3:], true
+}
+
 func headerLine(l []byte, bh *Header) error {
 	fields := bytes.Split(l, []byte{'\t'})
 	if len(fields) < 2 {
 		return errBadHeader
 	}
 
-	var t Tag
 	for _, f := range fields[1:] {
-		if f[2] != ':' {
+		t, value, ok := splitTagField(f)
+		if !ok {
 			return errBadHeader
 		}
-		copy(t[:], f[:2])
-		fs := string(f[3:])
+		fs := string(value)
 		switch t {
 		case versionTag:
 			if bh.Version != "" {
@@ -221,7 +277,6 @@ func referenceLine(l []byte, bh *Header) error {
 	}
 
 	var (
-		t        Tag
 		rf       = &Reference{}
 		seen     = map[Tag]struct{}{}
 		nok, lok bool
@@ -230,16 +285,16 @@ func referenceLine(l []byte, bh *Header) error {
 	)
 
 	for _, f := range fields[1:] {
-		if f[2] != ':' {
+		tag, value, ok := splitTagField(f)
+		if !ok {
 			return errBadHeader
 		}
-		copy(t[:], f[:2])
-		if _, ok := seen[t]; ok {
+		if _, ok := seen[tag]; ok {
 			return errDupTag
 		}
-		seen[t] = struct{}{}
-		fs := string(f[3:])
-		switch t {
+		seen[tag] = struct{}{}
+		fs := string(value)
+		switch tag {
 		case refNameTag:
 			dupID, dup = bh.seenRefs[fs]
 			rf.name = fs
@@ -258,7 +313,7 @@ func referenceLine(l []byte, bh *Header) error {
 			rf.assemID = fs
 		case md5Tag:
 			hb := [16]byte{}
-			n, err := hex.Decode(hb[:], f[3:])
+			n, err := hex.Decode(hb[:], value)
 			if err != nil {
 				return err
 			}
@@ -278,7 +333,7 @@ func referenceLine(l []byte, bh *Header) error {
 				rf.uri.Scheme = "file"
 			}
 		default:
-			rf.otherTags = append(rf.otherTags, tagPair{tag: t, value: fs})
+			rf.otherTags = append(rf.otherTags, tagPair{tag: tag, value: fs})
 		}
 	}
 
@@ -380,23 +435,22 @@ func readGroupLine(l []byte, bh *Header) error {
 	}
 
 	var (
-		t    Tag
 		rg   = &ReadGroup{}
 		seen = map[Tag]struct{}{}
 		idok bool
 	)
 
 	for _, f := range fields[1:] {
-		if f[2] != ':' {
+		tag, value, ok := splitTagField(f)
+		if !ok {
 			return errBadHeader
 		}
-		copy(t[:], f[:2])
-		if _, ok := seen[t]; ok {
+		if _, ok := seen[tag]; ok {
 			return errDupTag
 		}
-		seen[t] = struct{}{}
-		fs := string(f[3:])
-		switch t {
+		seen[tag] = struct{}{}
+		fs := string(value)
+		switch tag {
 		case idTag:
 			if _, ok := bh.seenGroups[fs]; ok {
 				return errDupReadGroup
@@ -437,7 +491,7 @@ func readGroupLine(l []byte, bh *Header) error {
 		case sampleTag:
 			rg.sample = fs
 		default:
-			rg.otherTags = append(rg.otherTags, tagPair{tag: t, value: fs})
+			rg.otherTags = append(rg.otherTags, tagPair{tag: tag, value: fs})
 		}
 	}
 
@@ -460,23 +514,22 @@ func programLine(l []byte, bh *Header) error {
 	}
 
 	var (
-		t    Tag
 		p    = &Program{}
 		seen = map[Tag]struct{}{}
 		idok bool
 	)
 
 	for _, f := range fields[1:] {
-		if f[2] != ':' {
+		tag, value, ok := splitTagField(f)
+		if !ok {
 			return errBadHeader
 		}
-		copy(t[:], f[:2])
-		if _, ok := seen[t]; ok {
+		if _, ok := seen[tag]; ok {
 			return errDupTag
 		}
-		seen[t] = struct{}{}
-		fs := string(f[3:])
-		switch t {
+		seen[tag] = struct{}{}
+		fs := string(value)
+		switch tag {
 		case idTag:
 			if _, ok := bh.seenProgs[fs]; ok {
 				return errDupProgram
@@ -492,7 +545,7 @@ func programLine(l []byte, bh *Header) error {
 		case versionTag:
 			p.version = fs
 		default:
-			p.otherTags = append(p.otherTags, tagPair{tag: t, value: fs})
+			p.otherTags = append(p.otherTags, tagPair{tag: tag, value: fs})
 		}
 	}
 

@@ -107,6 +107,7 @@ const (
 var cigarOps = []string{"M", "I", "D", "N", "S", "H", "P", "=", "X", "B", "?"}
 
 // Consumes returns the CIGAR operation alignment consumption characteristics for the CigarOpType.
+// Out of range operation types consume nothing.
 //
 // The Consume values for each of the CigarOpTypes is as follows:
 //
@@ -121,7 +122,12 @@ var cigarOps = []string{"M", "I", "D", "N", "S", "H", "P", "=", "X", "B", "?"}
 //	CigarEqual          1        1
 //	CigarMismatch       1        1
 //	CigarBack           0       -1
-func (ct CigarOpType) Consumes() Consume { return consume[ct] }
+func (ct CigarOpType) Consumes() Consume {
+	if ct > lastCigar {
+		return Consume{}
+	}
+	return consume[ct]
+}
 
 // String returns the string representation of a CigarOpType.
 func (ct CigarOpType) String() string {

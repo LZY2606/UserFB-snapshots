@@ -235,7 +235,9 @@ func (d *decompressor) nextBlockAt(off int64, rs io.ReadSeeker) *decompressor {
 			var ok bool
 			rs, ok = d.owner.r.(io.ReadSeeker)
 			if !ok {
-				panic("bgzf: unexpected offset without seek")
+				d.err = ErrNotASeeker
+				d.wg.Done()
+				return d
 			}
 		}
 		d.err = d.cr.seek(rs, off)
@@ -302,7 +304,13 @@ func (d *decompressor) readMember() error {
 	// Read compressed data into the decompressor buffer until the
 	// underlying flate.Reader is positioned at the end of the gzip
 	// member in which the readMember call was made.
-	return d.buf.readLimited(need, d.cr)
+	err = d.buf.readLimited(need, d.cr)
+	if err == io.EOF {
+		// The member is truncated: its declared size extends past the
+		// end of the underlying stream.
+		err = io.ErrUnexpectedEOF
+	}
+	return err
 }
 
 // Offset is a BGZF virtual offset.
@@ -629,19 +637,27 @@ func (bg *Reader) nextBlock() error {
 		var ok bool
 		for i := 0; i < cap(bg.working); i++ {
 			dec := <-bg.working
-			bg.current, err = dec.wait()
+			blk, waitErr := dec.wait()
 			bg.waiting <- dec
-			if bg.current.Base() == base {
-				ok = true
+			if blk != nil && blk.Base() == base {
+				// The decompressor was working on the block we want,
+				// whether it succeeded or not.
+				bg.current, err, ok = blk, waitErr, true
 				break
 			}
-			if err == nil {
-				bg.keep(bg.current)
-				bg.current = nil
+			if waitErr != nil {
+				if err == nil {
+					err = waitErr
+				}
+				continue
 			}
+			bg.keep(blk)
 		}
 		if !ok {
-			panic("bgzf: unexpected block")
+			if err == nil {
+				err = ErrCorrupt
+			}
+			return err
 		}
 	}
 	if err != nil {
