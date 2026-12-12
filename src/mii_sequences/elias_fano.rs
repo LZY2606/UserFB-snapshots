@@ -2,18 +2,37 @@
 
 pub mod iter;
 
+use alloc::vec::Vec;
 use core::ops::Range;
 
 use crate::bit_vectors::{Access, BitVector, DArray, Select};
 use crate::broadword;
 use crate::io::{Read, Write};
 use crate::serial::{Bytes, Shared, Source};
+use crate::storage::Storage;
 use crate::Result;
 use crate::Serializable;
 use crate::SucdsError;
 use iter::Iter;
 
 const LINEAR_SCAN_THRESHOLD: usize = 64;
+
+/// Number of 64-bit words covered by each block of [`HighIndex::prefix`].
+///
+/// The prefix directory stores the number of set bits before every block of
+/// this many words of the high bitmap. It makes `select0`/`select1` on the high
+/// bits independent of long runs (dense flush buckets or offline gaps), which
+/// otherwise make the DArray subblock word scan linear in the run length.
+const HIGH_PREFIX_BLOCK_WORDS: usize = 8;
+
+/// Number of selected/unset bits between consecutive direct hints in
+/// [`HighIndex`].
+const HIGH_HINT_STEP: usize = 1024;
+
+/// Maximum number of words the anchored DArray select is allowed to scan before
+/// the [`HighIndex`] directory takes over. The initial masked word already
+/// resolves most queries; a small budget keeps the probe cheap on a long run.
+const HIGH_SELECT_SCAN_BUDGET: usize = 2;
 
 /// Compressed monotone increasing sequence through Elias-Fano encoding.
 ///
@@ -78,8 +97,155 @@ const LINEAR_SCAN_THRESHOLD: usize = 64;
 pub struct EliasFano {
     high_bits: DArray,
     low_bits: BitVector,
+    /// Compact gap-robust select directory over the high bitmap.
+    high_index: HighIndex,
     low_len: usize,
     universe: u64,
+}
+
+/// Compact select directory for the Elias-Fano high bitmap.
+///
+/// `prefix` stores the cumulative number of set bits before every block of
+/// [`HIGH_PREFIX_BLOCK_WORDS`] words. The hint arrays map every
+/// [`HIGH_HINT_STEP`]-th selected/unset bit to the block containing its
+/// crossing, so a select query narrows the binary search to a tiny window and
+/// then scans at most [`HIGH_PREFIX_BLOCK_WORDS`] words. Unlike the DArray
+/// subblock scan, its cost does not grow with long runs of equal bits.
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+struct HighIndex {
+    prefix: Storage<u64>,
+    s1_hint: Storage<u32>,
+    s0_hint: Storage<u32>,
+}
+
+impl HighIndex {
+    /// Builds the directory from a high bit vector.
+    fn build(bv: &BitVector) -> Self {
+        let words = bv.words();
+        if words.is_empty() {
+            return Self::default();
+        }
+
+        let mut prefix = Vec::with_capacity(words.len() / HIGH_PREFIX_BLOCK_WORDS + 2);
+        let mut total = 0u64;
+        prefix.push(0);
+        for chunk in words.chunks(HIGH_PREFIX_BLOCK_WORDS) {
+            for &word in chunk {
+                total += broadword::popcount(word) as u64;
+            }
+            prefix.push(total);
+        }
+        prefix.shrink_to_fit();
+
+        // Number of position blocks represented by `prefix` entries 1..=nb.
+        let nb = prefix.len() - 1;
+        let block_bits = (HIGH_PREFIX_BLOCK_WORDS * 64) as u64;
+        let zeros_before = |b: usize| -> u64 { block_bits * b as u64 - prefix[b] };
+
+        let mut s1_hint = Vec::new();
+        let mut threshold = HIGH_HINT_STEP as u64;
+        for b in 0..nb {
+            if prefix[b + 1] > threshold {
+                s1_hint.push(b as u32);
+                threshold += HIGH_HINT_STEP as u64;
+            }
+        }
+        s1_hint.push(nb as u32);
+        s1_hint.shrink_to_fit();
+
+        let mut s0_hint = Vec::new();
+        threshold = HIGH_HINT_STEP as u64;
+        for b in 0..nb {
+            if zeros_before(b + 1) > threshold {
+                s0_hint.push(b as u32);
+                threshold += HIGH_HINT_STEP as u64;
+            }
+        }
+        s0_hint.push(nb as u32);
+        s0_hint.shrink_to_fit();
+
+        Self {
+            prefix: Storage::from(prefix),
+            s1_hint: Storage::from(s1_hint),
+            s0_hint: Storage::from(s0_hint),
+        }
+    }
+
+    /// Locates the word-block containing the `k`-th bit of the requested
+    /// polarity and returns `(block, rank_within_block)`.
+    #[inline(always)]
+    fn locate_block(&self, k: usize, ones: bool) -> Option<(usize, usize)> {
+        let prefix = &self.prefix[..];
+        let nb = prefix.len().checked_sub(1)?;
+        let total = if ones {
+            prefix[nb] as usize
+        } else {
+            (HIGH_PREFIX_BLOCK_WORDS * 64 * nb) - prefix[nb] as usize
+        };
+        if k >= total {
+            return None;
+        }
+
+        let rank_at = |b: usize| -> usize {
+            if ones {
+                prefix[b] as usize
+            } else {
+                HIGH_PREFIX_BLOCK_WORDS * 64 * b - prefix[b] as usize
+            }
+        };
+
+        let (mut lo, mut hi) = (0usize, nb);
+        let hint = if ones { &self.s1_hint } else { &self.s0_hint };
+        if !hint.is_empty() {
+            let chunk = k / HIGH_HINT_STEP;
+            if chunk != 0 {
+                lo = hint[chunk - 1] as usize;
+            }
+            if chunk < hint.len() {
+                hi = (hint[chunk] as usize + 1).min(nb);
+            }
+        }
+
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2;
+            if rank_at(mid) <= k {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        Some((lo, k - rank_at(lo)))
+    }
+}
+
+impl Serializable for HighIndex {
+    fn serialize_into<W: Write>(&self, mut writer: W) -> Result<usize> {
+        let mut mem = 0;
+        mem += self.prefix.serialize_into(&mut writer)?;
+        mem += self.s1_hint.serialize_into(&mut writer)?;
+        mem += self.s0_hint.serialize_into(&mut writer)?;
+        Ok(mem)
+    }
+
+    fn deserialize_from<R: Read>(mut reader: R) -> Result<Self> {
+        Ok(Self {
+            prefix: Storage::<u64>::deserialize_from(&mut reader)?,
+            s1_hint: Storage::<u32>::deserialize_from(&mut reader)?,
+            s0_hint: Storage::<u32>::deserialize_from(&mut reader)?,
+        })
+    }
+
+    fn deserialize_from_bytes(bytes: &mut Bytes) -> Result<Self> {
+        Ok(Self {
+            prefix: Storage::<u64>::deserialize_from_bytes(&mut *bytes)?,
+            s1_hint: Storage::<u32>::deserialize_from_bytes(&mut *bytes)?,
+            s0_hint: Storage::<u32>::deserialize_from_bytes(&mut *bytes)?,
+        })
+    }
+
+    fn size_in_bytes(&self) -> usize {
+        self.prefix.size_in_bytes() + self.s1_hint.size_in_bytes() + self.s0_hint.size_in_bytes()
+    }
 }
 
 impl EliasFano {
@@ -163,7 +329,7 @@ impl EliasFano {
         if self.len() <= k {
             return None;
         }
-        let high_val = self.high_bits.select1(k).unwrap();
+        let high_val = self.high_select1(k).unwrap();
         let low_val = self
             .low_bits
             .get_bits(k * self.low_len, self.low_len)
@@ -287,9 +453,18 @@ impl EliasFano {
     /// Returns the number of integers less than `val`, or
     /// [`None`] if `self.universe() < val`.
     ///
+    /// The high bits locate the bucket of integers sharing the high part of
+    /// `val`. The standard Elias-Fano correction walks the tail of that bucket
+    /// element by element, which is linear in the bucket size when many values
+    /// share a high part (e.g. a buffered flush of near-equal timestamps).
+    /// Here the bucket is bounded exactly by two `select0` queries and its
+    /// sorted low parts are searched with a binary lower bound, giving the same
+    /// result in logarithmic time regardless of bucket density.
+    ///
     /// # Complexity
     ///
-    /// $`O(\lg \frac{u}{n})`$
+    /// $`O(\lg B)`$, where $`B`$ is the number of integers sharing the high
+    /// part of `val` (and $`B = 0`$ for an empty bucket).
     ///
     /// # Panics
     ///
@@ -312,6 +487,7 @@ impl EliasFano {
     /// # Ok(())
     /// # }
     /// ```
+    #[inline(always)]
     pub fn rank(&self, val: u64) -> Option<usize> {
         if self.universe() < val {
             return None;
@@ -320,25 +496,95 @@ impl EliasFano {
             return Some(self.len());
         }
 
-        let high_val = (val >> self.low_len) as usize;
+        let high = (val >> self.low_len) as usize;
         let low_val = val & ((1 << self.low_len) - 1);
 
-        let mut high_pos = self.high_bits.select0(high_val).unwrap();
-        let mut rank = high_pos - high_val;
+        // For the Elias-Fano high bitmap, `select0(h) = h + C_h`, where `C_h`
+        // is the number of elements whose high part is at most `h`. Hence the
+        // queried high bucket is exactly the index range `[C_{h-1}, C_h)`.
+        // The prefix directory keeps these boundary lookups cheap even when
+        // the bucket contains a long run of equal high parts.
+        let bucket_end = self.high_select0(high).unwrap() - high;
+        let bucket_start = if high == 0 {
+            0
+        } else {
+            self.high_select0(high - 1).unwrap() - (high - 1)
+        };
 
-        while high_pos > 0
-            && self.high_bits.access(high_pos - 1).unwrap()
-            && self
-                .low_bits
-                .get_bits((rank - 1) * self.low_len, self.low_len)
-                .unwrap()
-                >= low_val
-        {
-            rank -= 1;
-            high_pos -= 1;
+        // Low parts inside one high bucket are nondecreasing because the stored
+        // sequence is monotone increasing. `rank(val)` is the first index whose
+        // low part is >= `low_val` (all earlier buckets are strictly smaller).
+        let lo = self.lower_bound_low(bucket_start, bucket_end, low_val);
+        Some(lo)
+    }
+
+    /// Finds the first index `k` in `[start, end)` whose packed low part is at
+    /// least `low_val`.
+    #[inline(always)]
+    fn lower_bound_low(&self, start: usize, end: usize, low_val: u64) -> usize {
+        // Fast path for the common 16-bit low parts: the packed words hold four
+        // contiguous little-endian `u16` chunks per word, so the bucket is a
+        // plain sorted `&[u16]` and the standard binary search is tightly coded.
+        if self.low_len == 16 && cfg!(target_endian = "little") {
+            let lows = self.low_u16_slice();
+            let slice = &lows[start..end];
+            return start + slice.partition_point(|&x| x < low_val as u16);
         }
 
-        Some(rank)
+        let (mut lo, mut hi) = (start, end);
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if self.low_part(mid) >= low_val {
+                hi = mid;
+            } else {
+                lo = mid + 1;
+            }
+        }
+        lo
+    }
+
+    /// Views the packed 16-bit low parts as a slice of `u16`.
+    ///
+    /// Only valid on little-endian targets where the 16-bit chunks are packed
+    /// contiguously four per `u64` word without crossing word boundaries.
+    #[inline(always)]
+    fn low_u16_slice(&self) -> &[u16] {
+        let words = self.low_bits.words();
+        // SAFETY: the storage is aligned for `u64` (hence for `u16`), its length
+        // is a multiple of `size_of::<u64>()`, and on little-endian each packed
+        // 16-bit chunk occupies the corresponding two bytes in order.
+        unsafe {
+            core::slice::from_raw_parts(
+                words.as_ptr() as *const u16,
+                words.len() * (core::mem::size_of::<u64>() / core::mem::size_of::<u16>()),
+            )
+        }
+    }
+
+    /// Reads the `k`-th packed low part.
+    ///
+    /// When `low_len` divides 64, chunks are word-aligned and never cross a
+    /// 64-bit word, so this is a single masked load; otherwise it falls back to
+    /// the general bit-extraction routine.
+    #[inline(always)]
+    fn low_part(&self, k: usize) -> u64 {
+        let len = self.low_len;
+        if len == 0 {
+            return 0;
+        }
+        if 64 % len == 0 {
+            let per_word = 64 / len;
+            let word = self.low_bits.words()[k / per_word];
+            let shift = (k % per_word) * len;
+            let mask = if len == 64 {
+                u64::MAX
+            } else {
+                (1u64 << len) - 1
+            };
+            (word >> shift) & mask
+        } else {
+            self.low_bits.get_bits(k * len, len).unwrap()
+        }
     }
 
     /// Returns the position of the `k`-th smallest integer, or
@@ -366,18 +612,88 @@ impl EliasFano {
     /// # Ok(())
     /// # }
     /// ```
+    #[inline(always)]
     pub fn select(&self, k: usize) -> Option<u64> {
         if self.len() <= k {
             None
         } else {
-            Some(
-                (((self.high_bits.select1(k).unwrap() - k) as u64) << self.low_len)
-                    | self
-                        .low_bits
-                        .get_bits(k * self.low_len, self.low_len)
-                        .unwrap(),
-            )
+            Some((((self.high_select1(k).unwrap() - k) as u64) << self.low_len) | self.low_part(k))
         }
+    }
+
+    /// Returns the position of the `k`-th set bit in the high bitmap.
+    ///
+    /// The DArray's anchored select is the fast path for ordinary distributions.
+    /// When its subblock scan would cross a long run, the bounded probe bails
+    /// out and the prefix directory resolves the query in logarithmic time
+    /// without scanning the run.
+    #[inline(always)]
+    fn high_select1(&self, k: usize) -> Option<usize> {
+        let da = &self.high_bits;
+        if let Some(pos) = unsafe {
+            da.s1_index()
+                .select_bounded::<true>(da.bit_vector(), k, HIGH_SELECT_SCAN_BUDGET)
+        } {
+            return Some(pos);
+        }
+        self.prefix_select1(k)
+    }
+
+    /// Returns the position of the `k`-th unset bit in the high bitmap, with
+    /// the same hybrid strategy as [`Self::high_select1`].
+    #[inline(always)]
+    fn high_select0(&self, k: usize) -> Option<usize> {
+        let da = &self.high_bits;
+        if let Some(s0) = da.s0_index() {
+            if let Some(pos) =
+                unsafe { s0.select_bounded::<false>(da.bit_vector(), k, HIGH_SELECT_SCAN_BUDGET) }
+            {
+                return Some(pos);
+            }
+        }
+        self.prefix_select0(k)
+    }
+
+    /// Gap-robust `select1` over the high bitmap via [`HighIndex`].
+    #[inline(always)]
+    fn prefix_select1(&self, k: usize) -> Option<usize> {
+        let words = self.high_bits.bit_vector().words();
+        let (block, mut rem) = self.high_index.locate_block(k, true)?;
+        let first_word = block * HIGH_PREFIX_BLOCK_WORDS;
+        let last_word = (first_word + HIGH_PREFIX_BLOCK_WORDS).min(words.len());
+        for w in first_word..last_word {
+            let word = words[w];
+            let cnt = broadword::popcount(word);
+            if rem < cnt {
+                return Some(w * 64 + broadword::select_in_word(word, rem).unwrap());
+            }
+            rem -= cnt;
+        }
+        None
+    }
+
+    /// Gap-robust `select0` over the high bitmap via [`HighIndex`].
+    #[inline(always)]
+    fn prefix_select0(&self, k: usize) -> Option<usize> {
+        let bv = self.high_bits.bit_vector();
+        let words = bv.words();
+        let bit_len = bv.len();
+        let (block, mut rem) = self.high_index.locate_block(k, false)?;
+        let first_word = block * HIGH_PREFIX_BLOCK_WORDS;
+        let last_word = (first_word + HIGH_PREFIX_BLOCK_WORDS).min(words.len());
+        for w in first_word..last_word {
+            let mut word = !words[w];
+            if w + 1 == words.len() && bit_len % 64 != 0 {
+                word &= (1u64 << (bit_len % 64)) - 1;
+            }
+            let cnt = broadword::popcount(word);
+            if rem < cnt {
+                let pos = w * 64 + broadword::select_in_word(word, rem).unwrap();
+                return (pos < bit_len).then_some(pos);
+            }
+            rem -= cnt;
+        }
+        None
     }
 
     /// Gets the largest element `pred` such that `pred <= val`, or
@@ -408,13 +724,17 @@ impl EliasFano {
     /// # Ok(())
     /// # }
     /// ```
+    #[inline(always)]
     pub fn predecessor(&self, val: u64) -> Option<u64> {
         if self.universe() <= val {
             None
         } else {
-            Some(self.rank(val + 1).unwrap())
-                .filter(|&i| i > 0)
-                .map(|i| self.select(i - 1).unwrap())
+            let i = self.rank(val + 1).unwrap();
+            if i > 0 {
+                self.select(i - 1)
+            } else {
+                None
+            }
         }
     }
 
@@ -446,13 +766,17 @@ impl EliasFano {
     /// # Ok(())
     /// # }
     /// ```
+    #[inline(always)]
     pub fn successor(&self, val: u64) -> Option<u64> {
         if self.universe() <= val {
             None
         } else {
-            Some(self.rank(val).unwrap())
-                .filter(|&i| i < self.len())
-                .map(|i| self.select(i).unwrap())
+            let i = self.rank(val).unwrap();
+            if i < self.len() {
+                self.select(i)
+            } else {
+                None
+            }
         }
     }
 
@@ -508,6 +832,7 @@ impl EliasFano {
     fn deserialize_with<Src: Source>(src: &mut Src, checked: bool) -> Result<Self> {
         let high_bits: DArray = src.read(checked)?;
         let low_bits: BitVector = src.read(checked)?;
+        let high_index: HighIndex = src.read(checked)?;
         let low_len: usize = src.read(checked)?;
         let universe: u64 = src.read(checked)?;
         if low_len >= 64 {
@@ -520,6 +845,11 @@ impl EliasFano {
             return Err(SucdsError::invalid_data(format!(
                 "The number of low bits must be len*low_len={len}*{low_len}, but got {}.",
                 low_bits.len()
+            )));
+        }
+        if checked && high_index != HighIndex::build(high_bits.bit_vector()) {
+            return Err(SucdsError::invalid_data(format!(
+                "The high-bit select directory does not match the high bit vector."
             )));
         }
         // rank(val) for val < universe needs the unset bit for the high part of val.
@@ -535,6 +865,7 @@ impl EliasFano {
         let ef = Self {
             high_bits,
             low_bits,
+            high_index,
             low_len,
             universe,
         };
@@ -562,6 +893,7 @@ impl Serializable for EliasFano {
         let mut mem = 0;
         mem += self.high_bits.serialize_into(&mut writer)?;
         mem += self.low_bits.serialize_into(&mut writer)?;
+        mem += self.high_index.serialize_into(&mut writer)?;
         mem += self.low_len.serialize_into(&mut writer)?;
         mem += self.universe.serialize_into(&mut writer)?;
         Ok(mem)
@@ -611,6 +943,7 @@ impl Serializable for EliasFano {
     fn size_in_bytes(&self) -> usize {
         self.high_bits.size_in_bytes()
             + self.low_bits.size_in_bytes()
+            + self.high_index.size_in_bytes()
             + usize::size_of().unwrap() * 2
     }
 }
@@ -751,9 +1084,11 @@ impl EliasFanoBuilder {
 
     /// Builds [`EliasFano`] from the pushed integers.
     pub fn build(self) -> EliasFano {
+        let high_index = HighIndex::build(&self.high_bits);
         EliasFano {
             high_bits: DArray::from_bits(self.high_bits.iter()),
             low_bits: self.low_bits,
+            high_index,
             low_len: self.low_len,
             universe: self.universe,
         }
@@ -852,9 +1187,12 @@ mod tests {
         low_len: usize,
         universe: u64,
     ) -> alloc::vec::Vec<u8> {
+        let high_bits = DArray::from_bits(high_bits.iter().copied());
+        let high_index = HighIndex::build(high_bits.bit_vector());
         let ef = EliasFano {
-            high_bits: DArray::from_bits(high_bits.iter().copied()),
+            high_bits,
             low_bits: BitVector::from_bits(low_bits.iter().copied()),
+            high_index,
             low_len,
             universe,
         };

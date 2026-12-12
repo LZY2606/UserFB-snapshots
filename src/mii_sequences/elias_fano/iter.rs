@@ -2,7 +2,6 @@
 
 use super::EliasFano;
 use crate::bit_vectors::bit_vector::unary::UnaryIter;
-use crate::bit_vectors::Select;
 
 /// Iterator for enumerating integers stored in [`EliasFano`], created by [`EliasFano::iter`].
 pub struct Iter<'a> {
@@ -32,7 +31,7 @@ impl<'a> Iter<'a> {
         };
 
         let high_iter = if k < ef.len() {
-            let pos = ef.high_bits.select1(k).unwrap();
+            let pos = ef.high_select1(k).unwrap();
             Some(ef.high_bits.bit_vector().unary_iter(pos))
         } else {
             None

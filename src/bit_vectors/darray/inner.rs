@@ -135,6 +135,72 @@ impl DArrayIndex {
         self.num_positions
     }
 
+    /// Like [`DArrayIndex::select`], but stops after scanning at most
+    /// `max_words` words from the subblock anchor.
+    ///
+    /// It returns the exact position when the answer is reached within the
+    /// budget; otherwise it returns `None`, including when `k` is out of bounds,
+    /// so a caller can fall back to a gap-robust selector. This keeps the fast
+    /// anchored path for ordinary distributions while avoiding a long linear
+    /// word scan across a large run of equal bits.
+    ///
+    /// # Safety
+    ///
+    /// `bv` must be the one used in construction.
+    #[inline(always)]
+    pub(crate) unsafe fn select_bounded<const OVER_ONE: bool>(
+        &self,
+        bv: &BitVector,
+        k: usize,
+        max_words: usize,
+    ) -> Option<usize> {
+        if self.num_ones() <= k {
+            return None;
+        }
+
+        let block = k / BLOCK_LEN;
+        let block_pos = self.block_inventory[block];
+
+        if block_pos < 0 {
+            let overflow_pos = (-block_pos - 1) as usize;
+            return Some(self.overflow_positions[overflow_pos + (k % BLOCK_LEN)] as usize);
+        }
+
+        let subblock = k / SUBBLOCK_LEN;
+        let mut reminder = k % SUBBLOCK_LEN;
+        let start_pos = block_pos as usize + self.subblock_inventory[subblock] as usize;
+
+        if reminder == 0 {
+            return Some(start_pos);
+        }
+
+        let mut word_idx = start_pos / 64;
+        let word_shift = start_pos % 64;
+        let mut word = if OVER_ONE {
+            bv.words()[word_idx] & (u64::MAX << word_shift)
+        } else {
+            !bv.words()[word_idx] & (u64::MAX << word_shift)
+        };
+
+        for _ in 0..max_words {
+            let popcnt = broadword::popcount(word);
+            if reminder < popcnt {
+                return Some(64 * word_idx + broadword::select_in_word(word, reminder).unwrap());
+            }
+            reminder -= popcnt;
+            word_idx += 1;
+            if word_idx >= bv.num_words() {
+                return None;
+            }
+            word = if OVER_ONE {
+                bv.words()[word_idx]
+            } else {
+                !bv.words()[word_idx]
+            };
+        }
+        None
+    }
+
     /// Checks that the index is consistent with `bv`, used after deserialization.
     ///
     /// It rebuilds the index from `bv` and compares, which takes time linear in the number of words,
