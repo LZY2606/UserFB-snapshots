@@ -140,6 +140,19 @@ pub fn create_sample_table(
     track: &Track,
     track_offset_time: CheckedInteger<i64>,
 ) -> Option<TryVec<Indice>> {
+    create_sample_table_bounded(track, track_offset_time, usize::MAX)
+}
+
+/// Like [`create_sample_table`], but refuses to materialize more than
+/// `max_samples` samples. Callers that build tables for several tracks can
+/// pass a shrinking budget so the total memory stays bounded even when the
+/// stream is small and many tracks declare large tables.
+#[allow(clippy::reversed_empty_ranges)]
+pub fn create_sample_table_bounded(
+    track: &Track,
+    track_offset_time: CheckedInteger<i64>,
+    max_samples: usize,
+) -> Option<TryVec<Indice>> {
     let (stsc, stco, stsz, stts) = match (&track.stsc, &track.stco, &track.stsz, &track.stts) {
         (Some(a), Some(b), Some(c), Some(d)) => (a, b, c, d),
         _ => return None,
@@ -155,7 +168,15 @@ pub fn create_sample_table(
     // 'stsz' can fill, leaving trailing chunks that no sample maps into.
     // Those chunks are unreachable, so stop once every sample is accounted
     // for rather than rejecting the track.
-    let stsz_sample_count = stsz.sample_count.to_usize();
+    //
+    // With a variable sample size the per-sample table is authoritative; with
+    // a constant sample size only the count is declared. Either way the count
+    // is bounded by `max_samples` below, so an absurd declaration cannot drive
+    // a large allocation.
+    let stsz_sample_count = match stsz.sample_size {
+        0 => stsz.sample_sizes.len(),
+        _ => stsz.sample_count.to_usize(),
+    };
 
     // Get 'stsc' iterator for (chunk_id, chunk_sample_count) and calculate the sample
     // offset address.
@@ -166,6 +187,17 @@ pub fn create_sample_table(
         .map(|(_, sample_counts)| sample_counts.to_usize())
         .try_fold(0usize, usize::checked_add)?
         .min(stsz_sample_count);
+
+    // Honour the caller's cross-track budget.
+    if total_sample_count > max_samples {
+        debug!(
+            "track {}: sample table would materialize {} samples, exceeding the \
+             remaining budget of {}",
+            track.id, total_sample_count, max_samples
+        );
+        return None;
+    }
+
     let mut sample_table = TryVec::with_capacity(total_sample_count).ok()?;
 
     'chunks: for i in sample_to_chunk_iter(&stsc.samples, &stco.offsets) {
@@ -206,10 +238,16 @@ pub fn create_sample_table(
         }
     }
 
-    // Mark the sync sample in sample_table according to 'stss'.
+    // Mark the sync sample in sample_table according to 'stss'. Sample
+    // numbers are 1-based per ISOBMFF (ISO 14496-12:2020) § 8.6.2, so a zero
+    // entry (seen in the wild) is out of range. Treat out-of-range entries as
+    // an inconsistent table rather than panicking on the subtraction.
     if let Some(ref v) = track.stss {
         for iter in &v.samples {
-            match sample_table.get_mut((iter - 1) as usize) {
+            match (*iter)
+                .checked_sub(1)
+                .and_then(|i| sample_table.get_mut(i as usize))
+            {
                 Some(elem) => elem.sync = true,
                 _ => return None,
             }
@@ -266,23 +304,33 @@ pub fn create_sample_table(
     //
     // Composition end time is not in specification. However, gecko needs it, so we need to
     // calculate to correct the composition end time.
-    if !sample_table.is_empty() {
-        // Create an index table refers to sample_table and sorted by start_composisiton time.
-        let mut sort_table = TryVec::with_capacity(sample_table.len()).ok()?;
+    //
+    // Without 'ctts' the composition times are in decode order, so the sort
+    // below is the identity; skip it to avoid allocating a second table (which
+    // matters for the memory budget on small malformed files).
+    if !sample_table.is_empty() && track.ctts.is_some() {
+        // Create an index table referring to `sample_table` and sorted by
+        // start_composition time. The sample count is bounded by the `u32`
+        // `stsz` count, so a `u32` index is sufficient and halves this
+        // temporary allocation compared to `usize` (which matters for the
+        // memory budget on small malformed files).
+        let len = sample_table.len();
+        let mut sort_table = TryVec::with_capacity(len).ok()?;
 
-        for i in 0..sample_table.len() {
-            sort_table.push(i).ok()?;
+        for i in 0..len {
+            sort_table.push(i as u32).ok()?;
         }
 
-        sort_table.sort_by_key(|i| match sample_table.get(*i) {
+        sort_table.sort_by_key(|i| match sample_table.get(*i as usize) {
             Some(v) => v.start_composition,
             _ => 0.into(),
         });
 
         for indices in sort_table.windows(2) {
             if let [current_index, peek_index] = *indices {
-                let next_start_composition_time = sample_table[peek_index].start_composition;
-                let sample = &mut sample_table[current_index];
+                let next_start_composition_time =
+                    sample_table[peek_index as usize].start_composition;
+                let sample = &mut sample_table[current_index as usize];
                 sample.end_composition = next_start_composition_time;
             }
         }
@@ -306,35 +354,28 @@ struct TimeOffsetIterator<'a> {
 impl Iterator for TimeOffsetIterator<'_> {
     type Item = i64;
 
-    #[allow(clippy::reversed_empty_ranges)]
     fn next(&mut self) -> Option<i64> {
-        let has_sample = self.cur_sample_range.next().or_else(|| {
-            // At end of current TimeOffset, find the next TimeOffset.
+        loop {
+            if self.cur_sample_range.next().is_some() {
+                return Some(self.cur_offset);
+            }
+
+            // At the end of the current TimeOffset, find the next one. Entries
+            // with a zero `sample_count` are valid (if pointless) and must be
+            // skipped without consuming a sample, otherwise offsets would be
+            // applied to the wrong samples.
             let iter = match self.ctts_iter {
                 Some(ref mut v) => v,
                 _ => return None,
             };
-            let offset_version;
-            self.cur_sample_range = match iter.next() {
-                Some(v) => {
-                    offset_version = v.time_offset;
-                    0..v.sample_count
-                }
-                _ => {
-                    offset_version = TimeOffsetVersion::Version0(0);
-                    0..0
-                }
-            };
-
+            let next = iter.next()?;
+            let (count, offset_version) = (next.sample_count, next.time_offset);
             self.cur_offset = match offset_version {
                 TimeOffsetVersion::Version0(i) => i64::from(i),
                 TimeOffsetVersion::Version1(i) => i64::from(i),
             };
-
-            self.cur_sample_range.next()
-        });
-
-        has_sample.and(Some(self.cur_offset))
+            self.cur_sample_range = 0..count;
+        }
     }
 }
 
@@ -363,21 +404,20 @@ struct TimeToSampleIterator<'a> {
 impl Iterator for TimeToSampleIterator<'_> {
     type Item = u32;
 
-    #[allow(clippy::reversed_empty_ranges)]
     fn next(&mut self) -> Option<u32> {
-        let has_sample = self.cur_sample_count.next().or_else(|| {
-            self.cur_sample_count = match self.stts_iter.next() {
-                Some(v) => {
-                    self.cur_sample_delta = v.sample_delta;
-                    0..v.sample_count
-                }
-                _ => 0..0,
-            };
+        loop {
+            if self.cur_sample_count.next().is_some() {
+                return Some(self.cur_sample_delta);
+            }
 
-            self.cur_sample_count.next()
-        });
-
-        has_sample.and(Some(self.cur_sample_delta))
+            // 'stts' entries with a zero `sample_count` are valid (if
+            // pointless); skip them without consuming a sample. Advancing only
+            // once per entry would otherwise give the next sample a zero
+            // duration and shift every later timestamp by one sample.
+            let next = self.stts_iter.next()?;
+            self.cur_sample_delta = next.sample_delta;
+            self.cur_sample_count = 0..next.sample_count;
+        }
     }
 }
 
@@ -458,13 +498,22 @@ impl SampleToChunkIterator<'_> {
                 }
                 (Some(next), Some(peek)) if next.first_chunk > 0 && peek.first_chunk > 0 => {
                     self.sample_count = next.samples_per_chunk;
+                    // `peek.first_chunk >= next.first_chunk` may not hold in a
+                    // corrupt table; `Range` yields nothing when start >= end.
                     (next.first_chunk - 1)..(peek.first_chunk - 1)
                 }
                 (Some(next), None) if next.first_chunk > 0 => {
                     self.sample_count = next.samples_per_chunk;
                     // Total chunk number in 'stsc' could be different to 'stco',
                     // there could be more chunks at the last 'stsc' record.
-                    (next.first_chunk - 1)..(next.first_chunk + self.remain_chunk_count - 1)
+                    // Compute the end with checked arithmetic: `first_chunk` is
+                    // untrusted and may be near `u32::MAX`.
+                    let end = next
+                        .first_chunk
+                        .checked_add(self.remain_chunk_count)
+                        .map(|e| e.saturating_sub(1))
+                        .unwrap_or(u32::MAX);
+                    (next.first_chunk - 1)..end
                 }
                 _ => 0..0,
             };
@@ -553,4 +602,77 @@ fn track_time_overflow() {
         track_time_to_us(duration, scale),
         Some(Microseconds(100_079_991_719_000_000u64))
     );
+}
+
+#[test]
+fn time_to_sample_skips_zero_count_entries() {
+    // A zero-count entry in the middle of 'stts' is valid but contributes no
+    // samples. It must not consume a slot: the samples before and after keep
+    // their real durations.
+    let samples = [
+        Sample {
+            sample_count: 2,
+            sample_delta: 512,
+        },
+        Sample {
+            sample_count: 0,
+            sample_delta: 999,
+        },
+        Sample {
+            sample_count: 2,
+            sample_delta: 512,
+        },
+    ];
+    let mut iter = TimeToSampleIterator {
+        cur_sample_count: 0..0,
+        cur_sample_delta: 0,
+        stts_iter: samples.iter(),
+        track_id: 0,
+    };
+    let deltas: [u32; 4] = {
+        let mut out = [0u32; 4];
+        for slot in out.iter_mut() {
+            *slot = iter.next().expect("missing delta");
+        }
+        out
+    };
+    assert_eq!(deltas, [512, 512, 512, 512]);
+    assert_eq!(iter.next(), None);
+}
+
+#[test]
+fn time_offset_skips_zero_count_entries() {
+    let samples = [
+        TimeOffset {
+            sample_count: 0,
+            time_offset: TimeOffsetVersion::Version1(999),
+        },
+        TimeOffset {
+            sample_count: 2,
+            time_offset: TimeOffsetVersion::Version1(10),
+        },
+        TimeOffset {
+            sample_count: 0,
+            time_offset: TimeOffsetVersion::Version1(999),
+        },
+        TimeOffset {
+            sample_count: 1,
+            time_offset: TimeOffsetVersion::Version1(20),
+        },
+    ];
+    let mut iter = TimeOffsetIterator {
+        cur_sample_range: 0..0,
+        cur_offset: 0,
+        ctts_iter: Some(samples.iter()),
+        track_id: 0,
+    };
+    let offsets: [i64; 3] = {
+        let mut out = [0i64; 3];
+        for slot in out.iter_mut() {
+            *slot = iter.next().expect("missing offset");
+        }
+        out
+    };
+    assert_eq!(offsets, [10, 10, 20]);
+    assert_eq!(iter.next(), None);
 }

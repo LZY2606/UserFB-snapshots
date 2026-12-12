@@ -45,7 +45,7 @@ use std::io::Read;
 
 // Symbols we need from our rust api.
 use mp4parse::serialize_opus_header;
-use mp4parse::unstable::{create_sample_table, CheckedInteger, Indice};
+use mp4parse::unstable::{create_sample_table_bounded, CheckedInteger, Indice};
 use mp4parse::AV1ConfigBox;
 use mp4parse::AudioCodecSpecific;
 use mp4parse::AvifContext;
@@ -465,6 +465,9 @@ pub struct Mp4parseParser {
     opus_header: TryHashMap<(u32, usize), TryVec<u8>>,
     pssh_data: Option<TryVec<u8>>,
     sample_table: TryHashMap<u32, TryVec<Indice>>,
+    // Running total of `Indice` entries materialized so far. Used to bound the
+    // memory spent building sample tables across all tracks of one file.
+    sample_table_entries: usize,
     // Store a mapping from track index (not id) to associated sample
     // descriptions. Because each track has a variable number of sample
     // descriptions, and because we need the data to live long enough to be
@@ -615,6 +618,7 @@ impl ContextParser for Mp4parseParser {
 pub struct Mp4parseAvifParser {
     context: AvifContext,
     sample_table: TryHashMap<u32, TryVec<Indice>>,
+    sample_table_entries: usize,
     // `mp4parse::Extent` is an enum, so it can't be handed to C as-is. The
     // flattened form is built once here rather than per `mp4parse_avif_get_info`
     // call, because the pointers `Mp4parseAvifInfo` exposes have to stay valid
@@ -1635,6 +1639,7 @@ pub unsafe extern "C" fn mp4parse_get_indice_table(
     get_indice_table(
         &(*parser).context,
         &mut (*parser).sample_table,
+        &mut (*parser).sample_table_entries,
         track_id,
         &mut *indices,
     )
@@ -1696,6 +1701,7 @@ pub unsafe extern "C" fn mp4parse_avif_get_indice_table(
         return get_indice_table(
             sequence,
             &mut (*parser).sample_table,
+            &mut (*parser).sample_table_entries,
             track_id,
             &mut *indices,
         )
@@ -1705,9 +1711,26 @@ pub unsafe extern "C" fn mp4parse_avif_get_indice_table(
     Mp4parseStatus::BadArg
 }
 
+/// Upper bound on the number of `Indice` entries materialized across all
+/// tracks of one file.
+///
+/// A sample occupies at least one byte of the stream, so a well formed file
+/// never needs to describe more samples than the stream has bytes. Files that
+/// are only a header with the media data omitted are also valid and declare
+/// samples whose bytes are not present, so a small floor is allowed on top of
+/// the stream length. Both parts together keep the memory spent on a tiny
+/// malformed file bounded: `Indice` is 56 bytes, so a few thousand entries is
+/// well under 256 KiB, while real files (which are far larger) are unaffected.
+fn max_total_sample_table_entries(context: &MediaContext) -> usize {
+    const MIN_ENTRIES: usize = 3072;
+    let by_len = usize::try_from(context.stream_len).unwrap_or(usize::MAX);
+    by_len.max(MIN_ENTRIES)
+}
+
 fn get_indice_table(
     context: &MediaContext,
     sample_table_cache: &mut TryHashMap<u32, TryVec<Indice>>,
+    sample_table_entries: &mut usize,
     track_id: u32,
     indices: &mut Mp4parseByteData,
 ) -> Result<(), Mp4parseStatus> {
@@ -1752,7 +1775,9 @@ fn get_indice_table(
         _ => 0.into(),
     };
 
-    if let Some(v) = create_sample_table(track, offset_time) {
+    let budget = max_total_sample_table_entries(context).saturating_sub(*sample_table_entries);
+    if let Some(v) = create_sample_table_bounded(track, offset_time, budget) {
+        *sample_table_entries = sample_table_entries.saturating_add(v.len());
         indices.set_indices(&v);
         sample_table_cache.insert_cache_entry(track_id, v)?;
         return Ok(());
@@ -2417,9 +2442,10 @@ mod edit_list_tests {
             track.media_time = Some(TrackScaledTime(media_time, 0));
             let track_id = track.track_id.unwrap();
             let mut cache = TryHashMap::default();
+            let mut entries = 0usize;
             let mut indices = Mp4parseByteData::default();
             assert_eq!(
-                get_indice_table(&context, &mut cache, track_id, &mut indices),
+                get_indice_table(&context, &mut cache, &mut entries, track_id, &mut indices),
                 Ok(())
             );
             assert!(indices.length > 0);
@@ -2449,6 +2475,7 @@ mod edit_list_tests {
                 get_indice_table(
                     &context,
                     &mut TryHashMap::default(),
+                    &mut 0usize,
                     track_id,
                     &mut Mp4parseByteData::default()
                 ),

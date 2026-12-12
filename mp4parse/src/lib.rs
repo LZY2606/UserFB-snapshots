@@ -1588,6 +1588,9 @@ pub enum XmlBox {
 #[derive(Debug, Default)]
 pub struct MediaContext {
     pub timescale: Option<MediaTimeScale>,
+    /// Total size in bytes of the stream, when known. Zero when unknown (for
+    /// example, when the caller provided a non-seekable reader).
+    pub stream_len: u64,
     /// Tracks found in the file.
     pub tracks: TryVec<Track>,
     pub mvex: Option<MovieExtendsBox>,
@@ -2321,6 +2324,10 @@ where
 #[derive(Debug, Default)]
 pub struct Track {
     pub id: usize,
+    /// Total size in bytes of the stream this track was parsed from, when
+    /// known. Used to reject sample tables whose declared sizes could not
+    /// possibly fit in the file.
+    pub stream_len: u64,
     pub track_type: TrackType,
     pub looped: Option<bool>,
     pub empty_duration: Option<MediaScaledTime>,
@@ -2385,7 +2392,7 @@ impl<T: Read> Read for BMFFBox<'_, T> {
 
 impl<T: Read> TryRead for BMFFBox<'_, T> {
     fn try_read_to_end(&mut self, buf: &mut TryVec<u8>) -> std::io::Result<usize> {
-        fallible_collections::try_read_up_to(self, self.bytes_left(), buf)
+        read_up_to_bounded(self, self.bytes_left(), buf)
     }
 }
 
@@ -2930,6 +2937,18 @@ pub fn read_avif<T: Read>(f: &mut T, strictness: ParseStrictness) -> Result<Avif
 
     check_image_item(&mut primary_item)?;
     check_image_item(&mut alpha_item)?;
+
+    // Bound the size of any image sequence's sample tables by the bytes we
+    // actually consumed from the stream.
+    let stream_len = f.offset();
+    if stream_len > 0 {
+        if let Some(sequence) = image_sequence.as_mut() {
+            sequence.stream_len = stream_len;
+            for track in sequence.tracks.iter_mut() {
+                track.stream_len = stream_len;
+            }
+        }
+    }
 
     Ok(AvifContext {
         strictness,
@@ -4489,9 +4508,13 @@ fn read_iloc<T: Read>(src: &mut BMFFBox<T>) -> Result<TryHashMap<ItemId, ItemLoc
 pub fn read_mp4<T: Read>(f: &mut T, strictness: ParseStrictness) -> Result<MediaContext> {
     let mut context = None;
     let mut found_ftyp = false;
+    // Track how many bytes are actually consumed so the final size can bound
+    // what sample tables may claim. This is a truthful upper bound even when a
+    // truncated box declares an enormous size: reads stop at the real EOF.
+    let mut reader = OffsetReader::new(f);
     // TODO(kinetik): Top-level parsing should handle zero-sized boxes
     // rather than throwing an error.
-    let mut iter = BoxIter::new(f);
+    let mut iter = BoxIter::new(&mut reader);
     while let Some(mut b) = iter.next_box()? {
         // box ordering: ftyp before any variable length box (inc. moov),
         // but may not be first box in file if file signatures etc. present
@@ -4541,7 +4564,17 @@ pub fn read_mp4<T: Read>(f: &mut T, strictness: ParseStrictness) -> Result<Media
     // XXX(kinetik): This isn't perfect, as a "moov" with no contents is
     // treated as okay but we haven't found anything useful.  Needs more
     // thought for clearer behaviour here.
-    context.ok_or(Error::MoovMissing)
+    let mut context = context.ok_or(Error::MoovMissing)?;
+    // The sample tables were parsed before the top-level loop finished, so
+    // backfill the final stream length onto the context and its tracks now.
+    let stream_len = reader.offset();
+    if stream_len > 0 {
+        context.stream_len = stream_len;
+        for track in context.tracks.iter_mut() {
+            track.stream_len = stream_len;
+        }
+    }
+    Ok(context)
 }
 
 /// Parse a Movie Header Box
@@ -4568,6 +4601,7 @@ pub fn read_moov<T: Read>(
 ) -> Result<MediaContext> {
     let MediaContext {
         mut timescale,
+        stream_len,
         mut tracks,
         mut mvex,
         mut psshs,
@@ -4585,6 +4619,7 @@ pub fn read_moov<T: Read>(
             BoxType::TrackBox => {
                 let mut track = Track::new(tracks.len());
                 read_trak(&mut b, &mut track, strictness)?;
+                track.stream_len = stream_len;
                 tracks.push(track)?;
             }
             BoxType::MovieExtendsBox => {
@@ -4628,6 +4663,7 @@ pub fn read_moov<T: Read>(
 
     Ok(MediaContext {
         timescale,
+        stream_len,
         tracks,
         mvex,
         psshs,
@@ -4651,11 +4687,17 @@ fn read_pssh<T: Read>(src: &mut BMFFBox<T>) -> Result<ProtectionSystemSpecificHe
         if version > 0 {
             const KID_ELEMENT_SIZE: usize = 16;
             let count = be_u32(pssh)?.to_usize();
-            kid.reserve(
+            // Bound the up-front reservation by the bytes actually available;
+            // the loop below still reads `count` entries and fails on a short
+            // read, but a corrupt count cannot force a huge allocation.
+            let remaining = box_content
+                .len()
+                .saturating_sub(usize::try_from(pssh.position()).unwrap_or(usize::MAX));
+            kid.reserve(remaining.min(
                 count
                     .checked_mul(KID_ELEMENT_SIZE)
                     .ok_or_else(|| Error::from(Status::PsshSizeOverflow))?,
-            )?;
+            ))?;
             for _ in 0..count {
                 let item = read_buf(pssh, KID_ELEMENT_SIZE.to_u64())?;
                 kid.push(item)?;
@@ -4942,7 +4984,14 @@ fn read_ftyp<T: Read>(src: &mut BMFFBox<T>) -> Result<FileTypeBox> {
     }
     // Is a brand_count of zero valid?
     let brand_count = bytes_left / 4;
-    let mut brands = TryVec::with_capacity(brand_count.try_into()?)?;
+    // The box size is untrusted, so cap the up-front reservation; the loop
+    // still reads the declared number of brands and fails on a short read.
+    let capacity = clamp_entry_count(
+        u32::try_from(brand_count).unwrap_or(u32::MAX),
+        bytes_left,
+        4,
+    );
+    let mut brands = TryVec::with_capacity(capacity)?;
     for _ in 0..brand_count {
         brands.push(be_u32(src)?.into())?;
     }
@@ -5045,7 +5094,11 @@ fn read_tkhd<T: Read>(src: &mut BMFFBox<T>) -> Result<TrackHeaderBox> {
 fn read_elst<T: Read>(src: &mut BMFFBox<T>) -> Result<EditListBox> {
     let (version, flags) = read_fullbox_extra(src)?;
     let edit_count = be_u32(src)?;
-    let mut edits = TryVec::with_capacity(edit_count.to_usize())?;
+    // Minimum entry is 8 bytes (32-bit duration/media time) plus the media
+    // rate; clamp so a corrupt count cannot force a huge allocation.
+    let entry_size = if version == 1 { 20 } else { 12 };
+    let capacity = clamp_entry_count(edit_count, src.bytes_left(), entry_size);
+    let mut edits = TryVec::with_capacity(capacity)?;
     for _ in 0..edit_count {
         let (segment_duration, media_time) = match version {
             1 => {
@@ -5119,12 +5172,84 @@ fn read_mdhd<T: Read>(src: &mut BMFFBox<T>) -> Result<MediaHeaderBox> {
     })
 }
 
+/// Clamp a declared entry count to the number of entries that could possibly
+/// fit in the bytes remaining in a box, given each entry's minimum encoded
+/// size.
+///
+/// Table boxes declare their entry count before the entries themselves. A
+/// corrupt count must not be allowed to drive a huge up-front allocation: the
+/// entries are still read one by one, so a truncated box reports EOF/Invalid
+/// rather than OOM.
+///
+/// The reserve is additionally capped at [`MAX_ENTRY_RESERVE_BYTES`]. A box's
+/// declared size is itself untrusted (a tiny file can claim a multi-gigabyte
+/// box), so `bytes_left` alone is not a safe bound; growing beyond the cap is
+/// left to the amortized growth of `TryVec` as real entries arrive. The cap is
+/// applied to the encoded size, and in-memory elements are at most twice as
+/// wide (for example `stco` stores a `u64` per 4-byte entry), so a single
+/// reservation stays within `2 * MAX_ENTRY_RESERVE_BYTES`.
+fn clamp_entry_count(declared: u32, bytes_left: u64, entry_size: u64) -> usize {
+    let max_entries = bytes_left.min(MAX_ENTRY_RESERVE_BYTES) / entry_size.max(1);
+    let max_entries = usize::try_from(max_entries).unwrap_or(usize::MAX);
+    declared.to_usize().min(max_entries)
+}
+
+/// Upper bound, in encoded bytes, on how much a single table box may reserve
+/// before any of its entries have been read. Kept small enough that a handful
+/// of such tables still fit well within the memory budget for a tiny
+/// malformed file, while amortized growth covers the tables in ordinary
+/// recordings.
+const MAX_ENTRY_RESERVE_BYTES: u64 = 8 * 1024;
+
+/// Read up to `limit` bytes from `src` into `buf`, growing `buf` only as data
+/// arrives.
+///
+/// A corrupt (over-large) declared box size must not force a large allocation
+/// before the underlying reader has actually produced the bytes. For a
+/// plausible `limit` the exact size is reserved up front (as a plain
+/// read-to-end would); for an implausible one the buffer grows as real data
+/// arrives. Returns the number of bytes read.
+#[allow(clippy::io_other_error)] // `io::Error::other` is newer than the MSRV.
+fn read_up_to_bounded<T: Read>(
+    src: &mut T,
+    limit: u64,
+    buf: &mut TryVec<u8>,
+) -> std::io::Result<usize> {
+    const CHUNK: usize = 8 * 1024;
+    // Reserve the whole declared size up front when it is small enough to be
+    // credible; this keeps the allocation count (and cumulative bytes) the
+    // same as an exact reserve for ordinary boxes.
+    const EXACT_RESERVE_LIMIT: u64 = 64 * 1024;
+    if limit <= EXACT_RESERVE_LIMIT {
+        let additional = usize::try_from(limit)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+        buf.reserve(additional)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+    }
+    let mut chunk = [0u8; CHUNK];
+    let mut total = 0usize;
+    let mut remaining = limit;
+    while remaining > 0 {
+        let want = remaining.min(CHUNK as u64) as usize;
+        let n = src.read(&mut chunk[..want])?;
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&chunk[..n])
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+        remaining -= n as u64;
+        total += n;
+    }
+    Ok(total)
+}
+
 /// Parse a stco box.
 /// See ISOBMFF (ISO 14496-12:2020) § 8.7.5
 fn read_stco<T: Read>(src: &mut BMFFBox<T>) -> Result<ChunkOffsetBox> {
     let (_, _) = read_fullbox_extra(src)?;
     let offset_count = be_u32(src)?;
-    let mut offsets = TryVec::with_capacity(offset_count.to_usize())?;
+    let capacity = clamp_entry_count(offset_count, src.bytes_left(), 4);
+    let mut offsets = TryVec::with_capacity(capacity)?;
     for _ in 0..offset_count {
         offsets.push(be_u32(src)?.into())?;
     }
@@ -5140,7 +5265,8 @@ fn read_stco<T: Read>(src: &mut BMFFBox<T>) -> Result<ChunkOffsetBox> {
 fn read_co64<T: Read>(src: &mut BMFFBox<T>) -> Result<ChunkOffsetBox> {
     let (_, _) = read_fullbox_extra(src)?;
     let offset_count = be_u32(src)?;
-    let mut offsets = TryVec::with_capacity(offset_count.to_usize())?;
+    let capacity = clamp_entry_count(offset_count, src.bytes_left(), 8);
+    let mut offsets = TryVec::with_capacity(capacity)?;
     for _ in 0..offset_count {
         offsets.push(be_u64(src)?)?;
     }
@@ -5156,7 +5282,8 @@ fn read_co64<T: Read>(src: &mut BMFFBox<T>) -> Result<ChunkOffsetBox> {
 fn read_stss<T: Read>(src: &mut BMFFBox<T>) -> Result<SyncSampleBox> {
     let (_, _) = read_fullbox_extra(src)?;
     let sample_count = be_u32(src)?;
-    let mut samples = TryVec::with_capacity(sample_count.to_usize())?;
+    let capacity = clamp_entry_count(sample_count, src.bytes_left(), 4);
+    let mut samples = TryVec::with_capacity(capacity)?;
     for _ in 0..sample_count {
         samples.push(be_u32(src)?)?;
     }
@@ -5172,7 +5299,8 @@ fn read_stss<T: Read>(src: &mut BMFFBox<T>) -> Result<SyncSampleBox> {
 fn read_stsc<T: Read>(src: &mut BMFFBox<T>) -> Result<SampleToChunkBox> {
     let (_, _) = read_fullbox_extra(src)?;
     let sample_count = be_u32(src)?;
-    let mut samples = TryVec::with_capacity(sample_count.to_usize())?;
+    let capacity = clamp_entry_count(sample_count, src.bytes_left(), 12);
+    let mut samples = TryVec::with_capacity(capacity)?;
     for _ in 0..sample_count {
         let first_chunk = be_u32(src)?;
         let samples_per_chunk = be_u32(src)?;
@@ -5207,7 +5335,7 @@ fn read_ctts<T: Read>(
         return Status::CttsBadSize.into();
     }
 
-    let mut offsets = TryVec::with_capacity(counts.to_usize())?;
+    let mut offsets = TryVec::with_capacity(clamp_entry_count(counts, src.bytes_left(), 8))?;
     for _ in 0..counts {
         let (sample_count, time_offset) = match version {
             // According to spec, Version0 shoule be used when version == 0;
@@ -5246,7 +5374,8 @@ fn read_stsz<T: Read>(src: &mut BMFFBox<T>) -> Result<SampleSizeBox> {
     let sample_count = be_u32(src)?;
     let mut sample_sizes = TryVec::new();
     if sample_size == 0 {
-        sample_sizes.reserve(sample_count.to_usize())?;
+        let capacity = clamp_entry_count(sample_count, src.bytes_left(), 4);
+        sample_sizes.reserve(capacity)?;
         for _ in 0..sample_count {
             sample_sizes.push(be_u32(src)?)?;
         }
@@ -5267,7 +5396,8 @@ fn read_stsz<T: Read>(src: &mut BMFFBox<T>) -> Result<SampleSizeBox> {
 fn read_stts<T: Read>(src: &mut BMFFBox<T>) -> Result<TimeToSampleBox> {
     let (_, _) = read_fullbox_extra(src)?;
     let sample_count = be_u32(src)?;
-    let mut samples = TryVec::with_capacity(sample_count.to_usize())?;
+    let capacity = clamp_entry_count(sample_count, src.bytes_left(), 8);
+    let mut samples = TryVec::with_capacity(capacity)?;
     for _ in 0..sample_count {
         let sample_count = be_u32(src)?;
         let sample_delta = be_u32(src)?;
@@ -6441,7 +6571,14 @@ fn read_stsd<T: Read>(
     }
 
     let description_count = be_u32(src)?.to_usize();
-    let mut descriptions = TryVec::with_capacity(description_count)?;
+    // Each sample entry has at least an 8-byte box header; clamp the declared
+    // count so a corrupt value cannot force a huge allocation up front.
+    let capacity = clamp_entry_count(
+        u32::try_from(description_count).unwrap_or(u32::MAX),
+        src.bytes_left(),
+        8,
+    );
+    let mut descriptions = TryVec::with_capacity(capacity)?;
 
     let mut iter = src.box_iter();
     while descriptions.len() < description_count {
@@ -6793,8 +6930,9 @@ fn skip_exact<T: Read>(src: &mut T, bytes: u64) -> Result<()> {
 
 /// Read size bytes into a Vector or return error.
 fn read_buf<T: Read>(src: &mut T, size: u64) -> Result<TryVec<u8>> {
-    let buf = src.take(size).read_into_try_vec()?;
-    if buf.len().to_u64() != size {
+    let mut buf = TryVec::new();
+    let read = read_up_to_bounded(src, size, &mut buf)?;
+    if read.to_u64() != size {
         return Status::ReadBufErr.into();
     }
 
