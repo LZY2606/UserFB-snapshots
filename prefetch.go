@@ -5,98 +5,156 @@ package prefetch
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"time"
 )
 
+// LoadPrefetch parses a Windows prefetch file. The reader may be an open
+// file, an in memory byte buffer or any offset based stream whose total
+// length is not known. Damaged, truncated or internally inconsistent files
+// produce an error instead of a partially populated result.
 func LoadPrefetch(reader io.ReaderAt) (*PrefetchInfo, error) {
-	profile := NewPrefetchProfile()
-	header := profile.MAMHeader(reader, 0)
-	if header.Signature() == "MAM\x04" {
-		// Need to decompress it in memory.
-		data := make([]byte, header.UncompressedSize())
-		n, err := reader.ReadAt(data, int64(header.Size()))
-		if err != nil && err != io.EOF {
-			return nil, err
-		}
+	// Defensive guard: every code path below uses bounds checked helpers,
+	// but a panic from an unexpected reader implementation must never take
+	// down a batch scan process.
+	result, err := loadPrefetch(reader)
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
 
-		decompressed, err := LZXpressHuffmanDecompressWithFallback(
-			data[:n], int(header.UncompressedSize()))
-		if err != nil {
-			return nil, err
+func loadPrefetch(reader io.ReaderAt) (info *PrefetchInfo, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("prefetch: failed to parse file: %v", r)
+			info = nil
 		}
+	}()
 
-		if Prefetch_debug {
-			fd, err := os.OpenFile(
-				"/tmp/prefet_dump.bin", os.O_RDWR|os.O_CREATE, 0755)
-			if err != nil {
-				return nil, err
-			}
-			fd.Write(decompressed)
-			fd.Close()
-		}
+	reader = boundedReaderAt{reader: reader}
 
-		reader = bytes.NewReader(decompressed)
+	header := make([]byte, mamHeaderSize)
+	if err := readAtFull(reader, header, 0); err != nil {
+		return nil, err
 	}
 
-	scca_header := profile.SCCAHeader(reader, 0)
+	if string(header[0:4]) == "MAM\x04" {
+		return loadCompressed(reader, le32At(header, 4))
+	}
 
-	if scca_header.Signature() != "SCCA" {
-		return nil, errors.New("Not a prefetch file (bad signature).")
+	// Uncompressed SCCA document. Validate it through the same reader the
+	// caller supplied: file, byte buffer and length unknown streams all
+	// support ReadAt and the validator only needs bounded reads.
+	if err := validateSCCAStream(reader); err != nil {
+		return nil, err
+	}
+	return parseSCCA(reader)
+}
+
+// loadCompressed handles a MAM wrapped (Windows 10/11 compressed) document.
+// The compressed payload is loaded in bounded blocks up to the declared
+// uncompressed size (compression can only shrink the data), so a corrupted
+// size field cannot trigger a large allocation on a short stream.
+func loadCompressed(reader io.ReaderAt, uncompressedSize uint32) (*PrefetchInfo, error) {
+	if uncompressedSize == 0 || uncompressedSize > maxUncompressedSize {
+		return nil, errPrefetchCorrupt
+	}
+
+	payload, err := loadRange(reader, mamHeaderSize, int(uncompressedSize))
+	if err != nil {
+		return nil, err
+	}
+	if len(payload) < minimumCompressedInput(int(uncompressedSize)) ||
+		int(uncompressedSize) > maxDecompressRatio*len(payload) {
+		return nil, errPrefetchCorrupt
+	}
+
+	decompressed, err := LZXpressHuffmanDecompressWithFallback(
+		payload, int(uncompressedSize))
+	if err != nil {
+		return nil, err
+	}
+	if len(decompressed) != int(uncompressedSize) {
+		return nil, errPrefetchCorrupt
+	}
+
+	bodyReader := &byteReader{data: decompressed}
+	if err := validateSCCABody(decompressed); err != nil {
+		return nil, err
+	}
+	return parseSCCA(bodyReader)
+}
+
+// parseSCCA extracts the public PrefetchInfo from an already validated
+// SCCA document. The accessors are the generated profile methods, so field
+// semantics stay identical to the original implementation.
+func parseSCCA(reader io.ReaderAt) (*PrefetchInfo, error) {
+	profile := NewPrefetchProfile()
+	sccaHeader := profile.SCCAHeader(reader, 0)
+
+	if sccaHeader.Signature() != "SCCA" {
+		return nil, errBadSignature
 	}
 
 	self := &PrefetchInfo{
-		Executable: scca_header.Executable(),
-		FileSize:   scca_header.FileSize(),
-		Hash:       fmt.Sprintf("0x%08X", scca_header.Hash()),
-		Version:    scca_header.Version().Name,
+		Executable: sccaHeader.Executable(),
+		FileSize:   sccaHeader.FileSize(),
+		Hash:       fmt.Sprintf("0x%08X", sccaHeader.Hash()),
+		Version:    sccaHeader.Version().Name,
 	}
 
 	switch self.Version {
 
 	case "WinXP":
-		file_info := profile.FileInformationXP(
-			scca_header.Reader,
-			scca_header.Offset+int64(scca_header.Size()))
+		fileInfo := profile.FileInformationXP(
+			sccaHeader.Reader,
+			sccaHeader.Offset+int64(sccaHeader.Size()))
 
-		self.LastRunTimes = append(self.LastRunTimes, file_info.LastRunTime().Time)
-		self.FilesAccessed = file_info.Filenames()
-		self.RunCount = file_info.RunCount()
+		self.LastRunTimes = append(self.LastRunTimes, fileInfo.LastRunTime().Time)
+		self.FilesAccessed = fileInfo.Filenames()
+		self.RunCount = fileInfo.RunCount()
 
 	case "Vista":
-		file_info := profile.FileInformationVista(
-			scca_header.Reader,
-			scca_header.Offset+int64(scca_header.Size()))
+		fileInfo := profile.FileInformationVista(
+			sccaHeader.Reader,
+			sccaHeader.Offset+int64(sccaHeader.Size()))
 
-		self.LastRunTimes = append(self.LastRunTimes, file_info.LastRunTime().Time)
-		self.FilesAccessed = file_info.Filenames()
-		self.RunCount = file_info.RunCount()
+		self.LastRunTimes = append(self.LastRunTimes, fileInfo.LastRunTime().Time)
+		self.FilesAccessed = fileInfo.Filenames()
+		self.RunCount = fileInfo.RunCount()
 
 	case "Unknown", "Win11", "Win10", "Win8.1":
-		file_info := profile.FileInformationWin10(
-			scca_header.Reader,
-			scca_header.Offset+int64(scca_header.Size()))
+		fileInfo := profile.FileInformationWin10(
+			sccaHeader.Reader,
+			sccaHeader.Offset+int64(sccaHeader.Size()))
 
-		for _, last_run := range file_info.LastRunTimes() {
-			if last_run.After(time.Now()) {
+		for _, lastRun := range fileInfo.LastRunTimes() {
+			if lastRun.After(time.Now()) {
 				continue
 			}
-			self.LastRunTimes = append(self.LastRunTimes, last_run.Time)
+			self.LastRunTimes = append(self.LastRunTimes, lastRun.Time)
 		}
 
-		self.FilesAccessed = file_info.Filenames()
-		self.RunCount = file_info.RunCount1()
+		self.FilesAccessed = fileInfo.Filenames()
+		self.RunCount = fileInfo.RunCount1()
 		if self.RunCount == 0 {
-			self.RunCount = file_info.RunCount2()
+			self.RunCount = fileInfo.RunCount2()
 		}
 		switch self.Version {
 		case "Win10", "Win11", "Unknown":
-			self.Path = file_info.ExecutablePath()
+			self.Path = fileInfo.ExecutablePath()
 		}
 	}
 
 	return self, nil
 }
+
+// Compile time guarantees that the standard in memory wrappers keep working
+// as ReaderAt inputs.
+var (
+	_ io.ReaderAt = (*bytes.Reader)(nil)
+	_ io.ReaderAt = (*os.File)(nil)
+)
