@@ -265,11 +265,15 @@ This is all done with fixed point integers. Hence the right-shifts when updating
 the weights and calculating the prediction. */
 
 static int qoa_lms_predict(qoa_lms_t *lms) {
-	int prediction = 0;
+	/* Accumulate in 64 bits: the LMS state may come from a corrupted file
+	and the weights can grow arbitrarily large within a frame, so the sum of
+	products does not necessarily fit into 32 bits. For all states produced
+	by a well behaved encoder the result is identical to 32 bit math. */
+	long long prediction = 0;
 	for (int i = 0; i < QOA_LMS_LEN; i++) {
-		prediction += lms->weights[i] * lms->history[i];
+		prediction += (long long)lms->weights[i] * (long long)lms->history[i];
 	}
-	return prediction >> 13;
+	return (int)(prediction >> 13);
 }
 
 static void qoa_lms_update(qoa_lms_t *lms, int sample, int residual) {
@@ -665,6 +669,57 @@ short *qoa_decode(const unsigned char *bytes, int size, qoa_desc *qoa) {
 		return NULL;
 	}
 
+	/* Validate the structure of the whole file before decoding anything:
+	- each frame must have the same number of channels and the same
+	  samplerate as the first frame
+	- each frame must contain between 1 and QOA_FRAME_LEN samples; only
+	  the last frame may contain less than QOA_FRAME_LEN samples
+	- the frame size declared in each frame header must exactly match the
+	  size of the frame's data
+	- the file must end exactly at the end of the last frame
+	- the samples of all frames must add up to the total number of
+	  samples declared in the file header */
+	unsigned int fp = p;
+	unsigned long long frame_samples_ull = 0;
+	while (1) {
+		if ((unsigned int)size - fp < 8) {
+			return NULL;
+		}
+
+		unsigned int frame_pos = fp;
+		qoa_uint64_t frame_header = qoa_read_u64(bytes, &fp);
+		unsigned int channels   = (frame_header >> 56) & 0x0000ff;
+		unsigned int samplerate = (frame_header >> 32) & 0xffffff;
+		unsigned int samples    = (frame_header >> 16) & 0x00ffff;
+		unsigned int frame_size = (frame_header      ) & 0x00ffff;
+		unsigned int slices     = (samples + QOA_SLICE_LEN - 1) / QOA_SLICE_LEN;
+
+		if (
+			channels != qoa->channels ||
+			samplerate != qoa->samplerate ||
+			samples < 1 || samples > QOA_FRAME_LEN ||
+			frame_size != QOA_FRAME_SIZE(channels, slices) ||
+			frame_size > (unsigned int)size - frame_pos
+		) {
+			return NULL;
+		}
+
+		int is_last_frame = (frame_pos + frame_size == (unsigned int)size);
+		if (samples != QOA_FRAME_LEN && !is_last_frame) {
+			return NULL;
+		}
+
+		frame_samples_ull += samples;
+		fp = frame_pos + frame_size;
+		if (is_last_frame) {
+			break;
+		}
+	}
+
+	if (frame_samples_ull != qoa->samples) {
+		return NULL;
+	}
+
 	/* Calculate the required size of the sample buffer and allocate, round up to full frames */
 	unsigned long long num_frames = ((unsigned long long)qoa->samples + QOA_FRAME_LEN - 1) / QOA_FRAME_LEN;
 	unsigned long long total_samples_ull = num_frames * QOA_FRAME_LEN * (unsigned long long)qoa->channels;
@@ -683,6 +738,10 @@ short *qoa_decode(const unsigned char *bytes, int size, qoa_desc *qoa) {
 	do {
 		short *sample_ptr = sample_data + sample_index * qoa->channels;
 		frame_size = qoa_decode_frame(bytes + p, size - p, qoa, sample_ptr, &frame_len);
+		if (!frame_size) {
+			QOA_FREE(sample_data);
+			return NULL;
+		}
 
 		p += frame_size;
 		sample_index += frame_len;

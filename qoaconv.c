@@ -59,22 +59,16 @@ Compile with:
 	(((unsigned int)(S[3])) << 24 | ((unsigned int)(S[2])) << 16 | \
 	 ((unsigned int)(S[1])) <<  8 | ((unsigned int)(S[0])))
 
-void qoaconv_fwrite_u32_le(unsigned int v, FILE *fh) {
-	unsigned char buf[sizeof(unsigned int)];
+void qoaconv_store_u32_le(unsigned char *buf, unsigned int v) {
 	buf[0] = 0xff & (v      );
 	buf[1] = 0xff & (v >>  8);
 	buf[2] = 0xff & (v >> 16);
 	buf[3] = 0xff & (v >> 24);
-	int wrote = fwrite(buf, sizeof(unsigned int), 1, fh);
-	QOACONV_ASSERT(wrote, "Write error");
 }
 
-void qoaconv_fwrite_u16_le(unsigned short v, FILE *fh) {
-	unsigned char buf[sizeof(unsigned short)];
+void qoaconv_store_u16_le(unsigned char *buf, unsigned short v) {
 	buf[0] = 0xff & (v      );
 	buf[1] = 0xff & (v >>  8);
-	int wrote = fwrite(buf, sizeof(unsigned short), 1, fh);
-	QOACONV_ASSERT(wrote, "Write error");
 }
 
 unsigned int qoaconv_fread_u32_le(FILE *fh) {
@@ -91,26 +85,38 @@ unsigned short qoaconv_fread_u16_le(FILE *fh) {
 	return (buf[1] << 8) | buf[0];
 }
 
-int qoaconv_wav_write(const char *path, short *sample_data, qoa_desc *desc) {
+/* Write the 44 byte WAV header for the given description. Returns 1 on
+success, 0 on write error. Header layout lifted from
+https://www.jonolick.com/code.html - public domain */
+int qoaconv_wav_write_header(FILE *fh, qoa_desc *desc) {
+	unsigned char header[44];
 	unsigned int data_size = desc->samples * desc->channels * sizeof(short);
 	unsigned int samplerate = desc->samplerate;
-	short bits_per_sample = 16;
-	short channels = desc->channels;
+	unsigned short bits_per_sample = 16;
+	unsigned short channels = desc->channels;
 
-	/* Lifted from https://www.jonolick.com/code.html - public domain
-	Made endian agnostic using qoaconv_fwrite() */
+	memcpy(header +  0, "RIFF", 4);
+	qoaconv_store_u32_le(header +  4, data_size + 44 - 8);
+	memcpy(header +  8, "WAVEfmt ", 8);
+	qoaconv_store_u32_le(header + 16, 16);
+	qoaconv_store_u16_le(header + 20, 1);
+	qoaconv_store_u16_le(header + 22, channels);
+	qoaconv_store_u32_le(header + 24, samplerate);
+	qoaconv_store_u32_le(header + 28, channels * samplerate * bits_per_sample/8);
+	qoaconv_store_u16_le(header + 32, channels * bits_per_sample/8);
+	qoaconv_store_u16_le(header + 34, bits_per_sample);
+	memcpy(header + 36, "data", 4);
+	qoaconv_store_u32_le(header + 40, data_size);
+
+	return fwrite(header, 1, sizeof(header), fh) == sizeof(header);
+}
+
+int qoaconv_wav_write(const char *path, short *sample_data, qoa_desc *desc) {
+	unsigned int data_size = desc->samples * desc->channels * sizeof(short);
+
 	FILE *fh = fopen(path, "wb");
 	QOACONV_ASSERT(fh, "Can't open %s for writing", path);
-	fwrite("RIFF", 1, 4, fh);
-	qoaconv_fwrite_u32_le(data_size + 44 - 8, fh);
-	fwrite("WAVEfmt \x10\x00\x00\x00\x01\x00", 1, 14, fh);
-	qoaconv_fwrite_u16_le(channels, fh);
-	qoaconv_fwrite_u32_le(samplerate, fh);
-	qoaconv_fwrite_u32_le(channels * samplerate * bits_per_sample/8, fh);
-	qoaconv_fwrite_u16_le(channels * bits_per_sample/8, fh);
-	qoaconv_fwrite_u16_le(bits_per_sample, fh);
-	fwrite("data", 1, 4, fh);
-	qoaconv_fwrite_u32_le(data_size, fh);
+	QOACONV_ASSERT(qoaconv_wav_write_header(fh, desc), "Write error");
 	fwrite((void*)sample_data, data_size, 1, fh);
 	fclose(fh);
 	return data_size  + 44 - 8;
@@ -228,6 +234,138 @@ short *qoaconv_wav_read(const char *path, qoa_desc *desc) {
 
 
 /* -----------------------------------------------------------------------------
+	Streaming QOA -> WAV conversion */
+
+/* Validate the frame structure of a QOA file: all frames must have the same
+number of channels and the same samplerate as the first frame, contain
+1..QOA_FRAME_LEN samples (only the last frame may contain less than
+QOA_FRAME_LEN), declare a frame size that exactly matches the frame's data
+and the file must end exactly at the end of the last frame. The samples of
+all frames must add up to the total declared in the file header.
+Returns 1 if the file is valid, 0 otherwise. */
+int qoaconv_qoa_validate_frames(FILE *fh, long file_size, qoa_desc *desc) {
+	unsigned char header[8];
+	unsigned long long total_samples = 0;
+	long pos = 8; /* frames start right after the 8 byte file header */
+
+	if (fseek(fh, pos, SEEK_SET) != 0) {
+		return 0;
+	}
+
+	while (pos < file_size) {
+		if (file_size - pos < 8 || fread(header, 1, 8, fh) != 8) {
+			return 0;
+		}
+
+		unsigned int channels   = header[0];
+		unsigned int samplerate = (header[1] << 16) | (header[2] << 8) | header[3];
+		unsigned int samples    = (header[4] << 8) | header[5];
+		unsigned int frame_size = (header[6] << 8) | header[7];
+		unsigned int slices     = (samples + QOA_SLICE_LEN - 1) / QOA_SLICE_LEN;
+		int is_last_frame = (pos + (long)frame_size == file_size);
+
+		if (
+			channels != desc->channels ||
+			samplerate != desc->samplerate ||
+			samples < 1 || samples > QOA_FRAME_LEN ||
+			frame_size != QOA_FRAME_SIZE(channels, slices) ||
+			(long)frame_size > file_size - pos ||
+			(samples != QOA_FRAME_LEN && !is_last_frame)
+		) {
+			return 0;
+		}
+
+		total_samples += samples;
+		pos += frame_size;
+		if (is_last_frame) {
+			break;
+		}
+		if (fseek(fh, (long)frame_size - 8, SEEK_CUR) != 0) {
+			return 0;
+		}
+	}
+
+	return pos == file_size && total_samples == desc->samples;
+}
+
+/* Convert a QOA file to WAV, decoding one frame at a time, so memory usage
+stays constant regardless of the file's duration. On success returns the
+number of bytes written; on failure removes any partially written output
+file and returns 0. */
+int qoaconv_qoa_to_wav(const char *in_path, const char *out_path, qoa_desc *desc) {
+	FILE *fin = fopen(in_path, "rb");
+	if (!fin) {
+		return 0;
+	}
+
+	long file_size = -1;
+	if (fseek(fin, 0, SEEK_END) == 0) {
+		file_size = ftell(fin);
+	}
+
+	unsigned char file_header[QOA_MIN_FILESIZE];
+	if (
+		file_size < QOA_MIN_FILESIZE ||
+		fseek(fin, 0, SEEK_SET) != 0 ||
+		fread(file_header, 1, QOA_MIN_FILESIZE, fin) != QOA_MIN_FILESIZE ||
+		!qoa_decode_header(file_header, QOA_MIN_FILESIZE, desc) ||
+		!qoaconv_qoa_validate_frames(fin, file_size, desc)
+	) {
+		fclose(fin);
+		return 0;
+	}
+
+	/* Refuse files that are too large to decode, same as qoa_decode() */
+	unsigned long long num_frames = ((unsigned long long)desc->samples + QOA_FRAME_LEN - 1) / QOA_FRAME_LEN;
+	if (num_frames * QOA_FRAME_LEN * (unsigned long long)desc->channels > 0x7fffffff) {
+		fclose(fin);
+		return 0;
+	}
+
+	unsigned int max_frame_size = qoa_max_frame_size(desc);
+	unsigned char *frame_data = malloc(max_frame_size);
+	short *sample_data = malloc(QOA_FRAME_LEN * desc->channels * sizeof(short));
+	FILE *fout = fopen(out_path, "wb");
+
+	int ok = 0;
+	if (frame_data && sample_data && fout && qoaconv_wav_write_header(fout, desc)) {
+		ok = (fseek(fin, 8, SEEK_SET) == 0);
+		long pos = 8;
+		while (ok && pos < file_size) {
+			unsigned int frame_len = 0;
+
+			/* The frame structure was validated above, so each frame fits
+			into frame_data and decodes to at most QOA_FRAME_LEN samples */
+			unsigned int frame_size;
+			if (fread(frame_data, 1, 8, fin) != 8) { ok = 0; break; }
+			frame_size = (frame_data[6] << 8) | frame_data[7];
+			if (frame_size < 8 || frame_size > max_frame_size) { ok = 0; break; }
+			if (fread(frame_data + 8, 1, frame_size - 8, fin) != frame_size - 8) { ok = 0; break; }
+			if (!qoa_decode_frame(frame_data, frame_size, desc, sample_data, &frame_len)) { ok = 0; break; }
+			if (fwrite(sample_data, sizeof(short), frame_len * desc->channels, fout) != frame_len * desc->channels) { ok = 0; break; }
+			pos += frame_size;
+		}
+	}
+
+	if (fout && fclose(fout) != 0) {
+		ok = 0;
+	}
+	fclose(fin);
+	free(frame_data);
+	free(sample_data);
+
+	if (!ok) {
+		if (fout) {
+			remove(out_path);
+		}
+		return 0;
+	}
+	return desc->samples * desc->channels * sizeof(short) + 44 - 8;
+}
+
+
+
+/* -----------------------------------------------------------------------------
 	Main */
 
 int main(int argc, char **argv) {
@@ -235,6 +373,30 @@ int main(int argc, char **argv) {
 
 	qoa_desc desc;
 	short *sample_data = NULL;
+
+
+	/* Convert .qoa to .wav streaming, one frame at a time, so that memory
+	usage stays constant regardless of the file's duration */
+	if (QOACONV_STR_ENDS_WITH(argv[1], ".qoa") && QOACONV_STR_ENDS_WITH(argv[2], ".wav")) {
+		clock_t start_convert = clock();
+		int bytes_written = qoaconv_qoa_to_wav(argv[1], argv[2], &desc);
+		clock_t end_convert = clock();
+
+		QOACONV_ASSERT(bytes_written, "Can't load/decode %s", argv[1]);
+
+		printf(
+			"%s: channels: %d, samplerate: %d hz, samples per channel: %d, duration: %d sec (took %.2f seconds)\n",
+			argv[1], desc.channels, desc.samplerate, desc.samples, desc.samples/desc.samplerate,
+			(double)(end_convert - start_convert) / CLOCKS_PER_SEC
+		);
+		printf(
+			"%s: size: %d kb (%d bytes) = %.2f kbit/s, psnr: %.2f db (took %.2f seconds)\n",
+			argv[2], bytes_written/1024, bytes_written,
+			(((float)bytes_written*8)/((float)desc.samples/(float)desc.samplerate))/1024, INFINITY,
+			(double)(end_convert - start_convert) / CLOCKS_PER_SEC
+		);
+		return 0;
+	}
 
 
 	/* Decode input */
