@@ -5805,6 +5805,125 @@ namespace exprtk
          return node && (details::expression_node<T>::e_constant == node->type());
       }
 
+      // -----------------------------------------------------------------------
+      // Lightweight control-flow propagation channel.
+      //
+      // break / continue / return used to be implemented by throwing
+      // control-flow exceptions that the loop and return-envelope nodes
+      // caught. On data with a high proportion of missing / out-of-range
+      // readings the skip / early-return paths fire thousands of times per
+      // evaluation, and the C++ exception throw + unwind + catch dominates
+      // the runtime (tens of microseconds per event).
+      //
+      // The exact same control-flow semantics are now carried by a per
+      // thread, per scalar-type signal that the statement-boundary nodes
+      // (statement sequences, conditionals, loops, switches and the return
+      // envelope) check directly. Setting / consuming a signal is a handful
+      // of ordinary memory operations: no exception unwind, no heap
+      // allocation and no change to the evaluated values.
+      // -----------------------------------------------------------------------
+      enum control_flow_signal
+      {
+         cf_none     = 0,
+         cf_break    = 1,
+         cf_continue = 2,
+         cf_return   = 3
+      };
+
+      template <typename T>
+      struct control_flow_context
+      {
+         int    signal;
+         T      break_value;
+         int    evaluation_depth;
+
+         control_flow_context()
+         : signal(cf_none)
+         , break_value(T(0))
+         , evaluation_depth(0)
+         {}
+
+         static inline control_flow_context& instance()
+         {
+            static thread_local control_flow_context<T> ctx;
+            return ctx;
+         }
+      };
+
+      template <typename T>
+      inline control_flow_context<T>& cf_ctx()
+      {
+         return control_flow_context<T>::instance();
+      }
+
+      template <typename T>
+      inline int cf_signal()
+      {
+         return cf_ctx<T>().signal;
+      }
+
+      template <typename T>
+      inline bool cf_active()
+      {
+         return (cf_none != cf_ctx<T>().signal);
+      }
+
+      template <typename T>
+      inline void cf_set_break(const T& value)
+      {
+         control_flow_context<T>& ctx = cf_ctx<T>();
+         ctx.break_value = value;
+         ctx.signal      = cf_break;
+      }
+
+      template <typename T>
+      inline void cf_set_continue()
+      {
+         cf_ctx<T>().signal = cf_continue;
+      }
+
+      template <typename T>
+      inline void cf_set_return()
+      {
+         cf_ctx<T>().signal = cf_return;
+      }
+
+      template <typename T>
+      inline T cf_break_value()
+      {
+         return cf_ctx<T>().break_value;
+      }
+
+      template <typename T>
+      inline void cf_clear()
+      {
+         cf_ctx<T>().signal = cf_none;
+      }
+
+      // Marks the outermost expression evaluation and clears any signal
+      // left by a previous evaluation. Nested expression evaluations (e.g.
+      // the compiled body of a function_compositor callback) share the same
+      // thread-local channel but do not reset it.
+      template <typename T>
+      struct evaluation_guard
+      {
+         evaluation_guard()
+         {
+            control_flow_context<T>& ctx = cf_ctx<T>();
+
+            if (0 == ctx.evaluation_depth++)
+            {
+               ctx.signal      = cf_none;
+               ctx.break_value = T(0);
+            }
+         }
+
+         ~evaluation_guard()
+         {
+            --cf_ctx<T>().evaluation_depth;
+         }
+      };
+
       template <typename T>
       inline bool is_unary_node(const expression_node<T>* node)
       {
@@ -7366,7 +7485,14 @@ namespace exprtk
 
          inline T value() const exprtk_override
          {
-            if (is_true(condition_))
+            const bool condition_true = is_true(condition_);
+
+            // A control signal raised while evaluating the condition must
+            // propagate instead of selecting / evaluating a branch.
+            if (details::cf_active<T>())
+               return std::numeric_limits<T>::quiet_NaN();
+
+            if (condition_true)
                return consequent_.first->value();
             else
                return alternative_.first->value();
@@ -7425,7 +7551,12 @@ namespace exprtk
          inline T value() const exprtk_override
          {
             if (is_true(condition_))
+            {
+               if (details::cf_active<T>())
+                  return std::numeric_limits<T>::quiet_NaN();
+
                return consequent_.first->value();
+            }
             else
                return std::numeric_limits<T>::quiet_NaN();
          }
@@ -7494,11 +7625,11 @@ namespace exprtk
                              return_.first->value() :
                              std::numeric_limits<T>::quiet_NaN();
 
-            throw break_exception<T>(result);
+            // Publish the break payload on the control-flow channel; the
+            // nearest enclosing loop node consumes it and returns result.
+            details::cf_set_break<T>(result);
 
-            #if !defined(_MSC_VER) && !defined(__NVCOMPILER)
-            return std::numeric_limits<T>::quiet_NaN();
-            #endif
+            return result;
          }
 
          inline typename expression_node<T>::node_type type() const exprtk_override
@@ -7528,10 +7659,11 @@ namespace exprtk
 
          inline T value() const exprtk_override
          {
-            throw continue_exception();
-            #if !defined(_MSC_VER) && !defined(__NVCOMPILER)
+            // The nearest enclosing loop node consumes the continue signal
+            // and advances to its next iteration (running any incrementor).
+            details::cf_set_continue<T>();
+
             return std::numeric_limits<T>::quiet_NaN();
-            #endif
          }
 
          inline typename expression_node<T>::node_type type() const exprtk_override
@@ -7613,7 +7745,15 @@ namespace exprtk
 
             while (is_true(condition_))
             {
-               result = loop_body_.first->value();
+               const T body_value = loop_body_.first->value();
+
+               // A pending control-flow signal (typically 'return') must
+               // unwind this loop just as the exception path did; keep the
+               // previous accumulated result instead of the dummy value.
+               if (details::cf_active<T>())
+                  return result;
+
+               result = body_value;
             }
 
             return result;
@@ -7676,7 +7816,12 @@ namespace exprtk
 
             while (is_true(parent_t::condition_) && loop_runtime_checker::check())
             {
-               result = parent_t::loop_body_.first->value();
+               const T body_value = parent_t::loop_body_.first->value();
+
+               if (details::cf_active<T>())
+                  return result;
+
+               result = body_value;
             }
 
             return result;
@@ -7713,7 +7858,12 @@ namespace exprtk
 
             do
             {
-               result = loop_body_.first->value();
+               const T body_value = loop_body_.first->value();
+
+               if (details::cf_active<T>())
+                  return result;
+
+               result = body_value;
             }
             while (is_false(condition_.first));
 
@@ -7776,7 +7926,12 @@ namespace exprtk
 
             do
             {
-               result = parent_t::loop_body_.first->value();
+               const T body_value = parent_t::loop_body_.first->value();
+
+               if (details::cf_active<T>())
+                  return result;
+
+               result = body_value;
             }
             while (is_false(parent_t::condition_.first) && loop_runtime_checker::check());
 
@@ -7823,15 +7978,29 @@ namespace exprtk
             {
                while (is_true(condition_))
                {
-                  result = loop_body_.first->value();
+                  const T body_value = loop_body_.first->value();
+
+                  if (details::cf_active<T>())
+                     return result;
+
+                  result = body_value;
+
                   incrementor_.first->value();
+
+                  if (details::cf_active<T>())
+                     return result;
                }
             }
             else
             {
                while (is_true(condition_))
                {
-                  result = loop_body_.first->value();
+                  const T body_value = loop_body_.first->value();
+
+                  if (details::cf_active<T>())
+                     return result;
+
+                  result = body_value;
                }
             }
 
@@ -7904,15 +8073,29 @@ namespace exprtk
             {
                while (is_true(parent_t::condition_) && loop_runtime_checker::check())
                {
-                  result = parent_t::loop_body_.first->value();
+                  const T body_value = parent_t::loop_body_.first->value();
+
+                  if (details::cf_active<T>())
+                     return result;
+
+                  result = body_value;
+
                   parent_t::incrementor_.first->value();
+
+                  if (details::cf_active<T>())
+                     return result;
                }
             }
             else
             {
                while (is_true(parent_t::condition_) && loop_runtime_checker::check())
                {
-                  result = parent_t::loop_body_.first->value();
+                  const T body_value = parent_t::loop_body_.first->value();
+
+                  if (details::cf_active<T>())
+                     return result;
+
+                  result = body_value;
                }
             }
 
@@ -7950,16 +8133,32 @@ namespace exprtk
 
             while (is_true(parent_t::condition_))
             {
-               try
+               const T body_value = parent_t::loop_body_.first->value();
+
+               const int signal = details::cf_signal<T>();
+
+               // Only a normally-completed body updates the loop result;
+               // when a control signal is raised the old exception path
+               // skipped the 'result = body->value()' assignment and the
+               // previous accumulated result must be preserved.
+               if (details::cf_none == signal)
+                  result = body_value;
+
+               if (details::cf_break == signal)
                {
-                  result = parent_t::loop_body_.first->value();
+                  const T break_value = details::cf_break_value<T>();
+                  details::cf_clear<T>();
+                  return break_value;
                }
-               catch(const break_exception<T>& e)
+               else if (details::cf_continue == signal)
                {
-                  return e.value;
+                  details::cf_clear<T>();
                }
-               catch(const continue_exception&)
-               {}
+               else if (details::cf_return == signal)
+               {
+                  // Propagate the return signal to the return envelope.
+                  return result;
+               }
             }
 
             return result;
@@ -7993,16 +8192,31 @@ namespace exprtk
 
             while (is_true(parent_t::condition_) && loop_runtime_checker::check())
             {
-               try
+               const T body_value = parent_t::loop_body_.first->value();
+
+               const int signal = details::cf_signal<T>();
+
+               // Only a normally-completed body updates the loop result;
+               // when a control signal is raised the old exception path
+               // skipped the 'result = body->value()' assignment and the
+               // previous accumulated result must be preserved.
+               if (details::cf_none == signal)
+                  result = body_value;
+
+               if (details::cf_break == signal)
                {
-                  result = parent_t::loop_body_.first->value();
+                  const T break_value = details::cf_break_value<T>();
+                  details::cf_clear<T>();
+                  return break_value;
                }
-               catch(const break_exception<T>& e)
+               else if (details::cf_continue == signal)
                {
-                  return e.value;
+                  details::cf_clear<T>();
                }
-               catch(const continue_exception&)
-               {}
+               else if (details::cf_return == signal)
+               {
+                  return result;
+               }
             }
 
             return result;
@@ -8038,16 +8252,31 @@ namespace exprtk
 
             do
             {
-               try
+               const T body_value = parent_t::loop_body_.first->value();
+
+               const int signal = details::cf_signal<T>();
+
+               // Only a normally-completed body updates the loop result;
+               // when a control signal is raised the old exception path
+               // skipped the 'result = body->value()' assignment and the
+               // previous accumulated result must be preserved.
+               if (details::cf_none == signal)
+                  result = body_value;
+
+               if (details::cf_break == signal)
                {
-                  result = parent_t::loop_body_.first->value();
+                  const T break_value = details::cf_break_value<T>();
+                  details::cf_clear<T>();
+                  return break_value;
                }
-               catch(const break_exception<T>& e)
+               else if (details::cf_continue == signal)
                {
-                  return e.value;
+                  details::cf_clear<T>();
                }
-               catch(const continue_exception&)
-               {}
+               else if (details::cf_return == signal)
+               {
+                  return result;
+               }
             }
             while (is_false(parent_t::condition_.first));
 
@@ -8082,16 +8311,31 @@ namespace exprtk
 
             do
             {
-               try
+               const T body_value = parent_t::loop_body_.first->value();
+
+               const int signal = details::cf_signal<T>();
+
+               // Only a normally-completed body updates the loop result;
+               // when a control signal is raised the old exception path
+               // skipped the 'result = body->value()' assignment and the
+               // previous accumulated result must be preserved.
+               if (details::cf_none == signal)
+                  result = body_value;
+
+               if (details::cf_break == signal)
                {
-                  result = parent_t::loop_body_.first->value();
+                  const T break_value = details::cf_break_value<T>();
+                  details::cf_clear<T>();
+                  return break_value;
                }
-               catch(const break_exception<T>& e)
+               else if (details::cf_continue == signal)
                {
-                  return e.value;
+                  details::cf_clear<T>();
                }
-               catch(const continue_exception&)
-               {}
+               else if (details::cf_return == signal)
+               {
+                  return result;
+               }
             }
             while (is_false(parent_t::condition_.first) && loop_runtime_checker::check());
 
@@ -8135,34 +8379,72 @@ namespace exprtk
             {
                while (is_true(parent_t::condition_))
                {
-                  try
-                  {
-                     result = parent_t::loop_body_.first->value();
-                  }
-                  catch(const break_exception<T>& e)
-                  {
-                     return e.value;
-                  }
-                  catch(const continue_exception&)
-                  {}
+                  const T body_value = parent_t::loop_body_.first->value();
 
+                  const int signal = details::cf_signal<T>();
+
+                  // Preserve the previous loop result unless the body
+                  // completed normally (see the note in the while/repeat
+                  // bc nodes; mirrors the skipped assignment on throw).
+                  if (details::cf_none == signal)
+                     result = body_value;
+
+                  if (details::cf_break == signal)
+                  {
+                     const T break_value = details::cf_break_value<T>();
+                     details::cf_clear<T>();
+                     return break_value;
+                  }
+                  else if (details::cf_continue == signal)
+                  {
+                     details::cf_clear<T>();
+                  }
+                  else if (details::cf_return == signal)
+                  {
+                     return result;
+                  }
+
+                  // A continue skips the remainder of the body but the
+                  // incrementor still runs, exactly as with the old
+                  // exception-based implementation.
                   parent_t::incrementor_.first->value();
+
+                  // A control signal raised by the incrementor itself is
+                  // left pending so that the enclosing loop / envelope
+                  // handles it (the incrementor was previously evaluated
+                  // outside the body's try/catch).
+                  if (details::cf_active<T>())
+                     return result;
                }
             }
             else
             {
                while (is_true(parent_t::condition_))
                {
-                  try
+                  const T body_value = parent_t::loop_body_.first->value();
+
+                  const int signal = details::cf_signal<T>();
+
+                  // Preserve the previous loop result unless the body
+                  // completed normally (see the note in the while/repeat
+                  // bc nodes; mirrors the skipped assignment on throw).
+                  if (details::cf_none == signal)
+                     result = body_value;
+
+                  if (details::cf_break == signal)
                   {
-                     result = parent_t::loop_body_.first->value();
+                     const T break_value = details::cf_break_value<T>();
+                     details::cf_clear<T>();
+                     return break_value;
                   }
-                  catch(const break_exception<T>& e)
+                  else if (details::cf_continue == signal)
                   {
-                     return e.value;
+                     details::cf_clear<T>();
                   }
-                  catch(const continue_exception&)
-                  {}
+                  else if (details::cf_return == signal)
+                  {
+                     return result;
+                  }
                }
             }
 
@@ -8204,34 +8486,65 @@ namespace exprtk
             {
                while (is_true(parent_t::condition_) && loop_runtime_checker::check())
                {
-                  try
+                  const T body_value = parent_t::loop_body_.first->value();
+
+                  const int signal = details::cf_signal<T>();
+
+                  // Preserve the previous loop result unless the body
+                  // completed normally (see the note in the while/repeat
+                  // bc nodes; mirrors the skipped assignment on throw).
+                  if (details::cf_none == signal)
+                     result = body_value;
+
+                  if (details::cf_break == signal)
                   {
-                     result = parent_t::loop_body_.first->value();
+                     const T break_value = details::cf_break_value<T>();
+                     details::cf_clear<T>();
+                     return break_value;
                   }
-                  catch(const break_exception<T>& e)
+                  else if (details::cf_continue == signal)
                   {
-                     return e.value;
+                     details::cf_clear<T>();
                   }
-                  catch(const continue_exception&)
-                  {}
+                  else if (details::cf_return == signal)
+                  {
+                     return result;
+                  }
 
                   parent_t::incrementor_.first->value();
+
+                  if (details::cf_active<T>())
+                     return result;
                }
             }
             else
             {
                while (is_true(parent_t::condition_) && loop_runtime_checker::check())
                {
-                  try
+                  const T body_value = parent_t::loop_body_.first->value();
+
+                  const int signal = details::cf_signal<T>();
+
+                  // Preserve the previous loop result unless the body
+                  // completed normally (see the note in the while/repeat
+                  // bc nodes; mirrors the skipped assignment on throw).
+                  if (details::cf_none == signal)
+                     result = body_value;
+
+                  if (details::cf_break == signal)
                   {
-                     result = parent_t::loop_body_.first->value();
+                     const T break_value = details::cf_break_value<T>();
+                     details::cf_clear<T>();
+                     return break_value;
                   }
-                  catch(const break_exception<T>& e)
+                  else if (details::cf_continue == signal)
                   {
-                     return e.value;
+                     details::cf_clear<T>();
                   }
-                  catch(const continue_exception&)
-                  {}
+                  else if (details::cf_return == signal)
+                  {
+                     return result;
+                  }
                }
             }
 
@@ -8292,8 +8605,16 @@ namespace exprtk
 
                if (is_true(condition))
                {
-                  return consequent->value();
+                  const T result = consequent->value();
+
+                  if (details::cf_active<T>())
+                     return result;
+
+                  return result;
                }
+
+               if (details::cf_active<T>())
+                  return std::numeric_limits<T>::quiet_NaN();
             }
 
             return arg_list_[upper_bound].first->value();
@@ -8390,7 +8711,13 @@ namespace exprtk
                if (is_true(condition))
                {
                   result = consequent->value();
+
+                  if (details::cf_active<T>())
+                     return result;
                }
+
+               if (details::cf_active<T>())
+                  return result;
             }
 
             return result;
@@ -11828,6 +12155,9 @@ namespace exprtk
             if (!arg_list_.empty())
             {
                VarArgFunction::process(arg_list_);
+
+               if (details::cf_active<T>())
+                  return std::numeric_limits<T>::quiet_NaN();
             }
 
             final_node_.first->value();
@@ -15587,7 +15917,10 @@ namespace exprtk
                results_context_->
                   assign(parameter_list_t(gen_function_t::typestore_list_));
 
-               throw return_exception();
+               // Signal the return; the return envelope (or the compositor
+               // return-value wrapper) consumes the signal and reads the
+               // assigned results context.
+               details::cf_set_return<T>();
             }
 
             return std::numeric_limits<T>::quiet_NaN();
@@ -15640,19 +15973,23 @@ namespace exprtk
 
          inline T value() const exprtk_override
          {
-            try
-            {
-               return_invoked_ = false;
-               results_context_->clear();
+            return_invoked_ = false;
+            results_context_->clear();
 
-               return body_.first->value();
-            }
-            catch(const return_exception&)
+            const T body_result = body_.first->value();
+
+            if (details::cf_return == details::cf_signal<T>())
             {
                return_invoked_ = true;
 
+               // Consume the return signal so subsequent evaluations and
+               // enclosing expressions start from a clean channel.
+               details::cf_clear<T>();
+
                return std::numeric_limits<T>::quiet_NaN();
             }
+
+            return body_result;
          }
 
          inline typename expression_node<T>::node_type type() const exprtk_override
@@ -16545,6 +16882,14 @@ namespace exprtk
       {
          typedef typename opr_base<T>::Type Type;
 
+         // Statement sequences must stop evaluating further statements as
+         // soon as a break / continue / return signal has been raised,
+         // mirroring the old exception-based short-circuit of the sequence.
+         static inline bool sequence_stopped()
+         {
+            return details::cf_active<T>();
+         }
+
          template <typename Type,
                    typename Allocator,
                    template <typename, typename> class Sequence>
@@ -16566,6 +16911,9 @@ namespace exprtk
                            for (std::size_t i = 0; i < (arg_list.size() - 1); ++i)
                            {
                               value(arg_list[i]);
+
+                              if (sequence_stopped())
+                                 return std::numeric_limits<T>::quiet_NaN();
                            }
                            return value(arg_list.back());
                         }
@@ -16582,6 +16930,7 @@ namespace exprtk
          static inline T process_2(const Sequence& arg_list)
          {
                    value(arg_list[0]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
             return value(arg_list[1]);
          }
 
@@ -16589,7 +16938,9 @@ namespace exprtk
          static inline T process_3(const Sequence& arg_list)
          {
                    value(arg_list[0]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[1]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
             return value(arg_list[2]);
          }
 
@@ -16597,8 +16948,11 @@ namespace exprtk
          static inline T process_4(const Sequence& arg_list)
          {
                    value(arg_list[0]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[1]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[2]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
             return value(arg_list[3]);
          }
 
@@ -16606,9 +16960,13 @@ namespace exprtk
          static inline T process_5(const Sequence& arg_list)
          {
                    value(arg_list[0]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[1]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[2]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[3]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
             return value(arg_list[4]);
          }
 
@@ -16616,10 +16974,15 @@ namespace exprtk
          static inline T process_6(const Sequence& arg_list)
          {
                    value(arg_list[0]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[1]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[2]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[3]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[4]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
             return value(arg_list[5]);
          }
 
@@ -16627,11 +16990,17 @@ namespace exprtk
          static inline T process_7(const Sequence& arg_list)
          {
                    value(arg_list[0]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[1]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[2]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[3]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[4]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[5]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
             return value(arg_list[6]);
          }
 
@@ -16639,12 +17008,19 @@ namespace exprtk
          static inline T process_8(const Sequence& arg_list)
          {
                    value(arg_list[0]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[1]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[2]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[3]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[4]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[5]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
                    value(arg_list[6]);
+            if (sequence_stopped()) return std::numeric_limits<T>::quiet_NaN();
             return value(arg_list[7]);
          }
       };
@@ -22049,6 +22425,11 @@ namespace exprtk
       {
          assert(control_block_      );
          assert(control_block_->expr);
+
+         // Establishes the outermost evaluation boundary for the
+         // break/continue/return signal channel and clears any stale
+         // signal from a previous top-level evaluation.
+         details::evaluation_guard<T> evaluation_guard;
 
          return control_block_->expr->value();
       }
@@ -43215,7 +43596,7 @@ namespace exprtk
          explicit base_func(const std::size_t& pc = 0)
          : exprtk::ifunction<T>(pc)
          , local_var_stack_size(0)
-         , stack_depth(0)
+         , call_depth_(0)
          {
             v.resize(pc);
          }
@@ -43339,55 +43720,94 @@ namespace exprtk
             return (*this);
          }
 
-         inline void pre()
+         // One reusable save frame per active recursion depth. Frames are
+         // allocated lazily as the recursion depth grows and then retained
+         // for the lifetime of the function object, so repeated evaluation
+         // of a recursive rule performs zero per-nested-call heap
+         // allocations (the frame vectors / strings reuse their buffers).
+         struct call_frame
          {
-            if (stack_depth++)
+            call_frame()
+            : scalar_width(0)
+            {}
+
+            std::vector<T>           scalars;
+            std::vector<std::string> strings;
+            std::size_t              scalar_width;
+         };
+
+         inline std::size_t pre()
+         {
+            const std::size_t level = call_depth_++;
+
+            // The outermost invocation owns the live parameter / local
+            // storage; there is no outer invocation state to preserve.
+            if (0 == level)
+               return level;
+
+            if (call_frames_.size() < level)
+               call_frames_.resize(level);
+
+            call_frame& frame = call_frames_[level - 1];
+
+            const std::size_t scalar_width = v.size() + local_var_stack_size;
+
+            if (frame.scalar_width != scalar_width)
             {
-               if (!v.empty())
-               {
-                  var_t var_stack(v.size(),T(0));
-                  copy(v,var_stack);
-                  input_params_stack.push_back(var_stack);
-               }
-
-               if (!local_vars.empty())
-               {
-                  var_t local_vec_frame(local_var_stack_size,T(0));
-                  copy(local_vars,local_vec_frame);
-                  local_var_stack.push_back(local_vec_frame);
-               }
-
-               if (!local_str_vars.empty())
-               {
-                  str_t local_str_frame(local_str_vars.size());
-                  copy(local_str_vars,local_str_frame);
-                  local_str_stack.push_back(local_str_frame);
-               }
+               frame.scalars.resize(scalar_width);
+               frame.scalar_width = scalar_width;
             }
+
+            T* scalar_itr = frame.scalars.data();
+
+            // Save the parameter slots (x, d, ...).
+            for (std::size_t i = 0; i < v.size(); ++i)
+               (*scalar_itr++) = (*v[i]);
+
+            // Save the flattened non-parameter scalar / vector-local slots.
+            for (std::size_t i = 0; i < local_vars.size(); ++i)
+            {
+               const lvarref_t& ref = local_vars[i];
+               std::copy(ref.first, ref.first + ref.second, scalar_itr);
+               scalar_itr += static_cast<std::ptrdiff_t>(ref.second);
+            }
+
+            // Save local string slots into reused string buffers.
+            if (frame.strings.size() != local_str_vars.size())
+               frame.strings.resize(local_str_vars.size());
+
+            for (std::size_t i = 0; i < local_str_vars.size(); ++i)
+               frame.strings[i] = (*local_str_vars[i]);
+
+            return level;
          }
 
-         inline void post()
+         inline void post(const std::size_t level)
          {
-            if (--stack_depth)
+            --call_depth_;
+
+            if (0 == level)
+               return;
+
+            const call_frame& frame = call_frames_[level - 1];
+
+            const T* scalar_itr = frame.scalars.data();
+
+            // Restore parameter slots.
+            for (std::size_t i = 0; i < v.size(); ++i)
+               (*v[i]) = (*scalar_itr++);
+
+            // Restore flattened scalar / vector-local slots.
+            for (std::size_t i = 0; i < local_vars.size(); ++i)
             {
-               if (!v.empty())
-               {
-                  copy(input_params_stack.back(), v);
-                  input_params_stack.pop_back();
-               }
-
-               if (!local_vars.empty())
-               {
-                  copy(local_var_stack.back(), local_vars);
-                  local_var_stack.pop_back();
-               }
-
-               if (!local_str_vars.empty())
-               {
-                  copy(local_str_stack.back(), local_str_vars);
-                  local_str_stack.pop_back();
-               }
+               const lvarref_t& ref = local_vars[i];
+               std::copy(scalar_itr, scalar_itr + static_cast<std::ptrdiff_t>(ref.second), ref.first);
+               scalar_itr += static_cast<std::ptrdiff_t>(ref.second);
             }
+
+            // Restore local string slots.
+            for (std::size_t i = 0; i < local_str_vars.size(); ++i)
+               (*local_str_vars[i]) = frame.strings[i];
          }
 
          void copy(const varref_t& src_v, var_t& dest_v)
@@ -43483,10 +43903,8 @@ namespace exprtk
          lvr_vec_t         local_vars;
          lstr_vec_t        local_str_vars;
          std::size_t       local_var_stack_size;
-         std::size_t       stack_depth;
-         std::deque<var_t> input_params_stack;
-         std::deque<var_t> local_var_stack;
-         std::deque<str_t> local_str_stack;
+         std::size_t       call_depth_;
+         std::vector<call_frame> call_frames_;
       };
 
       typedef std::map<std::string,base_func*> funcparam_t;
@@ -43498,16 +43916,16 @@ namespace exprtk
       {
          explicit scoped_bft(BaseFuncType& bft)
          : bft_(bft)
-         {
-            bft_.pre ();
-         }
+         , level_(bft.pre())
+         {}
 
         ~scoped_bft()
          {
-            bft_.post();
+            bft_.post(level_);
          }
 
          BaseFuncType& bft_;
+         const std::size_t level_;
 
       private:
 
