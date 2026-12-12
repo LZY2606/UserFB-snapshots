@@ -1,0 +1,1 @@
+steps=40000 n=64 Nu_hot=4.48716 Nu_cold=4.48716 Nu_mid=4.45103 umax=0.015213 mass_drift=-3.331e-16

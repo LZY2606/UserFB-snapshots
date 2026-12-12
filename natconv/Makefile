@@ -1,5 +1,5 @@
 CXX ?= c++
-CXXFLAGS ?= -O2
+CXXFLAGS ?= -O2 -ffast-math
 NX ?= 64
 
 natconv: natconv.cpp
