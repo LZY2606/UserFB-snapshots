@@ -1,0 +1,10 @@
+[package]
+name = "region-check"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "Scan a region file, or re-save one chunk in place and report what changed"
+
+[dependencies]
+fastanvil = { path = "../fastanvil", default-features = false }
