@@ -50,4 +50,23 @@ int jbig2_end_of_stripe(Jbig2Ctx *ctx, Jbig2Segment *segment, const uint8_t *seg
 int jbig2_end_of_page(Jbig2Ctx *ctx, Jbig2Segment *segment, const uint8_t *segment_data);
 int jbig2_page_add_result(Jbig2Ctx *ctx, Jbig2Page *page, Jbig2Image *src, uint32_t x, uint32_t y, Jbig2ComposeOp op);
 
+/*
+ * Clip a region's declared rectangle (width x height) placed at page
+ * offset (x, y) to the part that can actually contribute to the current
+ * page output. Region segment coordinates are unsigned per 7.4.1, so
+ * the visible part of the region always starts at its own (0, 0)
+ * corner; the returned clip_width/clip_height are therefore the size of
+ * the top-left corner of the region that is retained.
+ *
+ * For pages with an unspecified height written as stripes the current
+ * stripe window (end_row + stripe_size) is used, matching the clipping
+ * already applied to immediate generic regions.
+ *
+ * Returns 1 and fills clip_width/clip_height when the region overlaps
+ * the page window; returns 0 when it is entirely outside.
+ */
+int jbig2_page_region_clip(const Jbig2Page *page, uint32_t width, uint32_t height,
+                          uint32_t x, uint32_t y,
+                          uint32_t *clip_width, uint32_t *clip_height);
+
 #endif /* _JBIG2_PAGE_H */

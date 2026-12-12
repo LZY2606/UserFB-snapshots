@@ -588,6 +588,8 @@ jbig2_text_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segment_data
     Jbig2WordStream *ws = NULL;
     Jbig2ArithState *as = NULL;
     uint32_t table_index = 0;
+    uint32_t image_width;
+    uint32_t image_height;
     const Jbig2HuffmanParams *huffman_params = NULL;
 
     /* zero params to ease cleanup later */
@@ -666,6 +668,13 @@ jbig2_text_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segment_data
     }
     params.SBNUMINSTANCES = jbig2_get_uint32(segment_data + offset);
     offset += 4;
+
+    if (params.SBNUMINSTANCES > JBIG2_MAX_TEXT_INSTANCES) {
+        code = jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number,
+                           "text region declares %u symbol instances, exceeding the supported limit of %u",
+                           params.SBNUMINSTANCES, JBIG2_MAX_TEXT_INSTANCES);
+        goto cleanup2;
+    }
 
     if (params.SBHUFF) {
         /* 7.4.3.1.5 - Symbol ID Huffman table */
@@ -911,6 +920,23 @@ jbig2_text_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segment_data
         }
     }
 
+    /* Bound the total number of glyphs the instance decoder can index;
+     * a corrupted dictionary count otherwise drives a multi-million
+     * iteration Huffman table build / instance loop. */
+    {
+        uint64_t total_symbols = 0;
+        uint32_t di;
+
+        for (di = 0; di < n_dicts; di++)
+            total_symbols += dicts[di]->n_symbols;
+        if (total_symbols > JBIG2_MAX_SYMBOL_COUNT) {
+            code = jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number,
+                               "text region references %llu symbols, exceeding the supported limit of %u",
+                               (unsigned long long) total_symbols, JBIG2_MAX_SYMBOL_COUNT);
+            goto cleanup1;
+        }
+    }
+
     /* 7.4.3.2 (3) */
     {
         int stats_size = params.SBRTEMPLATE ? 1 << 10 : 1 << 13;
@@ -923,7 +949,41 @@ jbig2_text_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segment_data
         memset(GR_stats, 0, stats_size);
     }
 
-    image = jbig2_image_new(ctx, region_info.width, region_info.height);
+    /*
+     * Immediate text regions are only consumed by compositing the result
+     * onto the current page, and every write into the region bitmap goes
+     * through the bounds-clipped compose/set-pixel helpers.  When the
+     * declared region is much larger than the page (a common malformed
+     * input that previously caused multi-tens-of-MiB allocations), only
+     * the top-left corner that can overlap the page needs to be materialized;
+     * coordinates stay in region space so the eventual page composite is
+     * bit-identical.  Intermediate text regions (type 4) are retained as
+     * references for later refinement and keep their declared size.
+     */
+    image_width = region_info.width;
+    image_height = region_info.height;
+    if ((segment->flags & 63) != 4) {
+        Jbig2Page *page = &ctx->pages[ctx->current_page];
+        uint32_t clip_width, clip_height;
+
+        /* Only clip when a page bitmap exists; otherwise keep the
+         * declared size and let the normal missing-page error path run. */
+        if (page->image != NULL) {
+            if (!jbig2_page_region_clip(page, region_info.width, region_info.height,
+                                       region_info.x, region_info.y,
+                                       &clip_width, &clip_height)) {
+                jbig2_error(ctx, JBIG2_SEVERITY_DEBUG, segment->number,
+                            "text region %ux%u at (%u,%u) is entirely outside the page window; skipping decode",
+                            region_info.width, region_info.height, region_info.x, region_info.y);
+                code = 0;
+                goto cleanup2;
+            }
+            image_width = clip_width;
+            image_height = clip_height;
+        }
+    }
+
+    image = jbig2_image_new(ctx, image_width, image_height);
     if (image == NULL) {
         code = jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to allocate text region image");
         goto cleanup2;

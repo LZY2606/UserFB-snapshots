@@ -1019,6 +1019,14 @@ jbig2_symbol_dictionary(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segmen
     params.SDNUMNEWSYMS = jbig2_get_uint32(segment_data + offset + 4);
     offset += 8;
 
+    if (params.SDNUMEXSYMS > JBIG2_MAX_SYMBOL_COUNT ||
+        params.SDNUMNEWSYMS > JBIG2_MAX_SYMBOL_COUNT) {
+        jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number,
+                    "symbol dictionary declares %u exported / %u new symbols, exceeding the supported limit of %u",
+                    params.SDNUMEXSYMS, params.SDNUMNEWSYMS, JBIG2_MAX_SYMBOL_COUNT);
+        goto cleanup;
+    }
+
     jbig2_error(ctx, JBIG2_SEVERITY_INFO, segment->number,
                 "symbol dictionary, flags=%04x, %u exported syms, %u new syms", flags, params.SDNUMEXSYMS, params.SDNUMNEWSYMS);
 

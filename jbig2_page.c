@@ -312,6 +312,43 @@ jbig2_page_add_result(Jbig2Ctx *ctx, Jbig2Page *page, Jbig2Image *image, uint32_
     return 0;
 }
 
+int
+jbig2_page_region_clip(const Jbig2Page *page, uint32_t width, uint32_t height,
+                       uint32_t x, uint32_t y,
+                       uint32_t *clip_width, uint32_t *clip_height)
+{
+    uint64_t bound_w;
+    uint64_t bound_h;
+    uint64_t cw, ch;
+
+    if (page == NULL || clip_width == NULL || clip_height == NULL)
+        return 0;
+
+    bound_w = page->width;
+    if (page->height == 0xFFFFFFFFu && page->striped && page->stripe_size > 0) {
+        /* Current stripe window, see jbig2_immediate_generic_region(). */
+        bound_h = (uint64_t) page->end_row + (uint64_t) page->stripe_size;
+        if (bound_h > UINT32_MAX)
+            bound_h = UINT32_MAX;
+    } else {
+        bound_h = page->height;
+    }
+
+    /* Region coordinates in segment headers are unsigned. */
+    if ((uint64_t) x >= bound_w || (uint64_t) y >= bound_h || width == 0 || height == 0)
+        return 0;
+
+    cw = (uint64_t) width < bound_w - x ? (uint64_t) width : bound_w - x;
+    ch = (uint64_t) height < bound_h - y ? (uint64_t) height : bound_h - y;
+
+    if (cw == 0 || ch == 0 || cw > UINT32_MAX || ch > UINT32_MAX)
+        return 0;
+
+    *clip_width = (uint32_t) cw;
+    *clip_height = (uint32_t) ch;
+    return 1;
+}
+
 /**
  * jbig2_get_page: return the next available page image buffer
  *

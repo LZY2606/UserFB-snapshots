@@ -246,6 +246,105 @@ jbig2_pattern_dictionary(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segme
     return (segment->result != NULL) ? 0 : -1;
 }
 
+/*
+ * Upper bound on the number of cells in a halftone grid.  The grid
+ * dimensions are attacker-controlled header fields; a grid with tens of
+ * millions of cells would make the bitplane decoding and pattern
+ * placement run for minutes and allocate hundreds of MiB from a few
+ * hundred bytes of segment data.  Real halftone grids and the
+ * representative regression samples are orders of magnitude smaller.
+ * Exceeding the limit is reported as a decode failure (the caller may
+ * still output the rest of the page).
+ */
+#define JBIG2_HALFTONE_MAX_GRID_CELLS ((uint64_t) 32u * 1024u * 1024u)
+
+/* signed division helpers with floor/ceil semantics for a positive divisor */
+static int64_t
+jbig2_idiv_floor(int64_t n, int64_t d)
+{
+    int64_t q = n / d;
+    int64_t r = n % d;
+
+    if (r != 0 && n < 0)
+        q--;
+    return q;
+}
+
+static int64_t
+jbig2_idiv_ceil(int64_t n, int64_t d)
+{
+    int64_t q = n / d;
+    int64_t r = n % d;
+
+    if (r != 0 && n > 0)
+        q++;
+    return q;
+}
+
+/*
+ * For one grid row mg, compute the inclusive range of grid column
+ * indices ng whose placed pattern can overlap the destination bitmap.
+ *
+ * The grid placement (7.4.5.2) is the affine mapping
+ *   X' = HGX + mg*HRY + ng*HRX,  x = X' >> 8
+ *   Y' = HGY + mg*HRX - ng*HRY,  y = Y' >> 8
+ * and jbig2_image_compose() only touches cells for which the pattern
+ * rectangle intersects the destination.  The inequalities below are the
+ * exact integer form of that overlap test (the >> 8 is a floor shift for
+ * the signed int64 values used by the decoder).  The returned range is a
+ * subset of [0, HGW-1]; the caller still performs the exact compose.
+ */
+static int
+jbig2_halftone_grid_row_range(const Jbig2HalftoneRegionParams *params,
+                             uint32_t dst_w, uint32_t dst_h,
+                             uint32_t pat_w, uint32_t pat_h,
+                             uint32_t mg, uint32_t *ng_lo, uint32_t *ng_hi)
+{
+    int64_t x0 = (int64_t) params->HGX + (int64_t) mg * (int64_t) params->HRY;
+    int64_t y0 = (int64_t) params->HGY + (int64_t) mg * (int64_t) params->HRX;
+    int64_t a = (int64_t) params->HRX;
+    int64_t b = (int64_t) params->HRY;
+    int64_t lx = (int64_t) 256 * (1 - (int64_t) pat_w);
+    int64_t hx = (int64_t) 256 * (int64_t) dst_w - 1;
+    int64_t ly = (int64_t) 256 * (1 - (int64_t) pat_h);
+    int64_t hy = (int64_t) 256 * (int64_t) dst_h - 1;
+    int64_t lo = 0;
+    int64_t hi = (int64_t) params->HGW - 1;
+
+    if (params->HGW == 0 || params->HGH == 0)
+        return 0;
+
+    /* X' = x0 + ng*a must lie in [lx, hx] */
+    if (a > 0) {
+        lo = (lo > jbig2_idiv_ceil(lx - x0, a)) ? lo : jbig2_idiv_ceil(lx - x0, a);
+        hi = (hi < jbig2_idiv_floor(hx - x0, a)) ? hi : jbig2_idiv_floor(hx - x0, a);
+    } else if (x0 < lx || x0 > hx) {
+        return 0;
+    }
+
+    /* Y' = y0 - ng*b must lie in [ly, hy] */
+    if (b > 0) {
+        /* ly <= y0 - ng*b <= hy  <=>  y0 - hy <= ng*b <= y0 - ly */
+        int64_t rlo = jbig2_idiv_ceil(y0 - hy, b);
+        int64_t rhi = jbig2_idiv_floor(y0 - ly, b);
+        lo = (lo > rlo) ? lo : rlo;
+        hi = (hi < rhi) ? hi : rhi;
+    } else if (y0 < ly || y0 > hy) {
+        return 0;
+    }
+
+    if (lo < 0)
+        lo = 0;
+    if (hi > (int64_t) params->HGW - 1)
+        hi = (int64_t) params->HGW - 1;
+    if (lo > hi || hi < 0 || lo > (int64_t) params->HGW - 1)
+        return 0;
+
+    *ng_lo = (uint32_t) lo;
+    *ng_hi = (uint32_t) hi;
+    return 1;
+}
+
 /**
  * jbig2_decode_gray_scale_image: decode gray-scale image
  *
@@ -254,8 +353,8 @@ jbig2_pattern_dictionary(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segme
  * @data: pointer to text region data to be decoded
  * @size: length of text region data
  * @GSMMR: if MMR is used
- * @GSW: width of gray-scale image
- * @GSH: height of gray-scale image
+ * @GSW: width of gray-scale image (grid columns)
+ * @GSH: height of gray-scale image (grid rows)
  * @GSBPP: number of bitplanes/Jbig2Images to use
  * @GSKIP: mask indicating which values should be skipped
  * @GSTEMPLATE: template used to code the gray-scale bitplanes
@@ -264,21 +363,23 @@ jbig2_pattern_dictionary(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segme
  * Implements the decoding a gray-scale image described in
  * annex C.5. This is part of the halftone region decoding.
  *
- * returns: array of gray-scale values with GSW x GSH width/height
- *          0 on failure
+ * Returns the array of decoded (and XOR-accumulated) bitplanes,
+ * owned by the caller (release each image and free the array);
+ * returns NULL on failure.  The per-cell gray value is assembled by the
+ * caller from the bitplanes instead of materializing a separate
+ * GSW*GSH array of uint16 values.
  **/
-static uint16_t **
+static Jbig2Image **
 jbig2_decode_gray_scale_image(Jbig2Ctx *ctx, Jbig2Segment *segment,
                               const byte *data, const size_t size,
                               bool GSMMR, uint32_t GSW, uint32_t GSH,
                               uint32_t GSBPP, bool GSUSESKIP, Jbig2Image *GSKIP, int GSTEMPLATE, Jbig2ArithCx *GB_stats)
 {
-    uint16_t **GSVALS = NULL;
+    Jbig2Image **GSPLANES = NULL;
     size_t consumed_bytes = 0;
-    uint32_t i, j, stride;
-    int64_t x, y;
+    uint32_t i, j;
+    size_t k;
     int code;
-    Jbig2Image **GSPLANES;
     Jbig2GenericRegionParams rparams;
     Jbig2WordStream *ws = NULL;
     Jbig2ArithState *as = NULL;
@@ -324,20 +425,20 @@ jbig2_decode_gray_scale_image(Jbig2Ctx *ctx, Jbig2Segment *segment,
         ws = jbig2_word_stream_buf_new(ctx, data, size);
         if (ws == NULL) {
             jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to allocate word stream when decoding gray scale image");
-            goto cleanup;
+            goto fail;
         }
 
         as = jbig2_arith_new(ctx, ws);
         if (as == NULL) {
             jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to allocate arithmetic coding state when decoding gray scale image");
-            goto cleanup;
+            goto fail;
         }
 
         code = jbig2_decode_generic_region(ctx, segment, &rparams, as, GSPLANES[GSBPP - 1], GB_stats);
     }
     if (code < 0) {
         jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "error decoding GSPLANES for halftone image");
-        goto cleanup;
+        goto fail;
     }
 
     /* C.5 step 2. Set j = GSBPP-2 */
@@ -353,50 +454,28 @@ jbig2_decode_gray_scale_image(Jbig2Ctx *ctx, Jbig2Segment *segment,
         }
         if (code < 0) {
             jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to decode GSPLANES for halftone image");
-            goto cleanup;
+            goto fail;
         }
 
         /* C.5 step 3. (b):
          * for each [x,y]
          * GSPLANES[j][x][y] = GSPLANES[j+1][x][y] XOR GSPLANES[j][x][y] */
-        stride = GSPLANES[j]->stride;
-        for (i = 0; i < stride * GSH; ++i)
-            GSPLANES[j]->data[i] ^= GSPLANES[j + 1]->data[i];
+        for (k = 0; k < (size_t) GSPLANES[j]->stride * GSH; ++k)
+            GSPLANES[j]->data[k] ^= GSPLANES[j + 1]->data[k];
 
         /*  C.5 step 3. (c) */
     }
 
-    /* allocate GSVALS */
-    GSVALS = jbig2_new(ctx, uint16_t *, GSW);
-    if (GSVALS == NULL) {
-        jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number, "failed to allocate GSVALS: %d bytes", GSW);
-        goto cleanup;
-    }
-    for (i = 0; i < GSW; ++i) {
-        GSVALS[i] = jbig2_new(ctx, uint16_t, GSH);
-        if (GSVALS[i] == NULL) {
-            jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number, "failed to allocate GSVALS: %d bytes", GSH * GSW);
-            /* free already allocated */
-            for (j = i; j > 0;)
-                jbig2_free(ctx->allocator, GSVALS[--j]);
-            jbig2_free(ctx->allocator, GSVALS);
-            GSVALS = NULL;
-            goto cleanup;
-        }
+    /* Success: ownership of the decoded planes passes to the caller. */
+    if (!GSMMR) {
+        jbig2_free(ctx->allocator, as);
+        jbig2_word_stream_buf_free(ctx, ws);
     }
 
-    /*  C.5 step 4.  */
-    for (x = 0; x < GSW; ++x) {
-        for (y = 0; y < GSH; ++y) {
-            GSVALS[x][y] = 0;
+    return GSPLANES;
 
-            for (j = 0; j < GSBPP; ++j)
-                GSVALS[x][y] += jbig2_image_get_pixel(GSPLANES[j], x, y) << j;
-        }
-    }
-
-cleanup:
-    /* free memory */
+fail:
+    /* free decoder state and the already allocated planes */
     if (!GSMMR) {
         jbig2_free(ctx->allocator, as);
         jbig2_word_stream_buf_free(ctx, ws);
@@ -406,7 +485,7 @@ cleanup:
 
     jbig2_free(ctx->allocator, GSPLANES);
 
-    return GSVALS;
+    return NULL;
 }
 
 /**
@@ -460,11 +539,12 @@ jbig2_decode_ht_region_get_hpats(Jbig2Ctx *ctx, Jbig2Segment *segment)
  **/
 static int
 jbig2_decode_halftone_region(Jbig2Ctx *ctx, Jbig2Segment *segment,
-                             Jbig2HalftoneRegionParams *params, const byte *data, const size_t size, Jbig2Image *image, Jbig2ArithCx *GB_stats)
+                             Jbig2HalftoneRegionParams *params, const byte *data, const size_t size, Jbig2Image *image, Jbig2ArithCx *GB_stats,
+                             uint32_t region_width, uint32_t region_height)
 {
     uint32_t HBPP;
     uint32_t HNUMPATS;
-    uint16_t **GI = NULL;
+    Jbig2Image **GI = NULL;
     Jbig2Image *HSKIP = NULL;
     Jbig2PatternDict *HPATS;
     uint32_t i;
@@ -493,7 +573,7 @@ jbig2_decode_halftone_region(Jbig2Ctx *ctx, Jbig2Segment *segment,
                 int64_t x = ((int64_t) params->HGX + mg * params->HRY + ng * params->HRX) >> 8;
                 int64_t y = ((int64_t) params->HGY + mg * params->HRX - ng * params->HRY) >> 8;
 
-                if (x + HPATS->HPW <= 0 || x >= image->width || y + HPATS->HPH <= 0 || y >= image->height) {
+                if (x + HPATS->HPW <= 0 || x >= (int64_t) region_width || y + HPATS->HPH <= 0 || y >= (int64_t) region_height) {
                     jbig2_image_set_pixel(HSKIP, ng, mg, 1);
                 } else {
                     jbig2_image_set_pixel(HSKIP, ng, mg, 0);
@@ -519,14 +599,29 @@ jbig2_decode_halftone_region(Jbig2Ctx *ctx, Jbig2Segment *segment,
         goto cleanup;
     }
 
-    /* 6.6.5 point 5. place patterns with procedure mentioned in 6.6.5.2 */
-    for (mg = 0; mg < params->HGH; ++mg) {
-        for (ng = 0; ng < params->HGW; ++ng) {
-            int64_t x = ((int64_t) params->HGX + mg * params->HRY + ng * params->HRX) >> 8;
-            int64_t y = ((int64_t) params->HGY + mg * params->HRX - ng * params->HRY) >> 8;
+    /* 6.6.5 point 5. place patterns with procedure mentioned in 6.6.5.2.
+     * Only grid cells whose pattern can intersect the region bitmap can
+     * affect the output; restrict the traversal to that candidate window
+     * instead of iterating the whole (possibly hugely inflated) grid.
+     * The gray value is assembled from the decoded bitplanes exactly as
+     * the former GSVALS[x][y] matrix did. */
+    for (mg = 0; mg < (int64_t) params->HGH; ++mg) {
+        uint32_t ng_lo = 0, ng_hi = 0;
+        uint32_t g;
+
+        if (!jbig2_halftone_grid_row_range(params, image->width, image->height,
+                                          HPATS->HPW, HPATS->HPH, (uint32_t) mg,
+                                          &ng_lo, &ng_hi))
+            continue;
+
+        for (g = ng_lo; g <= ng_hi; ++g) {
+            int64_t x = ((int64_t) params->HGX + mg * params->HRY + (int64_t) g * params->HRX) >> 8;
+            int64_t y = ((int64_t) params->HGY + mg * params->HRX - (int64_t) g * params->HRY) >> 8;
 
             /* prevent pattern index >= HNUMPATS */
-            gray_val = GI[ng][mg];
+            gray_val = 0;
+            for (i = 0; i < HBPP; ++i)
+                gray_val += (uint16_t) jbig2_image_get_pixel(GI[i], (int64_t) g, mg) << i;
             if (gray_val >= HNUMPATS) {
                 jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "gray-scale index %d out of range, using largest index", gray_val);
                 /* use highest available pattern */
@@ -537,16 +632,17 @@ jbig2_decode_halftone_region(Jbig2Ctx *ctx, Jbig2Segment *segment,
                 code = jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to compose pattern with gray-scale image");
                 goto cleanup;
             }
+            if (g == ng_hi)
+                break;     /* avoid wrap when ng_hi == UINT32_MAX */
         }
     }
 
 cleanup:
     if (GI) {
-        for (i = 0; i < params->HGW; ++i) {
-            jbig2_free(ctx->allocator, GI[i]);
-        }
+        for (i = 0; i < HBPP; ++i)
+            jbig2_image_release(ctx, GI[i]);
+        jbig2_free(ctx->allocator, GI);
     }
-    jbig2_free(ctx->allocator, GI);
     jbig2_image_release(ctx, HSKIP);
 
     return code;
@@ -563,6 +659,7 @@ jbig2_halftone_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segment_
     Jbig2HalftoneRegionParams params;
     Jbig2Image *image = NULL;
     Jbig2ArithCx *GB_stats = NULL;
+    uint32_t image_width, image_height;
     int code = 0;
 
     /* 7.4.5.1 */
@@ -617,6 +714,44 @@ jbig2_halftone_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segment_
                 params.HRX >> 8, params.HRX & 0xff,
                 params.HRY >> 8, params.HRY & 0xff);
 
+    /* A grid header can declare billions of cells even in a tiny segment;
+     * refuse the degenerate case before allocating/decoding the planes. */
+    if ((uint64_t) params.HGW * (uint64_t) params.HGH > JBIG2_HALFTONE_MAX_GRID_CELLS) {
+        return jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number,
+                           "halftone grid %ux%u exceeds the supported cell limit",
+                           params.HGW, params.HGH);
+    }
+
+    /*
+     * The decoded halftone bitmap is only consumed by compositing it onto
+     * the current page.  As with text regions, materialize just the
+     * top-left corner of the declared region that can overlap the page
+     * window; pattern coordinates stay in region space so the result is
+     * bit-identical to decoding the full declared bitmap and clipping at
+     * composite time.
+     */
+    image_width = region_info.width;
+    image_height = region_info.height;
+    {
+        Jbig2Page *page = &ctx->pages[ctx->current_page];
+        uint32_t clip_width, clip_height;
+
+        /* Only clip when a page bitmap exists; otherwise keep the
+         * declared size and let the normal missing-page error path run. */
+        if (page->image != NULL &&
+            jbig2_page_region_clip(page, region_info.width, region_info.height,
+                                   region_info.x, region_info.y,
+                                   &clip_width, &clip_height)) {
+            image_width = clip_width;
+            image_height = clip_height;
+        } else if (page->image != NULL) {
+            jbig2_error(ctx, JBIG2_SEVERITY_DEBUG, segment->number,
+                        "halftone region %ux%u at (%u,%u) is entirely outside the page window; skipping decode",
+                        region_info.width, region_info.height, region_info.x, region_info.y);
+            return 0;
+        }
+    }
+
     /* 7.4.5.2 */
     if (!params.HMMR) {
         /* allocate and zero arithmetic coding stats */
@@ -629,13 +764,14 @@ jbig2_halftone_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segment_
         memset(GB_stats, 0, stats_size);
     }
 
-    image = jbig2_image_new(ctx, region_info.width, region_info.height);
+    image = jbig2_image_new(ctx, image_width, image_height);
     if (image == NULL) {
         jbig2_free(ctx->allocator, GB_stats);
         return jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to allocate halftone image");
     }
 
-    code = jbig2_decode_halftone_region(ctx, segment, &params, segment_data + offset, segment->data_length - offset, image, GB_stats);
+    code = jbig2_decode_halftone_region(ctx, segment, &params, segment_data + offset, segment->data_length - offset, image, GB_stats,
+                                      region_info.width, region_info.height);
     if (code < 0) {
         jbig2_image_release(ctx, image);
         jbig2_free(ctx->allocator, GB_stats);

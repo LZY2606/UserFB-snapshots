@@ -70,6 +70,18 @@ typedef uint8_t byte;
 #define UINT32_MAX 0xffffffffu
 #endif
 
+/*
+ * Defensive upper bounds for counts taken directly from segment headers.
+ * Well-formed JBIG2 symbol dictionaries and text regions contain at most
+ * a few tens of thousands of symbols/instances, while corrupted or
+ * hostile headers can advertise billions and drive unbounded decode
+ * loops or enormous allocation arrays.  Inputs beyond these limits are
+ * rejected with a decode error (the CLI may still output an earlier
+ * page); the limits are far above any legitimate document.
+ */
+#define JBIG2_MAX_SYMBOL_COUNT    (1u << 20)   /* 1,048,576 symbols */
+#define JBIG2_MAX_TEXT_INSTANCES  (1u << 20)   /* 1,048,576 instances */
+
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L
 #define FMTZ "%zu"
 #define FMTZ_CAST size_t

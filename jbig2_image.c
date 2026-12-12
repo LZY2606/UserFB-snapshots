@@ -30,6 +30,17 @@
 #include "jbig2_priv.h"
 #include "jbig2_image.h"
 
+/*
+ * Upper bound on the size of a single decoded bitmap.  Valid JBIG2 pages
+ * are far smaller than this (even a 1200 dpi A4 page is under 20 MiB),
+ * while malformed or hostile segment headers can declare dimensions that
+ * would ask for gigabytes.  Rejecting those allocations cleanly keeps the
+ * decoder bounded; callers turn the failure into an error or a partial
+ * page as appropriate.  The page-visible clipping in the region handlers
+ * keeps the small-page attack samples far below this limit.
+ */
+#define JBIG2_IMAGE_MAX_BYTES ((size_t) 256 * 1024 * 1024)
+
 /* allocate a Jbig2Image structure and its associated bitmap */
 Jbig2Image *
 jbig2_image_new(Jbig2Ctx *ctx, uint32_t width, uint32_t height)
@@ -53,6 +64,11 @@ jbig2_image_new(Jbig2Ctx *ctx, uint32_t width, uint32_t height)
     /* check for integer multiplication overflow */
     if (height > (INT32_MAX / stride)) {
         jbig2_error(ctx, JBIG2_SEVERITY_FATAL, JBIG2_UNKNOWN_SEGMENT_NUMBER, "integer multiplication overflow (stride=%u, height=%u)", stride, height);
+        jbig2_free(ctx->allocator, image);
+        return NULL;
+    }
+    if ((size_t) height * stride > JBIG2_IMAGE_MAX_BYTES) {
+        jbig2_error(ctx, JBIG2_SEVERITY_FATAL, JBIG2_UNKNOWN_SEGMENT_NUMBER, "image bitmap %ux%u (%zu bytes) exceeds the supported size limit", width, height, (size_t) height * stride);
         jbig2_free(ctx->allocator, image);
         return NULL;
     }
@@ -112,6 +128,10 @@ jbig2_image_resize(Jbig2Ctx *ctx, Jbig2Image *image, uint32_t width, uint32_t he
         /* check for integer multiplication overflow */
         if (image->height > (INT32_MAX / image->stride)) {
             jbig2_error(ctx, JBIG2_SEVERITY_FATAL, JBIG2_UNKNOWN_SEGMENT_NUMBER, "integer multiplication overflow during resize (stride=%u, height=%u)", image->stride, height);
+            return NULL;
+        }
+        if ((size_t) height * image->stride > JBIG2_IMAGE_MAX_BYTES) {
+            jbig2_error(ctx, JBIG2_SEVERITY_FATAL, JBIG2_UNKNOWN_SEGMENT_NUMBER, "resized image %u rows (stride=%u) exceeds the supported size limit", height, image->stride);
             return NULL;
         }
         /* use the same stride, just change the length */
