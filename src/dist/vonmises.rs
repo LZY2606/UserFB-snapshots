@@ -13,6 +13,40 @@ use rand_distr::Normal;
 use std::f64::consts::PI;
 use std::fmt;
 
+/// Concentration below which the Best–Fisher rejection constants are not
+/// numerically conditioned in f64 (the `tau - sqrt(2*tau)` term collapses).
+/// The uniform-envelope rejection path is used instead; at this cutoff its
+/// acceptance rate `I0(k) / exp(k)` is still about 0.99.
+const VM_SMALL_K_THRESHOLD: f64 = 1.0e-2;
+
+/// Mean resultant length `R(k) = I1(k) / I0(k)`, used by the circular
+/// variance and entropy. For `k` in the range where the direct Bessel values
+/// stay finite the exact ratio is used; for large `k` the asymptotic
+/// expansion avoids the `exp(k)` overflow that otherwise yields NaN.
+#[inline]
+fn i1_over_i0(k: f64, log_i0_k: f64) -> f64 {
+    if k <= 100.0 {
+        bessel::i1(k) / log_i0_k.exp()
+    } else {
+        // Ratio of the large-argument expansions of I1 and I0
+        // (Abramowitz & Stegun 9.7.1), evaluated as the quotient of the
+        // two series through the k^-4 term; at k > 100 the omitted terms
+        // are below 1e-12 relative.
+        let inv_k = 1.0 / k;
+        let a0 = 1.0
+            + 0.125 * inv_k
+            + 0.070_312_5 * inv_k.powi(2)
+            + 0.073_242_187_5 * inv_k.powi(3)
+            + 0.112_152_099_609_375 * inv_k.powi(4);
+        let a1 = 1.0
+            - 0.375 * inv_k
+            - 0.117_187_5 * inv_k.powi(2)
+            - 0.102_539_062_5 * inv_k.powi(3)
+            - 0.144_195_556_640_625 * inv_k.powi(4);
+        a1 / a0
+    }
+}
+
 /// [VonMises distribution](https://en.wikipedia.org/wiki/Von_Mises_distribution)
 /// on the circular interval [0, 2π)
 ///
@@ -381,8 +415,31 @@ macro_rules! impl_traits {
             fn draw<R: Rng>(&self, rng: &mut R) -> $kind {
                 if self.k.is_zero() {
                     rng.random_range(0.0..=TWO_PI) as $kind
+                } else if self.k < VM_SMALL_K_THRESHOLD {
+                    // For very small k the Best-Fisher constants below lose
+                    // their f64 conditioning: `tau - sqrt(2 tau)` rounds to
+                    // zero, so `rho`/`r` become 0/inf and the acceptance loop
+                    // never terminates. The von Mises density is bounded by
+                    // exp(k) (at theta = mu), so rejection against a uniform
+                    // angle is exact and has acceptance I0(k)/exp(k), which is
+                    // ~1 throughout this regime.
+                    loop {
+                        let theta =
+                            (rng.random::<f64>() * TWO_PI).rem_euclid(TWO_PI);
+                        let u: f64 = rng.random();
+                        let log_accept =
+                            -self.k * (1.0 - (theta - self.mu).cos());
+                        if u <= log_accept.exp() {
+                            return theta as $kind;
+                        }
+                    }
                 } else if self.k > 700.0 {
-                    let normal = Normal::new(self.mu, 1.0 / self.k).unwrap();
+                    // For large k the distribution of the angle offset is
+                    // asymptotically N(0, 1/k), so the normal scale is
+                    // 1/sqrt(k) (not 1/k). The latter made the samples
+                    // orders of magnitude too narrow.
+                    let normal =
+                        Normal::new(self.mu, (1.0 / self.k).sqrt()).unwrap();
                     rng.sample(normal).rem_euclid(TWO_PI) as $kind
                 } else {
                     let tau =
@@ -473,7 +530,7 @@ macro_rules! impl_traits {
         // This is the circular variance
         impl Variance<$kind> for VonMises {
             fn variance(&self) -> Option<$kind> {
-                let v: f64 = 1.0 - bessel::i1(self.k) / self.log_i0_k().exp();
+                let v: f64 = 1.0 - i1_over_i0(self.k, self.log_i0_k());
                 Some(v as $kind)
             }
         }
@@ -498,9 +555,7 @@ impl HasSuffStat<f64> for VonMises {
 
 impl Entropy for VonMises {
     fn entropy(&self) -> f64 {
-        -self.k * bessel::i1(self.k) / self.log_i0_k().exp()
-            + LN_2PI
-            + self.log_i0_k()
+        -self.k * i1_over_i0(self.k, self.log_i0_k()) + LN_2PI + self.log_i0_k()
     }
 }
 

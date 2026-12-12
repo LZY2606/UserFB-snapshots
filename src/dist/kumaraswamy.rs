@@ -1,7 +1,6 @@
 //! Kumaraswamy distribution over x in (0, 1)
 use crate::consts::EULER_MASCERONI;
 use crate::impl_display;
-use crate::misc::gammafn;
 use crate::traits::{
     Cdf, ContinuousDistr, Entropy, HasDensity, InverseCdf, Mean, Median, Mode,
     Parameterized, Sampleable, Scalable, Shiftable, Support,
@@ -361,7 +360,66 @@ impl Kumaraswamy {
 
 #[inline]
 fn invcdf(p: f64, a: f64, b: f64) -> f64 {
+    // x = (1 - (1 - p)^(1 / b))^(1 / a).
+    //
+    // Evaluating the inner difference directly (`1.0 - (1.0 - p).powf(1/b)`)
+    // cancels to exactly zero whenever `ln(1-p)/b` is below half an ulp of
+    // 1, which happens for large `b` (e.g. the fitted yield ratios with
+    // b ~ 1e16): a large fraction of draws then land on the x = 0 boundary.
+    // `log1p`/`expm1` keep that small difference alive.
+    let log_inner = (-p).ln_1p() / b;
+    let inner = -log_inner.exp_m1(); // 1 - exp(log_inner) = 1 - (1-p)^(1/b)
+    let inner = inner.max(0.0);
+    if a == 1.0 {
+        inner
+    } else {
+        inner.powf(a.recip())
+    }
+}
+
+/// Original inverse-CDF expression. Well conditioned for moderate `b`; the
+/// direct `1 - (1-p).powf(1/b)` cancels when `b` is around or above 1e16.
+#[inline]
+fn invcdf_classic(p: f64, a: f64, b: f64) -> f64 {
     (1.0 - (1.0 - p).powf(b.recip())).powf(a.recip())
+}
+
+/// Above this `b` the inner difference of the classic inverse CDF loses the
+/// sample scale to f64 cancellation; the log1p/expm1 path is used instead.
+const KUMA_STABLE_B_THRESHOLD: f64 = 1.0e10;
+
+/// Cast the f64 quantile to the sample scalar while keeping it strictly
+/// inside (0, 1), nudging endpoint-rounding extremes to the nearest
+/// representable interior value.
+trait InteriorCast: Sized {
+    fn interior_cast(x: f64) -> Self;
+}
+
+impl InteriorCast for f64 {
+    #[inline]
+    fn interior_cast(x: f64) -> f64 {
+        if x >= 1.0 {
+            1.0 - f64::EPSILON / 2.0
+        } else if x <= 0.0 {
+            f64::from_bits(1)
+        } else {
+            x
+        }
+    }
+}
+
+impl InteriorCast for f32 {
+    #[inline]
+    fn interior_cast(x: f64) -> f32 {
+        let x = if x >= 1.0 {
+            (1.0_f32 - f32::EPSILON / 2.0) as f64
+        } else if x <= 0.0 {
+            f32::from_bits(1) as f64
+        } else {
+            x
+        };
+        x as f32
+    }
 }
 
 macro_rules! impl_kumaraswamy {
@@ -371,8 +429,11 @@ macro_rules! impl_kumaraswamy {
                 let xf = *x as f64;
                 let a = self.a;
                 let b = self.b;
+                // ln(1 - x^a) via log1p so the term stays accurate when
+                // x^a is tiny (extreme b with the distribution piled at 0).
+                let ln_one_minus_xa = (-xf.powf(a)).ln_1p();
                 (b - 1.0).mul_add(
-                    (1.0 - xf.powf(a)).ln(),
+                    ln_one_minus_xa,
                     (a - 1.0).mul_add(xf.ln(), self.ab_ln()),
                 )
             }
@@ -381,7 +442,12 @@ macro_rules! impl_kumaraswamy {
         impl Sampleable<$kind> for Kumaraswamy {
             fn draw<R: Rng>(&self, rng: &mut R) -> $kind {
                 let p: f64 = rng.random();
-                invcdf(p, self.a, self.b) as $kind
+                let x = if self.b >= KUMA_STABLE_B_THRESHOLD {
+                    invcdf(p, self.a, self.b)
+                } else {
+                    invcdf_classic(p, self.a, self.b)
+                };
+                InteriorCast::interior_cast(x)
             }
         }
 
@@ -395,7 +461,18 @@ macro_rules! impl_kumaraswamy {
 
         impl Cdf<$kind> for Kumaraswamy {
             fn cdf(&self, x: &$kind) -> f64 {
-                1.0 - (1.0 - (*x as f64).powf(self.a)).powf(self.b)
+                let xf = *x as f64;
+                if xf <= 0.0 {
+                    return 0.0;
+                }
+                if xf >= 1.0 {
+                    return 1.0;
+                }
+                // F(x) = 1 - (1 - x^a)^b. Compute the survival power in
+                // log space with log1p/expm1 to avoid cancelling `1 - ...`.
+                let u = xf.powf(self.a);
+                let log_survival = self.b * (-u).ln_1p();
+                -log_survival.exp_m1()
             }
         }
 
@@ -407,17 +484,33 @@ macro_rules! impl_kumaraswamy {
 
         impl Mean<$kind> for Kumaraswamy {
             fn mean(&self) -> Option<$kind> {
-                let b = self.b;
-                let ar1 = 1.0 + self.a.recip();
-                let mean = b * gammafn(ar1) * gammafn(b) / gammafn(ar1 + b);
+                // E[X] = b * B(1 + 1/a, b). The a == 1 / b == 1 cases are
+                // exactly Beta(1, b) / Beta(a, 1), whose closed forms stay
+                // accurate at extreme parameters (the gamma product and the
+                // log-gamma difference both cancel/overflow there).
+                let mean = if self.a == 1.0 {
+                    1.0 / (self.b + 1.0)
+                } else if self.b == 1.0 {
+                    self.a / (self.a + 1.0)
+                } else {
+                    let b = self.b;
+                    let c = 1.0 + self.a.recip();
+                    let log_mean = b.ln()
+                        + crate::misc::ln_gammafn(c)
+                        + crate::misc::ln_gammafn(b)
+                        - crate::misc::ln_gammafn(c + b);
+                    log_mean.exp()
+                };
                 Some(mean as $kind)
             }
         }
 
         impl Median<$kind> for Kumaraswamy {
             fn median(&self) -> Option<$kind> {
-                let median =
-                    (1.0 - (-self.b.recip()).exp2()).powf(self.a.recip());
+                // median = (1 - 2^(-1/b))^(1/a); expm1 keeps the inner
+                // difference resolvable for very large `b`.
+                let q = -(-std::f64::consts::LN_2 / self.b).exp_m1();
+                let median = q.max(0.0).powf(self.a.recip());
                 Some(median as $kind)
             }
         }

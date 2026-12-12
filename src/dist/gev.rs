@@ -313,7 +313,133 @@ fn t(loc: f64, shape: f64, scale: f64, x: f64) -> f64 {
     if shape == 0.0 {
         ((loc - x) / scale).exp()
     } else {
-        (1.0 + shape * (x - loc) / scale).powf(-1.0 / shape)
+        // t = (1 + xi * (x - loc) / scale)^(-1/xi). Evaluating the log with
+        // ln_1p keeps the result accurate when |xi * z| is tiny (near-zero
+        // shape, where the direct powf would round the base to 1).
+        let z = (x - loc) / scale;
+        let log_t = -(shape * z).ln_1p() / shape;
+        log_t.exp()
+    }
+}
+
+/// Stable evaluation of the GEV quantile offset
+/// `(b^(-xi) - 1) / xi = (exp(-xi * ln b) - 1) / xi`.
+///
+/// The direct form cancels for `|xi|` around `1e-15`: `b.powf(-xi)`
+/// rounds to `1` and the quotient becomes a coarse multiple of the ulp of
+/// `1 / xi`, turning a 200k sample batch into a few dozen staircase
+/// values. `expm1` preserves the small difference.
+#[inline]
+fn gev_offset(shape: f64, log_base: f64) -> f64 {
+    let z = -shape * log_base;
+    z.exp_m1() / shape
+}
+
+/// Stable value of `(Gamma(1 - xi) - 1) / xi`, the dimensionless GEV mean
+/// offset. The direct gamma subtraction loses the `gamma * xi` term when
+/// `|xi|` is tiny; there the log-gamma Taylor series
+/// `ln Gamma(1 - xi) = gamma*xi + sum_n zeta(n) xi^n / n` plus `expm1`
+/// keeps the limit `gamma` (Euler–Mascheroni) accurate.
+#[inline]
+fn gev_mean_offset(xi: f64) -> f64 {
+    if xi.abs() < 1.0e-3 {
+        let mut log_gamma = consts::EULER_MASCERONI * xi;
+        // zeta(2)..zeta(6); the series is geometrically convergent here.
+        let zetas = [
+            1.644_934_066_848_226_4,
+            1.202_056_903_159_594_2,
+            1.082_323_233_711_138_8,
+            1.036_927_755_143_369_3,
+            1.017_343_061_984_449_3,
+        ];
+        for (idx, zeta) in zetas.iter().enumerate() {
+            let n = (idx + 2) as i32;
+            log_gamma += zeta * xi.powi(n) / n as f64;
+        }
+        log_gamma.exp_m1() / xi
+    } else {
+        (gammafn(1.0 - xi) - 1.0) / xi
+    }
+}
+
+/// Stable value of `(Gamma(1 - 2*xi) - Gamma(1 - xi)^2) / xi^2`, the
+/// dimensionless GEV variance factor. Near `xi = 0` both gamma terms are
+/// `1` and their difference is `O(xi^2)`, so the direct subtraction is
+/// meaningless for tiny shape; the Taylor expansion gives
+/// `pi^2/6 + 2*(zeta(3) + gamma*pi^2/6) * xi + O(xi^2)`.
+#[inline]
+fn gev_variance_offset(xi: f64) -> f64 {
+    const ZETA2: f64 = std::f64::consts::PI * std::f64::consts::PI / 6.0;
+    const ZETA3: f64 = 1.202_056_903_159_594_2;
+    if xi.abs() < 1.0e-3 {
+        let first_correction = 2.0 * (ZETA3 + consts::EULER_MASCERONI * ZETA2);
+        ZETA2 + first_correction * xi
+    } else {
+        let g1 = gammafn(1.0 - xi);
+        let g2 = gammafn(1.0 - 2.0 * xi);
+        (g2 - g1 * g1) / (xi * xi)
+    }
+}
+
+/// Snap a draw that landed one floating-point ulp outside the support bound
+/// because the boundary quantile saturated, back onto the inclusive bound
+/// using the same expression as [`Support`].
+#[inline]
+fn clamp_to_gev_support(x: f64, loc: f64, scale: f64, shape: f64) -> f64 {
+    if shape > 0.0 {
+        let lower = loc - scale / shape;
+        if lower.is_finite() && x < lower {
+            lower
+        } else {
+            x
+        }
+    } else if shape < 0.0 {
+        let upper = loc - scale / shape;
+        if upper.is_finite() && x > upper {
+            upper
+        } else {
+            x
+        }
+    } else {
+        x
+    }
+}
+
+/// Map a GEV location-scale result onto a finite f64 inside the support.
+///
+/// For legal but astronomically extreme parameters the true quantile can
+/// lie beyond the f64 range; saturation at the corresponding endpoint keeps
+/// every draw finite (the unbounded-ish GEV support extends to that side).
+#[inline]
+fn finite_gev_value(x: f64, loc: f64) -> f64 {
+    if x.is_finite() {
+        x
+    } else if x.is_nan() {
+        loc
+    } else if x > 0.0 {
+        f64::MAX
+    } else {
+        f64::MIN
+    }
+}
+
+/// Cast an f64 draw to the scalar sample type while keeping `f32` draws
+/// finite even when the f64 result exceeds the f32 range.
+trait CastFinite: Sized {
+    fn cast_finite(x: f64) -> Self;
+}
+
+impl CastFinite for f64 {
+    #[inline]
+    fn cast_finite(x: f64) -> f64 {
+        x
+    }
+}
+
+impl CastFinite for f32 {
+    #[inline]
+    fn cast_finite(x: f64) -> f32 {
+        x.clamp(f32::from_bits(1) as f64, f32::MAX as f64) as f32
     }
 }
 
@@ -339,14 +465,18 @@ macro_rules! impl_traits {
             fn draw<R: Rng>(&self, rng: &mut R) -> $kind {
                 let uni = rand_distr::Open01;
                 let u: f64 = rng.sample(uni);
-                let lnu = -u.ln();
-                if self.shape == 0.0 {
-                    self.scale.mul_add(-lnu.ln(), self.loc) as $kind
+                let e = -u.ln(); // Exp(1) variate, always strictly positive
+                let x = if self.shape == 0.0 {
+                    // Gumbel quantile: loc - scale * ln(e)
+                    self.loc + self.scale * (-e.ln())
                 } else {
-                    (self.loc
-                        + self.scale * (lnu.powf(-self.shape) - 1.0)
-                            / self.shape) as $kind
-                }
+                    // x = loc + scale * (e^(-xi) - 1) / xi, evaluated with
+                    // the cancellation-free offset helper.
+                    let offset = gev_offset(self.shape, e.ln());
+                    let x = finite_gev_value(self.loc + self.scale * offset, self.loc);
+                    clamp_to_gev_support(x, self.loc, self.scale, self.shape)
+                };
+                CastFinite::cast_finite(x)
             }
         }
 
@@ -381,9 +511,8 @@ macro_rules! impl_traits {
                 } else if self.shape >= 1.0 {
                     Some(f64::INFINITY as $kind)
                 } else {
-                    let g1 = gammafn(1.0 - self.shape);
                     Some(
-                        (self.loc + self.scale * (g1 - 1.0) / self.shape)
+                        (self.loc + self.scale * gev_mean_offset(self.shape))
                             as $kind,
                     )
                 }
@@ -395,13 +524,10 @@ macro_rules! impl_traits {
                 if self.shape == 0.0 {
                     Some(self.loc as $kind)
                 } else {
-                    Some(
-                        (self.loc
-                            + self.scale.mul_add(
-                                (1.0 + self.shape).powf(-self.shape),
-                                -1.0,
-                            ) / self.shape) as $kind,
-                    )
+                    // ((1 + xi)^(-xi) - 1) / xi, stable for |xi| -> 0.
+                    let offset =
+                        gev_offset(self.shape, self.shape.ln_1p());
+                    Some((self.loc + self.scale * offset) as $kind)
                 }
             }
         }
@@ -411,11 +537,9 @@ macro_rules! impl_traits {
                 if self.shape == 0.0 {
                     Some(self.scale.mul_add(-consts::LN_LN_2, self.loc) as $kind)
                 } else {
-                    Some(
-                        (self.loc
-                            + self.scale * (LN_2.powf(-self.shape) - 1.0)
-                                / self.shape) as $kind,
-                    )
+                    // (ln(2)^(-xi) - 1) / xi, stable for |xi| -> 0.
+                    let offset = gev_offset(self.shape, LN_2.ln());
+                    Some((self.loc + self.scale * offset) as $kind)
                 }
             }
         }
@@ -429,12 +553,7 @@ impl Variance<f64> for Gev {
         } else if self.shape >= 0.5 {
             Some(f64::INFINITY)
         } else {
-            let g1 = gammafn(1.0 - self.shape);
-            let g2 = gammafn(2.0_f64.mul_add(-self.shape, 1.0));
-            Some(
-                self.scale * self.scale * g1.mul_add(-g1, g2)
-                    / (self.shape * self.shape),
-            )
+            Some(self.scale * self.scale * gev_variance_offset(self.shape))
         }
     }
 }

@@ -257,6 +257,145 @@ impl InvGaussian {
     }
 }
 
+/// Cast an f64 draw to the scalar sample type while keeping `f32` draws
+/// finite and positive even when the f64 result leaves the f32 range.
+trait CastFinite: Sized {
+    fn cast_finite_positive(x: f64) -> Self;
+}
+
+impl CastFinite for f64 {
+    #[inline]
+    fn cast_finite_positive(x: f64) -> f64 {
+        x
+    }
+}
+
+impl CastFinite for f32 {
+    #[inline]
+    fn cast_finite_positive(x: f64) -> f32 {
+        x.clamp(f32::from_bits(1) as f64, f32::MAX as f64) as f32
+    }
+}
+
+/// Stable evaluation of the first Michael–Schucany–Haas candidate for an
+/// `IG(1, rho)` variable (the normalized form of `IG(mu, lambda)` with
+/// `rho = lambda / mu`).
+///
+/// The textbook candidate is `1 + A - sqrt(A^2 + 2A)` with
+/// `A = y / (2 rho)`, i.e. the difference of two nearly equal quantities
+/// when `rho` is small; that cancellation produces zero, negative or
+/// infinite candidates at extreme `lambda / mu`. Rationalizing the whole
+/// expression gives the small positive root
+/// `c = 1 / (1 + A + sqrt(A^2 + 2A))`, which is evaluated here in an
+/// overflow-safe way.
+#[inline]
+fn msh_candidate(y: f64, rho: f64) -> f64 {
+    if y == 0.0 {
+        // Limit of the candidate as the squared normal variate tends to 0.
+        return 1.0;
+    }
+
+    let a = y / (2.0 * rho);
+    let b = if a.is_finite() {
+        if a <= 1.0 {
+            (a * a + 2.0 * a).sqrt()
+        } else {
+            // sqrt(A^2 + 2A) = A * sqrt(1 + 2/A), without overflowing A^2.
+            a * (1.0 + 2.0 / a).sqrt()
+        }
+    } else {
+        f64::INFINITY
+    };
+
+    let denom = 1.0 + a + b;
+    if denom.is_finite() && denom > 0.0 {
+        let c = 1.0 / denom;
+        if c > 0.0 && c.is_finite() {
+            return c;
+        }
+    }
+
+    // Far below f64 resolution the candidate asymptotically equals rho / y.
+    let c_alt = rho / y;
+    if c_alt > 0.0 && c_alt.is_finite() {
+        c_alt
+    } else {
+        f64::from_bits(1)
+    }
+}
+
+/// Original textbook Michael–Schucany–Haas expression. It is exact but its
+/// two nearly equal terms cancel when `lambda / mu` is very small; callers
+/// must only use it on the well-conditioned fast path.
+#[inline]
+fn draw_classic<R: Rng>(mu: f64, lambda: f64, rng: &mut R) -> f64 {
+    let g = Normal::new(0.0, 1.0).unwrap();
+    let v: f64 = rng.sample(g);
+    let y = v * v;
+    let mu2 = mu * mu;
+    let x = 0.5_f64.mul_add(
+        (mu / lambda).mul_add(
+            -(4.0 * mu * lambda).mul_add(y, mu2 * y * y).sqrt(),
+            mu2 * y / lambda,
+        ),
+        mu,
+    );
+    let z: f64 = rng.random();
+
+    if z <= mu / (mu + x) { x } else { mu2 / x }
+}
+
+/// One draw from `IG(mu, lambda)` using the Michael–Schucany–Haas algorithm,
+/// with the algebra stabilized for extreme `mu / lambda` ratios.
+#[inline]
+fn draw_inv_gaussian<R: Rng>(mu: f64, lambda: f64, rng: &mut R) -> f64 {
+    // The classic expression is well-conditioned for moderate ratios and
+    // magnitudes; keep its exact code path there so regular-parameter draws
+    // are unchanged. Everything outside that envelope uses the normalized,
+    // cancellation-free candidate.
+    let ratio = lambda / mu;
+    let conditioned = mu.is_finite()
+        && lambda.is_finite()
+        && (1.0e-4..=1.0e12).contains(&ratio)
+        && (1.0e-100..=1.0e100).contains(&mu)
+        && (1.0e-100..=1.0e100).contains(&lambda);
+
+    if conditioned {
+        draw_classic(mu, lambda, rng)
+    } else {
+        draw_stable(mu, lambda, rng)
+    }
+}
+
+/// Stabilized MSH draw via the normalized `IG(1, lambda / mu)` candidate.
+#[inline]
+fn draw_stable<R: Rng>(mu: f64, lambda: f64, rng: &mut R) -> f64 {
+    let standard = Normal::new(0.0, 1.0).unwrap();
+    let v: f64 = rng.sample(standard);
+    let y = v * v;
+
+    // Y = X / mu ~ IG(1, lambda / mu); sampling Y and rescaling keeps the
+    // huge mu factors out of the cancellation-prone candidate formula.
+    let rho = lambda / mu;
+    let c = msh_candidate(y, rho);
+
+    let z: f64 = rng.random();
+    let x = if z <= 1.0 / (1.0 + c) { mu * c } else { mu / c };
+
+    // The MSH construction always targets (0, infinity); the guards only
+    // absorb f64 overflow/underflow in the most extreme parameter corners so
+    // that every returned value is finite and strictly positive.
+    if x.is_finite() && x > 0.0 {
+        x
+    } else if x.is_nan() {
+        mu
+    } else if x.is_infinite() {
+        f64::MAX
+    } else {
+        f64::from_bits(1)
+    }
+}
+
 impl From<&InvGaussian> for String {
     fn from(ig: &InvGaussian) -> String {
         format!("N⁻¹(μ: {}, λ: {})", ig.mu, ig.lambda)
@@ -282,24 +421,9 @@ macro_rules! impl_traits {
             // https://en.wikipedia.org/wiki/Inverse_Gaussian_distribution#Sampling_from_an_inverse-Gaussian_distribution
             fn draw<R: Rng>(&self, rng: &mut R) -> $kind {
                 let InvGaussianParameters { mu, lambda } = self.emit_params();
-                let g = Normal::new(0.0, 1.0).unwrap();
-                let v: f64 = rng.sample(g);
-                let y = v * v;
-                let mu2 = mu * mu;
-                let x = 0.5_f64.mul_add(
-                    (mu / lambda).mul_add(
-                        -(4.0 * mu * lambda).mul_add(y, mu2 * y * y).sqrt(),
-                        mu2 * y / lambda,
-                    ),
-                    mu,
-                );
-                let z: f64 = rng.random();
-
-                if z <= mu / (mu + x) {
-                    x as $kind
-                } else {
-                    (mu2 / x) as $kind
-                }
+                CastFinite::cast_finite_positive(draw_inv_gaussian(
+                    mu, lambda, rng,
+                ))
             }
         }
 
@@ -307,7 +431,8 @@ macro_rules! impl_traits {
 
         impl Support<$kind> for InvGaussian {
             fn supports(&self, x: &$kind) -> bool {
-                x.is_finite()
+                let xf = f64::from(*x);
+                xf.is_finite() && xf > 0.0
             }
         }
 
@@ -333,9 +458,11 @@ macro_rules! impl_traits {
         impl Mode<$kind> for InvGaussian {
             fn mode(&self) -> Option<$kind> {
                 let InvGaussianParameters { mu, lambda } = self.emit_params();
-                let a = (1.0 + 0.25 * 9.0 * mu * mu / (lambda * lambda)).sqrt();
-                let b = 0.5 * 3.0 * mu / lambda;
-                let mode = mu * (a - b);
+                // mode = mu * (sqrt(1 + t^2) - t), t = 3*mu/(2*lambda).
+                // Rationalized form stays positive and accurate when t is
+                // huge (lambda << mu), where the subtraction cancels.
+                let t = 1.5 * mu / lambda;
+                let mode = mu / ((1.0 + t * t).sqrt() + t);
                 Some(mode as $kind)
             }
         }
