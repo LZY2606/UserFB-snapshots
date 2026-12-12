@@ -1,0 +1,6 @@
+/Users/lzy/pro/UserFB/workspace/E01078/attempts/20261212T022018546988Z/repo/target/debug/build/color_quant/1bc4f1f8bc6da9e5/out/color_quant-1bc4f1f8bc6da9e5.d: /Users/lzy/pro/UserFB/workspace/E01078/attempts/20261212T022018546988Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/color_quant-1.1.0/src/lib.rs /Users/lzy/pro/UserFB/workspace/E01078/attempts/20261212T022018546988Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/color_quant-1.1.0/src/math.rs
+
+/Users/lzy/pro/UserFB/workspace/E01078/attempts/20261212T022018546988Z/repo/target/debug/build/color_quant/1bc4f1f8bc6da9e5/out/libcolor_quant-1bc4f1f8bc6da9e5.rmeta: /Users/lzy/pro/UserFB/workspace/E01078/attempts/20261212T022018546988Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/color_quant-1.1.0/src/lib.rs /Users/lzy/pro/UserFB/workspace/E01078/attempts/20261212T022018546988Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/color_quant-1.1.0/src/math.rs
+
+/Users/lzy/pro/UserFB/workspace/E01078/attempts/20261212T022018546988Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/color_quant-1.1.0/src/lib.rs:
+/Users/lzy/pro/UserFB/workspace/E01078/attempts/20261212T022018546988Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/color_quant-1.1.0/src/math.rs:

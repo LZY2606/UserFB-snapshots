@@ -1,0 +1,9 @@
+/Users/lzy/pro/UserFB/workspace/E01078/attempts/20261212T022018546988Z/repo/target/debug/build/crossbeam-epoch/64aeda4889282e34/out/build_script_build.d: /Users/lzy/pro/UserFB/workspace/E01078/attempts/20261212T022018546988Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/crossbeam-epoch-0.9.15/build.rs /Users/lzy/pro/UserFB/workspace/E01078/attempts/20261212T022018546988Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/crossbeam-epoch-0.9.15/no_atomic.rs /Users/lzy/pro/UserFB/workspace/E01078/attempts/20261212T022018546988Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/crossbeam-epoch-0.9.15/build-common.rs
+
+/Users/lzy/pro/UserFB/workspace/E01078/attempts/20261212T022018546988Z/repo/target/debug/build/crossbeam-epoch/64aeda4889282e34/out/build_script_build: /Users/lzy/pro/UserFB/workspace/E01078/attempts/20261212T022018546988Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/crossbeam-epoch-0.9.15/build.rs /Users/lzy/pro/UserFB/workspace/E01078/attempts/20261212T022018546988Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/crossbeam-epoch-0.9.15/no_atomic.rs /Users/lzy/pro/UserFB/workspace/E01078/attempts/20261212T022018546988Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/crossbeam-epoch-0.9.15/build-common.rs
+
+/Users/lzy/pro/UserFB/workspace/E01078/attempts/20261212T022018546988Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/crossbeam-epoch-0.9.15/build.rs:
+/Users/lzy/pro/UserFB/workspace/E01078/attempts/20261212T022018546988Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/crossbeam-epoch-0.9.15/no_atomic.rs:
+/Users/lzy/pro/UserFB/workspace/E01078/attempts/20261212T022018546988Z/cache/cargo-home/registry/src/index.crates.io-1949cf8c6b5b557f/crossbeam-epoch-0.9.15/build-common.rs:
+
+# env-dep:CARGO_PKG_NAME=crossbeam-epoch

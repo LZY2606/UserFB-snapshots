@@ -1,0 +1,1 @@
+{"$message_type":"unused_extern","lint_level":"force-warn","unused_extern_names":["bit_field","byteorder","criterion","flate2","image","log","lz4_java_wrc","num_enum","once_cell","serde_json","tar"]}
