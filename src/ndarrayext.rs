@@ -162,7 +162,7 @@ where
             let bl = bins_win[0];
             let br = bins_win[1];
 
-            if (a > bl || almost::equal(a, bl)) && a < br {
+            if a >= bl && a < br {
                 indices[i] = k;
                 kstart = k;
                 break;

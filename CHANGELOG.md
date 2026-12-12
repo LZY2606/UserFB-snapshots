@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+* Automatic smoothing is now invariant to a uniform scaling of the data sites
+  and of the weights. The automatic parameter keeps its definition
+  `1 / (1 + tr(R) / (6 tr(QtwQ)))`, but the solver now carries the unrounded
+  ratio `(1 - p) / p`, so data given in small units (metres, picometres) no
+  longer degenerates into an interpolant when `p` rounds to `1` in `f64`.
+* Data sites are validated by comparing values directly instead of using a
+  relative "almost equal" test. Strictly increasing absolute coordinates
+  (Unix timestamps, absolute depths) are accepted again.
+* The univariate system is assembled directly as a symmetric positive-definite
+  five-diagonal matrix and solved with a dedicated band LDL^T factorization,
+  reusing one factorization for all channels. Grid smoothing is substantially
+  faster (about 5x for a 500x500 grid) with unchanged coefficients.
+* Spline evaluation no longer uses a relative "almost equal" bin test, which
+  could misplace values of absolute coordinates on the first interval.
+
 ## v0.5.0 (01.05.2026)
 
 * Fix 3D spline evaluation layout handling for multivariate data.

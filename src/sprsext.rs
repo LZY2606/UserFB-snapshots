@@ -7,11 +7,131 @@ use sprs_ldl::LdlNumeric;
 
 use crate::Real;
 
+/// LDL^T factorization of a symmetric positive definite banded matrix with
+/// half-bandwidth 2 (five diagonals).
+///
+/// The smoothing spline systems built by this crate are always of this shape:
+/// the matrix is a linear combination of a pentadiagonal `QtwQ` and a
+/// tridiagonal `R`.  Factorizing such a matrix directly is dramatically faster
+/// than a general sparse factorization and, unlike a dense solver, costs
+/// `O(n)`.
+pub struct BandLdl<T> {
+    d: Vec<T>,
+    l1: Vec<T>,
+    l2: Vec<T>,
+}
+
+impl<T> BandLdl<T>
+where
+    T: Real<T>,
+{
+    /// Factorizes the symmetric matrix given by its main diagonal `d0`,
+    /// first super-diagonal `d1` and second super-diagonal `d2`.
+    ///
+    /// Returns `None` if a pivot is not finite or is zero, in which case the
+    /// caller should fall back to the general sparse solver.
+    pub fn factor(d0: &[T], d1: &[T], d2: &[T]) -> Option<Self> {
+        let n = d0.len();
+        let mut d = vec![T::zero(); n];
+        let mut l1 = vec![T::zero(); n.saturating_sub(1)];
+        let mut l2 = vec![T::zero(); n.saturating_sub(2)];
+
+        for i in 0..n {
+            let mut di = d0[i];
+            if i >= 1 {
+                di -= l1[i - 1] * l1[i - 1] * d[i - 1];
+            }
+            if i >= 2 {
+                di -= l2[i - 2] * l2[i - 2] * d[i - 2];
+            }
+            // A valid smoothing system is positive definite, so every pivot
+            // must stay positive.  Bail out otherwise; the caller falls back
+            // to the general sparse solver.
+            if di <= T::zero() || !di.is_finite() {
+                return None;
+            }
+            d[i] = di;
+
+            if i + 1 < n {
+                let mut v = d1[i];
+                if i >= 1 {
+                    v -= l2[i - 1] * l1[i - 1] * d[i - 1];
+                }
+                l1[i] = v / d[i];
+            }
+            if i + 2 < n {
+                l2[i] = d2[i] / d[i];
+            }
+        }
+
+        Some(BandLdl { d, l1, l2 })
+    }
+
+    /// Builds the sparse matrix represented by the three upper diagonals,
+    /// for the general-purpose solver fallback.
+    pub fn to_sparse(d0: ArrayView1<T>, d1: ArrayView1<T>, d2: ArrayView1<T>) -> CsMat<T> {
+        let n = d0.len();
+        let mut tri = TriMat::<T>::new((n, n));
+        for i in 0..n {
+            tri.add_triplet(i, i, d0[i]);
+            if i + 1 < n {
+                tri.add_triplet(i, i + 1, d1[i]);
+                tri.add_triplet(i + 1, i, d1[i]);
+            }
+            if i + 2 < n {
+                tri.add_triplet(i, i + 2, d2[i]);
+                tri.add_triplet(i + 2, i, d2[i]);
+            }
+        }
+        tri.to_csr()
+    }
+
+    /// Solves `A x = b` using the factorization.
+    ///
+    /// `y` is scratch space of the same length as `b`.
+    pub fn solve(&self, b: &[T], y: &mut [T], x: &mut [T]) {
+        let n = self.d.len();
+
+        // Forward substitution: L y = b
+        for i in 0..n {
+            let mut v = b[i];
+            if i >= 1 {
+                v -= self.l1[i - 1] * y[i - 1];
+            }
+            if i >= 2 {
+                v -= self.l2[i - 2] * y[i - 2];
+            }
+            y[i] = v;
+        }
+
+        // Diagonal: D z = y
+        for i in 0..n {
+            y[i] /= self.d[i];
+        }
+
+        // Backward substitution: L^T x = z
+        for i in (0..n).rev() {
+            let mut v = y[i];
+            if i + 1 < n {
+                v -= self.l1[i] * x[i + 1];
+            }
+            if i + 2 < n {
+                v -= self.l2[i] * x[i + 2];
+            }
+            x[i] = v;
+        }
+    }
+}
+
 /// Creates CSR matrix from given diagonals
 ///
 /// The created matrix represents diagonal-like sparse matrix (DIA), but in CSR data storage
 /// because sprs crate does not provide DIA matrices currently.
 ///
+/// Kept as the reference construction of the smoothing systems; the solvers
+/// used in the main path assemble those systems as fixed-band matrices
+/// directly.
+#[allow(dead_code)]
 pub fn diags<T>(diags: Array2<T>, offsets: &[isize], shape: Shape) -> CsMat<T>
 where
     T: Real<T>, // T: Clone + NdFloat
@@ -70,7 +190,7 @@ where
 
 /// Returns values on k-diagonal for given sparse matrix
 ///
-///
+#[allow(dead_code)]
 pub fn diagonal<T>(m: &CsMat<T>, k: isize) -> Array1<T>
 where
     T: Real<T>,
@@ -84,6 +204,7 @@ where
     }
 }
 
+#[allow(dead_code)]
 fn diagonal_csr<T>(
     k: isize,
     shape: Shape,
@@ -134,26 +255,29 @@ pub fn solve<T>(a: &CsMat<T>, b: &Array2<T>) -> Array2<T>
 where
     T: Real<T>,
 {
+    let ncols = b.ncols();
     let mut x = Array2::<T>::zeros(b.raw_dim());
 
-    let b_col_iter = b.axis_iter(Axis(1));
-    let x_col_iter = x.axis_iter_mut(Axis(1));
+    if ncols == 0 {
+        return x;
+    }
 
-    for (b_col, mut x_col) in b_col_iter.zip(x_col_iter) {
-        let xi = {
-            let x_vec = if b_col.len() > 1 {
-                let ldl = LdlNumeric::new(a.view()).unwrap();
-                let b_vec = Vec::from_iter(b_col.iter().cloned());
-                ldl.solve(&b_vec)
-            } else {
-                // In this corner case we have 1x1 sparse matrix and `b` vector with 1 element
-                vec![b_col[0] / a.to_dense()[[0, 0]]]
-            };
+    if b.nrows() == 1 {
+        // Corner case: 1x1 matrix, every column is a scalar division.
+        let denom = a.to_dense()[[0, 0]];
+        for (mut x_col, b_col) in x.axis_iter_mut(Axis(1)).zip(b.axis_iter(Axis(1))) {
+            x_col[0] = b_col[0] / denom;
+        }
+        return x;
+    }
 
-            Array1::from(x_vec)
-        };
+    // Factorize once and reuse the decomposition for every right-hand side.
+    let ldl = LdlNumeric::new(a.view()).unwrap();
 
-        x_col.zip_mut_with(&xi, |v1, v2| *v1 = *v2);
+    for (b_col, mut x_col) in b.axis_iter(Axis(1)).zip(x.axis_iter_mut(Axis(1))) {
+        let b_vec = Vec::from_iter(b_col.iter().cloned());
+        let x_vec = ldl.solve(&b_vec);
+        x_col.zip_mut_with(&Array1::from(x_vec), |v1, v2| *v1 = *v2);
     }
 
     x
