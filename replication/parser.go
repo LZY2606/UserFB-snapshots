@@ -360,8 +360,23 @@ func (p *BinlogParser) parseHeader(data []byte) (*EventHeader, error) {
 	return h, nil
 }
 
-func (p *BinlogParser) parseEvent(h *EventHeader, data []byte, rawData []byte) (Event, error) {
-	var e Event
+func (p *BinlogParser) parseEvent(h *EventHeader, data []byte, rawData []byte) (e Event, err error) {
+	// Last-resort boundary for malformed events: a corrupted event type can
+	// route a body to the wrong decoder, and a truncated length field can
+	// make a decoder slice past the event. Row decoding already recovers its
+	// own panics with detailed context; this net ensures Parse/ParseReader
+	// (and nested TRANSACTION_PAYLOAD parsing) always return an error instead
+	// of panicking the sync process. It never turns a failure into success.
+	defer func() {
+		if r := recover(); r != nil {
+			cause, ok := r.(error)
+			if !ok {
+				cause = errors.Errorf("%v", r)
+			}
+			e = nil
+			err = &EventError{Header: h, Err: fmt.Sprintf("parse event panicked: %v", cause), Data: data}
+		}
+	}()
 
 	if h.EventType == FORMAT_DESCRIPTION_EVENT {
 		p.format = &FormatDescriptionEvent{}
@@ -395,10 +410,12 @@ func (p *BinlogParser) parseEvent(h *EventHeader, data []byte, rawData []byte) (
 					flavor:                 p.flavor,
 					optionalMetaDecodeFunc: p.tableMapOptionalMetaDecodeFunc,
 				}
-				if p.format.EventTypeHeaderLengths[TABLE_MAP_EVENT-1] == 6 {
+				// Default to the modern 6-byte table id when no FDE length
+				// table is available or it does not cover this event type.
+				te.tableIDSize = 6
+				if p.format != nil && int(TABLE_MAP_EVENT-1) < len(p.format.EventTypeHeaderLengths) &&
+					p.format.EventTypeHeaderLengths[TABLE_MAP_EVENT-1] == 6 {
 					te.tableIDSize = 4
-				} else {
-					te.tableIDSize = 6
 				}
 				e = te
 			case WRITE_ROWS_EVENTv0,
@@ -456,7 +473,6 @@ func (p *BinlogParser) parseEvent(h *EventHeader, data []byte, rawData []byte) (
 		}
 	}
 
-	var err error
 	if re, ok := e.(*RowsEvent); ok && p.rowsEventDecodeFunc != nil {
 		err = p.rowsEventDecodeFunc(re, data)
 	} else {
@@ -546,12 +562,19 @@ func (p *BinlogParser) verifyCrc32Checksum(rawData []byte) error {
 func (p *BinlogParser) newRowsEvent(h *EventHeader) *RowsEvent {
 	e := &RowsEvent{}
 
-	postHeaderLen := p.format.EventTypeHeaderLengths[h.EventType-1]
-	if postHeaderLen == 6 {
-		e.tableIDSize = 4
-	} else {
-		e.tableIDSize = 6
+	// The post-header length table comes from the preceding
+	// FORMAT_DESCRIPTION_EVENT. A stream that starts with a rows event (or
+	// carries a malformed FDE length table) must not panic indexing it;
+	// default to the modern 6-byte table id and let DecodeHeader reject the
+	// event against the tables map.
+	tableIDSize := 6
+	if p.format != nil && int(h.EventType-1) < len(p.format.EventTypeHeaderLengths) {
+		postHeaderLen := p.format.EventTypeHeaderLengths[h.EventType-1]
+		if postHeaderLen == 6 {
+			tableIDSize = 4
+		}
 	}
+	e.tableIDSize = tableIDSize
 
 	e.needBitmap2 = false
 	e.tables = p.tables

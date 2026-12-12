@@ -19,6 +19,14 @@ import (
 
 var errMissingTableMapEvent = errors.New("invalid table id, no corresponding table map event")
 
+// errRowsEventTruncated returns the error for a ROWS_EVENT header that ends
+// inside the named field or whose declared length runs past the event body.
+// Like errTableMapTruncated it wraps io.ErrUnexpectedEOF so callers and
+// tests can classify truncated events.
+func errRowsEventTruncated(field string) error {
+	return fmt.Errorf("RowsEvent: truncated %s: %w", field, io.ErrUnexpectedEOF)
+}
+
 type TableMapEvent struct {
 	flavor      string
 	tableIDSize int
@@ -1117,6 +1125,10 @@ const (
 
 func (e *RowsEvent) DecodeHeader(data []byte) (int, error) {
 	pos := 0
+
+	if len(data) < e.tableIDSize+2 {
+		return 0, errRowsEventTruncated("table id and flags")
+	}
 	e.TableID = mysql.FixedLengthInt(data[0:e.tableIDSize])
 	pos += e.tableIDSize
 
@@ -1124,31 +1136,59 @@ func (e *RowsEvent) DecodeHeader(data []byte) (int, error) {
 	pos += 2
 
 	if e.Version == 2 {
-		dataLen := binary.LittleEndian.Uint16(data[pos:])
+		// The v2 header carries the total length of the extra-row-info
+		// section including the 2-byte length field itself. A value smaller
+		// than 2 is malformed; advancing by dataLen-2 with uint16 wrap used
+		// to send pos past the buffer and panic on the next slice.
+		if len(data)-pos < 2 {
+			return 0, errRowsEventTruncated("extra data length")
+		}
+		dataLen := int(binary.LittleEndian.Uint16(data[pos:]))
 		pos += 2
-		if dataLen > 2 {
-			err := e.decodeExtraData(data[pos:])
-			if err != nil {
+
+		if dataLen < 2 {
+			return 0, fmt.Errorf("RowsEvent: invalid extra data length %d", dataLen)
+		}
+		extraLen := dataLen - 2
+		if extraLen > len(data)-pos {
+			return 0, errRowsEventTruncated("extra row info")
+		}
+		if extraLen > 0 {
+			// Pass only the declared extra section: the partition decoder
+			// must not read the following column count / bitmaps as part of
+			// a short partition record.
+			if err := e.decodeExtraData(data[pos : pos+extraLen]); err != nil {
 				return 0, err
 			}
 		}
-		pos += int(dataLen - 2)
+		pos += extraLen
 	}
 
 	var n int
-	e.ColumnCount, _, n = mysql.LengthEncodedInt(data[pos:])
+	var ok bool
+	e.ColumnCount, n, ok = readLengthEncodedInt(data[pos:])
+	if !ok {
+		return 0, errRowsEventTruncated("column count")
+	}
 	pos += n
 
 	bitCount := bitmapByteSize(int(e.ColumnCount))
+	// Reject counts that do not fit int or whose bitmap cannot fit in the
+	// remaining body (this also covers a 64-bit varint converting negative).
+	if e.ColumnCount > uint64(^uint(0)>>1) || bitCount < 0 || bitCount > len(data)-pos {
+		return 0, errRowsEventTruncated("column bitmap")
+	}
 	e.ColumnBitmap1 = data[pos : pos+bitCount]
 	pos += bitCount
 
 	if e.needBitmap2 {
+		if bitCount > len(data)-pos {
+			return 0, errRowsEventTruncated("after-image column bitmap")
+		}
 		e.ColumnBitmap2 = data[pos : pos+bitCount]
 		pos += bitCount
 	}
 
-	var ok bool
 	e.Table, ok = e.tables[e.TableID]
 	if !ok {
 		if len(e.tables) > 0 {
@@ -1156,26 +1196,59 @@ func (e *RowsEvent) DecodeHeader(data []byte) (int, error) {
 		}
 		return 0, errors.Annotatef(errMissingTableMapEvent, "table id %d", e.TableID)
 	}
+
+	// The rows event column count is the table's column count at event time.
+	// A count larger than the preceding TABLE_MAP event defines is not a
+	// valid row image: without this check a corrupted/inflated varint makes
+	// the decoder allocate one slot (and skip entry) per phantom column,
+	// which is both the "thousands of values" corruption and the memory
+	// amplification. A smaller count is left on the legacy-compatible path:
+	// decodeImage only touches the first ColumnCount table columns and the
+	// result is exactly what the previous parser produced.
+	if e.ColumnCount > uint64(len(e.Table.ColumnType)) {
+		return 0, errors.Errorf("rows event column count %d exceeds table %q.%q column count %d (table id %d)",
+			e.ColumnCount, e.Table.Schema, e.Table.Table, len(e.Table.ColumnType), e.TableID)
+	}
+
 	return pos, nil
 }
 
 func (e *RowsEvent) decodeExtraData(data []byte) (err2 error) {
 	pos := 0
+	if len(data) < 1 {
+		return errRowsEventTruncated("extra row info type")
+	}
 	extraDataType := data[pos]
 	pos++
 	switch extraDataType {
 	case ENUM_EXTRA_ROW_INFO_TYPECODE_NDB:
+		// Layout: type(1), length(1, covers the length/format bytes and the
+		// NDB data), format(1), NDB data(length-2).
+		if len(data)-pos < 2 {
+			return errRowsEventTruncated("NDB extra info")
+		}
 		ndbLength := int(data[pos])
 		pos++
 		e.NdbFormat = data[pos]
 		pos++
+		if ndbLength < 2 || pos+ndbLength-2 > len(data) {
+			return errRowsEventTruncated("NDB extra data")
+		}
 		e.NdbData = data[pos : pos+ndbLength-2]
 	case ENUM_EXTRA_ROW_INFO_TYPECODE_PARTITION:
 		if e.eventType == UPDATE_ROWS_EVENTv1 || e.eventType == UPDATE_ROWS_EVENTv2 || e.eventType == PARTIAL_UPDATE_ROWS_EVENT {
+			// UPDATE images carry the current partition id followed by the
+			// source partition id.
+			if len(data)-pos < 4 {
+				return errRowsEventTruncated("UPDATE partition info")
+			}
 			e.PartitionId = binary.LittleEndian.Uint16(data[pos:])
 			pos += 2
 			e.SourcePartitionId = binary.LittleEndian.Uint16(data[pos:])
 		} else {
+			if len(data)-pos < 2 {
+				return errRowsEventTruncated("partition info")
+			}
 			e.PartitionId = binary.LittleEndian.Uint16(data[pos:])
 		}
 	}
@@ -1197,6 +1270,15 @@ func (e *RowsEvent) DecodeData(pos int, data []byte) (err2 error) {
 		}
 		pos = 0
 	}
+
+	// Pin the capacity to the logical length. The event body comes from a
+	// reused/copied buffer whose backing array can carry spare capacity
+	// (for example the checksum trailer or adjacent buffer bytes); a
+	// two-index slice past len but inside cap used to let value decoders
+	// read those bytes as part of a truncated value, producing garbage
+	// instead of an error. With cap == len such reads panic and are turned
+	// into errors by the recover below.
+	data = data[:len(data):len(data)]
 
 	// Rows_log_event::print_verbose()
 
@@ -1568,8 +1650,21 @@ func (e *RowsEvent) decodeValue(data []byte, tp byte, meta uint16, isPartial boo
 		v, n = decodeString(data, length)
 	case mysql.MYSQL_TYPE_JSON:
 		// Refer: https://github.com/shyiko/mysql-binlog-connector-java/blob/master/src/main/java/com/github/shyiko/mysql/binlog/event/deserialization/AbstractRowsEventDataDeserializer.java#L404
+		if int(meta) > len(data) {
+			return nil, 0, fmt.Errorf("RowsEvent: JSON length prefix is %d bytes but only %d row bytes remain", meta, len(data))
+		}
 		length = int(mysql.FixedLengthInt(data[0:meta]))
 		n = length + int(meta)
+
+		// The declared document must fit inside this column's bytes. Without
+		// this check data[meta:n] is a two-index slice that can reach into
+		// backing-array slack (checksum/trailing bytes) and let the JSON
+		// decoder return a document built from truncated value bytes plus
+		// unrelated bytes instead of rejecting the event.
+		if length < 0 || n > len(data) {
+			return nil, 0, fmt.Errorf("RowsEvent: JSON value length %d exceeds the %d bytes available after its %d-byte length prefix",
+				length, len(data)-int(meta), meta)
+		}
 
 		/*
 		   See https://github.com/mysql/mysql-server/blob/7b6fb0753b428537410f5b1b8dc60e5ccabc9f70/sql-common/json_binary.cc#L1077
