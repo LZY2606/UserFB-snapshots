@@ -35,22 +35,22 @@ The returned object has `parameterValues` (the fitted parameters), `parameterErr
 
 ## Options
 
-| Option                 | Default | Description                                                                                                       |
-| ---------------------- | ------- | ----------------------------------------------------------------------------------------------------------------- |
-| `initialValues`        | —       | Array of initial parameter values. Mandatory.                                                                     |
-| `weights`              | `1`     | Weighting vector. If its length does not match the number of data points, it is rebuilt from the first value.     |
-| `damping`              | `1e-2`  | Levenberg-Marquardt parameter λ; small values give a Gauss-Newton update, large values a gradient descent update. |
-| `dampingStepDown`      | `9`     | Factor used to reduce the damping when an update improves the fit.                                                |
-| `dampingStepUp`        | `11`    | Factor used to increase the damping when an update does not improve the fit.                                      |
-| `improvementThreshold` | `1e-3`  | Threshold defining what counts as an improvement.                                                                 |
-| `gradientDifference`   | `10e-2` | Step size used to approximate the jacobian. See below.                                                            |
-| `centralDifference`    | `false` | Approximate the jacobian by central differences instead of forward differences. See below.                        |
-| `jacobianFunction`     | —       | Analytical jacobian of the model. See below.                                                                      |
-| `minValues`            | —       | Minimum allowed values for the parameters.                                                                        |
-| `maxValues`            | —       | Maximum allowed values for the parameters.                                                                        |
-| `maxIterations`        | `100`   | Maximum number of iterations.                                                                                     |
-| `errorTolerance`       | `10e-3` | Stop as soon as the error drops below this value.                                                                 |
-| `timeout`              | —       | Maximum running time in seconds; throws when exceeded.                                                            |
+| Option                 | Default | Description                                                                                                                                |
+| ---------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `initialValues`        | —       | Array of initial parameter values. Mandatory.                                                                                              |
+| `weights`              | `1`     | Weighting vector. If its length does not match the number of data points, it is rebuilt from the first value.                              |
+| `damping`              | `1e-2`  | Levenberg-Marquardt parameter λ; small values give a Gauss-Newton update, large values a gradient descent update.                          |
+| `dampingStepDown`      | `9`     | Factor used to reduce the damping when an update improves the fit.                                                                         |
+| `dampingStepUp`        | `11`    | Factor used to increase the damping when an update does not improve the fit.                                                               |
+| `improvementThreshold` | `1e-3`  | Threshold defining what counts as an improvement.                                                                                          |
+| `gradientDifference`   | `10e-2` | Step size used to approximate the jacobian. See below.                                                                                     |
+| `centralDifference`    | `false` | Approximate the jacobian by central differences instead of forward differences. See below.                                                 |
+| `jacobianFunction`     | —       | Analytical jacobian of the model. See below.                                                                                               |
+| `minValues`            | —       | Minimum allowed values for the parameters.                                                                                                 |
+| `maxValues`            | —       | Maximum allowed values for the parameters.                                                                                                 |
+| `maxIterations`        | `100`   | Maximum number of iterations.                                                                                                              |
+| `errorTolerance`       | `10e-3` | When set explicitly, an absolute weighted-SSE stopping target. With the default, convergence is decided by scale-free step/gradient tests. |
+| `timeout`              | —       | Maximum running time in seconds; throws when exceeded.                                                                                     |
 
 ### centralDifference
 
@@ -58,7 +58,9 @@ The jacobian matrix is approximated by finite difference; forward differences or
 
 ### gradientDifference
 
-The jacobian matrix is approximated as mentioned above, the gradientDifference option is the step size (dp) to calculate the difference between the function with the current parameter state and the perturbation added. It could be a number (same step size for all parameters) or an array with different values for each parameter, if the gradientDifference is zero, the derive will be zero, and the parameter will hold fixed
+The jacobian matrix is approximated as mentioned above, the gradientDifference option is the step size (dp) to calculate the difference between the function with the current parameter state and the perturbation added. It could be a number (same step size for all parameters) or an array with different values for each parameter, if the gradientDifference is zero, the derive will be zero, and the parameter will hold fixed.
+
+When no `gradientDifference` is supplied, the step is chosen automatically as a small relative fraction of each parameter's current magnitude (with a unit-scale fallback for parameters near zero). This makes the fit invariant to changes of units or signal scaling; an explicitly provided step keeps its absolute meaning and overrides the adaptive behavior.
 
 ### jacobianFunction
 
@@ -88,9 +90,9 @@ const result = levenbergMarquardt({ x, y }, line, {
 });
 console.log(result);
 // {
-//   parameterValues: [1.9999986750084098, -1.9999943899435104],
-//   parameterError: 6.78713215849927e-11,
-//   iterations: 2
+//   parameterValues: [1.9999999999909694, -1.9999999999674398],
+//   parameterError: 2.4927068925231377e-21,
+//   iterations: 5
 // }
 ```
 
@@ -116,9 +118,9 @@ const initialValues = [1, 0]; // i.e., y = x
 const result = levenbergMarquardt({ x, y }, line, { initialValues });
 console.log(result);
 // {
-//   parameterValues: [1.9999986750084096, -1.9999943899435104]
-//   parameterError: 6.787132159723697e-11
-//   iterations: 2
+//   parameterValues: [1.999999999990969, -1.9999999999674394]
+//   parameterError: 2.492914548717954e-21
+//   iterations: 5
 // }
 ```
 

@@ -1,116 +1,191 @@
-import { CholeskyDecomposition, Matrix, inverse } from 'ml-matrix';
-
-import gradientFunction from './gradient_function.ts';
-import type {
-  Data2D,
-  JacobianFunction,
-  ParameterizedFunction,
-} from './types.ts';
+/**
+ * Normal equations of the weighted least-squares problem.
+ * With `J` the weighted residual Jacobian and `r` the weighted residuals:
+ * `hessian = JᵀJ`, `gradient = Jᵀr`.
+ */
+export interface NormalEquations {
+  /** n x n symmetric matrix JᵀJ, row-major flat storage */
+  hessian: Float64Array;
+  /** vector Jᵀr */
+  gradient: Float64Array;
+  /** diagonal of the Hessian (column squared norms), strictly positive */
+  diagonal: Float64Array;
+  /** parameters whose Jacobian column is identically zero (fixed or inactive) */
+  inactive: Uint8Array;
+}
 
 /**
- * Builds the (nbParams x nbPoints) Jacobian of the residuals from an analytical
- * model gradient. The residual is `y - model`, so the residual Jacobian is the
- * negative of the model gradient — matching the sign convention produced by the
- * finite-difference `gradientFunction`.
- * @param data - points to fit
- * @param params - current parameter values
- * @param jacobianFunction - returns, for an x, the model partials over params
+ * Accumulate JᵀJ and Jᵀr from Jacobian columns (one Float64Array per
+ * parameter) and the weighted residuals, in a single pass over the points.
+ * @param columns - weighted residual Jacobian columns
+ * @param residuals - weighted residuals
  */
-function analyticalGradient(
-  data: Data2D,
-  params: number[],
-  jacobianFunction: JacobianFunction,
-): Matrix {
-  const nbParams = params.length;
-  const nbPoints = data.x.length;
-  const ans = Matrix.zeros(nbParams, nbPoints);
-  const gradient = jacobianFunction(params);
+export function buildNormalEquations(
+  columns: Float64Array[],
+  residuals: Float64Array,
+): NormalEquations {
+  const nbParams = columns.length;
+  const nbPoints = residuals.length;
+  const hessian = new Float64Array(nbParams * nbParams);
+  const gradient = new Float64Array(nbParams);
+  const diagonal = new Float64Array(nbParams);
+  const inactive = new Uint8Array(nbParams);
+
   for (let point = 0; point < nbPoints; point++) {
-    const partials = gradient(data.x[point]);
-    for (let param = 0; param < nbParams; param++) {
-      ans.set(param, point, -partials[param]);
+    const residual = residuals[point];
+    for (let a = 0; a < nbParams; a++) {
+      const ja = columns[a][point];
+      if (ja === 0) continue;
+      gradient[a] += ja * residual;
+      const rowOffset = a * nbParams;
+      for (let b = 0; b <= a; b++) {
+        const jb = columns[b][point];
+        hessian[rowOffset + b] += ja * jb;
+      }
     }
   }
-  return ans;
-}
 
-/**
- * Matrix function over the samples
- *
- * @param data - Array of points to fit in the format [x1, x2, ... ], [y1, y2, ... ]
- * @param evaluatedData - Array of previous evaluated function values
- */
-function matrixFunction(data: Data2D, evaluatedData: Float64Array): Matrix {
-  const m = data.x.length;
-
-  const ans = new Matrix(m, 1);
-
-  for (let point = 0; point < m; point++) {
-    ans.set(point, 0, data.y[point] - evaluatedData[point]);
+  for (let a = 0; a < nbParams; a++) {
+    const h = hessian[a * nbParams + a];
+    if (h > 0) {
+      diagonal[a] = h;
+    } else {
+      // A zero (or cancelled) column carries no information about this
+      // parameter: mark it inactive so the solve leaves it untouched.
+      diagonal[a] = 1;
+      inactive[a] = 1;
+    }
+    // Accumulation fills the lower triangle (b <= a); mirror it to the upper.
+    for (let b = a + 1; b < nbParams; b++) {
+      hessian[a * nbParams + b] = hessian[b * nbParams + a];
+    }
   }
-  return ans;
+
+  return { hessian, gradient, diagonal, inactive };
+}
+
+export interface LmStep {
+  /** physical parameter step δ = D^{-1/2} z */
+  step: Float64Array;
+  /** right-hand side of the scaled system, D^{-1/2} g */
+  scaledRhs: Float64Array;
+  /** solution of the scaled system, z = D^{1/2} δ */
+  scaledStep: Float64Array;
 }
 
 /**
- * Iteration for Levenberg-Marquardt
+ * Solve the scaled Levenberg-Marquardt step
+ * `(JᵀJ + λ · diag(JᵀJ)) δ = Jᵀr`.
  *
- * @param data - Array of points to fit in the format [x1, x2, ... ], [y1, y2, ... ]
- * @param params - Array of previous parameter values
- * @param damping - Levenberg-Marquardt parameter
- * @param gradientDifference - The step size to approximate the jacobian matrix
- * @param centralDifference - If true the jacobian matrix is approximated by central differences otherwise by forward differences
- * @param parameterizedFunction - The parameters and returns a function with the independent variable as a parameter
- * @param weights - scale the gradient and residual error by weights
- * @param jacobianFunction - optional analytical Jacobian, replaces finite differences when provided
+ * The system is rewritten with column scaling `D = diag(JᵀJ)` into
+ * `(C + λI) z = D^{-1/2} g`, where `C = D^{-1/2} JᵀJ D^{-1/2}` is the
+ * correlation matrix (unit diagonal). This scaling is the key to invariance:
+ * the same fit written in different units produces identical scaled equations,
+ * and badly scaled columns (e.g. an axis expressed in kilometres) stay solvable
+ * in double precision. The physical step is `δ = D^{-1/2} z`.
+ * @param equations - normal equations
+ * @param damping - current relative damping λ
+ * @returns the step, or `null` when the damped matrix is not positive-definite
  */
-export default function step(
-  data: Data2D,
-  params: number[],
+export function solveLmStep(
+  equations: NormalEquations,
   damping: number,
-  gradientDifference: number[],
-  parameterizedFunction: ParameterizedFunction,
-  centralDifference: boolean,
-  weights: ArrayLike<number>,
-  jacobianFunction?: JacobianFunction,
-) {
-  const func = parameterizedFunction(params);
+): LmStep | null {
+  const { hessian, gradient, diagonal, inactive } = equations;
+  const n = diagonal.length;
+  const scaled = new Float64Array(n * n);
+  const scaledRhs = new Float64Array(n);
 
-  const evaluatedData = new Float64Array(data.x.length);
-  for (let i = 0; i < data.x.length; i++) {
-    evaluatedData[i] = func(data.x[i]);
+  for (let a = 0; a < n; a++) {
+    const scaleA = 1 / Math.sqrt(diagonal[a]);
+    scaledRhs[a] = inactive[a] ? 0 : gradient[a] * scaleA;
+    const rowOffset = a * n;
+    for (let b = 0; b <= a; b++) {
+      const scaleB = 1 / Math.sqrt(diagonal[b]);
+      const value = hessian[rowOffset + b] * scaleA * scaleB;
+      scaled[rowOffset + b] = value;
+      scaled[b * n + a] = value;
+    }
+    scaled[rowOffset + a] = inactive[a] ? 1 : 1 + damping;
   }
 
-  const gradientFunc = jacobianFunction
-    ? analyticalGradient(data, params, jacobianFunction)
-    : gradientFunction(
-        data,
-        evaluatedData,
-        params,
-        gradientDifference,
-        parameterizedFunction,
-        centralDifference,
-      );
-  const residualError = matrixFunction(data, evaluatedData);
+  const scaledStep = choleskySolve(scaled, scaledRhs, n);
+  if (scaledStep === null) return null;
 
-  const hessianApproximation = gradientFunc.mmulByTranspose(weights);
-  for (let i = 0; i < params.length; i++) {
-    hessianApproximation.set(i, i, hessianApproximation.get(i, i) + damping);
+  const step = new Float64Array(n);
+  for (let a = 0; a < n; a++) {
+    step[a] = inactive[a] ? 0 : scaledStep[a] / Math.sqrt(diagonal[a]);
   }
-  const jacobianWeightResidualError = gradientFunc.mmul(
-    residualError.scale('row', { scale: weights }),
-  );
+  return { step, scaledRhs, scaledStep };
+}
 
-  // (damping * I + Jᵀ W J) is symmetric positive-definite for damping > 0, so a
-  // Cholesky solve is faster and more numerically stable than forming the full
-  // inverse and multiplying. Fall back to the inverse only in the rare case the
-  // approximated Hessian is not positive-definite.
-  const cholesky = new CholeskyDecomposition(hessianApproximation);
-  const perturbations = cholesky.isPositiveDefinite()
-    ? cholesky.solve(jacobianWeightResidualError)
-    : inverse(hessianApproximation).mmul(jacobianWeightResidualError);
+/**
+ * In-place Cholesky solution of a symmetric positive-definite system
+ * `A x = b` with flat row-major storage. Returns `null` if `A` is not
+ * positive-definite (the caller then increases the damping).
+ */
+function choleskySolve(
+  matrix: Float64Array,
+  rhs: Float64Array,
+  n: number,
+): Float64Array | null {
+  const lower = new Float64Array(n * n);
+  for (let i = 0; i < n; i++) {
+    const rowOffset = i * n;
+    for (let j = 0; j <= i; j++) {
+      let sum = matrix[rowOffset + j];
+      for (let k = 0; k < j; k++) {
+        sum -= lower[rowOffset + k] * lower[j * n + k];
+      }
+      if (i === j) {
+        if (sum <= Number.EPSILON * Math.abs(matrix[rowOffset + i] || 1)) {
+          return null;
+        }
+        lower[rowOffset + j] = Math.sqrt(sum);
+      } else {
+        lower[rowOffset + j] = sum / lower[j * n + j];
+      }
+    }
+  }
 
-  return {
-    perturbations,
-    jacobianWeightResidualError,
-  };
+  const x = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    let sum = rhs[i];
+    const rowOffset = i * n;
+    for (let k = 0; k < i; k++) {
+      sum -= lower[rowOffset + k] * x[k];
+    }
+    x[i] = sum / lower[rowOffset + i];
+  }
+  for (let i = n - 1; i >= 0; i--) {
+    let sum = x[i];
+    const rowOffset = i * n;
+    for (let k = i + 1; k < n; k++) {
+      sum -= lower[k * n + i] * x[k];
+    }
+    x[i] = sum / lower[rowOffset + i];
+  }
+  return x;
+}
+
+/**
+ * Predicted reduction of the weighted sum of squares for a linearized step,
+ * used as the denominator of the LM gain ratio. It is strictly positive for a
+ * positive-definite damped system.
+ * @param scaledRhs - D^{-1/2} g
+ * @param scaledStep - z = D^{1/2} δ
+ * @param damping - current relative damping λ
+ */
+export function predictedReduction(
+  scaledRhs: Float64Array,
+  scaledStep: Float64Array,
+  damping: number,
+): number {
+  let linearTerm = 0;
+  let squaredTerm = 0;
+  for (let i = 0; i < scaledStep.length; i++) {
+    linearTerm += scaledRhs[i] * scaledStep[i];
+    squaredTerm += scaledStep[i] * scaledStep[i];
+  }
+  return linearTerm + damping * squaredTerm;
 }

@@ -7,13 +7,15 @@ export interface CheckedOptions {
   minValues: ArrayLike<number>;
   maxValues: ArrayLike<number>;
   parameters: number[];
-  weightSquare: number[];
+  /** per-point measurement uncertainty; weighted residuals are (y - f) / sigma */
+  sigma: Float64Array;
   damping: number;
   dampingStepUp: number;
   dampingStepDown: number;
   maxIterations: number;
   errorTolerance: number;
   centralDifference: boolean;
+  /** relative finite-difference step per parameter (0 fixes the parameter) */
   gradientDifference: number[];
   improvementThreshold: number;
 }
@@ -74,19 +76,15 @@ export default function checkOptions(
     parameters,
   );
 
-  const filler = getFiller(weights, data.x.length);
   const checkTimeout = getCheckTimeout(timeout);
-
-  const weightSquare = Array.from({ length: data.x.length }, (_, i) =>
-    filler(i),
-  );
+  const sigma = getSigma(weights, data.x.length);
 
   return {
     checkTimeout,
     minValues,
     maxValues,
     parameters,
-    weightSquare,
+    sigma,
     damping,
     dampingStepUp,
     dampingStepDown,
@@ -117,20 +115,34 @@ function getGradientDifferenceArray(
   );
 }
 
-function getFiller(
+/**
+ * Build the per-point uncertainty vector. The public `weights` option keeps
+ * its historical meaning: the objective is `sum w_i^2 (y_i - f_i)^2`, so
+ * internally `sigma_i = 1 / w_i` and the weighted residuals are
+ * `(y_i - f_i) / sigma_i`. A scalar weight, or an array shorter than the
+ * data, is broadcast from the scalar / first entry.
+ * @param weights - public weights option
+ * @param dataLength - number of points
+ */
+function getSigma(
   weights: number | ArrayLike<number>,
   dataLength: number,
-): (i: number) => number {
+): Float64Array {
+  const sigma = new Float64Array(dataLength);
   if (typeof weights === 'number') {
-    const value = 1 / weights ** 2;
-    return () => value;
+    const value = 1 / weights;
+    sigma.fill(value);
+    return sigma;
   } else if (isAnyArray(weights)) {
     if (weights.length < dataLength) {
-      const value = 1 / weights[0] ** 2;
-      return () => value;
+      const value = 1 / weights[0];
+      sigma.fill(value);
+      return sigma;
     }
-
-    return (i: number) => 1 / weights[i] ** 2;
+    for (let i = 0; i < dataLength; i++) {
+      sigma[i] = 1 / weights[i];
+    }
+    return sigma;
   }
 
   throw new Error(

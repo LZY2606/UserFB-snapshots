@@ -110,25 +110,24 @@ describe('Handling of ill-behaved functions', () => {
       7.807, -3.74, 21.119, 2.382, 4.269, 41.57, 73.401, 98.535, 97.059, 92.147,
     ],
   };
-  test('Should stop and return initialValues if function evaluates to NaN after starting', () => {
+  test('Should recover and converge when a step temporarily produces NaN', () => {
     const options = {
       damping: 0.01,
       maxIterations: 200,
       initialValues: [0, 100, 1, 0.1],
-      // Note: This test is identical to the other fourParamEq test, except for the
-      // damping parameter. The increased damping option leads to a case where
-      // c < 0 && d is not an integer so Math.pow(c, d) is NaN
+      // An early step drives c negative while d is not an integer, so
+      // Math.pow(c, d) becomes NaN. A robust optimizer must reject that step,
+      // shrink the trust region and keep going instead of giving up.
     };
 
     const actual = levenbergMarquardt(data, fourParamEq, options);
-    expect(actual).toBeDeepCloseTo(
-      {
-        iterations: 0,
-        parameterError: 19289.706,
-        parameterValues: [0, 100, 1, 0.1],
-      },
+    expect(actual.parameterValues).toBeDeepCloseTo(
+      [5.571, 95.983, 1.248e-7, 1.142],
       3,
     );
+    expect(actual.iterations).toBeGreaterThan(0);
+    expect(Number.isFinite(actual.parameterError)).toBe(true);
+    expect(actual.parameterError).toBeCloseTo(486.447, 2);
   });
 
   test('Should throw because execution time is over timeout', () => {
