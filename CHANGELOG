@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 
 ### BUG FIXES
 - datasets: Sonar all responses were set to 0
+- smoothing: `backward_sampling_reject` biased trajectories, because the
+  proposals were drawn with `MultinomialQueue` (ordered, hence not independent
+  draws); proposals are now IID, and the batch size adapts to the acceptance
+  rate, making the method much faster when acceptance is low
 
 ## [0.4] - 2023-09-01
 # Blog post: <https://statisfaction-blog.github.io/posts/01-09-2023-particles-v0.4/>

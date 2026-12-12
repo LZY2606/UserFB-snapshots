@@ -148,6 +148,63 @@ from particles import resampling as rs
 from particles import rqmc
 
 
+# Maximum number of proposals generated (and evaluated) in one call to
+# `fk.logpt` in `backward_sampling_reject`; used to bound the memory footprint
+# of the vectorised version.
+_MAX_PROPOSALS_PER_CALL = 2 ** 20
+
+# Target expected number of accepted trajectories per round in
+# `backward_sampling_reject`: the number of proposals per remaining trajectory
+# is adapted so that, on average, about this many trajectories are accepted at
+# each round.
+_TARGET_ACC = 1.0
+
+# Number of standard errors by which the estimated acceptance probability is
+# lowered when adapting the number of proposals per round in
+# `backward_sampling_reject`; a small safety margin makes the batch size
+# robust to the sampling noise of the estimate.
+_ACC_MARGIN = 1.0
+
+# Only switch to the exact method in `backward_sampling_reject` when at least
+# this many trajectories are still rejected; below that, rejection (with a
+# large batch) is cheaper than building the full transition matrix.
+_MIN_REJECTED_FOR_EXACT = 64
+
+
+def _make_iid_sampler(W):
+    """Return a function that draws IID indices from the weights W.
+
+    Unlike `rs.multinomial`, the draws are not sorted: `rs.multinomial_iid`
+    both draws and randomly permutes them, which is what we need here (see
+    `ParticleHistory.backward_sampling_reject`). The returned function
+    precomputes the (normalized) cumulative weights, so that repeated calls
+    are cheap.
+    """
+    N = W.shape[0]
+    Wn = W / W.sum()
+    cw = np.cumsum(Wn)
+    # guard against rounding: cw[-1] may be slightly below or above 1
+    cw[-1] = 1.0
+
+    def draw_counts(size):
+        # multinomial counts are faster than searchsorted when `size` is
+        # large; the order of the draws is irrelevant here, and they are
+        # IID in either case
+        A = np.repeat(np.arange(N), random.multinomial(size, Wn))
+        random.shuffle(A)
+        return A
+
+    def draw_sorted(size):
+        A = np.searchsorted(cw, random.rand(size))
+        np.minimum(A, N - 1, out=A)
+        return A
+
+    def draw(size):
+        return draw_counts(size) if size >= 2048 else draw_sorted(size)
+
+    return draw
+
+
 def generate_hist_obj(option, smc):
     if option is True:
         return ParticleHistory(smc.fk, smc.qmc)
@@ -360,6 +417,11 @@ class ParticleHistory(RollingParticleHistory):
         recover the "pure rejection" scheme, simply set this parameter to
         infinity (or a very large value).
 
+        The proposals are IID draws from the weights (with replacement); they
+        are generated in vectorised batches whose size is adapted to the
+        observed acceptance rate, so that the cost remains linear in M even
+        when the acceptance rate is small.
+
         Parameters
         ----------
         M : int
@@ -389,38 +451,157 @@ class ParticleHistory(RollingParticleHistory):
         Dau, H.D. and Chopin, N. (2022).On the complexity of backward smoothing
         algorithms, arXiv:2207.00976
         """
-        idx = self._init_backward_sampling(M)
         if max_trials is None:
             max_trials = M
+        infinite_trials = not np.isfinite(max_trials)
+        if not infinite_trials:
+            # integer number of attempts, as in the original (one attempt per
+            # iteration) loop
+            max_trials = int(np.ceil(max_trials))
+        idx = np.empty((self.T, M), dtype=int)
+        # IID draws; unlike `_init_backward_sampling`, we do not use the
+        # ordered output of `rs.multinomial`, which would be harmless here
+        # but is not needed.
+        idx[-1, :] = _make_iid_sampler(self.wgts[-1].W)(M)
         self.acc_rate = np.zeros(self.T - 1)
         for t in reversed(range(self.T - 1)):
+            Xt = self.X[t]
+            N = Xt.shape[0]
+            draw_iid = _make_iid_sampler(self.wgts[t].W)
             where_rejected = np.arange(M)
             who_rejected = self.X[t + 1][idx[t + 1, :]]
             nprops = 0
             ntrials = 0
-            nrejected = M
-            gen = rs.MultinomialQueue(self.wgts[t].W, M=M)
-            while nrejected > 0 and ntrials < max_trials:
-                ntrials += 1
-                nprops += nrejected
-                nprop = gen.dequeue(nrejected)
-                lpr_acc = self.fk.logpt(
-                    t + 1, self.X[t][nprop], who_rejected
-                ) - self.fk.upper_bound_trans(t + 1)
-                newly_accepted = np.log(random.rand(nrejected)) < lpr_acc
-                still_rejected = np.logical_not(newly_accepted)
-                idx[t, where_rejected[newly_accepted]] = nprop[newly_accepted]
-                where_rejected = where_rejected[still_rejected]
-                who_rejected = who_rejected[still_rejected]
-                nrejected -= sum(newly_accepted)
-            if nrejected > 0:
-                for m in where_rejected:
-                    lwm = self.wgts[t].lw + self.fk.logpt(
-                        t + 1, self.X[t], self.X[t + 1][idx[t + 1, m]]
-                    )
-                    idx[t, m] = rs.multinomial_once(rs.exp_and_normalise(lwm))
-            self.acc_rate[t] = (M - nrejected) / nprops
+            # upper bound on the log transition density; computed lazily, as
+            # it is not needed when max_trials is 0
+            ub = None
+            # number of proposals per trajectory at the next round; adapted
+            # from the observed acceptance rate (see below)
+            q = 1
+            while where_rejected.shape[0] > 0 and ntrials < max_trials:
+                q = min(q, N, _MAX_PROPOSALS_PER_CALL)
+                if not infinite_trials:
+                    q = max(1, min(q, max_trials - ntrials))
+                if ub is None:
+                    ub = self.fk.upper_bound_trans(t + 1)
+                rows_max = max(1, _MAX_PROPOSALS_PER_CALL // q)
+                nrejected = where_rejected.shape[0]
+                nacc = 0
+                new_where, new_who = [], []
+                for s in range(0, nrejected, rows_max):
+                    sl = slice(s, min(s + rows_max, nrejected))
+                    who = who_rejected[sl]
+                    rr = who.shape[0]
+                    if q == 1:
+                        # fast path: one proposal per trajectory
+                        nprop = draw_iid(rr)
+                        lpr_acc = np.asarray(
+                            self.fk.logpt(t + 1, Xt[nprop], who)
+                        ).reshape(rr) - ub
+                        with np.errstate(over="ignore"):
+                            np.exp(lpr_acc, out=lpr_acc)
+                        accepted = random.rand(rr) < lpr_acc
+                        idx[t, where_rejected[sl][accepted]] = nprop[accepted]
+                        nacc += np.count_nonzero(accepted)
+                        new_where.append(where_rejected[sl][~accepted])
+                        new_who.append(who[~accepted])
+                        continue
+                    # IID proposals (resampling *with* replacement); this is
+                    # essential: an ordered (non-IID) multinomial draw would
+                    # couple the proposal to the acceptance probability and
+                    # bias the sampled trajectories.
+                    nprop = draw_iid(rr * q).reshape(rr, q)
+                    lpr_acc = np.asarray(
+                        self.fk.logpt(t + 1, Xt[nprop.reshape(-1)],
+                                      np.repeat(who, q, axis=0))
+                    ).reshape(rr, q) - ub
+                    # accept if U < exp(lpr_acc) (equivalent to
+                    # log(U) < lpr_acc, but faster); lpr_acc <= 0 whenever
+                    # `upper_bound_trans` is a valid upper bound
+                    with np.errstate(over="ignore"):
+                        np.exp(lpr_acc, out=lpr_acc)
+                    newly_accepted = random.rand(rr, q) < lpr_acc
+                    # keep the first accepted proposal of each trajectory
+                    any_accepted = newly_accepted.any(axis=1)
+                    first = newly_accepted.argmax(axis=1)
+                    idx[t, where_rejected[sl][any_accepted]] = \
+                        nprop[any_accepted, first[any_accepted]]
+                    nacc += np.count_nonzero(newly_accepted)
+                    new_where.append(where_rejected[sl][~any_accepted])
+                    new_who.append(who[~any_accepted])
+                where_rejected = (np.concatenate(new_where) if new_where
+                                  else where_rejected[:0])
+                who_rejected = (np.concatenate(new_who, axis=0) if new_who
+                                else who_rejected[:0])
+                nprops += nrejected * q
+                ntrials += q
+                # adapt the number of proposals to the acceptance rate, so
+                # that few rounds suffice even when it is small; the
+                # acceptance probability is estimated from the current round
+                # (which is large enough for this estimate to be meaningful),
+                # using a lower confidence bound, so as to avoid
+                # underestimating the number of proposals needed
+                p_acc = nacc / (nrejected * q) if nrejected > 0 else 0.0
+                if p_acc > 0:
+                    se = np.sqrt(p_acc * (1.0 - p_acc) / (nrejected * q))
+                    p_low = max(p_acc - _ACC_MARGIN * se, 1e-12)
+                    q = int(np.ceil(_TARGET_ACC / p_low))
+                else:
+                    q = 2 * q
+                # switching to the exact method is pointless when the
+                # remaining trajectories are too few to fill a batch anyway
+                if (not infinite_trials and q > N
+                        and where_rejected.shape[0] > _MIN_REJECTED_FOR_EXACT):
+                    break
+            if where_rejected.shape[0] > 0:
+                idx[t, where_rejected] = self._exact_backward_indices(
+                    t, who_rejected
+                )
+            self.acc_rate[t] = (
+                (M - where_rejected.shape[0]) / nprops if nprops > 0 else 0.0
+            )
         return self._output_backward_sampling(idx)
+
+    def _exact_backward_indices(self, t, xn, budget=1_000_000):
+        """Exact backward indices for trajectories that rejected too often.
+
+        Sample ancestor indices from the discrete distribution proportional to
+        ``wgts[t] * p_t(x_t | x_{t+1})``, for each of the states ``xn``.
+
+        Parameters
+        ----------
+        t : int
+            current time step
+        xn : ndarray
+            states at time t+1, one per trajectory
+
+        Returns
+        -------
+        ndarray of indices in range 0, ..., N-1
+        """
+        Xt = self.X[t]
+        N = Xt.shape[0]
+        nd = Xt.ndim
+        lw = self.wgts[t].lw
+        r = xn.shape[0]
+        out = np.empty(r, dtype=int)
+        rows = max(1, budget // N)
+        # loop over chunks of trajectories, to bound memory usage
+        for s in range(0, r, rows):
+            who = xn[s : s + rows]
+            rr = who.shape[0]
+            xp = np.tile(Xt, (rr,) + (1,) * (nd - 1))
+            x = np.repeat(who, N, axis=0)
+            lwm = np.asarray(self.fk.logpt(t + 1, xp, x)).reshape(rr, N)
+            lwm = lwm.astype(float) + lw[np.newaxis, :]
+            lwm -= lwm.max(axis=1, keepdims=True)
+            np.exp(lwm, out=lwm)
+            np.cumsum(lwm, axis=1, out=lwm)
+            u = random.rand(rr) * lwm[:, -1]
+            out[s : s + rows] = np.minimum(
+                (lwm < u[:, np.newaxis]).sum(axis=1), N - 1
+            )
+        return out
 
     def backward_sampling_qmc(self, M):
         """QMC version of backward sampling.
