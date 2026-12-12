@@ -29,6 +29,32 @@ func (te *TypeError) Error() string {
 type Encoder struct {
 	w      io.Writer
 	config *EncoderConfig
+
+	// memo tracks container objects already emitted in the current Encode
+	// call. It lets shared and cyclic references be encoded with
+	// PUT/BINPUT + GET/BINGET instead of being expanded again (which for a
+	// cycle would never terminate).
+	//
+	// It is nil when memoization is disabled (see Encode).
+	memo map[encoderKey]int
+	// put is the next memo index to use.
+	put int
+
+	// tupleActive tracks tuples currently being encoded so that a cyclic
+	// tuple (which Python cannot produce) is reported as an error instead of
+	// recursing forever.
+	tupleActive map[encoderKey]bool
+}
+
+// encoderKey identifies a potentially-shared container value.
+//
+// It consists of the dynamic type, the data pointer and the length. The
+// length is needed for slices: two subslices of the same array share a data
+// pointer but are distinct Python objects when their lengths differ.
+type encoderKey struct {
+	typ reflect.Type
+	ptr uintptr
+	n   int
 }
 
 // EncoderConfig allows to tune [Encoder].
@@ -76,6 +102,19 @@ func (e *Encoder) Encode(v any) error {
 	if !(0 <= proto && proto <= highestProtocol) {
 		return fmt.Errorf("pickle: encode: invalid protocol %d", proto)
 	}
+
+	// Memoization is only needed for data that contains shared or cyclic
+	// containers: for plain data it would change the emitted bytes (by
+	// adding PUT opcodes), while the byte stream for non-shared data must
+	// stay exactly as before. Detect sharing up front with an iterative
+	// scan and only enable the memo when it is actually needed.
+	e.memo = nil
+	if hasSharingOrCycle(reflectValueOf(v)) {
+		e.memo = make(map[encoderKey]int)
+		e.tupleActive = make(map[encoderKey]bool)
+	}
+	e.put = 0
+
 	// protocol >= 2  -> emit PROTO <protocol>
 	if proto >= 2 {
 		err := e.emit(opProto, byte(proto))
@@ -90,6 +129,58 @@ func (e *Encoder) Encode(v any) error {
 		return err
 	}
 	return e.emit(opStop)
+}
+
+// memoGet returns the memo index for key and whether it is present.
+func (e *Encoder) memoGet(key encoderKey) (int, bool) {
+	if e.memo == nil {
+		return 0, false
+	}
+	idx, ok := e.memo[key]
+	return idx, ok
+}
+
+// memoPut records key in the memo, emitting the PUT opcode for idx.
+//
+// idx is returned so the caller can emit elements in between and then emit
+// the container; a later reference to the same object is then emitted as GET.
+func (e *Encoder) memoPut(key encoderKey) (int, error) {
+	idx := e.put
+	e.put++
+	e.memo[key] = idx
+	return idx, e.emitPut(idx)
+}
+
+// emitPut emits the PUT-family opcode for memo index idx.
+func (e *Encoder) emitPut(idx int) error {
+	proto := e.config.Protocol
+	// protocol >= 4  -> MEMOIZE
+	if proto >= 4 {
+		return e.emit(opMemoize)
+	}
+	if proto >= 1 {
+		if idx < 256 {
+			return e.emit(opBinput, byte(idx))
+		}
+		var b = [1 + 4]byte{opLongBinput}
+		binary.LittleEndian.PutUint32(b[1:], uint32(idx))
+		return e.emitb(b[:])
+	}
+	return e.emitf("%c%d\n", opPut, idx)
+}
+
+// emitGet emits the GET-family opcode for memo index idx.
+func (e *Encoder) emitGet(idx int) error {
+	proto := e.config.Protocol
+	if proto >= 1 {
+		if idx < 256 {
+			return e.emit(opBinget, byte(idx))
+		}
+		var b = [1 + 4]byte{opLongBinget}
+		binary.LittleEndian.PutUint32(b[1:], uint32(idx))
+		return e.emitb(b[:])
+	}
+	return e.emitf("%c%d\n", opGet, idx)
 }
 
 // emit writes byte vector into encoder output.
@@ -155,7 +246,9 @@ func (e *Encoder) encode(rv reflect.Value) error {
 
 	case reflect.Interface:
 		// recurse until we get a concrete type
-		// could be optimized into a tail call
+		if rv.IsNil() {
+			return e.emit(opNone)
+		}
 		return e.encode(rv.Elem())
 
 	case reflect.Ptr:
@@ -189,6 +282,27 @@ func (e *Encoder) encode(rv reflect.Value) error {
 func (e *Encoder) encodeTuple(t Tuple) error {
 	l := len(t)
 
+	// Empty tuples are never memoized (they cannot take part in a cycle and
+	// re-emitting `)` is always smaller than a PUT/GET pair).
+	var key encoderKey
+	useMemo := e.memo != nil && l > 0
+	if useMemo {
+		key = encoderKey{reflect.TypeOf(t), reflect.ValueOf(t).Pointer(), l}
+		if idx, ok := e.memoGet(key); ok {
+			return e.emitGet(idx)
+		}
+		// A tuple is immutable, so a tuple that (transitively) contains
+		// itself is not representable in pickle and cannot arise from
+		// Python data. Re-entering one here means the caller passed an
+		// impossible-to-serialize Go value; report it instead of recursing
+		// forever.
+		if e.tupleActive[key] {
+			return fmt.Errorf("pickle: encode: cyclic tuple cannot be represented")
+		}
+		e.tupleActive[key] = true
+		defer delete(e.tupleActive, key)
+	}
+
 	// protocol >= 2: [1-3]() -> TUPLE{1-3}
 	if e.config.Protocol >= 2 && (1 <= l && l <= 3) {
 		for i := range t {
@@ -208,7 +322,15 @@ func (e *Encoder) encodeTuple(t Tuple) error {
 			op = opTuple3
 		}
 
-		return e.emit(op)
+		if err := e.emit(op); err != nil {
+			return err
+		}
+		if useMemo {
+			if _, err := e.memoPut(key); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 
 	// protocol >= 1: ø tuple -> EMPTY_TUPLE
@@ -217,7 +339,6 @@ func (e *Encoder) encodeTuple(t Tuple) error {
 	}
 
 	// general case: MARK ... TUPLE
-	// TODO detect cycles and double references to the same object
 	err := e.emit(opMark)
 	if err != nil {
 		return err
@@ -230,7 +351,15 @@ func (e *Encoder) encodeTuple(t Tuple) error {
 		}
 	}
 
-	return e.emit(opTuple)
+	if err := e.emit(opTuple); err != nil {
+		return err
+	}
+	if useMemo {
+		if _, err := e.memoPut(key); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (e *Encoder) encodeArray(arr reflect.Value) error {
@@ -242,8 +371,44 @@ func (e *Encoder) encodeArray(arr reflect.Value) error {
 		return e.emit(opEmptyList)
 	}
 
+	// A shared or cyclic list: emit a GET instead of encoding it again.
+	key := encoderKey{arr.Type(), arr.Pointer(), l}
+	if e.memo != nil {
+		if idx, ok := e.memoGet(key); ok {
+			return e.emitGet(idx)
+		}
+	}
+
+	// When memoizing, build the list empty first and then fill it via
+	// APPEND so that an element referring back to the list (a cycle) can
+	// GET it while it is being filled. Without memoization (no shared data
+	// anywhere) emit the original MARK ... LIST form, keeping the bytes
+	// identical to previous versions.
+	if e.memo != nil {
+		if e.config.Protocol >= 1 {
+			if err := e.emit(opEmptyList); err != nil {
+				return err
+			}
+		} else {
+			if err := e.emit(opMark, opList); err != nil {
+				return err
+			}
+		}
+		if _, err := e.memoPut(key); err != nil {
+			return err
+		}
+		for i := 0; i < l; i++ {
+			if err := e.encode(arr.Index(i)); err != nil {
+				return err
+			}
+			if err := e.emit(opAppend); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
 	// MARK + ... + LIST
-	// TODO detect cycles and double references to the same object
 	err := e.emit(opMark)
 	if err != nil {
 		return err
@@ -481,8 +646,45 @@ func (e *Encoder) encodeMap(m reflect.Value) error {
 		return e.emit(opEmptyDict)
 	}
 
+	// A shared or cyclic map: emit a GET instead of encoding it again.
+	key := encoderKey{m.Type(), m.Pointer(), 0}
+	if e.memo != nil {
+		if idx, ok := e.memoGet(key); ok {
+			return e.emitGet(idx)
+		}
+	}
+
+	// With memoization, build the dict empty first and fill it via
+	// SETITEM(S), so an entry referring back to the dict can GET it while it
+	// is being filled.
+	if e.memo != nil {
+		if e.config.Protocol >= 1 {
+			if err := e.emit(opEmptyDict); err != nil {
+				return err
+			}
+		} else {
+			if err := e.emit(opMark, opDict); err != nil {
+				return err
+			}
+		}
+		if _, err := e.memoPut(key); err != nil {
+			return err
+		}
+		for _, k := range keys {
+			if err := e.encode(k); err != nil {
+				return err
+			}
+			if err := e.encode(m.MapIndex(k)); err != nil {
+				return err
+			}
+			if err := e.emit(opSetitem); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
 	// MARK + ... + DICT
-	// TODO detect cycles and double references to the same object
 	// XXX sort keys, so the output is stable?
 	err := e.emit(opMark)
 	if err != nil {
@@ -513,8 +715,43 @@ func (e *Encoder) encodeDict(d Dict) error {
 		return e.emit(opEmptyDict)
 	}
 
+	// A shared or cyclic Dict: emit a GET instead of encoding it again.
+	key := encoderKey{reflect.TypeOf(d), d.pointer(), 0}
+	if e.memo != nil {
+		if idx, ok := e.memoGet(key); ok {
+			return e.emitGet(idx)
+		}
+	}
+
+	if e.memo != nil {
+		if e.config.Protocol >= 1 {
+			if err := e.emit(opEmptyDict); err != nil {
+				return err
+			}
+		} else {
+			if err := e.emit(opMark, opDict); err != nil {
+				return err
+			}
+		}
+		if _, err := e.memoPut(key); err != nil {
+			return err
+		}
+		var err error
+		d.Iter()(func(k, v any) bool {
+			if err = e.encode(reflectValueOf(k)); err != nil {
+				return false
+			}
+			if err = e.encode(reflectValueOf(v)); err != nil {
+				return false
+			}
+			err = e.emit(opSetitem)
+			return err == nil
+		})
+		return err
+	}
+
 	// MARK + ... + DICT
-	// TODO cycles + sort keys (see encodeMap for details)
+	// TODO sort keys (see encodeMap for details)
 	err := e.emit(opMark)
 	if err != nil {
 		return err
@@ -692,4 +929,137 @@ func getStructTags(ptr reflect.Value) map[string]int {
 	}
 
 	return m
+}
+
+// containerKey returns the identity key of rv if rv is a memoizable container
+// (a non-empty slice, tuple, map or Dict), and whether rv is one.
+//
+// Empty containers are never memoized: they cannot take part in a cycle and
+// re-emitting them is always cheaper than a PUT/GET pair. Byte slices are
+// encoded as bytes and are not objects that can be shared.
+func containerKey(rv reflect.Value) (encoderKey, bool) {
+	switch rv.Kind() {
+	case reflect.Slice:
+		if rv.Type().Elem().Kind() == reflect.Uint8 {
+			return encoderKey{}, false
+		}
+		if rv.Len() == 0 {
+			return encoderKey{}, false
+		}
+		return encoderKey{rv.Type(), rv.Pointer(), rv.Len()}, true
+	case reflect.Map:
+		if rv.Len() == 0 {
+			return encoderKey{}, false
+		}
+		return encoderKey{rv.Type(), rv.Pointer(), 0}, true
+	case reflect.Struct:
+		if d, ok := rv.Interface().(Dict); ok {
+			if d.Len() == 0 {
+				return encoderKey{}, false
+			}
+			return encoderKey{rv.Type(), d.pointer(), 0}, true
+		}
+	}
+	return encoderKey{}, false
+}
+
+// hasSharingOrCycle reports whether v contains a list, tuple, map or Dict
+// that is reachable more than once - through sharing or through a cycle.
+//
+// It walks v iteratively, so deep data does not overflow the stack, mirroring
+// what encoder.encode recurses into. An empty container is never reported as
+// shared: the encoder re-emits it cheaply and without memoization, so
+// memoizing it is unnecessary.
+//
+// The result is only used to decide whether to enable memoization. For data
+// with no repeated container at all - the common case - memoization stays
+// off and the emitted bytes are unchanged.
+func hasSharingOrCycle(v reflect.Value) bool {
+	type frame struct {
+		rv    reflect.Value
+		leave bool
+		key   encoderKey
+	}
+
+	var stack []frame
+	seen := make(map[encoderKey]bool)
+	active := make(map[encoderKey]bool)
+
+	push := func(rv reflect.Value) {
+		stack = append(stack, frame{rv: rv})
+	}
+
+	push(v)
+	for len(stack) > 0 {
+		f := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+
+		if f.leave {
+			active[f.key] = false
+			continue
+		}
+		rv := f.rv
+		if !rv.IsValid() {
+			continue
+		}
+
+		switch rv.Kind() {
+		case reflect.Interface:
+			if !rv.IsNil() {
+				push(rv.Elem())
+			}
+			continue
+		case reflect.Ptr:
+			if !rv.IsNil() {
+				push(rv.Elem())
+			}
+			continue
+		}
+
+		if key, ok := containerKey(rv); ok {
+			if active[key] {
+				return true
+			}
+			if seen[key] {
+				return true
+			}
+			seen[key] = true
+			active[key] = true
+			stack = append(stack, frame{leave: true, key: key})
+		}
+
+		switch rv.Kind() {
+		case reflect.Slice, reflect.Array:
+			if rv.Type().Elem().Kind() == reflect.Uint8 {
+				continue
+			}
+			for i := 0; i < rv.Len(); i++ {
+				push(rv.Index(i))
+			}
+		case reflect.Map:
+			iter := rv.MapRange()
+			for iter.Next() {
+				push(iter.Key())
+				push(iter.Value())
+			}
+		case reflect.Struct:
+			if d, ok := rv.Interface().(Dict); ok {
+				d.Iter()(func(k, v any) bool {
+					stack = append(stack, frame{rv: reflect.ValueOf(k)})
+					stack = append(stack, frame{rv: reflect.ValueOf(v)})
+					return true
+				})
+				continue
+			}
+			t := rv.Type()
+			for i := 0; i < t.NumField(); i++ {
+				if t.Field(i).PkgPath != "" {
+					continue // unexported
+				}
+				push(rv.Field(i))
+			}
+		}
+	}
+
+	return false
 }

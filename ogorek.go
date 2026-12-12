@@ -123,6 +123,43 @@ func (e OpcodeError) Error() string {
 // special marker
 type mark struct{}
 
+// listObj and tupleObj are the internal representations of Python list and
+// tuple objects during decoding.
+//
+// Python containers are mutable objects that can be shared and can reference
+// each other cyclically. A plain Go slice value is only a header (ptr,len,cap)
+// copy, so appending to one copy would not be visible through the others.
+// During decoding we therefore keep a pointer to the container and let every
+// reference share that pointer. At the end of decoding the graph is translated
+// into user-visible []any / Tuple values preserving sharing and cycles.
+type listObj struct {
+	s []any
+}
+
+type tupleObj struct {
+	s []any
+}
+
+// dictObj is an internal map-based dict (PyDict=n mode).
+type dictObj struct {
+	m map[any]any
+}
+
+// pydictObj is an internal Dict-based dict (PyDict=y mode).
+type pydictObj struct {
+	d Dict
+}
+
+// callObj is an internal Call value.
+type callObj struct {
+	c Call
+}
+
+// refObj is an internal Ref value.
+type refObj struct {
+	r Ref
+}
+
 // None is a representation of Python's None.
 type None struct{}
 
@@ -157,12 +194,23 @@ type Decoder struct {
 	stack  []any
 	memo   map[string]any
 
+	// marks is the mark stack. Each entry records the object-stack height at
+	// which MARK was seen (the fence for the enclosed frame). The topmost
+	// entry is the current fence; when no marks are present the fence is 0.
+	//
+	// This mirrors CPython's split object/mark stack model, which is
+	// essential for matching its behaviour on malformed streams.
+	marks []int
+
+	// uc translates internal container nodes into user-visible values.
+	uc *userConverter
+
 	// a reusable buffer that can be used by the various decoding functions
 	// functions using this should call buf.Reset to clear the old contents
 	buf bytes.Buffer
 
 	// reusable buffer for readLine
-	line  []byte
+	line []byte
 
 	// protocol version seen in last PROTO opcode; 0 by default.
 	protocol int
@@ -219,6 +267,11 @@ func NewDecoderWithConfig(r io.Reader, config *DecoderConfig) *Decoder {
 
 // Decode decodes the pickle stream and returns the result or an error.
 func (d *Decoder) Decode() (any, error) {
+	// Each Decode call starts with a fresh logical stack; the underlying
+	// stack storage is reused, but marks/memo identity is not carried over.
+	d.stack = d.stack[:0]
+	d.marks = d.marks[:0]
+	d.uc = newUserConverter()
 
 	insn := 0
 loop:
@@ -239,7 +292,7 @@ loop:
 		case opStop:
 			break loop
 		case opPop:
-			_, err = d.pop()
+			err = d.popOpcode()
 		case opPopMark:
 			d.popMark()
 		case opDup:
@@ -303,7 +356,7 @@ loop:
 		case opList:
 			err = d.loadList()
 		case opEmptyList:
-			d.push([]any{})
+			d.stackPush(&listObj{s: []any{}})
 		case opObj:
 			err = d.obj()
 		case opPut:
@@ -323,7 +376,7 @@ loop:
 		case opTuple3:
 			err = d.loadTuple3()
 		case opEmptyTuple:
-			d.push(Tuple{})
+			d.stackPush(&tupleObj{s: []any{}})
 		case opSetitems:
 			err = d.loadSetItems()
 		case opBinfloat:
@@ -377,7 +430,11 @@ loop:
 		}
 	}
 
-	return d.popUser()
+	v, err := d.popUser()
+	if err != nil {
+		return nil, err
+	}
+	return d.userObj(v), nil
 }
 
 // readLine reads next line from pickle stream.
@@ -424,38 +481,65 @@ func userOK(objv ...any) error {
 
 // Push a marker
 func (d *Decoder) mark() {
-	d.push(mark{})
+	d.marks = append(d.marks, len(d.stack))
 }
 
-// Return the position of the topmost marker
-func (d *Decoder) marker() (int, error) {
-	m := mark{}
-	for k := len(d.stack) - 1; k >= 0; k-- {
-		if d.stack[k] == m {
-			return k, nil
-		}
+// fence returns the current object-stack fence.
+func (d *Decoder) fence() int {
+	if n := len(d.marks); n > 0 {
+		return d.marks[n-1]
 	}
-	return 0, errNoMarker
+	return 0
 }
 
-// Append a new value
-func (d *Decoder) push(v any) {
+// marker pops the topmost mark and returns the object-stack position that was
+// recorded for it (which is the new fence).
+func (d *Decoder) marker() (int, error) {
+	n := len(d.marks)
+	if n < 1 {
+		return 0, errNoMarker
+	}
+	k := d.marks[n-1]
+	d.marks = d.marks[:n-1]
+	return k, nil
+}
+
+// stackPush appends a value on the decoder stack.
+func (d *Decoder) stackPush(v any) {
 	d.stack = append(d.stack, v)
 }
 
-// Pop a value
-// The returned error is errStackUnderflow if decoder stack is empty
+// pop a value honoring the current fence.
+// The returned error is errStackUnderflow if there is nothing to pop.
 func (d *Decoder) pop() (any, error) {
-	ln := len(d.stack) - 1
-	if ln < 0 {
+	ln := len(d.stack)
+	if ln <= d.fence() {
 		return nil, errStackUnderflow
 	}
-	v := d.stack[ln]
-	d.stack = d.stack[:ln]
+	v := d.stack[ln-1]
+	d.stack = d.stack[:ln-1]
 	return v, nil
 }
 
-// Pop a value (when you know for sure decoder stack is not empty)
+// popOpcode implements the POP opcode.
+//
+// As in CPython, POP is special: if the object stack at the current frame is
+// empty but a mark sits exactly there, POP discards the mark instead of
+// reporting underflow.
+func (d *Decoder) popOpcode() error {
+	ln := len(d.stack)
+	if n := len(d.marks); n > 0 && d.marks[n-1] == ln {
+		d.marks = d.marks[:n-1]
+		return nil
+	}
+	if ln <= d.fence() {
+		return errStackUnderflow
+	}
+	d.stack = d.stack[:ln-1]
+	return nil
+}
+
+// xpop pops a value (when you know for sure decoder stack is not empty).
 func (d *Decoder) xpop() any {
 	v, err := d.pop()
 	if err != nil {
@@ -478,15 +562,20 @@ func (d *Decoder) popUser() (any, error) {
 
 // Discard the stack through to the topmost marker
 func (d *Decoder) popMark() error {
-	return errNotImplemented
+	k, err := d.marker()
+	if err != nil {
+		return err
+	}
+	d.stack = d.stack[:k]
+	return nil
 }
 
-// Duplicate the top stack item
+// Dup the moment: duplicate the top stack item
 func (d *Decoder) dup() error {
-	if len(d.stack) < 1 {
+	if len(d.stack) <= d.fence() {
 		return errStackUnderflow
 	}
-	d.stack = append(d.stack, d.stack[len(d.stack)-1])
+	d.stackPush(d.stack[len(d.stack)-1])
 	return nil
 }
 
@@ -500,7 +589,7 @@ func (d *Decoder) loadFloat() error {
 	if err != nil {
 		return err
 	}
-	d.push(v)
+	d.stackPush(v)
 	return nil
 }
 
@@ -539,7 +628,7 @@ func (d *Decoder) loadInt() error {
 		}
 	}
 
-	d.push(val)
+	d.stackPush(val)
 	return nil
 }
 
@@ -551,7 +640,7 @@ func (d *Decoder) loadBinInt() error {
 		return err
 	}
 	v := binary.LittleEndian.Uint32(b[:])
-	d.push(int64(int32(v))) // NOTE signed: uint32 -> int32, and only then -> int64
+	d.stackPush(int64(int32(v))) // NOTE signed: uint32 -> int32, and only then -> int64
 	return nil
 }
 
@@ -561,7 +650,7 @@ func (d *Decoder) loadBinInt1() error {
 	if err != nil {
 		return err
 	}
-	d.push(int64(b))
+	d.stackPush(int64(b))
 	return nil
 }
 
@@ -580,7 +669,7 @@ func (d *Decoder) loadLong() error {
 	if !ok {
 		return fmt.Errorf("pickle: loadLong: invalid string")
 	}
-	d.push(v)
+	d.stackPush(v)
 	return nil
 }
 
@@ -595,7 +684,15 @@ func (d *Decoder) loadLong1() error {
 	if err != nil {
 		return err
 	}
-	for i := 0; int64(i) < length.Int64(); i++ {
+	if !length.IsInt64() || length.Sign() < 0 {
+		return fmt.Errorf("pickle: LONG1: invalid length")
+	}
+	n := length.Int64()
+	// Don't trust an absurd length to make us allocate unbounded memory.
+	// The bytes still have to come from the stream, so a length larger than
+	// what remains will fail with EOF below; cap the initial allocation.
+	rawNum = make([]byte, 0, min64(n, 4096))
+	for i := int64(0); i < n; i++ {
 		b2, err := d.r.ReadByte()
 		if err != nil {
 			return err
@@ -603,8 +700,19 @@ func (d *Decoder) loadLong1() error {
 		rawNum = append(rawNum, b2)
 	}
 	decodedNum, err := decodeLong(string(rawNum))
-	d.push(decodedNum)
+	if err != nil {
+		return err
+	}
+	d.stackPush(decodedNum)
 	return nil
+}
+
+// min64 returns the smaller of a and b.
+func min64(a, b int64) int64 {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 // Push a 2-byte unsigned int
@@ -615,13 +723,13 @@ func (d *Decoder) loadBinInt2() error {
 		return err
 	}
 	v := binary.LittleEndian.Uint16(b[:])
-	d.push(int64(v))
+	d.stackPush(int64(v))
 	return nil
 }
 
 // Push None
 func (d *Decoder) loadNone() error {
-	d.push(None{})
+	d.stackPush(None{})
 	return nil
 }
 
@@ -660,7 +768,31 @@ func (d *Decoder) loadBinPersid() error {
 	if err != nil {
 		return err
 	}
-	return d.handleRef(Ref{Pid: pid})
+	return d.handleRef(Ref{Pid: d.pidObj(pid)})
+}
+
+// pidObj converts an internal node used as a persistent id into a
+// user-visible value.
+//
+// The pid is handed to the application through Ref, so it must not expose
+// internal decoder nodes.
+func (d *Decoder) pidObj(obj any) any {
+	if t, ok := obj.(*tupleObj); ok {
+		return Tuple(d.pidTuple(t))
+	}
+	return obj
+}
+
+func (d *Decoder) pidTuple(t *tupleObj) []any {
+	out := make([]any, len(t.s))
+	for i, v := range t.s {
+		if child, ok := v.(*tupleObj); ok {
+			out[i] = Tuple(d.pidTuple(child))
+		} else {
+			out[i] = v
+		}
+	}
+	return out
 }
 
 // handleRef is common place to handle Refs.
@@ -674,9 +806,9 @@ func (d *Decoder) handleRef(ref Ref) error {
 			// PersistentLoad asked to leave the reference as is.
 			obj = ref
 		}
-		d.push(obj)
+		d.stackPush(obj)
 	} else {
-		d.push(ref)
+		d.stackPush(&refObj{r: ref})
 	}
 	return nil
 }
@@ -693,7 +825,7 @@ func (d *Decoder) reduce() error {
 	}
 	xargs := d.xpop()
 	xclass := d.xpop()
-	args, ok := xargs.(Tuple)
+	args, ok := d.userTuple(xargs)
 	if !ok {
 		return fmt.Errorf("pickle: reduce: invalid args: %T", xargs)
 	}
@@ -706,11 +838,26 @@ func (d *Decoder) reduce() error {
 	// If the call is unknown - represent it symbolically with Call{...} .
 	err := d.handleCall(class, args)
 	if err == errCallNotHandled {
-		d.push(Call{Callable: class, Args: args})
+		d.stackPush(&callObj{c: Call{Callable: class, Args: args}})
 		err = nil
 	}
 
 	return err
+}
+
+// userTuple returns obj as a Tuple if it is one.
+//
+// During decoding tuples are kept as internal *tupleObj nodes so that sharing
+// and cycles are preserved. The elements returned here may still be internal
+// nodes; they are finalized together with the rest of the graph at the end.
+func (d *Decoder) userTuple(obj any) (Tuple, bool) {
+	switch o := obj.(type) {
+	case Tuple:
+		return o, true
+	case *tupleObj:
+		return Tuple(o.s), true
+	}
+	return nil, false
 }
 
 // errCallNotHandled is internal error via which handleCall signals that it did
@@ -731,7 +878,7 @@ func (d *Decoder) handleCall(class Class, argv Tuple) error {
 			return fmt.Errorf("_codecs.encode: %s", err)
 		}
 
-		d.push(Bytes(data))
+		d.stackPush(Bytes(data))
 		return nil
 	}
 
@@ -744,7 +891,7 @@ func (d *Decoder) handleCall(class Class, argv Tuple) error {
 				return fmt.Errorf("bytearray: want (bytes,)  ; got (%T,)", argv[0])
 			}
 
-			d.push([]byte(data))
+			d.stackPush([]byte(data))
 			return nil
 		}
 
@@ -756,7 +903,7 @@ func (d *Decoder) handleCall(class Class, argv Tuple) error {
 				return fmt.Errorf("bytearray: %s", err)
 			}
 
-			d.push([]byte(data))
+			d.stackPush([]byte(data))
 			return nil
 		}
 	}
@@ -767,9 +914,9 @@ func (d *Decoder) handleCall(class Class, argv Tuple) error {
 // pushByteString pushes str as either ByteString or string depending on StrictUnicode setting.
 func (d *Decoder) pushByteString(str string) {
 	if d.config.StrictUnicode {
-		d.push(ByteString(str))
+		d.stackPush(ByteString(str))
 	} else {
-		d.push(str)
+		d.stackPush(str)
 	}
 }
 
@@ -866,7 +1013,7 @@ func (d *Decoder) loadBinBytes() error {
 	if err != nil {
 		return err
 	}
-	d.push(Bytes(d.buf.Bytes()))
+	d.stackPush(Bytes(d.buf.Bytes()))
 	return nil
 }
 
@@ -901,7 +1048,7 @@ func (d *Decoder) loadShortBinBytes() error {
 	if err != nil {
 		return err
 	}
-	d.push(Bytes(d.buf.Bytes()))
+	d.stackPush(Bytes(d.buf.Bytes()))
 	return nil
 }
 
@@ -916,7 +1063,7 @@ func (d *Decoder) loadUnicode() error {
 		return err
 	}
 
-	d.push(text)
+	d.stackPush(text)
 	return nil
 }
 
@@ -936,27 +1083,43 @@ func (d *Decoder) loadBinUnicode() error {
 		}
 		rawB = append(rawB, n)
 	}
-	d.push(string(rawB))
+	d.stackPush(string(rawB))
+	return nil
+}
+
+// doAppend implements the common tail of APPEND and APPENDS.
+//
+// It takes the topmost k stack items [k:len), appends them to the list
+// located at k-1 and shrinks the stack back to k.
+func (d *Decoder) doAppend(k int) error {
+	ln := len(d.stack)
+	if k > ln || k <= d.fence() {
+		return errStackUnderflow
+	}
+	if ln == k { // nothing to do
+		return nil
+	}
+
+	l := d.stack[k-1]
+	items := d.stack[k:ln]
+	if err := userOK(items...); err != nil {
+		return err
+	}
+	lo, ok := l.(*listObj)
+	if !ok {
+		return fmt.Errorf("pickle: loadAppend: expected a list, got %T", l)
+	}
+	lo.s = append(lo.s, items...)
+	d.stack = d.stack[:k]
 	return nil
 }
 
 func (d *Decoder) loadAppend() error {
-	if len(d.stack) < 2 {
+	ln := len(d.stack)
+	if ln-1 <= d.fence() {
 		return errStackUnderflow
 	}
-	v := d.xpop()
-	l := d.stack[len(d.stack)-1]
-	if err := userOK(v); err != nil {
-		return err
-	}
-	switch l.(type) {
-	case []any:
-		l := l.([]any)
-		d.stack[len(d.stack)-1] = append(l, v)
-	default:
-		return fmt.Errorf("pickle: loadAppend: expected a list, got %T", l)
-	}
-	return nil
+	return d.doAppend(ln - 1)
 }
 
 func (d *Decoder) build() error {
@@ -973,13 +1136,21 @@ func (d *Decoder) global() error {
 	if err != nil {
 		return err
 	}
+	// As in CPython, the module and name lines must each be non-empty
+	// (a bare newline is invalid).
+	if len(module) == 0 {
+		return io.ErrUnexpectedEOF
+	}
 	smodule := string(module)
 	name, err := d.readLine()
 	if err != nil {
 		return err
 	}
+	if len(name) == 0 {
+		return io.ErrUnexpectedEOF
+	}
 	sname := string(name)
-	d.push(Class{Module: smodule, Name: sname})
+	d.stackPush(Class{Module: smodule, Name: sname})
 	return nil
 }
 
@@ -1033,19 +1204,18 @@ func (d *Decoder) loadDict() error {
 		return err
 	}
 
-	items := d.stack[k+1:]
-	if len(items) % 2 != 0 {
+	items := d.stack[k:]
+	if len(items)%2 != 0 {
 		return fmt.Errorf("pickle: loadDict: odd # of elements")
 	}
 
 	var m any
 	if d.config.PyDict {
-		m, err = d.loadDictDict(items)
+		m = &pydictObj{d: NewDictWithSizeHint(len(items) / 2)}
 	} else {
-		m, err = d.loadDictMap(items)
+		m = &dictObj{m: make(map[any]any, len(items)/2)}
 	}
-
-	if err != nil {
+	if err := d.assignItems(m, items); err != nil {
 		return err
 	}
 
@@ -1053,37 +1223,51 @@ func (d *Decoder) loadDict() error {
 	return nil
 }
 
-func (d *Decoder) loadDictMap(items []any) (map[any]any, error) {
-	m := make(map[any]any, len(items)/2)
+// assignItems inserts the key/value pairs from items into dict node m.
+//
+// Keys must be usable as dictionary keys, so they are finalized immediately
+// (Python keys are immutable). Values are kept as internal nodes - they may
+// still be referenced and mutated later - and are finalized at the end of
+// decoding.
+func (d *Decoder) assignItems(m any, items []any) error {
 	for i := 0; i < len(items); i += 2 {
-		key := items[i]
-		if !mapTryAssign(m, key, items[i+1]) {
-			return nil, fmt.Errorf("pickle: loadDict: map: invalid key type %T", key)
+		key, err := d.keyObj(items[i])
+		if err != nil {
+			return err
+		}
+		if err := userOK(key); err != nil {
+			return err
+		}
+		if err := assignOne(m, key, items[i+1]); err != nil {
+			return err
 		}
 	}
-	return m, nil
+	return nil
 }
 
-func (d *Decoder) loadDictDict(items []any) (Dict, error) {
-	m := NewDictWithSizeHint(len(items)/2)
-	for i := 0; i < len(items); i += 2 {
-		key := items[i]
-		if !dictTryAssign(m, key, items[i+1]) {
-			return Dict{}, fmt.Errorf("pickle: loadDict: Dict: invalid key type %T", key)
+// assignOne implements `m[key] = value` for an internal dict node.
+func assignOne(m, key, value any) error {
+	switch m := m.(type) {
+	case *dictObj:
+		if !mapTryAssign(m.m, key, value) {
+			return fmt.Errorf("pickle: dict: invalid key type %T", key)
 		}
+	case *pydictObj:
+		if !dictTryAssign(m.d, key, value) {
+			return fmt.Errorf("pickle: Dict: invalid key type %T", key)
+		}
+	default:
+		return fmt.Errorf("pickle: expected a dict, got %T", m)
 	}
-	return m, nil
+	return nil
 }
-
 
 func (d *Decoder) loadEmptyDict() error {
-	var m any
 	if d.config.PyDict {
-		m = NewDict()
+		d.stackPush(&pydictObj{d: NewDict()})
 	} else {
-		m = make(map[any]any, 0)
+		d.stackPush(&dictObj{m: make(map[any]any)})
 	}
-	d.push(m)
 	return nil
 }
 
@@ -1092,22 +1276,7 @@ func (d *Decoder) loadAppends() error {
 	if err != nil {
 		return err
 	}
-	if k < 1 {
-		return errStackUnderflow
-	}
-
-	l := d.stack[k-1]
-	switch l.(type) {
-	case []any:
-		l := l.([]any)
-		for _, v := range d.stack[k+1 : len(d.stack)] {
-			l = append(l, v)
-		}
-		d.stack = append(d.stack[:k-1], l)
-	default:
-		return fmt.Errorf("pickle: loadAppends: expected a list, got %T", l)
-	}
-	return nil
+	return d.doAppend(k)
 }
 
 func (d *Decoder) get() error {
@@ -1119,7 +1288,7 @@ func (d *Decoder) get() error {
 	if !ok {
 		return fmt.Errorf("pickle: memo: key error %q", line)
 	}
-	d.push(v)
+	d.stackPush(v)
 	return nil
 }
 
@@ -1133,7 +1302,7 @@ func (d *Decoder) binGet() error {
 	if !ok {
 		return fmt.Errorf("pickle: memo: key error %d", b)
 	}
-	d.push(v)
+	d.stackPush(v)
 	return nil
 }
 
@@ -1152,12 +1321,12 @@ func (d *Decoder) longBinGet() error {
 	if !ok {
 		return fmt.Errorf("pickle: memo: key error %d", v)
 	}
-	d.push(vv)
+	d.stackPush(vv)
 	return nil
 }
 
 func (d *Decoder) loadBool(b bool) error {
-	d.push(b)
+	d.stackPush(b)
 	return nil
 }
 
@@ -1167,7 +1336,7 @@ func (d *Decoder) loadList() error {
 		return err
 	}
 
-	v := append([]any{}, d.stack[k+1:]...)
+	v := &listObj{s: append([]any{}, d.stack[k:]...)}
 	d.stack = append(d.stack[:k], v)
 	return nil
 }
@@ -1178,7 +1347,7 @@ func (d *Decoder) loadTuple() error {
 		return err
 	}
 
-	v := append(Tuple{}, d.stack[k+1:]...)
+	v := &tupleObj{s: append([]any{}, d.stack[k:]...)}
 	d.stack = append(d.stack[:k], v)
 	return nil
 }
@@ -1186,14 +1355,15 @@ func (d *Decoder) loadTuple() error {
 // tupleN(n) creates tuple from top n stack objects.
 // it serves TUPLE{1,2,3} opcode handlers.
 func (d *Decoder) tupleN(n int) error {
-	if len(d.stack) < n {
+	ln := len(d.stack)
+	if ln-n < d.fence() {
 		return errStackUnderflow
 	}
-	k := len(d.stack) - n
+	k := ln - n
 	if err := userOK(d.stack[k:]...); err != nil {
 		return err
 	}
-	v := append(Tuple{}, d.stack[k:]...)
+	v := &tupleObj{s: append([]any{}, d.stack[k:]...)}
 	d.stack = append(d.stack[:k], v)
 	return nil
 }
@@ -1217,7 +1387,7 @@ func (d *Decoder) obj() error {
 // memoTop puts top of the stack into memo[key]; the stack is not changed.
 // it is the worker for handling PUT, BINPUT, ... opcodes
 func (d *Decoder) memoTop(key string) error {
-	if len(d.stack) < 1 {
+	if len(d.stack) <= d.fence() {
 		return errStackUnderflow
 	}
 
@@ -1256,29 +1426,41 @@ func (d *Decoder) longBinPut() error {
 	return d.memoTop(strconv.Itoa(int(v)))
 }
 
-func (d *Decoder) loadSetItem() error {
-	if len(d.stack) < 3 {
+func (d *Decoder) doSetItems(k int) error {
+	ln := len(d.stack)
+	if k > ln || k <= d.fence() {
 		return errStackUnderflow
 	}
-	v := d.xpop()
-	k := d.xpop()
-	if err := userOK(k, v); err != nil {
-		return err
+	if ln == k { // nothing to do
+		return nil
 	}
-	m := d.stack[len(d.stack)-1]
-	switch m := m.(type) {
-	case map[any]any:
-		if !mapTryAssign(m, k, v) {
-			return fmt.Errorf("pickle: loadSetItem: map: invalid key type %T", k)
-		}
-	case Dict:
-		if !dictTryAssign(m, k, v) {
-			return fmt.Errorf("pickle: loadSetItem: Dict: invalid key type %T", k)
-		}
-	default:
-		return fmt.Errorf("pickle: loadSetItem: expected a map or Dict, got %T", m)
+	if (ln-k)%2 != 0 {
+		return fmt.Errorf("pickle: loadSetItems: odd # of elements")
 	}
+
+	l := d.stack[k-1]
+	for i := k; i < ln; i += 2 {
+		key, err := d.keyObj(d.stack[i])
+		if err != nil {
+			return err
+		}
+		if err := userOK(key); err != nil {
+			return err
+		}
+		if err := assignOne(l, key, d.stack[i+1]); err != nil {
+			return err
+		}
+	}
+	d.stack = d.stack[:k]
 	return nil
+}
+
+func (d *Decoder) loadSetItem() error {
+	ln := len(d.stack)
+	if ln-2 <= d.fence() {
+		return errStackUnderflow
+	}
+	return d.doSetItems(ln - 2)
 }
 
 func (d *Decoder) loadSetItems() error {
@@ -1286,35 +1468,7 @@ func (d *Decoder) loadSetItems() error {
 	if err != nil {
 		return err
 	}
-	if k < 1 {
-		return errStackUnderflow
-	}
-	if (len(d.stack) - (k + 1)) % 2 != 0 {
-		return fmt.Errorf("pickle: loadSetItems: odd # of elements")
-	}
-
-	l := d.stack[k-1]
-	switch m := l.(type) {
-	case map[any]any:
-		for i := k + 1; i < len(d.stack); i += 2 {
-			key := d.stack[i]
-			if !mapTryAssign(m, key, d.stack[i+1]) {
-				return fmt.Errorf("pickle: loadSetItems: map: invalid key type %T", key)
-			}
-		}
-	case Dict:
-		for i := k + 1; i < len(d.stack); i += 2 {
-			key := d.stack[i]
-			if !dictTryAssign(m, key, d.stack[i+1]) {
-				return fmt.Errorf("pickle: loadSetItems: Dict: invalid key type %T", key)
-			}
-		}
-
-	default:
-		return fmt.Errorf("pickle: loadSetItems: expected a map or Dict, got %T", m)
-	}
-	d.stack = append(d.stack[:k-1], l)
-	return nil
+	return d.doSetItems(k)
 }
 
 func (d *Decoder) binFloat() error {
@@ -1324,7 +1478,7 @@ func (d *Decoder) binFloat() error {
 		return err
 	}
 	u := binary.BigEndian.Uint64(b[:])
-	d.push(math.Float64frombits(u))
+	d.stackPush(math.Float64frombits(u))
 	return nil
 }
 
@@ -1351,7 +1505,7 @@ func (d *Decoder) loadShortBinUnicode() error {
 	if err != nil {
 		return err
 	}
-	d.push(d.buf.String())
+	d.stackPush(d.buf.String())
 	return nil
 }
 
@@ -1371,11 +1525,14 @@ func (d *Decoder) stackGlobal() error {
 		return fmt.Errorf("pickle: stackGlobal: invalid module: %T", xmodule)
 	}
 
-	d.push(Class{Module: module, Name: name})
+	d.stackPush(Class{Module: module, Name: name})
 	return nil
 }
 
 func (d *Decoder) loadMemoize() error {
+	// MEMOIZE uses the number of already-filled memo slots as the key.
+	// Note: unlike Python's memo_len, len(d.memo) is fine for well-formed
+	// streams where memo keys are dense.
 	return d.memoTop(strconv.Itoa(len(d.memo)))
 }
 
@@ -1384,7 +1541,7 @@ func (d *Decoder) loadBytearray8() error {
 	if err != nil {
 		return err
 	}
-	d.push(d.buf.Bytes())
+	d.stackPush(d.buf.Bytes())
 	d.buf = bytes.Buffer{} // fully reset .buf to unalias just pushed []byte
 	return nil
 }
@@ -1506,3 +1663,181 @@ func pybuiltin(protocol int, name string) Class {
 
 	return Class{Module: module, Name: name}
 }
+
+// fin converts an internal node into its user-visible form.
+//
+// It assumes the finalization pass has already rewritten all element slots it
+// can reach; the returned slice header aliases the node's storage.
+func fin(obj any) any {
+	switch o := obj.(type) {
+	case *listObj:
+		return o.s
+	case *tupleObj:
+		return Tuple(o.s)
+	case *dictObj:
+		return o.m
+	case *pydictObj:
+		return o.d
+	case *callObj:
+		return o.c
+	case *refObj:
+		return o.r
+	}
+	return obj
+}
+
+// isNode reports whether obj is an internal container node.
+func isNode(obj any) bool {
+	switch obj.(type) {
+	case *listObj, *tupleObj, *dictObj, *pydictObj, *callObj, *refObj:
+		return true
+	}
+	return false
+}
+
+// userConverter translates the internal decoding graph into user-visible
+// values.
+//
+// Containers are kept as internal nodes (listObj/tupleObj/dictObj/...) while
+// decoding, so a shared container is represented by a single node wherever it
+// is referenced. At the end each node is rewritten in place - its element
+// slots are replaced with the user-visible values of the nodes they refer to -
+// and its own storage is returned as the user-visible []any/Tuple. Shared and
+// cyclic references therefore map to the same Go backing array. The pass is
+// iterative, so deep structures cannot overflow the stack.
+type userConverter struct {
+	done map[any]bool
+}
+
+func newUserConverter() *userConverter {
+	return &userConverter{done: make(map[any]bool)}
+}
+
+// convert finalizes the graph reachable from root and returns the root's
+// user-visible value.
+func (c *userConverter) convert(root any) any {
+	if !isNode(root) {
+		return root
+	}
+
+	work := make([]any, 0, 16)
+	enqueue := func(v any) {
+		if isNode(v) {
+			if !c.done[v] {
+				c.done[v] = true
+				work = append(work, v)
+			}
+		}
+	}
+	enqueue(root)
+
+	for len(work) > 0 {
+		node := work[len(work)-1]
+		work = work[:len(work)-1]
+		switch n := node.(type) {
+		case *listObj:
+			for i, v := range n.s {
+				n.s[i] = fin(v)
+				enqueue(v)
+			}
+		case *tupleObj:
+			for i, v := range n.s {
+				n.s[i] = fin(v)
+				enqueue(v)
+			}
+		case *dictObj:
+			for k, v := range n.m {
+				n.m[k] = fin(v)
+				enqueue(v)
+			}
+		case *pydictObj:
+			// collect first: mutating while iterating a Dict is not safe
+			type kv struct{ k, v any }
+			pairs := make([]kv, 0, n.d.Len())
+			n.d.Iter()(func(k, v any) bool {
+				pairs = append(pairs, kv{k, v})
+				return true
+			})
+			for _, p := range pairs {
+				n.d.Set(p.k, fin(p.v))
+				enqueue(p.v)
+			}
+		case *callObj:
+			for i, v := range n.c.Args {
+				n.c.Args[i] = fin(v)
+				enqueue(v)
+			}
+		case *refObj:
+			n.r.Pid = fin(n.r.Pid)
+			enqueue(n.r.Pid)
+		}
+	}
+
+	return fin(root)
+}
+
+// userObj returns the user-visible representation of obj as used for the
+// final decoded value.
+func (d *Decoder) userObj(obj any) any {
+	if isNode(obj) {
+		return d.uc.convert(obj)
+	}
+	return obj
+}
+
+// keyObj returns obj as a hashable user-visible value suitable for use as a
+// dictionary key.
+//
+// Python only allows immutable hashable objects as keys: tuples of hashable
+// values are hashable, while lists and dicts are not. Tuple nodes used as keys
+// are therefore converted here without mutating the node itself - the same
+// tuple may also be referenced as a regular value. Reaching a mutable
+// container makes the key unhashable, which is reported as an error.
+func (d *Decoder) keyObj(obj any) (any, error) {
+	switch o := obj.(type) {
+	case *tupleObj:
+		return d.tupleKey(o)
+	case *listObj, *dictObj, *pydictObj, *callObj, *refObj:
+		return nil, fmt.Errorf("pickle: unhashable key type %T", obj)
+	}
+	return obj, nil
+}
+
+// tupleKey builds a hashable Tuple out of a tuple node used as a dictionary
+// key, converting nested tuple nodes recursively in a non-destructive way.
+func (d *Decoder) tupleKey(t *tupleObj) (Tuple, error) {
+	// memo maps a tuple node to the Tuple built for it, so that shared
+	// subtuples stay shared (and cycles cannot recurse forever).
+	memo := map[*tupleObj]Tuple{}
+	work := []*tupleObj{t}
+	for _, n := range work {
+		if _, ok := memo[n]; !ok {
+			memo[n] = make(Tuple, len(n.s))
+		}
+	}
+
+	for len(work) > 0 {
+		n := work[len(work)-1]
+		work = work[:len(work)-1]
+		out := memo[n]
+		for i, v := range n.s {
+			switch v := v.(type) {
+			case *tupleObj:
+				child, ok := memo[v]
+				if !ok {
+					child = make(Tuple, len(v.s))
+					memo[v] = child
+					work = append(work, v)
+				}
+				out[i] = child
+			case *listObj, *dictObj, *pydictObj:
+				return nil, fmt.Errorf("pickle: unhashable key type")
+			default:
+				out[i] = v
+			}
+		}
+	}
+	return memo[t], nil
+}
+
+

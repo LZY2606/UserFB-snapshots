@@ -116,6 +116,17 @@ func (d Dict) Len() int {
 	return d.m.Len()
 }
 
+// pointer returns an identifier of the dictionary's underlying storage.
+//
+// It is used by the encoder to detect a Dict that is encoded more than once
+// (a shared or cyclic reference). The zero Dict has a nil pointer.
+func (d Dict) pointer() uintptr {
+	if d.m == nil {
+		return 0
+	}
+	return reflect.ValueOf(d.m).Pointer()
+}
+
 // Iter returns iterator over all elements in the dictionary.
 //
 // The order to visit entries is arbitrary.
