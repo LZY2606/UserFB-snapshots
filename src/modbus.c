@@ -40,6 +40,7 @@ const unsigned int libmodbus_version_micro = LIBMODBUS_VERSION_MICRO;
 
 /* 3 steps are used to parse the query */
 typedef enum {
+    _STEP_MBAP,
     _STEP_FUNCTION,
     _STEP_META,
     _STEP_DATA
@@ -315,6 +316,79 @@ static uint8_t compute_meta_length_after_function(int function, msg_type_t msg_t
     return length;
 }
 
+/* Checks that the sizes declared by a request are mutually consistent: the
+   byte count must match the number of registers/coils, and the received ADU
+   length must match the size derived from the byte count. A request that
+   fails this check must be rejected with an ILLEGAL DATA VALUE exception
+   before any mapping table is modified.
+
+   Only the TCP backend uses this check, the RTU framing already bounds the
+   request by the byte count field and its behavior must stay unchanged. */
+static int request_size_is_consistent(modbus_t *ctx,
+                                      const uint8_t *req,
+                                      int req_length,
+                                      int function,
+                                      unsigned int offset)
+{
+    const int checksum_length = (int) ctx->backend->checksum_length;
+    int expected = -1;
+    int qty;
+    int byte_count;
+    int write_qty;
+    const int min_length = (int) offset + 1;
+
+    switch (function) {
+    case MODBUS_FC_READ_COILS:
+    case MODBUS_FC_READ_DISCRETE_INPUTS:
+    case MODBUS_FC_READ_HOLDING_REGISTERS:
+    case MODBUS_FC_READ_INPUT_REGISTERS:
+    case MODBUS_FC_WRITE_SINGLE_COIL:
+    case MODBUS_FC_WRITE_SINGLE_REGISTER:
+        /* Function code + address (2) + quantity/value (2) */
+        expected = min_length + 4 + checksum_length;
+        break;
+    case MODBUS_FC_WRITE_MULTIPLE_COILS:
+    case MODBUS_FC_WRITE_MULTIPLE_REGISTERS:
+        /* Function code + address (2) + quantity (2) + byte count (1) */
+        if (req_length < min_length + 5 + checksum_length)
+            return 0;
+        qty = (req[offset + 3] << 8) + req[offset + 4];
+        byte_count = req[offset + 5];
+        if (function == MODBUS_FC_WRITE_MULTIPLE_REGISTERS) {
+            if (byte_count != qty * 2)
+                return 0;
+        } else if (byte_count != (qty + 7) / 8) {
+            return 0;
+        }
+        expected = min_length + 5 + byte_count + checksum_length;
+        break;
+    case MODBUS_FC_WRITE_AND_READ_REGISTERS:
+        /* Function code + read address/qty (4) + write address/qty (4) +
+           byte count (1) */
+        if (req_length < min_length + 9 + checksum_length)
+            return 0;
+        write_qty = (req[offset + 7] << 8) + req[offset + 8];
+        byte_count = req[offset + 9];
+        if (byte_count != write_qty * 2)
+            return 0;
+        expected = min_length + 9 + byte_count + checksum_length;
+        break;
+    case MODBUS_FC_MASK_WRITE_REGISTER:
+        /* Function code + address (2) + AND mask (2) + OR mask (2) */
+        expected = min_length + 6 + checksum_length;
+        break;
+    case MODBUS_FC_REPORT_SLAVE_ID:
+        /* No size is described by this request */
+        return 1;
+    default:
+        /* Unsupported function, the ILLEGAL FUNCTION reply does not depend
+           on the request size */
+        return 1;
+    }
+
+    return req_length == expected;
+}
+
 /* Computes the length to read after the meta information (address, count, etc) */
 static int
 compute_data_length_after_meta(modbus_t *ctx, uint8_t *msg, msg_type_t msg_type)
@@ -403,9 +477,17 @@ int _modbus_receive_msg(modbus_t *ctx, uint8_t *msg, msg_type_t msg_type)
 
     /* We need to analyse the message step by step.  At the first step, we want
      * to reach the function code because all packets contain this
-     * information. */
-    step = _STEP_FUNCTION;
-    length_to_read = ctx->backend->header_length + 1;
+     * information. On TCP, an indication is framed by its MBAP header: the
+     * length field delimits the ADU, so the stream stays in sync even when a
+     * request carries an inconsistent byte count. */
+    if (msg_type == MSG_INDICATION &&
+        ctx->backend->backend_type == _MODBUS_BACKEND_TYPE_TCP) {
+        step = _STEP_MBAP;
+        length_to_read = ctx->backend->header_length;
+    } else {
+        step = _STEP_FUNCTION;
+        length_to_read = ctx->backend->header_length + 1;
+    }
 
     if (msg_type == MSG_INDICATION) {
         /* Wait for a message, we don't know when the message will be received */
@@ -505,6 +587,26 @@ int _modbus_receive_msg(modbus_t *ctx, uint8_t *msg, msg_type_t msg_type)
 
         if (length_to_read == 0) {
             switch (step) {
+            case _STEP_MBAP: {
+                /* MBAP header: transaction ID (2), protocol ID (2), length
+                   (2) and unit ID (1). The length field counts the bytes
+                   following it, unit ID included. It delimits the whole ADU,
+                   so the rest of the request is read as a raw block and a
+                   malformed PDU can never consume bytes from the next
+                   pipelined request. */
+                unsigned int mbap_length = (msg[4] << 8) | msg[5];
+
+                if (mbap_length < 2 ||
+                    mbap_length > (ctx->backend->max_adu_length - 6)) {
+                    /* Not a possible Modbus TCP ADU */
+                    errno = EMBBADDATA;
+                    _error_print(ctx, "invalid MBAP length");
+                    return -1;
+                }
+
+                length_to_read = mbap_length - 1;
+                step = _STEP_DATA;
+            } break;
             case _STEP_FUNCTION:
                 /* Function code position */
                 length_to_read = compute_meta_length_after_function(
@@ -779,8 +881,10 @@ static int response_exception(modbus_t *ctx,
         va_end(ap);
     }
 
-    /* Flush if required */
-    if (to_flush) {
+    /* Flush if required. A TCP request is delimited by its MBAP length so
+       the stream is never desynchronized by a bad request: flushing would
+       only discard pipelined requests still waiting for their reply. */
+    if (to_flush && ctx->backend->backend_type != _MODBUS_BACKEND_TYPE_TCP) {
         _sleep_response_timeout(ctx);
         modbus_flush(ctx);
     }
@@ -844,6 +948,25 @@ int modbus_reply(modbus_t *ctx,
     sft.slave = slave;
     sft.function = function;
     sft.t_id = ctx->backend->get_response_tid(req);
+
+    /* On TCP, a request whose declared sizes do not agree (byte count vs
+       number of registers/coils, or the resulting ADU length vs the length
+       field of the MBAP header) is rejected before any mapping table is
+       modified. The request is delimited by its MBAP length, so this only
+       affects the faulty request and never the ones pipelined behind it. */
+    if (ctx->backend->backend_type == _MODBUS_BACKEND_TYPE_TCP &&
+        !request_size_is_consistent(ctx, req, req_length, function, offset)) {
+        rsp_length = response_exception(ctx,
+                                        &sft,
+                                        MODBUS_EXCEPTION_ILLEGAL_DATA_VALUE,
+                                        rsp,
+                                        FALSE,
+                                        "Inconsistent request size (length %d) for "
+                                        "function 0x%0X in modbus_reply\n",
+                                        req_length,
+                                        function);
+        return send_msg(ctx, rsp, rsp_length);
+    }
 
     /* Ensure the request is long enough to contain the meta fields (address,
        quantity, byte count...) and the declared data read by the handlers
