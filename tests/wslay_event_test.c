@@ -839,3 +839,334 @@ void test_wslay_event_write_ctrl_msg_first(void) {
   CU_ASSERT(0 == memcmp(ans, buf, sizeof(ans)));
   wslay_event_context_free(ctx);
 }
+
+/*
+ * Streaming test helpers.  Unlike the scripted_data_feed above, the
+ * feed below is not limited to 8 KB and can hand the stream over in
+ * arbitrary pieces, returning WSLAY_ERR_WOULDBLOCK when no piece is
+ * currently available (as an edge-triggered event loop would see it).
+ */
+struct stream_feed {
+  uint8_t *data;
+  size_t length;
+  size_t pos;   /* bytes already handed to the library */
+  size_t ready; /* bytes readable so far */
+  size_t piece; /* maximum bytes per callback invocation */
+  size_t reads;
+};
+
+struct stream_capture;
+
+struct stream_ud {
+  struct stream_feed *df;
+  struct stream_capture *acc;
+};
+
+static ssize_t stream_recv_callback(wslay_event_context_ptr ctx, uint8_t *data,
+                                    size_t len, int flags, void *user_data) {
+  struct stream_feed *sf = ((struct stream_ud *)user_data)->df;
+  size_t n;
+  (void)flags;
+  ++sf->reads;
+  if (sf->pos >= sf->ready) {
+    wslay_event_set_error(ctx, WSLAY_ERR_WOULDBLOCK);
+    return -1;
+  }
+  n = sf->ready - sf->pos;
+  if (n > sf->piece) {
+    n = sf->piece;
+  }
+  if (n > len) {
+    n = len;
+  }
+  memcpy(data, sf->data + sf->pos, n);
+  sf->pos += n;
+  return (ssize_t)n;
+}
+
+struct stream_msg {
+  uint8_t opcode;
+  uint8_t *data;
+  size_t length;
+};
+
+struct stream_capture {
+  struct stream_msg msg[64];
+  size_t count;
+};
+
+static void stream_on_msg_callback(wslay_event_context_ptr ctx,
+                                   const struct wslay_event_on_msg_recv_arg *arg,
+                                   void *user_data) {
+  struct stream_capture *cap = ((struct stream_ud *)user_data)->acc;
+  (void)ctx;
+  CU_ASSERT(cap->count < 64);
+  cap->msg[cap->count].opcode = arg->opcode;
+  cap->msg[cap->count].length = arg->msg_length;
+  if (arg->msg_length) {
+    cap->msg[cap->count].data = malloc(arg->msg_length);
+    memcpy(cap->msg[cap->count].data, arg->msg, arg->msg_length);
+  } else {
+    cap->msg[cap->count].data = NULL;
+  }
+  ++cap->count;
+}
+
+static size_t stream_put_frame(uint8_t *out, int fin, int opcode,
+                               const uint8_t *payload, size_t length,
+                               const uint8_t mask[4]) {
+  uint8_t *p = out;
+  size_t i;
+  *p++ = (uint8_t)((fin ? 0x80 : 0x00) | opcode);
+  if (length < 126) {
+    *p++ = (uint8_t)(0x80 | length);
+  } else if (length < (1u << 16)) {
+    *p++ = 0x80 | 126;
+    *p++ = (uint8_t)(length >> 8);
+    *p++ = (uint8_t)(length & 0xff);
+  } else {
+    *p++ = 0x80 | 127;
+    for (i = 0; i < 8; ++i) {
+      *p++ = (uint8_t)((uint64_t)length >> (56 - 8 * i));
+    }
+  }
+  memcpy(p, mask, 4);
+  p += 4;
+  for (i = 0; i < length; ++i) {
+    p[i] = payload[i] ^ mask[i % 4];
+  }
+  return (size_t)(p - out) + length;
+}
+
+static void stream_capture_free(struct stream_capture *cap) {
+  size_t i;
+  for (i = 0; i < cap->count; ++i) {
+    free(cap->msg[i].data);
+  }
+  cap->count = 0;
+}
+
+/*
+ * Runs one receive scenario.  The library is fed the stream in pieces
+ * of at most `piece' bytes, one piece per readable burst, until the
+ * whole input has been consumed.  Returns the capture in *cap.
+ */
+static void stream_run(const uint8_t *stream, size_t stream_length,
+                       size_t piece, int server,
+                       struct stream_capture *cap) {
+  wslay_event_context_ptr ctx;
+  struct wslay_event_callbacks callbacks;
+  struct stream_ud ud;
+  struct stream_feed sf;
+  size_t off = 0;
+
+  memset(cap, 0, sizeof(*cap));
+  memset(&sf, 0, sizeof(sf));
+  sf.data = (uint8_t *)stream;
+  sf.length = stream_length;
+  sf.piece = piece;
+  memset(&callbacks, 0, sizeof(callbacks));
+  callbacks.recv_callback = stream_recv_callback;
+  callbacks.on_msg_recv_callback = stream_on_msg_callback;
+  ud.df = &sf;
+  ud.acc = cap;
+  if (server) {
+    wslay_event_context_server_init(&ctx, &callbacks, &ud);
+  } else {
+    wslay_event_context_client_init(&ctx, &callbacks, &ud);
+  }
+  while (off < stream_length && wslay_event_want_read(ctx)) {
+    size_t n = stream_length - off < piece ? stream_length - off : piece;
+    off += n;
+    sf.ready = off;
+    if (wslay_event_recv(ctx) != 0) {
+      CU_FAIL("wslay_event_recv returned an error");
+      break;
+    }
+  }
+  wslay_event_context_free(ctx);
+}
+
+/*
+ * Like stream_run, but the whole input is readable from the first
+ * wakeup and recv_callback hands it over `piece' bytes at a time.  A
+ * single wslay_event_recv() call must drain all of it, because an
+ * edge-triggered event loop gets no further notification for data that
+ * is already sitting in the socket buffer.
+ */
+static void stream_run_single_wakeup(const uint8_t *stream,
+                                     size_t stream_length, size_t piece,
+                                     int server, struct stream_capture *cap) {
+  wslay_event_context_ptr ctx;
+  struct wslay_event_callbacks callbacks;
+  struct stream_ud ud;
+  struct stream_feed sf;
+
+  memset(cap, 0, sizeof(*cap));
+  memset(&sf, 0, sizeof(sf));
+  sf.data = (uint8_t *)stream;
+  sf.length = stream_length;
+  sf.ready = stream_length;
+  sf.piece = piece;
+  memset(&callbacks, 0, sizeof(callbacks));
+  callbacks.recv_callback = stream_recv_callback;
+  callbacks.on_msg_recv_callback = stream_on_msg_callback;
+  ud.df = &sf;
+  ud.acc = cap;
+  if (server) {
+    wslay_event_context_server_init(&ctx, &callbacks, &ud);
+  } else {
+    wslay_event_context_client_init(&ctx, &callbacks, &ud);
+  }
+  if (wslay_event_recv(ctx) != 0) {
+    CU_FAIL("wslay_event_recv returned an error");
+  }
+  CU_ASSERT(stream_length == sf.pos);
+  wslay_event_context_free(ctx);
+}
+
+/*
+ * A long masked message must be decoded byte-exactly regardless of how
+ * the transport splits it.  This exercises the vectorised unmasking
+ * path, which used to rotate the mask key in the wrong direction and
+ * corrupt every 8-byte word after the first chunk.
+ */
+void test_wslay_event_recv_masked_large_message(void) {
+  const size_t payload_length = 40000;
+  const uint8_t mask[4] = {0x37, 0xfa, 0x21, 0x3d};
+  uint8_t *payload = malloc(payload_length);
+  uint8_t *stream = malloc(payload_length + 14);
+  size_t stream_length, i;
+  size_t pieces[] = {1, 2, 3, 7, 15, 16, 17, 993, 4096, 30000};
+  size_t p;
+
+  for (i = 0; i < payload_length; ++i) {
+    payload[i] = (uint8_t)(i * 31 + 7);
+  }
+  stream_length = stream_put_frame(stream, 1, WSLAY_BINARY_FRAME, payload,
+                                   payload_length, mask);
+  for (p = 0; p < sizeof(pieces) / sizeof(pieces[0]); ++p) {
+    struct stream_capture cap;
+    stream_run(stream, stream_length, pieces[p], 1, &cap);
+    CU_ASSERT(1 == cap.count);
+    if (1 == cap.count) {
+      CU_ASSERT(WSLAY_BINARY_FRAME == cap.msg[0].opcode);
+      CU_ASSERT(payload_length == cap.msg[0].length);
+      CU_ASSERT(0 == memcmp(payload, cap.msg[0].data, payload_length));
+    }
+    stream_capture_free(&cap);
+  }
+  free(stream);
+  free(payload);
+}
+
+/*
+ * Control frames (ping, close) may be interleaved between the
+ * fragments of a data message.  The application must observe the data
+ * message exactly once, in order, followed by the control messages in
+ * the order they were sent, and the close frame must be delivered.
+ */
+void test_wslay_event_recv_interleaved_ctrl_and_close(void) {
+  const uint8_t mask[4] = {0x01, 0x02, 0x03, 0x04};
+  const char *part1 = "Hello, ";
+  const char *part2 = "fragmented ";
+  const char *part3 = "world";
+  const uint8_t close_payload[] = {0x03, 0xe8}; /* 1000 */
+  uint8_t *stream = malloc(4096);
+  size_t stream_length = 0;
+  size_t i;
+
+  stream_length += stream_put_frame(stream + stream_length, 0,
+                                    WSLAY_TEXT_FRAME, (const uint8_t *)part1,
+                                    strlen(part1), mask);
+  stream_length += stream_put_frame(stream + stream_length, 1, WSLAY_PING,
+                                    (const uint8_t *)"ping!", 5, mask);
+  stream_length += stream_put_frame(stream + stream_length, 0,
+                                    WSLAY_CONTINUATION_FRAME,
+                                    (const uint8_t *)part2, strlen(part2),
+                                    mask);
+  stream_length += stream_put_frame(stream + stream_length, 1, WSLAY_PONG,
+                                    (const uint8_t *)"pong", 4, mask);
+  stream_length += stream_put_frame(stream + stream_length, 1,
+                                    WSLAY_CONTINUATION_FRAME,
+                                    (const uint8_t *)part3, strlen(part3),
+                                    mask);
+  stream_length += stream_put_frame(stream + stream_length, 1,
+                                    WSLAY_CONNECTION_CLOSE, close_payload,
+                                    sizeof(close_payload), mask);
+
+  for (i = 1; i <= 17; i += 4) {
+    struct stream_capture cap;
+    stream_run(stream, stream_length, i, 1, &cap);
+    CU_ASSERT(4 == cap.count);
+    if (4 == cap.count) {
+      /*
+       * Control frames that are interleaved between fragments are
+       * delivered as soon as they complete, so they precede the data
+       * message, which is only delivered once its final fragment has
+       * arrived.  The data message must still be assembled intact.
+       */
+      CU_ASSERT(WSLAY_PING == cap.msg[0].opcode);
+      CU_ASSERT(5 == cap.msg[0].length);
+      CU_ASSERT(0 == memcmp(cap.msg[0].data, "ping!", 5));
+      CU_ASSERT(WSLAY_PONG == cap.msg[1].opcode);
+      CU_ASSERT(4 == cap.msg[1].length);
+      CU_ASSERT(0 == memcmp(cap.msg[1].data, "pong", 4));
+      CU_ASSERT(WSLAY_TEXT_FRAME == cap.msg[2].opcode);
+      CU_ASSERT(strlen(part1) + strlen(part2) + strlen(part3) ==
+                cap.msg[2].length);
+      CU_ASSERT(0 == memcmp(cap.msg[2].data, "Hello, fragmented world",
+                            cap.msg[2].length));
+      CU_ASSERT(WSLAY_CONNECTION_CLOSE == cap.msg[3].opcode);
+      CU_ASSERT(2 == cap.msg[3].length);
+    }
+    stream_capture_free(&cap);
+  }
+  free(stream);
+}
+
+/*
+ * Imitates an edge-triggered event loop: data becomes readable in
+ * bursts and the library is expected to drain everything that is
+ * available.  Previously a header split across the end of a burst
+ * stalled the whole connection until the peer sent more data.
+ */
+void test_wslay_event_recv_edge_triggered(void) {
+  const uint8_t mask[4] = {0x11, 0x22, 0x33, 0x44};
+  uint8_t payload[600];
+  uint8_t *stream = malloc(4096);
+  size_t stream_length = 0;
+  size_t i;
+  size_t bursts[] = {1, 2, 3, 5, 13, 64, 600};
+  size_t b;
+
+  for (i = 0; i < sizeof(payload); ++i) {
+    payload[i] = (uint8_t)i;
+  }
+  stream_length += stream_put_frame(stream + stream_length, 1,
+                                    WSLAY_BINARY_FRAME, payload,
+                                    sizeof(payload), mask);
+  for (b = 0; b < sizeof(bursts) / sizeof(bursts[0]); ++b) {
+    struct stream_capture cap;
+    stream_run(stream, stream_length, bursts[b], 1, &cap);
+    CU_ASSERT(1 == cap.count);
+    if (1 == cap.count) {
+      CU_ASSERT(sizeof(payload) == cap.msg[0].length);
+      CU_ASSERT(0 == memcmp(payload, cap.msg[0].data, sizeof(payload)));
+    }
+    stream_capture_free(&cap);
+  }
+
+  /* Everything readable at once, but the callback yields it gradually. */
+  for (i = 1; i <= 700; i += 99) {
+    struct stream_capture cap;
+    stream_run_single_wakeup(stream, stream_length, i, 1, &cap);
+    CU_ASSERT(1 == cap.count);
+    if (1 == cap.count) {
+      CU_ASSERT(sizeof(payload) == cap.msg[0].length);
+      CU_ASSERT(0 == memcmp(payload, cap.msg[0].data, sizeof(payload)));
+    }
+    stream_capture_free(&cap);
+  }
+  free(stream);
+}

@@ -143,6 +143,12 @@ int main(void) {
                    test_wslay_event_write_msg_with_rsv1) ||
       !CU_add_test(pSuite, "wslay_event_write_ctrl_msg_first",
                    test_wslay_event_write_ctrl_msg_first) ||
+      !CU_add_test(pSuite, "wslay_event_recv_masked_large_message",
+                   test_wslay_event_recv_masked_large_message) ||
+      !CU_add_test(pSuite, "wslay_event_recv_interleaved_ctrl_and_close",
+                   test_wslay_event_recv_interleaved_ctrl_and_close) ||
+      !CU_add_test(pSuite, "wslay_event_recv_edge_triggered",
+                   test_wslay_event_recv_edge_triggered) ||
       !CU_add_test(pSuite, "wslay_queue", test_wslay_queue)) {
     CU_cleanup_registry();
     return CU_get_error();

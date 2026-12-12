@@ -49,5 +49,8 @@ void test_wslay_event_write_fragmented_msg_with_ctrl(void);
 void test_wslay_event_write_fragmented_msg_with_rsv1(void);
 void test_wslay_event_write_msg_with_rsv1(void);
 void test_wslay_event_write_ctrl_msg_first(void);
+void test_wslay_event_recv_masked_large_message(void);
+void test_wslay_event_recv_interleaved_ctrl_and_close(void);
+void test_wslay_event_recv_edge_triggered(void);
 
 #endif /* WSLAY_EVENT_TEST_H */

@@ -121,28 +121,35 @@ static int wslay_event_frame_genmask_callback(uint8_t *buf, size_t len,
   return e->ctx->callbacks.genmask_callback(e->ctx, buf, len, e->user_data);
 }
 
-static int wslay_event_byte_chunk_init(struct wslay_event_byte_chunk **chunk,
-                                       size_t len) {
-  *chunk = malloc(sizeof(struct wslay_event_byte_chunk) + len);
-  if (*chunk == NULL) {
+static int wslay_event_imsg_ensure_capacity(struct wslay_event_imsg *m,
+                                            size_t needed) {
+  size_t cap;
+  uint8_t *data;
+  if (needed <= m->msg_capacity) {
+    return 0;
+  }
+  cap = m->msg_capacity ? m->msg_capacity : 256;
+  while (cap < needed) {
+    if (cap > SIZE_MAX / 2) {
+      cap = needed;
+      break;
+    }
+    cap *= 2;
+  }
+  data = realloc(m->msg_data, cap);
+  if (data == NULL) {
     return WSLAY_ERR_NOMEM;
   }
-  memset(*chunk, 0, sizeof(struct wslay_event_byte_chunk));
-  if (len) {
-    (*chunk)->data = (uint8_t *)(*chunk) + sizeof(**chunk);
-    (*chunk)->data_length = len;
-  }
+  m->msg_data = data;
+  m->msg_capacity = cap;
   return 0;
 }
 
-static void wslay_event_byte_chunk_free(struct wslay_event_byte_chunk *c) {
-  free(c);
-}
-
-static void wslay_event_byte_chunk_copy(struct wslay_event_byte_chunk *c,
-                                        size_t off, const uint8_t *data,
-                                        size_t data_length) {
-  memcpy(c->data + off, data, data_length);
+static void wslay_event_imsg_free_buffer(struct wslay_event_imsg *m) {
+  free(m->msg_data);
+  m->msg_data = NULL;
+  m->msg_capacity = 0;
+  m->msg_length = 0;
 }
 
 static void wslay_event_imsg_set(struct wslay_event_imsg *m, uint8_t fin,
@@ -150,38 +157,12 @@ static void wslay_event_imsg_set(struct wslay_event_imsg *m, uint8_t fin,
   m->fin = fin;
   m->rsv = rsv;
   m->opcode = opcode;
-  m->msg_length = 0;
-}
-
-static void wslay_event_imsg_chunks_free(struct wslay_event_imsg *m) {
-  while (!wslay_queue_empty(&m->chunks)) {
-    struct wslay_event_byte_chunk *chunk = wslay_struct_of(
-        wslay_queue_top(&m->chunks), struct wslay_event_byte_chunk, qe);
-    wslay_queue_pop(&m->chunks);
-    wslay_event_byte_chunk_free(chunk);
-  }
 }
 
 static void wslay_event_imsg_reset(struct wslay_event_imsg *m) {
   m->opcode = 0xffu;
   m->utf8state = UTF8_ACCEPT;
-  wslay_event_imsg_chunks_free(m);
-}
-
-static int wslay_event_imsg_append_chunk(struct wslay_event_imsg *m,
-                                         size_t len) {
-  if (len == 0) {
-    return 0;
-  } else {
-    int r;
-    struct wslay_event_byte_chunk *chunk;
-    if ((r = wslay_event_byte_chunk_init(&chunk, len)) != 0) {
-      return r;
-    }
-    wslay_queue_push(&m->chunks, &chunk->qe);
-    m->msg_length += len;
-    return 0;
-  }
+  wslay_event_imsg_free_buffer(m);
 }
 
 static int wslay_event_omsg_non_fragmented_init(struct wslay_event_omsg **m,
@@ -222,30 +203,6 @@ static int wslay_event_omsg_fragmented_init(
 }
 
 static void wslay_event_omsg_free(struct wslay_event_omsg *m) { free(m); }
-
-static uint8_t *wslay_event_flatten_queue(struct wslay_queue *queue,
-                                          size_t len) {
-  if (len == 0) {
-    return NULL;
-  } else {
-    size_t off = 0;
-    uint8_t *buf = malloc(len);
-    if (!buf) {
-      return NULL;
-    }
-    while (!wslay_queue_empty(queue)) {
-      struct wslay_event_byte_chunk *chunk = wslay_struct_of(
-          wslay_queue_top(queue), struct wslay_event_byte_chunk, qe);
-      wslay_queue_pop(queue);
-      memcpy(buf + off, chunk->data, chunk->data_length);
-      off += chunk->data_length;
-      wslay_event_byte_chunk_free(chunk);
-      assert(off <= len);
-    }
-    assert(len == off);
-    return buf;
-  }
-}
 
 static int wslay_event_is_msg_queueable(wslay_event_context_ptr ctx) {
   return ctx->write_enabled && (ctx->close_status & WSLAY_CLOSE_QUEUED) == 0;
@@ -393,7 +350,6 @@ wslay_event_context_init(wslay_event_context_ptr *ctx,
   (*ctx)->queued_msg_count = 0;
   (*ctx)->queued_msg_length = 0;
   for (i = 0; i < 2; ++i) {
-    wslay_queue_init(&(*ctx)->imsgs[i].chunks);
     wslay_event_imsg_reset(&(*ctx)->imsgs[i]);
   }
   (*ctx)->imsg = &(*ctx)->imsgs[0];
@@ -432,8 +388,7 @@ void wslay_event_context_free(wslay_event_context_ptr ctx) {
     return;
   }
   for (i = 0; i < 2; ++i) {
-    wslay_event_imsg_chunks_free(&ctx->imsgs[i]);
-    wslay_queue_deinit(&ctx->imsgs[i].chunks);
+    wslay_event_imsg_reset(&ctx->imsgs[i]);
   }
 
   while (!wslay_queue_empty(&ctx->send_queue)) {
@@ -500,8 +455,37 @@ int wslay_event_recv(wslay_event_context_ptr ctx) {
   struct wslay_frame_iocb iocb;
   ssize_t r;
   while (ctx->read_enabled) {
-    memset(&iocb, 0, sizeof(iocb));
-    r = wslay_frame_recv(ctx->frame_ctx, &iocb);
+    /*
+     * Tell the frame layer where to put the payload of the frame in
+     * progress, if we are assembling a message.  The destination is
+     * recomputed every iteration so that it always refers to the
+     * current message buffer and offset; a frame that was completed in
+     * the previous iteration leaves no destination set.
+     */
+    if (ctx->ipayloadoff < ctx->ipayloadlen && ctx->imsg->msg_data) {
+      wslay_frame_set_recv_payload_dst(
+          ctx->frame_ctx, ctx->imsg->msg_data + ctx->imsg->msg_length,
+          ctx->imsg->msg_capacity - ctx->imsg->msg_length);
+    } else {
+      wslay_frame_set_recv_payload_dst(ctx->frame_ctx, NULL, 0);
+    }
+    /*
+     * recv_callback may hand over less data than is already available
+     * (it returns whatever one read produced).  With an edge-triggered
+     * event loop nothing would wake us again for the rest, so a
+     * WSLAY_ERR_WANT_READ that arrived after some input was consumed is
+     * retried instead of ending the loop.  A callback that has nothing
+     * left reports WOULDBLOCK and that terminates the loop.
+     */
+    {
+      size_t before = ctx->frame_ctx->irecvbytes;
+      memset(&iocb, 0, sizeof(iocb));
+      r = wslay_frame_recv(ctx->frame_ctx, &iocb);
+      if (r == WSLAY_ERR_WANT_READ && ctx->frame_ctx->irecvbytes != before) {
+        /* The callback delivered data; more may already be available. */
+        continue;
+      }
+    }
     if (r >= 0) {
       int new_frame = 0;
       /* RSV1 is not allowed on control and continuation frames */
@@ -547,8 +531,9 @@ int wslay_event_recv(wslay_event_context_ptr ctx) {
         new_frame = 1;
       }
       if (new_frame) {
-        if (ctx->imsg->msg_length + iocb.payload_length >
-            ctx->max_recv_msg_length) {
+        if ((uint64_t)ctx->imsg->msg_length > ctx->max_recv_msg_length ||
+            iocb.payload_length >
+                ctx->max_recv_msg_length - (uint64_t)ctx->imsg->msg_length) {
           if ((r = wslay_event_queue_close_wrapper(
                    ctx, WSLAY_CODE_MESSAGE_TOO_BIG, NULL, 0)) != 0) {
             return (int)r;
@@ -559,10 +544,25 @@ int wslay_event_recv(wslay_event_context_ptr ctx) {
         wslay_event_call_on_frame_recv_start_callback(ctx, &iocb);
         if (!wslay_event_config_get_no_buffering(ctx) ||
             wslay_is_ctrl_frame(iocb.opcode)) {
-          if ((r = wslay_event_imsg_append_chunk(ctx->imsg,
-                                                 iocb.payload_length)) != 0) {
+          size_t needed;
+          if (iocb.payload_length > SIZE_MAX - ctx->imsg->msg_length) {
+            ctx->read_enabled = 0;
+            return WSLAY_ERR_NOMEM;
+          }
+          needed = ctx->imsg->msg_length + (size_t)iocb.payload_length;
+          if ((r = wslay_event_imsg_ensure_capacity(ctx->imsg, needed)) != 0) {
             ctx->read_enabled = 0;
             return (int)r;
+          }
+          /*
+           * Point the frame layer at the tail of the message buffer so
+           * that the payload of this frame is received straight into
+           * it, with no intermediate copy.
+           */
+          if (iocb.payload_length > 0) {
+            wslay_frame_set_recv_payload_dst(
+                ctx->frame_ctx, ctx->imsg->msg_data + ctx->imsg->msg_length,
+                ctx->imsg->msg_capacity - ctx->imsg->msg_length);
           }
         }
       }
@@ -595,16 +595,32 @@ int wslay_event_recv(wslay_event_context_ptr ctx) {
       wslay_event_call_on_frame_recv_chunk_callback(ctx, &iocb);
       if (iocb.data_length > 0) {
         if (!wslay_event_config_get_no_buffering(ctx) ||
-            wslay_is_ctrl_frame(iocb.opcode)) {
-          struct wslay_event_byte_chunk *chunk;
-          chunk = wslay_struct_of(wslay_queue_tail(&ctx->imsg->chunks),
-                                  struct wslay_event_byte_chunk, qe);
-          wslay_event_byte_chunk_copy(chunk, ctx->ipayloadoff, iocb.data,
-                                      iocb.data_length);
+            wslay_is_ctrl_frame(ctx->imsg->opcode)) {
+          uint8_t *dst = ctx->imsg->msg_data + ctx->imsg->msg_length +
+                         (size_t)ctx->ipayloadoff;
+          if (iocb.data != dst) {
+            /*
+             * Chunks after the first one are received straight into
+             * msg_data; only the first chunk still comes from the
+             * frame layer's internal buffer and has to be copied.
+             */
+            memcpy(dst, iocb.data, iocb.data_length);
+          }
         }
         ctx->ipayloadoff += iocb.data_length;
       }
       if (ctx->ipayloadoff == ctx->ipayloadlen) {
+        /*
+         * The payload of this frame has been stored either directly in
+         * msg_data (buffered) or observed in passing (no buffering).
+         * Only retained payload counts towards the message length; with
+         * no buffering the documented behaviour is to limit each frame
+         * payload individually rather than the whole message.
+         */
+        if (!wslay_event_config_get_no_buffering(ctx) ||
+            wslay_is_ctrl_frame(ctx->imsg->opcode)) {
+          ctx->imsg->msg_length += (size_t)ctx->ipayloadlen;
+        }
         if (ctx->imsg->fin &&
             (ctx->imsg->opcode == WSLAY_TEXT_FRAME ||
              ctx->imsg->opcode == WSLAY_CONNECTION_CLOSE) &&
@@ -622,16 +638,11 @@ int wslay_event_recv(wslay_event_context_ptr ctx) {
               ctx->imsg->opcode == WSLAY_PING) {
             struct wslay_event_on_msg_recv_arg arg;
             uint16_t status_code = 0;
-            uint8_t *msg = NULL;
+            const uint8_t *msg = NULL;
             size_t msg_length = 0;
             if (!wslay_event_config_get_no_buffering(ctx) ||
-                wslay_is_ctrl_frame(iocb.opcode)) {
-              msg = wslay_event_flatten_queue(&ctx->imsg->chunks,
-                                              ctx->imsg->msg_length);
-              if (ctx->imsg->msg_length && !msg) {
-                ctx->read_enabled = 0;
-                return WSLAY_ERR_NOMEM;
-              }
+                wslay_is_ctrl_frame(ctx->imsg->opcode)) {
+              msg = ctx->imsg->msg_data;
               msg_length = ctx->imsg->msg_length;
             }
             if (ctx->imsg->opcode == WSLAY_CONNECTION_CLOSE) {
@@ -641,7 +652,6 @@ int wslay_event_recv(wslay_event_context_ptr ctx) {
                 memcpy(&status_code, msg, 2);
                 status_code = ntohs(status_code);
                 if (!wslay_event_is_valid_status_code(status_code)) {
-                  free(msg);
                   if ((r = wslay_event_queue_close_wrapper(
                            ctx, WSLAY_CODE_PROTOCOL_ERROR, NULL, 0)) != 0) {
                     return (int)r;
@@ -659,7 +669,6 @@ int wslay_event_recv(wslay_event_context_ptr ctx) {
                   status_code == 0 ? WSLAY_CODE_NO_STATUS_RCVD : status_code;
               if ((r = wslay_event_queue_close_wrapper(ctx, status_code, reason,
                                                        reason_length)) != 0) {
-                free(msg);
                 return (int)r;
               }
             } else if (ctx->imsg->opcode == WSLAY_PING) {
@@ -670,7 +679,6 @@ int wslay_event_recv(wslay_event_context_ptr ctx) {
               if ((r = wslay_event_queue_msg(ctx, &pong_arg)) &&
                   r != WSLAY_ERR_NO_MORE_MSG) {
                 ctx->read_enabled = 0;
-                free(msg);
                 return (int)r;
               }
             }
@@ -683,7 +691,6 @@ int wslay_event_recv(wslay_event_context_ptr ctx) {
               ctx->error = 0;
               ctx->callbacks.on_msg_recv_callback(ctx, &arg, ctx->user_data);
             }
-            free(msg);
           }
           wslay_event_imsg_reset(ctx->imsg);
           if (ctx->imsg == &ctx->imsgs[1]) {

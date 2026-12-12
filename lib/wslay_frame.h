@@ -60,6 +60,18 @@ struct wslay_frame_context {
   uint8_t imaskkey[4];
   enum wslay_frame_state istate;
   size_t ireqread;
+  /* Bytes returned by recv_callback over the lifetime of the context. */
+  size_t irecvbytes;
+
+  /*
+   * If not NULL, the remainder of the payload of the frame currently
+   * being received is read directly into this buffer instead of the
+   * internal ibuf.  ipayloaddstlen is the capacity of ipayloaddst for
+   * this frame.  This is used by the event API to assemble a message
+   * without copying its payload more than once.
+   */
+  uint8_t *ipayloaddst;
+  size_t ipayloaddstlen;
 
   uint8_t oheader[14];
   uint8_t *oheadermark;
@@ -73,5 +85,15 @@ struct wslay_frame_context {
   struct wslay_frame_callbacks callbacks;
   void *user_data;
 };
+
+/*
+ * Sets the buffer where the payload of the frame currently being
+ * received is stored directly.  dst must have room for the whole
+ * payload of the frame.  This avoids copying the payload through the
+ * internal receive buffer.  It is an internal interface used by the
+ * event API.
+ */
+void wslay_frame_set_recv_payload_dst(wslay_frame_context_ptr ctx,
+                                      uint8_t *dst, size_t dstlen);
 
 #endif /* WSLAY_FRAME_H */

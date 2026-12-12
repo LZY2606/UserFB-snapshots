@@ -33,18 +33,19 @@
 
 #include "wslay_queue.h"
 
-struct wslay_event_byte_chunk {
-  struct wslay_queue_entry qe;
-  uint8_t *data;
-  size_t data_length;
-};
-
 struct wslay_event_imsg {
   uint8_t fin;
   uint8_t rsv;
   uint8_t opcode;
   uint32_t utf8state;
-  struct wslay_queue chunks;
+  /*
+   * Buffer holding the whole message received so far.  When buffering
+   * is enabled the payload is received directly into this buffer (see
+   * wslay_frame_set_recv_payload_dst), so a message is assembled with
+   * at most one copy of the payload at the transport boundary.
+   */
+  uint8_t *msg_data;
+  size_t msg_capacity;
   size_t msg_length;
 };
 

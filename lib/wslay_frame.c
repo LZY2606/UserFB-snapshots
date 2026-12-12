@@ -298,6 +298,46 @@ static void wslay_shift_ibuf(wslay_frame_context_ptr ctx) {
   ctx->ibufmark = ctx->ibuf;
 }
 
+/*
+ * Sets the buffer into which the payload of the frame currently being
+ * received is stored.  dst must be able to hold the whole payload of
+ * the frame (ipayloadlen bytes).  The payload is written starting at
+ * dst, at the current payload offset, so that already received bytes
+ * are not overwritten.  The frame layer takes ownership of writing
+ * subsequent payload bytes there and clears the setting when the frame
+ * ends.  Passing NULL disables direct payload reception.
+ */
+void wslay_frame_set_recv_payload_dst(wslay_frame_context_ptr ctx,
+                                      uint8_t *dst, size_t dstlen) {
+  ctx->ipayloaddst = dst;
+  ctx->ipayloaddstlen = dstlen;
+}
+
+/* Unmask n bytes at data, whose payload offset is ctx->ipayloadoff. */
+static void wslay_unmask(wslay_frame_context_ptr ctx, uint8_t *data, size_t n) {
+  size_t i = 0;
+  if (n >= 16) {
+    /* Unmask 8 bytes at a time; the key is rotated to the current
+       payload offset. */
+    unsigned int phase = (unsigned int)(ctx->ipayloadoff % 4);
+    uint64_t m64;
+    memcpy(&m64, ctx->imaskkey, 4);
+    memcpy((uint8_t *)&m64 + 4, ctx->imaskkey, 4);
+    if (phase) {
+      m64 = (m64 >> (8 * phase)) | (m64 << (64 - 8 * phase));
+    }
+    for (; i + 8 <= n; i += 8) {
+      uint64_t w;
+      memcpy(&w, data + i, 8);
+      w ^= m64;
+      memcpy(data + i, &w, 8);
+    }
+  }
+  for (; i < n; ++i) {
+    data[i] ^= ctx->imaskkey[(ctx->ipayloadoff + i) % 4];
+  }
+}
+
 static ssize_t wslay_recv(wslay_frame_context_ptr ctx) {
   ssize_t r;
   if (ctx->ibufmark != ctx->ibuf) {
@@ -308,6 +348,7 @@ static ssize_t wslay_recv(wslay_frame_context_ptr ctx) {
       0, ctx->user_data);
   if (r > 0) {
     ctx->ibuflimit += r;
+    ctx->irecvbytes += (size_t)r;
   } else {
     r = WSLAY_ERR_WANT_READ;
   }
@@ -402,8 +443,58 @@ ssize_t wslay_frame_recv(wslay_frame_context_ptr ctx,
     ctx->istate = RECV_PAYLOAD;
   }
   if (ctx->istate == RECV_PAYLOAD) {
-    uint8_t *readlimit, *readmark;
+    uint8_t *readmark, *readlimit;
     uint64_t rempayloadlen = ctx->ipayloadlen - ctx->ipayloadoff;
+    if (ctx->ipayloaddst && ctx->ipayloaddstlen >= ctx->ipayloadlen) {
+      /*
+       * The caller provided a buffer large enough for the whole
+       * payload.  The payload is written there directly, so that it is
+       * never copied through the internal receive buffer.
+       */
+      size_t avail = WSLAY_AVAIL_IBUF(ctx);
+      readmark = ctx->ipayloaddst + ctx->ipayloadoff;
+      if (avail > 0) {
+        /* Flush bytes that were read together with the frame header. */
+        size_t n = avail < rempayloadlen ? avail : (size_t)rempayloadlen;
+        memcpy(readmark, ctx->ibufmark, n);
+        if (ctx->imask) {
+          wslay_unmask(ctx, readmark, n);
+        }
+        ctx->ibufmark += n;
+        ctx->ipayloadoff += n;
+        readlimit = readmark + n;
+      } else if (rempayloadlen > 0) {
+        r = ctx->callbacks.recv_callback(readmark, (size_t)rempayloadlen, 0,
+                                         ctx->user_data);
+        if (r <= 0) {
+          return WSLAY_ERR_WANT_READ;
+        }
+        if ((uint64_t)r > rempayloadlen) {
+          return WSLAY_ERR_INVALID_CALLBACK;
+        }
+        if (ctx->imask) {
+          wslay_unmask(ctx, readmark, (size_t)r);
+        }
+        ctx->ipayloadoff += (uint64_t)r;
+        readlimit = readmark + r;
+      } else {
+        readlimit = readmark;
+      }
+      iocb->fin = ctx->iom.fin;
+      iocb->rsv = ctx->iom.rsv;
+      iocb->opcode = ctx->iom.opcode;
+      iocb->payload_length = ctx->ipayloadlen;
+      iocb->mask = ctx->imask;
+      iocb->data = readmark;
+      iocb->data_length = (size_t)(readlimit - readmark);
+      if (ctx->ipayloadlen == ctx->ipayloadoff) {
+        ctx->istate = RECV_HEADER1;
+        ctx->ireqread = 2;
+        ctx->ipayloaddst = NULL;
+        ctx->ipayloaddstlen = 0;
+      }
+      return (ssize_t)iocb->data_length;
+    }
     if (WSLAY_AVAIL_IBUF(ctx) == 0 && rempayloadlen > 0) {
       if ((r = wslay_recv(ctx)) <= 0) {
         return r;
@@ -415,27 +506,7 @@ ssize_t wslay_frame_recv(wslay_frame_context_ptr ctx,
                     : ctx->ibufmark + rempayloadlen;
     if (ctx->imask) {
       size_t n = (size_t)(readlimit - readmark);
-      size_t i = 0;
-      if (n >= 16) {
-        /* Unmask 8 bytes at a time; the key is rotated to the current
-           payload offset. */
-        unsigned int phase = (unsigned int)(ctx->ipayloadoff % 4);
-        uint64_t m64;
-        memcpy(&m64, ctx->imaskkey, 4);
-        memcpy((uint8_t *)&m64 + 4, ctx->imaskkey, 4);
-        if (phase) {
-          m64 = (m64 << (8 * phase)) | (m64 >> (64 - 8 * phase));
-        }
-        for (; i + 8 <= n; i += 8) {
-          uint64_t w;
-          memcpy(&w, readmark + i, 8);
-          w ^= m64;
-          memcpy(readmark + i, &w, 8);
-        }
-      }
-      for (; i < n; ++i) {
-        readmark[i] ^= ctx->imaskkey[(ctx->ipayloadoff + i) % 4];
-      }
+      wslay_unmask(ctx, readmark, n);
       ctx->ibufmark = readlimit;
       ctx->ipayloadoff += n;
     } else {
