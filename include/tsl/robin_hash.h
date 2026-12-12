@@ -110,6 +110,42 @@ static_assert(std::numeric_limits<slz_size_type>::max() >=
 using truncated_hash_type = std::uint32_t;
 
 /**
+ * Mix the hash returned by the caller's Hash object before it is used to map
+ * a key to a bucket. The caller's hash is never modified and the value passed
+ * to the *_with_hash methods must still be the raw value returned by
+ * hash_function()(key); the mixing is entirely internal.
+ *
+ * The power-of-two growth policy only looks at the low bits of the hash. Real
+ * workloads frequently have highly structured low bits (tenant ids in the
+ * high 32 bits with consecutive sequence numbers in the low bits, addresses
+ * aligned to 4 KiB/64 KiB whose low bits are constant, monotonic timestamps),
+ * which collapses millions of keys onto a handful of buckets. An avalanche
+ * finalizer gives every output bit a ~50% chance to flip for any single bit
+ * change of the input regardless of where that bit sits. It is a no-op for
+ * already well-distributed hashes quality-wise and costs a few arithmetic
+ * ops.
+ */
+inline std::size_t mix_hash(std::size_t hash) noexcept {
+  if (sizeof(std::size_t) == 8) {
+    std::uint64_t h = static_cast<std::uint64_t>(hash);
+    h ^= h >> 30;
+    h *= 0xbf58476d1ce4e5b9ULL;
+    h ^= h >> 27;
+    h *= 0x94d049bb133111ebULL;
+    h ^= h >> 31;
+    return static_cast<std::size_t>(h);
+  } else {
+    std::uint32_t h = static_cast<std::uint32_t>(hash);
+    h ^= h >> 16;
+    h *= 0x85ebca6bU;
+    h ^= h >> 13;
+    h *= 0xc2b2ae35U;
+    h ^= h >> 16;
+    return static_cast<std::size_t>(h);
+  }
+}
+
+/**
  * Helper class that stores a truncated hash if StoreHash is true and nothing
  * otherwise.
  */
@@ -837,62 +873,49 @@ class robin_hash : private Hash, private KeyEqual, private GrowthPolicy {
       return mutable_iterator(first);
     }
 
-    auto first_mutable = mutable_iterator(first);
-    auto last_mutable = mutable_iterator(last);
-    for (auto it = first_mutable.m_bucket; it != last_mutable.m_bucket; ++it) {
-      if (!it->empty()) {
-        it->clear();
-        m_nb_elements--;
+    /*
+     * A range erase is expressed as distance(first, last) calls to the
+     * single-element erase path. Clearing the whole range and repairing the
+     * holes in one pass cannot be done with a single backward shift when the
+     * range spans several buckets of a probe cluster - including clusters
+     * that wrap around the end of the bucket array: the previous
+     * implementation could move values past their ideal bucket or leave holes
+     * in the middle of clusters, which made retained keys unreachable through
+     * find() while size() still counted them.
+     *
+     * Each single erase restores every table invariant before the next one.
+     * Erasing exactly the number of elements the range originally contained
+     * removes precisely those elements, never a value shifted in from outside
+     * the range, and leaves the table in the same state as erasing the same
+     * keys one by one. No rehash happens on this path, so bucket addresses
+     * stay stable.
+     *
+     * When 'last' is not end(), its element must be returned (std range-erase
+     * contract). A backward shift may move that element, including around the
+     * end of the bucket array, so erase_from_bucket updates 'followed' to keep
+     * pointing at it. When 'last' is end(), end() is returned explicitly: an
+     * element that physically sits before 'first' but belongs to a wrapping
+     * probe cluster may be shifted back into the freed tail, so the iterator
+     * reached by the erase chain is not guaranteed to be end().
+     */
+    const difference_type nb_elements = std::distance(first, last);
+    const bool erase_to_end = (last == cend());
+    bucket_entry* followed =
+        erase_to_end ? nullptr : mutable_iterator(last).m_bucket;
+
+    iterator it = mutable_iterator(first);
+    for (difference_type i = 0; i < nb_elements; ++i) {
+      erase_from_bucket(it, erase_to_end ? nullptr : &followed);
+      if (it.m_bucket->empty()) {
+        ++it;
       }
     }
 
-    if (last_mutable == end()) {
-      m_try_shrink_on_next_insert = true;
+    if (erase_to_end) {
       return end();
     }
 
-    /*
-     * Backward shift on the values which come after the deleted values.
-     * We try to move the values closer to their ideal bucket.
-     */
-    std::size_t icloser_bucket =
-        static_cast<std::size_t>(first_mutable.m_bucket - m_buckets);
-    std::size_t ito_move_closer_value =
-        static_cast<std::size_t>(last_mutable.m_bucket - m_buckets);
-    tsl_rh_assert(ito_move_closer_value > icloser_bucket);
-
-    const std::size_t ireturn_bucket =
-        ito_move_closer_value -
-        std::min(
-            ito_move_closer_value - icloser_bucket,
-            std::size_t(
-                m_buckets[ito_move_closer_value].dist_from_ideal_bucket()));
-
-    while (ito_move_closer_value < m_bucket_count &&
-           m_buckets[ito_move_closer_value].dist_from_ideal_bucket() > 0) {
-      icloser_bucket =
-          ito_move_closer_value -
-          std::min(
-              ito_move_closer_value - icloser_bucket,
-              std::size_t(
-                  m_buckets[ito_move_closer_value].dist_from_ideal_bucket()));
-
-      tsl_rh_assert(m_buckets[icloser_bucket].empty());
-      const distance_type new_distance = distance_type(
-          m_buckets[ito_move_closer_value].dist_from_ideal_bucket() -
-          (ito_move_closer_value - icloser_bucket));
-      m_buckets[icloser_bucket].set_value_of_empty_bucket(
-          new_distance, m_buckets[ito_move_closer_value].truncated_hash(),
-          std::move(m_buckets[ito_move_closer_value].value()));
-      m_buckets[ito_move_closer_value].clear();
-
-      ++icloser_bucket;
-      ++ito_move_closer_value;
-    }
-
-    m_try_shrink_on_next_insert = true;
-
-    return iterator(m_buckets + ireturn_bucket);
+    return iterator(followed);
   }
 
   template <class K>
@@ -983,22 +1006,22 @@ class robin_hash : private Hash, private KeyEqual, private GrowthPolicy {
 
   template <class K>
   iterator find(const K& key) {
-    return find_impl(key, hash_key(key));
+    return find_impl(key, mixed_hash_key(key));
   }
 
   template <class K>
-  iterator find(const K& key, std::size_t hash) {
-    return find_impl(key, hash);
+  iterator find(const K& key, std::size_t precalculated_hash) {
+    return find_impl(key, mix_hash(precalculated_hash));
   }
 
   template <class K>
   const_iterator find(const K& key) const {
-    return find_impl(key, hash_key(key));
+    return find_impl(key, mixed_hash_key(key));
   }
 
   template <class K>
-  const_iterator find(const K& key, std::size_t hash) const {
-    return find_impl(key, hash);
+  const_iterator find(const K& key, std::size_t precalculated_hash) const {
+    return find_impl(key, mix_hash(precalculated_hash));
   }
 
   template <class K>
@@ -1111,6 +1134,11 @@ class robin_hash : private Hash, private KeyEqual, private GrowthPolicy {
     return Hash::operator()(key);
   }
 
+  template <class K>
+  std::size_t mixed_hash_key(const K& key) const {
+    return mix_hash(hash_key(key));
+  }
+
   template <class K1, class K2>
   bool compare_keys(const K1& key1, const K2& key2) const {
     return KeyEqual::operator()(key1, key2);
@@ -1146,7 +1174,7 @@ class robin_hash : private Hash, private KeyEqual, private GrowthPolicy {
   template <class K>
   iterator find_impl(const K& key, std::size_t hash) {
     return mutable_iterator(
-        static_cast<const robin_hash*>(this)->find(key, hash));
+        static_cast<const robin_hash*>(this)->find_impl(key, hash));
   }
 
   template <class K>
@@ -1171,6 +1199,17 @@ class robin_hash : private Hash, private KeyEqual, private GrowthPolicy {
   }
 
   void erase_from_bucket(iterator pos) {
+    erase_from_bucket(pos, nullptr);
+  }
+
+  /**
+   * Same as erase_from_bucket(iterator), but if 'followed_bucket' is non-null
+   * it is updated to keep pointing at the same element while the backward
+   * shift moves values around. Used by the range erase to track the element
+   * originally referenced by its 'last' iterator. The followed element must
+   * not be the one being erased.
+   */
+  void erase_from_bucket(iterator pos, bucket_entry** followed_bucket) {
     pos.m_bucket->clear();
     m_nb_elements--;
 
@@ -1195,6 +1234,11 @@ class robin_hash : private Hash, private KeyEqual, private GrowthPolicy {
           std::move(m_buckets[ibucket].value()));
       m_buckets[ibucket].clear();
 
+      if (followed_bucket != nullptr &&
+          *followed_bucket == m_buckets + ibucket) {
+        *followed_bucket = m_buckets + previous_ibucket;
+      }
+
       previous_ibucket = ibucket;
       ibucket = next_bucket(ibucket);
     }
@@ -1210,8 +1254,9 @@ class robin_hash : private Hash, private KeyEqual, private GrowthPolicy {
 
   template <class K, class... Args>
   std::pair<iterator, bool> insert_impl_with_hash(
-      std::size_t hash, const K& key, Args&&... value_type_args) {
-    tsl_rh_assert(hash == hash_key(key));
+      std::size_t precalculated_hash, const K& key, Args&&... value_type_args) {
+    tsl_rh_assert(precalculated_hash == Hash::operator()(key));
+    const std::size_t hash = mix_hash(precalculated_hash);
 
     std::size_t ibucket = bucket_for_hash(hash);
     distance_type dist_from_ideal_bucket = 0;
@@ -1325,8 +1370,10 @@ class robin_hash : private Hash, private KeyEqual, private GrowthPolicy {
       }
 
       const std::size_t hash =
-          use_stored_hash ? bucket.truncated_hash()
-                          : new_table.hash_key(KeySelect()(bucket.value()));
+          use_stored_hash
+              ? bucket.truncated_hash()
+              : mix_hash(
+                    new_table.hash_key(KeySelect()(bucket.value())));
 
       new_table.insert_value_on_rehash(new_table.bucket_for_hash(hash), 0,
                                        bucket_entry::truncate_hash(hash),
@@ -1579,9 +1626,16 @@ class robin_hash : private Hash, private KeyEqual, private GrowthPolicy {
 
  private:
   /**
-   * Protocol version currenlty used for serialization.
+   * Protocol version currently used for serialization.
+   *
+   * Bumped from 1 to 2 because the hash stored per bucket (and used for
+   * hash-compatible deserialization and rehash) is now the result of the
+   * internal mix_hash() finalizer rather than the caller's raw hash. A
+   * version-1 file can no longer be loaded with hash_compatible=true (the
+   * bucket mapping would silently mismatch); it must be reloaded with
+   * hash_compatible=false so that every key is rehashed and reinserted.
    */
-  static const slz_size_type SERIALIZATION_PROTOCOL_VERSION = 1;
+  static const slz_size_type SERIALIZATION_PROTOCOL_VERSION = 2;
 
   /**
    * Return an always valid pointer to an static empty bucket_entry with
