@@ -1,0 +1,22 @@
+[2026-12-12 10:13:37] Info:    SPlisHSPlasH version: 3.0.0
+[2026-12-12 10:13:37] Debug:   Git refspec:          refs/heads/master
+[2026-12-12 10:13:37] Debug:   Git SHA1:             043c373094728d599f4b3999a043fe6520bae662
+[2026-12-12 10:13:37] Debug:   Git status:           CLEAN
+[2026-12-12 10:13:37] Debug:   Host name:            lzydeMacBook-Pro.local
+[2026-12-12 10:13:37] Info:    Neighborhood search: CompactNSearch
+[2026-12-12 10:13:37] Info:    Output directory: /Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/repro/analysis/final_sphere/out
+[2026-12-12 10:13:37] Info:    Load scene file: /Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/repro/analysis/final_sphere/sphere_scene.json
+[2026-12-12 10:13:37] Info:    Initialize static boundary simulation
+[2026-12-12 10:13:37] Info:    Initialize fluid particles
+[2026-12-12 10:13:37] Info:    Number of fluid particles: 3375
+[2026-12-12 10:13:37] Info:    Loading /Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/repro/analysis/final_sphere/sphere.obj
+[2026-12-12 10:13:37] Info:    Number of triangles: 760
+[2026-12-12 10:13:37] Info:    Number of vertices: 382
+[2026-12-12 10:13:37] Info:    Domain - min: -1.05, -1.05, -1.05
+[2026-12-12 10:13:37] Info:    Domain - max: 1.05, 1.05, 1.05
+[2026-12-12 10:13:37] Info:    Set SDF resolution: 20, 20, 20
+[2026-12-12 10:13:37] Info:    Generate SDF
+[2026-12-12 10:13:37] Info:    time SDF Construction: 94.6202 ms
+[2026-12-12 10:13:37] Info:    time Volume Map Construction: 504.332 ms
+[2026-12-12 10:13:37] Info:    Save volume map: /Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/repro/analysis/final_sphere/Cache/sphere_sb_vm_0.02500000037252902985_s0.25_0.25_0.25_r20_20_20_i0_t0.cdm
+[2026-12-12 10:13:37] Error:   StopAt parameter must be set when starting without GUI.

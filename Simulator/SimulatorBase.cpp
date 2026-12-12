@@ -17,6 +17,7 @@
 #include "Utilities/SystemInfo.h"
 #include "extern/partio/src/lib/Partio.h"
 #include "SPlisHSPlasH/Utilities/GaussQuadrature.h"
+#include "SPlisHSPlasH/Utilities/VolumeMapQuadrature.h"
 #include "SPlisHSPlasH/Utilities/SimpleQuadrature.h"
 #include "extern/cxxopts/cxxopts.hpp"
 #include "Simulator/GUI/Simulator_GUI_Base.h"
@@ -2859,7 +2860,6 @@ void SimulatorBase::initVolumeMap(std::vector<Vector3r> &x, std::vector<unsigned
 
 		if (sim2D)
 			SimpleQuadrature::determineSamplePointsInCircle(supportRadius, 30);
-		auto int_domain = Eigen::AlignedBox3d(Eigen::Vector3d::Constant(-supportRadius), Eigen::Vector3d::Constant(supportRadius));
 		Real factor = 1.0;
 		if (sim2D)
 			factor = 1.0;
@@ -2871,6 +2871,13 @@ void SimulatorBase::initVolumeMap(std::vector<Vector3r> &x, std::vector<unsigned
 			{
 				return 0.0;
 			}
+
+			// In 3D the spherical SDF quadrature integrates the solid indicator
+			// analytically along each ray and only uses Gauss quadrature on the
+			// smooth kernel-weighted part. It is geometry independent and returns
+			// the exact kernel-ball volume for nodes deep inside the solid.
+			if (!sim2D)
+				return VolumeMapQuadrature::boundaryVolume(*volumeMap, x, static_cast<double>(supportRadius));
 
 			auto integrand = [&](Eigen::Vector3d const& xi) -> double
 			{
@@ -2886,13 +2893,7 @@ void SimulatorBase::initVolumeMap(std::vector<Vector3r> &x, std::vector<unsigned
  				return 0.0;
 			};
 
-			double res = 0.0;
-			if (sim2D)
-				res = SimpleQuadrature::integrate(integrand);
-			else
-				res = GaussQuadrature::integrate(integrand, int_domain, 30);
-
-			return res;
+			return SimpleQuadrature::integrate(integrand);
 		};
 
 		std::cout << "Generate volume map..." << std::endl;

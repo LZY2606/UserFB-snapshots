@@ -1,0 +1,57 @@
+[2026-12-12 10:26:16] Info:    SPlisHSPlasH version: 3.0.0
+[2026-12-12 10:26:16] Debug:   Git refspec:          refs/heads/master
+[2026-12-12 10:26:16] Debug:   Git SHA1:             043c373094728d599f4b3999a043fe6520bae662
+[2026-12-12 10:26:16] Debug:   Git status:           CLEAN
+[2026-12-12 10:26:16] Debug:   Host name:            lzydeMacBook-Pro.local
+[2026-12-12 10:26:16] Info:    Neighborhood search: CompactNSearch
+[2026-12-12 10:26:16] Info:    Output directory: /Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/repro/analysis/run_tank_fine/out
+[2026-12-12 10:26:16] Info:    Load scene file: /Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/repro/analysis/run_tank_fine/scene.json
+[2026-12-12 10:26:16] Info:    Initialize static boundary simulation
+[2026-12-12 10:26:16] Info:    Initialize fluid particles
+[2026-12-12 10:26:16] Info:    Number of fluid particles: 5208
+[2026-12-12 10:26:16] Info:    Loading /Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/repro/analysis/run_tank_fine/UnitBox.obj
+[2026-12-12 10:26:16] Info:    Number of triangles: 12
+[2026-12-12 10:26:16] Info:    Number of vertices: 8
+[2026-12-12 10:26:16] Info:    Domain - min: -0.98, -0.83, -0.73
+[2026-12-12 10:26:16] Info:    Domain - max: 0.98, 0.83, 0.73
+[2026-12-12 10:26:16] Info:    Set SDF resolution: 30, 21, 15
+[2026-12-12 10:26:16] Info:    Generate SDF
+[2026-12-12 10:26:16] Info:    time SDF Construction: 10.124 ms
+[2026-12-12 10:26:18] Info:    time Volume Map Construction: 1676.52 ms
+[2026-12-12 10:26:18] Info:    Save volume map: /Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/repro/analysis/run_tank_fine/Cache/UnitBox_sb_vm_0.01499999966472387314_s1_0.69999998807907104492_0.5_r30_21_15_i1_t0.cdm
+[2026-12-12 10:26:19] Info:    Sum of emitted particles: 0
+[2026-12-12 10:26:19] Info:    Sum of reused particles: 0
+[2026-12-12 10:26:19] Info:    Average time: SimStep: 11.5912 ms
+[2026-12-12 10:26:19] Info:    Average time: animateParticles: 0.00022405 ms
+[2026-12-12 10:26:19] Info:    Average time: emitParticles: 0.000218653 ms
+[2026-12-12 10:26:19] Info:    Average time: pressureSolve: 6.6987 ms
+[2026-12-12 10:26:19] Info:    Average time: computeNonPressureForces: 0.35116 ms
+[2026-12-12 10:26:19] Info:    Average time: divergenceSolve: 0.772608 ms
+[2026-12-12 10:26:19] Info:    Average time: computeDFSPHFactor: 0.0642397 ms
+[2026-12-12 10:26:19] Info:    Average time: computeVolumeAndBoundaryX: 0.900519 ms
+[2026-12-12 10:26:19] Info:    Average time: precomputeValues: 0.395705 ms
+[2026-12-12 10:26:19] Info:    Average time: neighborhood_search: 2.0529 ms
+[2026-12-12 10:26:19] Info:    ---------------------------------------------------------------------------
+
+[2026-12-12 10:26:19] Info:    Time sum: SimStep: 1170.71 ms
+[2026-12-12 10:26:19] Info:    Time sum: animateParticles: 0.022629 ms
+[2026-12-12 10:26:19] Info:    Time sum: emitParticles: 0.022084 ms
+[2026-12-12 10:26:19] Info:    Time sum: pressureSolve: 676.569 ms
+[2026-12-12 10:26:19] Info:    Time sum: computeNonPressureForces: 35.4671 ms
+[2026-12-12 10:26:19] Info:    Time sum: divergenceSolve: 78.0334 ms
+[2026-12-12 10:26:19] Info:    Time sum: computeDFSPHFactor: 6.48821 ms
+[2026-12-12 10:26:19] Info:    Time sum: computeVolumeAndBoundaryX: 90.9524 ms
+[2026-12-12 10:26:19] Info:    Time sum: precomputeValues: 39.9662 ms
+[2026-12-12 10:26:19] Info:    Time sum: neighborhood_search: 207.343 ms
+[2026-12-12 10:26:19] Info:    ---------------------------------------------------------------------------
+
+[2026-12-12 10:26:19] Info:    Average number: DFSPH - iterations: 19.0396
+[2026-12-12 10:26:19] Info:    Average number: Time step size: 0.00199945
+[2026-12-12 10:26:19] Info:    Average number: DFSPH - iterationsV: 1.05941
+[2026-12-12 10:26:19] Info:    ---------------------------------------------------------------------------
+
+[2026-12-12 10:26:19] Info:    Total number: DFSPH - iterations: 1923
+[2026-12-12 10:26:19] Info:    Total number: Time step size: 0.201945
+[2026-12-12 10:26:19] Info:    Total number: DFSPH - iterationsV: 107
+[2026-12-12 10:26:19] Info:    ---------------------------------------------------------------------------
+

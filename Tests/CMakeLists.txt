@@ -1,4 +1,5 @@
 add_subdirectory(Kernel)
+add_subdirectory(VolumeMap)
 add_subdirectory(ReadWriteState)
 if (FOUND_SIMD)
 	add_subdirectory(AVX)

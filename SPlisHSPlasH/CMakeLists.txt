@@ -152,6 +152,7 @@ set(UTILS_HEADER_FILES
 	Utilities/SceneParameterObjects.h
 	Utilities/SceneWriter.h
 	Utilities/VolumeSampling.h
+	Utilities/VolumeMapQuadrature.h
 	Utilities/SDFFunctions.h
 	Utilities/SimpleQuadrature.h
 	Utilities/WindingNumbers.h
@@ -170,6 +171,7 @@ set(UTILS_SOURCE_FILES
 	Utilities/SceneParameterObjects.cpp
 	Utilities/SceneWriter.cpp
 	Utilities/VolumeSampling.cpp
+	Utilities/VolumeMapQuadrature.cpp
 	Utilities/SDFFunctions.cpp
 	Utilities/SimpleQuadrature.cpp
 	Utilities/WindingNumbers.cpp

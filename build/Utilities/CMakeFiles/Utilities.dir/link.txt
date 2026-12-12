@@ -1,0 +1,2 @@
+/usr/bin/ar qc ../lib/libUtilities.a CMakeFiles/Utilities.dir/PartioReaderWriter.cpp.o
+/usr/bin/ranlib ../lib/libUtilities.a

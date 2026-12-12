@@ -1,0 +1,2 @@
+/usr/bin/ar qc ../../lib/libnfd.a CMakeFiles/nfd.dir/nfd_cocoa.m.o
+/usr/bin/ranlib ../../lib/libnfd.a

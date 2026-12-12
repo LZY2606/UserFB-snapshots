@@ -1,0 +1,10 @@
+{
+	"InstallScripts" : 
+	[
+		"/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/extern/PositionBasedDynamics/src/Ext_PBD-build/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/extern/PositionBasedDynamics/src/Ext_PBD-build/PositionBasedDynamics/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/extern/PositionBasedDynamics/src/Ext_PBD-build/Simulation/cmake_install.cmake",
+		"/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/extern/PositionBasedDynamics/src/Ext_PBD-build/Utils/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

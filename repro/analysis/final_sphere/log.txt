@@ -1,0 +1,20 @@
+SPlisHSPlasH version: 3.0.0
+Neighborhood search: CompactNSearch
+Output directory: /Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/repro/analysis/final_sphere/out
+Load scene file: /Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/repro/analysis/final_sphere/sphere_scene.json
+Initialize static boundary simulation
+Initialize fluid particles
+OMP: Warning #179: Function Can't set size of /tmp file failed:
+Number of fluid particles: 3375
+Loading /Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/repro/analysis/final_sphere/sphere.obj
+Number of triangles: 760
+Number of vertices: 382
+Domain - min: -1.05, -1.05, -1.05
+Domain - max: 1.05, 1.05, 1.05
+Set SDF resolution: 20, 20, 20
+Generate SDF
+time SDF Construction: 94.6202 ms
+Generate volume map...
+time Volume Map Construction: 504.332 ms
+Save volume map: /Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/repro/analysis/final_sphere/Cache/sphere_sb_vm_0.02500000037252902985_s0.25_0.25_0.25_r20_20_20_i0_t0.cdm
+Error: StopAt parameter must be set when starting without GUI.

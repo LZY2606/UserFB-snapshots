@@ -1,0 +1,55 @@
+SPlisHSPlasH version: 3.0.0
+Neighborhood search: CompactNSearch
+Output directory: /Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/repro/analysis/run_tank_coarse_grid/out
+Load scene file: /Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/repro/analysis/run_tank_coarse_grid/scene.json
+Initialize static boundary simulation
+Initialize fluid particles
+OMP: Warning #179: Function Can't set size of /tmp file failed:
+Number of fluid particles: 1008
+Loading /Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/repro/analysis/run_tank_coarse_grid/UnitBox.obj
+Number of triangles: 12
+Number of vertices: 8
+Domain - min: -1.3, -1.15, -1.05
+Domain - max: 1.3, 1.15, 1.05
+Set SDF resolution: 12, 9, 6
+Generate SDF
+time SDF Construction: 1.14775 ms
+Generate volume map...
+time Volume Map Construction: 38.5605 ms
+Save volume map: /Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/repro/analysis/run_tank_coarse_grid/Cache/UnitBox_sb_vm_0.02500000037252902985_s1_0.69999998807907104492_0.5_r12_9_6_i1_t0.cdm
+Sum of emitted particles: 0
+Sum of reused particles: 0
+Average time: SimStep: 1.58448 ms
+Average time: animateParticles: 8.03487e-05 ms
+Average time: emitParticles: 8.55526e-05 ms
+Average time: pressureSolve: 0.496742 ms
+Average time: computeNonPressureForces: 0.063313 ms
+Average time: divergenceSolve: 0.19814 ms
+Average time: computeDFSPHFactor: 0.0200567 ms
+Average time: computeVolumeAndBoundaryX: 0.190498 ms
+Average time: precomputeValues: 0.0692218 ms
+Average time: neighborhood_search: 0.476481 ms
+---------------------------------------------------------------------------
+
+Time sum: SimStep: 240.841 ms
+Time sum: animateParticles: 0.012213 ms
+Time sum: emitParticles: 0.013004 ms
+Time sum: pressureSolve: 75.5048 ms
+Time sum: computeNonPressureForces: 9.62358 ms
+Time sum: divergenceSolve: 30.1173 ms
+Time sum: computeDFSPHFactor: 3.04862 ms
+Time sum: computeVolumeAndBoundaryX: 28.9556 ms
+Time sum: precomputeValues: 10.5217 ms
+Time sum: neighborhood_search: 72.4251 ms
+---------------------------------------------------------------------------
+
+Average number: DFSPH - iterations: 6.07237
+Average number: Time step size: 0.00132396
+Average number: DFSPH - iterationsV: 1.44079
+---------------------------------------------------------------------------
+
+Total number: DFSPH - iterations: 923
+Total number: Time step size: 0.201242
+Total number: DFSPH - iterationsV: 219
+---------------------------------------------------------------------------
+

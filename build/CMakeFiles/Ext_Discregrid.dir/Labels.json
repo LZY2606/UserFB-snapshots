@@ -1,0 +1,43 @@
+{
+	"sources" : 
+	[
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/CMakeFiles/Ext_Discregrid"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/CMakeFiles/Ext_Discregrid.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/CMakeFiles/Ext_Discregrid-complete.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/extern/Discregrid/src/Ext_Discregrid-stamp/Ext_Discregrid-build.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/extern/Discregrid/src/Ext_Discregrid-stamp/Ext_Discregrid-configure.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/extern/Discregrid/src/Ext_Discregrid-stamp/Ext_Discregrid-download.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/extern/Discregrid/src/Ext_Discregrid-stamp/Ext_Discregrid-install.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/extern/Discregrid/src/Ext_Discregrid-stamp/Ext_Discregrid-mkdir.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/extern/Discregrid/src/Ext_Discregrid-stamp/Ext_Discregrid-patch.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/extern/Discregrid/src/Ext_Discregrid-stamp/Ext_Discregrid-update.rule"
+		}
+	],
+	"target" : 
+	{
+		"labels" : 
+		[
+			"Ext_Discregrid"
+		],
+		"name" : "Ext_Discregrid"
+	}
+}

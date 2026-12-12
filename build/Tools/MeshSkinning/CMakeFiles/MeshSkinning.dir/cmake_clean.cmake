@@ -1,0 +1,11 @@
+file(REMOVE_RECURSE
+  "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/bin/MeshSkinning"
+  "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/bin/MeshSkinning.pdb"
+  "CMakeFiles/MeshSkinning.dir/main.cpp.o"
+  "CMakeFiles/MeshSkinning.dir/main.cpp.o.d"
+)
+
+# Per-language clean rules from dependency scanning.
+foreach(lang CXX)
+  include(CMakeFiles/MeshSkinning.dir/cmake_clean_${lang}.cmake OPTIONAL)
+endforeach()

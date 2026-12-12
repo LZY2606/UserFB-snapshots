@@ -1,0 +1,43 @@
+{
+	"sources" : 
+	[
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/CMakeFiles/Ext_GenericParameters"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/CMakeFiles/Ext_GenericParameters.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/CMakeFiles/Ext_GenericParameters-complete.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/extern/GenericParameters/src/Ext_GenericParameters-stamp/Ext_GenericParameters-build.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/extern/GenericParameters/src/Ext_GenericParameters-stamp/Ext_GenericParameters-configure.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/extern/GenericParameters/src/Ext_GenericParameters-stamp/Ext_GenericParameters-download.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/extern/GenericParameters/src/Ext_GenericParameters-stamp/Ext_GenericParameters-install.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/extern/GenericParameters/src/Ext_GenericParameters-stamp/Ext_GenericParameters-mkdir.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/extern/GenericParameters/src/Ext_GenericParameters-stamp/Ext_GenericParameters-patch.rule"
+		},
+		{
+			"file" : "/Users/lzy/pro/UserFB/workspace/E01009/attempts/20261211T225113922888Z/repo/build/extern/GenericParameters/src/Ext_GenericParameters-stamp/Ext_GenericParameters-update.rule"
+		}
+	],
+	"target" : 
+	{
+		"labels" : 
+		[
+			"Ext_GenericParameters"
+		],
+		"name" : "Ext_GenericParameters"
+	}
+}
