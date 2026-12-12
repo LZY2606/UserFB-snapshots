@@ -24,10 +24,13 @@ def direct_variance(forest, X, inbag, k):
     predictions = np.array([t.predict_proba(X)[:, k] for t in forest]).T
     centered = predictions - predictions.mean(axis=1, keepdims=True)
     covariance = (inbag - inbag.mean(axis=1, keepdims=True)) @ centered.T
-    covariance /= len(forest)
+    n_trees = len(forest)
+    covariance /= n_trees
     correction = (np.var(inbag, axis=1).sum()
-                  * np.mean(centered ** 2, axis=1) / len(forest))
-    return (covariance ** 2).sum(axis=0) - correction
+                  * np.mean(centered ** 2, axis=1) / n_trees)
+    # Same finite-tree correction as forestci._bias_correction.
+    factor = n_trees / (n_trees - 1) if n_trees > 1 else 1.0
+    return ((covariance ** 2).sum(axis=0) - correction * factor) * factor
 
 
 @pytest.mark.parametrize('estimator', [RandomForestClassifier, ExtraTreesClassifier])

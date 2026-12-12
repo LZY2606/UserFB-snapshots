@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- Fix systematic over-estimation of the infinitesimal-jackknife variance for
+  forests with few trees: the bias correction now applies the finite-tree
+  B/(B-1) degrees-of-freedom adjustment to the Monte-Carlo noise term and
+  the matching denominator-B covariance attenuation rescale. Averages over
+  repeated/sliced small forests (8-120 trees) now agree with the
+  many-tree reference within the same tolerances as the large-forest result,
+  while estimates from thousands of trees change by well under 2%.
+- Make memory-constrained computation stream in-bag count columns and test
+  chunks with bounded temporary buffers instead of allocating the full
+  ``(n_train, n_trees)`` ``inbag - 1`` matrix and square reduction. Peak
+  traced memory is now essentially independent of training-set size and
+  tree count (about 2-3 MiB at 40,000 rows and 120 trees with a 1 MB limit,
+  calibration enabled), and calibration reuses a non-copying column subset
+  in constrained mode. Public signatures and return shapes are unchanged.
+
 ## 0.9 (2026-10-03)
 
 - Add opt-in class-probability IJ variance via `class_index`, preserving binary

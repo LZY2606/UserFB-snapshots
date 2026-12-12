@@ -180,7 +180,11 @@ def test_bias_correction():
     our_vij_unbiased = fci._bias_correction(
         our_vij, inbag_ex, pred_centered_ex, n_trees
     )
-    r_unbiased_vij = np.array([-42.1875, 232.8125])
+    # The finite-tree correction applies the B/(B-1) degrees-of-freedom
+    # factor to the Monte-Carlo bias term and the matching covariance
+    # attenuation rescale. With n_trees=4 the old reference
+    # (-42.1875, 232.8125) used the uncorrected denominator-B formula.
+    r_unbiased_vij = np.array([-125.0, 241.6666666667])
     npt.assert_almost_equal(our_vij_unbiased, r_unbiased_vij)
 
 

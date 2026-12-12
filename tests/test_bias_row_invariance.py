@@ -12,7 +12,14 @@ import forestci.forestci as fci
 def _all_rows_reference(vij, inbag, pred_centered, n_trees):
     count_variance = np.var(inbag, axis=1, ddof=0).mean()
     prediction_variance = np.mean(pred_centered**2, axis=1)
-    return vij - len(inbag) * count_variance * prediction_variance / n_trees
+    correction = len(inbag) * count_variance * prediction_variance / n_trees
+    # Mirror the finite-tree correction in forestci._bias_correction: the
+    # B/(B-1) degrees-of-freedom factor on the bias term and the matching
+    # denominator-B covariance attenuation rescale.
+    if n_trees > 1:
+        factor = n_trees / (n_trees - 1)
+        return (vij - correction * factor) * factor
+    return vij - correction
 
 
 def test_bias_correction_uses_every_training_row():
@@ -26,7 +33,9 @@ def test_bias_correction_uses_every_training_row():
         )
         npt.assert_allclose(raw, [8.])
         corrected = fci._bias_correction(raw, counts, pred_centered, 2)
-        npt.assert_allclose(corrected, [4.])
+        # The B/(B-1) finite-tree factor doubles the correction here, which
+        # exactly cancels the raw IJ term for this degenerate count matrix.
+        npt.assert_allclose(corrected, [0.])
 
 
 @pytest.mark.parametrize('n_rows,n_trees', [(50, 10), (50, 50), (50, 80)])

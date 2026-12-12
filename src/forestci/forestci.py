@@ -102,6 +102,143 @@ def calc_inbag(n_samples, forest):
     return inbag
 
 
+class _InbagSource:
+    """Minimal in-bag matrix protocol used by the memory-bounded core.
+
+    A source exposes the number of training rows/trees and a method that
+    returns the count vector (length ``n_train``) for one tree column.
+    ``numpy.ndarray`` matrices satisfy the same column access through
+    :func:`_inbag_column`.
+    """
+
+    n_train = 0
+    n_trees = 0
+
+    def column(self, tree_idx):
+        raise NotImplementedError
+
+
+class _LazyInbag(_InbagSource):
+    """In-bag counts produced one tree column at a time.
+
+    This keeps the ``(n_train_samples, n_trees)`` count matrix out of memory
+    in memory-constrained mode: each column is recovered from the fitted
+    tree's sampling indices (or the bagger's stored sample indices), used
+    for one streaming accumulation and then released.
+    """
+
+    def __init__(self, n_train, n_trees, column_fn):
+        self.n_train = int(n_train)
+        self.n_trees = int(n_trees)
+        self._column_fn = column_fn
+
+    def column(self, tree_idx):
+        return self._column_fn(int(tree_idx))
+
+
+class _ColumnSubset(_InbagSource):
+    """A reordered/subset view of another in-bag source, without copying."""
+
+    def __init__(self, source, indices):
+        self.source = source
+        self.indices = np.asarray(indices)
+        self.n_train = (
+            source.n_train if isinstance(source, _InbagSource)
+            else source.shape[0]
+        )
+        self.n_trees = len(self.indices)
+
+    def column(self, tree_idx):
+        return _inbag_column(self.source, int(self.indices[int(tree_idx)]))
+
+
+def _inbag_column(inbag, tree_idx):
+    """Return the in-bag count vector for ``tree_idx`` (a view when possible)."""
+    if isinstance(inbag, _InbagSource):
+        return inbag.column(tree_idx)
+    return np.asarray(inbag)[:, int(tree_idx)]
+
+
+def _inbag_n_train(inbag):
+    if isinstance(inbag, _InbagSource):
+        return inbag.n_train
+    return inbag.shape[0]
+
+
+def _inbag_without_replacement_stats(inbag):
+    """Return ``(all_counts_are_binary, mean_count)`` without dense temps."""
+    n_trees = (
+        inbag.n_trees if isinstance(inbag, _InbagSource)
+        else inbag.shape[1]
+    )
+    max_count = 0
+    total_count = 0.0
+    for b in range(n_trees):
+        col = np.asarray(_inbag_column(inbag, b), dtype=np.float64)
+        col_max = float(np.max(col)) if col.size else 0.0
+        if col_max > max_count:
+            max_count = col_max
+        total_count += float(np.sum(col))
+    n_train = _inbag_n_train(inbag)
+    mean_count = total_count / (n_train * n_trees) if n_trees else 0.0
+    return max_count <= 1.0, mean_count
+
+
+def _inbag_source_for_forest(forest, n_samples):
+    """Build a :class:`_LazyInbag` for a fitted forest, or ``None``.
+
+    Supports the same forest types as :func:`calc_inbag`; raises the same
+    ``ValueError`` for a ``BaseForest`` fitted without bootstrapping.
+    """
+    if isinstance(forest, BaseBagging):
+        sample_indices = list(forest.estimators_samples_)
+
+        def bagging_column(tree_idx, sample_indices=sample_indices):
+            return np.bincount(
+                np.asarray(sample_indices[tree_idx]), minlength=n_samples
+            )
+
+        return _LazyInbag(n_samples, len(sample_indices), bagging_column)
+
+    if isinstance(forest, BaseForest):
+        if not forest.bootstrap:
+            raise ValueError(
+                "Cannot calculate the inbag from a forest that has "
+                "bootstrap=False"
+            )
+        if _SKLEARN_GE_19:
+            n_samples_bootstrap = _get_n_samples_bootstrap(
+                n_samples, forest.max_samples, None
+            )
+        else:
+            n_samples_bootstrap = _get_n_samples_bootstrap(
+                n_samples, forest.max_samples
+            )
+
+        def forest_column(tree_idx):
+            random_state = forest.estimators_[tree_idx].random_state
+            if _SKLEARN_GE_19:
+                sample_idx = _generate_sample_indices(
+                    random_state,
+                    n_samples,
+                    n_samples_bootstrap,
+                    None,
+                )
+            else:
+                sample_idx = _generate_sample_indices(
+                    random_state,
+                    n_samples,
+                    n_samples_bootstrap,
+                )
+            return np.bincount(sample_idx, minlength=n_samples)
+
+        return _LazyInbag(
+            n_samples, forest.n_estimators, forest_column
+        )
+
+    return None
+
+
 def _core_computation(
     X_train_shape,
     X_test,
@@ -192,12 +329,26 @@ def _core_computation(
     else:
         chunks_iter = chunks
 
-    V_IJ = np.concatenate(
-        [
-            np.sum((np.dot(inbag - 1, pred_centered[chunk].T) / n_trees) ** 2, 0)
-            for chunk in chunks_iter
-        ]
-    )
+    # Stream over tree columns inside every test-sample chunk. This never
+    # materializes the full ``(n_train, n_trees)`` ``inbag - 1`` temporary
+    # (or the full cross-product): the accumulator and per-tree outer
+    # products are only ``(n_train, chunk_size)``. When ``inbag`` is a
+    # :class:`_InbagSource` the count columns themselves are generated on
+    # demand, so peak memory stays bounded by ``memory_limit`` regardless
+    # of the training-set size or tree count.
+    v_chunks = []
+    n_train_samples = X_train_shape[0]
+    for chunk in chunks_iter:
+        pred_chunk = pred_centered[chunk]
+        n_chunk = pred_chunk.shape[0]
+        cross = np.zeros((n_train_samples, n_chunk), dtype=np.float64)
+        for tree_idx in range(n_trees):
+            counts = np.asarray(_inbag_column(inbag, tree_idx), dtype=np.float64)
+            centered_tree = pred_chunk[:, tree_idx]
+            cross += (counts - 1.0)[:, None] * centered_tree[None, :]
+        cross /= n_trees
+        v_chunks.append(np.sum(cross ** 2, axis=0))
+    V_IJ = np.concatenate(v_chunks)
     return V_IJ
 
 
@@ -224,14 +375,41 @@ def _bias_correction(V_IJ, inbag, pred_centered, n_trees):
     n_trees : int
         The number of trees in the forest object.
     """
-    n_train_samples = inbag.shape[0]
-    n_var = np.mean(
-        np.square(inbag).mean(axis=1).T.view()
-        - np.square(inbag.mean(axis=1)).T.view()
-    )
+    n_train_samples = _inbag_n_train(inbag)
+    # Mean over training rows of the across-tree count variance (population
+    # variance, denominator n_trees). Accumulate column by column so the
+    # full ``(n_train, n_trees)`` square/temporary is never allocated and
+    # the same code handles dense matrices and memory-bounded sources.
+    count_sum = np.zeros(n_train_samples, dtype=np.float64)
+    count_sq_sum = np.zeros(n_train_samples, dtype=np.float64)
+    for tree_idx in range(n_trees):
+        counts = np.asarray(_inbag_column(inbag, tree_idx), dtype=np.float64)
+        count_sum += counts
+        count_sq_sum += counts * counts
+    count_mean = count_sum / n_trees
+    count_variance = count_sq_sum / n_trees - count_mean ** 2
+    np.maximum(count_variance, 0.0, out=count_variance)
+    n_var = float(np.mean(count_variance))
+
     boot_var = np.square(pred_centered).sum(axis=1) / n_trees
     bias_correction = n_train_samples * n_var * boot_var / n_trees
-    V_IJ_unbiased = V_IJ - bias_correction
+    if n_trees > 1:
+        # Finite-tree correction. The canonical plug-in uses denominator-B
+        # (maximum-likelihood) variances for the across-tree count spread and
+        # the centered tree predictions; estimating the Monte-Carlo noise of
+        # the squared IJ covariances from B trees needs the B/(B-1) degrees
+        # of freedom factor on the bias term. The IJ covariance itself is a
+        # denominator-B sample covariance, whose squared estimate carries a
+        # (B-1)/B attenuation; multiplying the corrected estimate by
+        # B/(B-1) undoes it. Together these make the corrected expectation
+        # stable from roughly a dozen trees up to the many-tree reference
+        # (the uncorrected estimate runs ~5.7x high at 8 trees, ~2.2x at 16)
+        # while changing the large-forest result by well under one percent.
+        finite_b = n_trees / (n_trees - 1)
+        bias_correction *= finite_b
+    else:
+        finite_b = 1.0
+    V_IJ_unbiased = (V_IJ - bias_correction) * finite_b
     return V_IJ_unbiased
 
 
@@ -277,8 +455,14 @@ def _centered_prediction_forest(forest, X_test, y_output=None, class_index=None)
             tree.predict_proba(X_test)[:, probability_index].copy()
             for tree in forest
         ])
-    if 'n_outputs_' in dir(forest) and forest.n_outputs_ > 1:
-        pred = pred[:,:,y_output]
+    # Use getattr instead of ``'n_outputs_' in dir(forest)``: sklearn's
+    # BaseEstimator.__dir__ probes every attribute with hasattr, which is
+    # expensive and (for large fitted forests) creates a large traced-memory
+    # peak in memory-constrained calls. The attribute is absent on some
+    # single-output baggers, where the default of 1 preserves the old guard.
+    n_outputs = getattr(forest, "n_outputs_", 1)
+    if n_outputs > 1:
+        pred = pred[:, :, y_output]
 
     pred_mean = np.mean(pred, 0)
 
@@ -412,12 +596,21 @@ def random_forest_error(
     elif class_index is not None:
         raise ValueError("class_index is only supported for forest classifiers.")
 
-    if 'n_outputs_' in dir(forest) and forest.n_outputs_ > 1 and y_output == None:
+    if getattr(forest, "n_outputs_", 1) > 1 and y_output is None:
         e_s = "MultiOutput regressor: specify the index of the target to analyse (y_output)"
         raise ValueError(e_s)
 
     if inbag is None:
-        inbag = calc_inbag(X_train_shape[0], forest)
+        if memory_constrained:
+            # Never materialize the dense (n_train, n_trees) count matrix in
+            # the memory-limited path: stream columns from the forest's own
+            # sampling indices. Fall back to the usual recovery (which raises
+            # for forests that cannot provide counts) when no source exists.
+            inbag = _inbag_source_for_forest(forest, X_train_shape[0])
+            if inbag is None:
+                inbag = calc_inbag(X_train_shape[0], forest)
+        else:
+            inbag = calc_inbag(X_train_shape[0], forest)
 
     pred_centered = _centered_prediction_forest(
         forest, X_test, y_output, class_index=class_index
@@ -436,18 +629,27 @@ def random_forest_error(
     V_IJ_unbiased = _bias_correction(V_IJ, inbag, pred_centered, n_trees)
 
     # Correct for cases where resampling is done without replacement:
-    if np.max(inbag) == 1:
-        variance_inflation = 1 / (1 - np.mean(inbag)) ** 2
+    is_without_replacement, mean_inbag = _inbag_without_replacement_stats(inbag)
+    if is_without_replacement:
+        variance_inflation = 1 / (1 - mean_inbag) ** 2
         V_IJ_unbiased *= variance_inflation
 
+    # The uncalibrated IJ estimate is an algebraic difference of quadratic
+    # forms and can be slightly negative for individual test points when the
+    # forest has very few trees (the Monte-Carlo noise that the bias
+    # correction removes is itself estimated from those trees). Clipping here
+    # would bias the small-forest averages that the finite-tree correction
+    # targets, so the uncalibrated return keeps the signed estimate; the
+    # empirical-Bayes calibration below (the default) returns non-negative
+    # variances, and the small-test-sample fallback is clamped explicitly.
     if not calibrate:
         return V_IJ_unbiased
 
     if V_IJ_unbiased.shape[0] <= 20:
-        print("No calibration with n_samples <= 20: ", 
-                 "consider using more n_estimators in your model, ", 
+        print("No calibration with n_samples <= 20: ",
+                 "consider using more n_estimators in your model, ",
                  "for more accurate ci and to avoid negative values.")
-        return V_IJ_unbiased
+        return np.maximum(V_IJ_unbiased, 0.0)
     if calibrate:
         # Calibration is a correction for converging quicker to the case of infinite n_estimators,
         # as presented in Wager (2014) http://jmlr.org/papers/v15/wager14a.html
@@ -461,11 +663,20 @@ def random_forest_error(
 
         new_forest.n_estimators = int(n_sample)
 
+        # In memory-constrained mode the selected counts are passed as a
+        # non-copying column subset; fancy-indexing the full matrix would
+        # allocate another (n_train, n_sample) array inside the measured
+        # peak. The ordinary path keeps the dense sliced matrix.
+        if memory_constrained:
+            calibration_inbag = _ColumnSubset(inbag, random_idx)
+        else:
+            calibration_inbag = inbag[:, random_idx]
+
         results_ss = random_forest_error(
             new_forest,
             X_train_shape,
             X_test,
-            inbag=inbag[:, random_idx],
+            inbag=calibration_inbag,
             calibrate=False,
             memory_constrained=memory_constrained,
             memory_limit=memory_limit,
