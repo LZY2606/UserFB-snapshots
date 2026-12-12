@@ -32,6 +32,8 @@ Please see the file LICENSE for full copyright information.
 #include <string.h>
 #include <limits.h>
 
+#include "libsais16_fast.h"
+
 #if defined(LIBSAIS_OPENMP)
     #include <omp.h>
 #else
@@ -7201,6 +7203,14 @@ int32_t libsais16(const uint16_t * T, int32_t * SA, int32_t n, int32_t fs, int32
         return 0;
     }
 
+    if (n <= LIBSAIS16_FAST_MAX_N)
+    {
+        /* Compact exact path for short messages: avoids the fixed ~2 MiB
+           bucket allocation and alphabet-sized setup of the SA-IS core. */
+        if (libsais16_fast_sa(T, SA, n, freq) == 0) { return 0; }
+        /* Allocation failure: fall through to the full implementation. */
+    }
+
     return libsais16_main(T, SA, n, LIBSAIS_FLAGS_NONE, 0, NULL, fs, freq, 1);
 }
 
@@ -7248,6 +7258,17 @@ int32_t libsais16_ctx(const void * ctx, const uint16_t * T, int32_t * SA, int32_
         return 0;
     }
 
+    {
+        const LIBSAIS_CONTEXT * context = (const LIBSAIS_CONTEXT *)ctx;
+        if (n <= LIBSAIS16_FAST_MAX_N && context->buckets != NULL &&
+            (context->thread_state != NULL || context->threads == 1))
+        {
+            /* The compact path is context-independent; a valid context is
+               only checked so malformed contexts keep returning -2. */
+            if (libsais16_fast_sa(T, SA, n, freq) == 0) { return 0; }
+        }
+    }
+
     return libsais16_main_ctx((const LIBSAIS_CONTEXT *)ctx, T, SA, n, LIBSAIS_FLAGS_NONE, 0, NULL, fs, freq);
 }
 
@@ -7273,16 +7294,23 @@ int32_t libsais16_bwt(const uint16_t * T, uint16_t * U, int32_t * A, int32_t n, 
     { 
         return -1; 
     }
-    else if (n <= 1) 
+    else if (n <= 1)
     {
         if (freq != NULL) { memset(freq, 0, ALPHABET_SIZE * sizeof(int32_t)); }
         if (n == 1) { U[0] = T[0]; if (freq != NULL) { freq[T[0]]++; } }
-        return n; 
+        return n;
+    }
+
+    if (n <= LIBSAIS16_FAST_MAX_N)
+    {
+        int32_t fast_index = libsais16_fast_bwt(T, U, A, n, freq);
+        if (fast_index > 0) { return fast_index; }
+        /* Allocation failure: fall through to the full implementation. */
     }
 
     sa_sint_t index = libsais16_main(T, A, n, LIBSAIS_FLAGS_BWT, 0, NULL, fs, freq, 1);
-    if (index >= 0) 
-    { 
+    if (index >= 0)
+    {
         index++;
 
         U[0] = T[n - 1];
@@ -7331,9 +7359,19 @@ int32_t libsais16_bwt_ctx(const void * ctx, const uint16_t * T, uint16_t * U, in
         return n;
     }
 
+    {
+        const LIBSAIS_CONTEXT * context = (const LIBSAIS_CONTEXT *)ctx;
+        if (n <= LIBSAIS16_FAST_MAX_N && context->buckets != NULL &&
+            (context->thread_state != NULL || context->threads == 1))
+        {
+            int32_t fast_index = libsais16_fast_bwt(T, U, A, n, freq);
+            if (fast_index > 0) { return fast_index; }
+        }
+    }
+
     sa_sint_t index = libsais16_main_ctx((const LIBSAIS_CONTEXT *)ctx, T, A, n, LIBSAIS_FLAGS_BWT, 0, NULL, fs, freq);
-    if (index >= 0) 
-    { 
+    if (index >= 0)
+    {
         index++;
 
         U[0] = T[n - 1];
@@ -7984,11 +8022,46 @@ void libsais16_unbwt_free_ctx(void * ctx)
 
 int32_t libsais16_unbwt(const uint16_t * T, uint16_t * U, int32_t * A, int32_t n, const int32_t * freq, int32_t i)
 {
+    if ((T == NULL) || (U == NULL) || (A == NULL) || (n < 0))
+    {
+        return -1;
+    }
+
+    if (n >= 2 && n <= LIBSAIS16_FAST_MAX_N)
+    {
+        /* Mirrors the I[0] range check performed by libsais16_unbwt_aux
+           for the r == n (single primary index) call. */
+        if (i <= 0 || i > n) { return -1; }
+
+        if (libsais16_fast_unbwt(T, U, A, n, freq, i) == 0) { return 0; }
+        /* Allocation failure: fall through to the full implementation. */
+    }
+
     return libsais16_unbwt_aux(T, U, A, n, freq, n, &i);
 }
 
 int32_t libsais16_unbwt_ctx(const void * ctx, const uint16_t * T, uint16_t * U, int32_t * A, int32_t n, const int32_t * freq, int32_t i)
 {
+    if ((T == NULL) || (U == NULL) || (A == NULL) || (n < 0))
+    {
+        return -1;
+    }
+
+    /* Note: libsais16_unbwt_aux_ctx does not reject a NULL ctx itself;
+       libsais16_unbwt_main_ctx maps it to -2.  Only take the compact
+       path for a fully usable context, otherwise delegate so the exact
+       original return-code convention (-1 for bad arguments/index,
+       -2 for a missing/invalid context) is preserved. */
+    const LIBSAIS_UNBWT_CONTEXT * context = (const LIBSAIS_UNBWT_CONTEXT *)ctx;
+    if (ctx != NULL && n >= 2 && n <= LIBSAIS16_FAST_MAX_N && context->bucket2 != NULL &&
+        context->fastbits != NULL && (context->buckets != NULL || context->threads == 1))
+    {
+        if (i <= 0 || i > n) { return -1; }
+
+        if (libsais16_fast_unbwt(T, U, A, n, freq, i) == 0) { return 0; }
+        /* Allocation failure: fall through to the context implementation. */
+    }
+
     return libsais16_unbwt_aux_ctx(ctx, T, U, A, n, freq, n, &i);
 }
 
