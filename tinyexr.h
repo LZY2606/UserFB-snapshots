@@ -6459,6 +6459,11 @@ static int DecodeTiledLevel(EXRImage* exr_image, const EXRHeader* exr_header,
 #endif
   for (int tile_idx = 0; tile_idx < num_tiles; tile_idx++) {
 #endif
+    // Stop decompressing as soon as any tile has been found invalid.
+    if (error_flag) {
+      continue;
+    }
+
     // Allocate memory for each tile.
     bool alloc_success = false;
     exr_image->tiles[tile_idx].images = tinyexr::AllocateImage(
@@ -6477,7 +6482,8 @@ static int DecodeTiledLevel(EXRImage* exr_image, const EXRHeader* exr_header,
     // 4 byte : data size
     // ~      : data(uncompressed or compressed)
     tinyexr::tinyexr_uint64 offset = offset_data.offsets[size_t(level_index)][size_t(y_tile)][size_t(x_tile)];
-    if (offset + sizeof(int) * 5 > size) {
+    if (offset >= size ||
+        static_cast<size_t>(size - offset) < sizeof(int) * 5) {
       // Insufficient data size.
       error_flag |= EF_INSUFFICIENT_DATA;
       continue;
@@ -6502,6 +6508,14 @@ static int DecodeTiledLevel(EXRImage* exr_image, const EXRHeader* exr_header,
     }
     if (tile_coordinates[3] != exr_image->level_y) {
       // Invalid data.
+      error_flag |= EF_INVALID_DATA;
+      continue;
+    }
+
+    // The chunk header must name the tile that owns this offset table slot.
+    // Otherwise duplicate/shifted offsets silently copy one tile over
+    // another and still report success.
+    if (tile_coordinates[0] != x_tile || tile_coordinates[1] != y_tile) {
       error_flag |= EF_INVALID_DATA;
       continue;
     }
@@ -6826,7 +6840,15 @@ static int DecodeChunk(EXRImage *exr_image, const EXRHeader *exr_header,
 #endif
           size_t y_idx = static_cast<size_t>(y);
 
-          if (offsets[y_idx] + sizeof(int) * 2 > size) {
+          // Stop decompressing as soon as a block has been found to be
+          // invalid.  Without this a corrupt upload still inflates every
+          // remaining block before the error surfaces.
+          if (invalid_data) {
+            continue;
+          }
+
+          if (offsets[y_idx] >= size ||
+              static_cast<size_t>(size - offsets[y_idx]) < sizeof(int) * 2) {
             invalid_data = true;
           } else {
             // 4 byte: scan line
@@ -6844,7 +6866,7 @@ static int DecodeChunk(EXRImage *exr_image, const EXRHeader *exr_header,
             tinyexr::swap4(&line_no);
             tinyexr::swap4(&data_len);
 
-            if (size_t(data_len) > data_size) {
+            if (data_len < 0 || size_t(data_len) > data_size) {
               invalid_data = true;
 
             } else if ((line_no > (2 << 20)) || (line_no < -(2 << 20))) {
@@ -6856,48 +6878,61 @@ static int DecodeChunk(EXRImage *exr_image, const EXRHeader *exr_header,
               // `data_len < 4`
               invalid_data = true;
             } else {
-              // line_no may be negative.
-              int end_line_no = (std::min)(line_no + num_scanline_blocks,
-                                           (exr_header->data_window.max_y + 1));
-
-              int num_lines = end_line_no - line_no;
-
-              if (num_lines <= 0) {
+              // The chunk header must name the scanline block that owns this
+              // offset table slot.  Otherwise rows from a different chunk
+              // (duplicate/shifted offset table) silently bleed into the
+              // image.
+              tinyexr_int64 expected_line =
+                  static_cast<tinyexr_int64>(exr_header->data_window.min_y) +
+                  static_cast<tinyexr_int64>(y_idx) *
+                      static_cast<tinyexr_int64>(num_scanline_blocks);
+              if (static_cast<tinyexr_int64>(line_no) != expected_line) {
                 invalid_data = true;
               } else {
-                // Move to data addr: 8 = 4 + 4;
-                data_ptr += 8;
+                // line_no may be negative.
+                int end_line_no = (std::min)(
+                    line_no + num_scanline_blocks,
+                    (exr_header->data_window.max_y + 1));
 
-                // Adjust line_no with data_window.bmin.y
+                int num_lines = end_line_no - line_no;
 
-                // overflow check
-                tinyexr_int64 lno =
-                    static_cast<tinyexr_int64>(line_no) -
-                    static_cast<tinyexr_int64>(exr_header->data_window.min_y);
-                if (lno > std::numeric_limits<int>::max()) {
-                  line_no = -1;  // invalid
-                } else if (lno < -std::numeric_limits<int>::max()) {
-                  line_no = -1;  // invalid
-                } else {
-                  line_no -= exr_header->data_window.min_y;
-                }
-
-                if (line_no < 0) {
+                if (num_lines <= 0) {
                   invalid_data = true;
                 } else {
-                  // Line order is increasing because we read in line offset table order.
-                  if (!tinyexr::DecodePixelData(
-                          exr_image->images, exr_header->requested_pixel_types,
-                          data_ptr, static_cast<size_t>(data_len),
-                          exr_header->compression_type, /* line_order*/ 0,
-                          int(data_width), int(data_height), int(data_width), y, line_no,
-                          num_lines, static_cast<size_t>(pixel_data_size),
-                          static_cast<size_t>(
-                              exr_header->num_custom_attributes),
-                          exr_header->custom_attributes,
-                          static_cast<size_t>(exr_header->num_channels),
-                          exr_header->channels, channel_offset_list)) {
+                  // Move to data addr: 8 = 4 + 4;
+                  data_ptr += 8;
+
+                  // Adjust line_no with data_window.bmin.y
+
+                  // overflow check
+                  tinyexr_int64 lno =
+                      static_cast<tinyexr_int64>(line_no) -
+                      static_cast<tinyexr_int64>(exr_header->data_window.min_y);
+                  if (lno > std::numeric_limits<int>::max()) {
+                    line_no = -1;  // invalid
+                  } else if (lno < -std::numeric_limits<int>::max()) {
+                    line_no = -1;  // invalid
+                  } else {
+                    line_no -= exr_header->data_window.min_y;
+                  }
+
+                  if (line_no < 0) {
                     invalid_data = true;
+                  } else {
+                    // Line order is increasing because we read in line offset table order.
+                    if (!tinyexr::DecodePixelData(
+                            exr_image->images, exr_header->requested_pixel_types,
+                            data_ptr, static_cast<size_t>(data_len),
+                            exr_header->compression_type, /* line_order*/ 0,
+                            int(data_width), int(data_height), int(data_width), y, line_no,
+                            num_lines, static_cast<size_t>(pixel_data_size),
+                            static_cast<size_t>(
+                                exr_header->num_custom_attributes),
+                            exr_header->custom_attributes,
+                            static_cast<size_t>(exr_header->num_channels),
+                            exr_header->channels, channel_offset_list)) {
+                      invalid_data = true;
+                    }
                   }
                 }
               }
@@ -6949,42 +6984,88 @@ static int DecodeChunk(EXRImage *exr_image, const EXRHeader *exr_header,
   return TINYEXR_SUCCESS;
 }
 
+// Rebuild a scanline block offset table by walking the chunk stream located
+// at `marker`.  Chunks may be stored in any physical order (increasing,
+// decreasing or scrambled); each chunk is placed into the slot implied by the
+// scanline number stored in its own header.  Every block must be present
+// exactly once and the chunk stream must cover the remainder of the file.
 static bool ReconstructLineOffsets(
     std::vector<tinyexr::tinyexr_uint64> *offsets, size_t n,
-    const unsigned char *head, const unsigned char *marker, const size_t size) {
-  if (head >= marker) {
+    const unsigned char *head, const unsigned char *marker, const size_t size,
+    int min_y, int max_y, int num_scanline_blocks) {
+  if (!head || !marker || marker < head) {
     return false;
   }
-  if (offsets->size() != n) {
+  if (offsets->size() != n || n == 0 || num_scanline_blocks <= 0) {
     return false;
   }
 
-  for (size_t i = 0; i < n; i++) {
-    size_t offset = static_cast<size_t>(marker - head);
-    // Offset should not exceed whole EXR file/data size.
-    if ((offset + sizeof(tinyexr::tinyexr_uint64)) >= size) {
+  const size_t header_len = static_cast<size_t>(marker - head);
+  if (header_len > size) {
+    return false;
+  }
+
+  const unsigned char *p = marker;
+  const unsigned char *const end = head + size;
+
+  std::vector<unsigned char> seen(n, 0);
+  size_t found = 0;
+
+  while (p < end) {
+    // 4 byte: scan line
+    // 4 byte: data size
+    if (static_cast<size_t>(end - p) < 8) {
       return false;
     }
 
-    int y;
+    int line_no;
     unsigned int data_len;
-
-    memcpy(&y, marker, sizeof(int));
-    memcpy(&data_len, marker + 4, sizeof(unsigned int));
-
-    if (data_len >= size) {
-      return false;
-    }
-
-    tinyexr::swap4(&y);
+    memcpy(&line_no, p, sizeof(int));
+    memcpy(&data_len, p + 4, sizeof(unsigned int));
+    tinyexr::swap4(&line_no);
     tinyexr::swap4(&data_len);
 
-    (*offsets)[i] = offset;
+    if (data_len == 0) {
+      return false;
+    }
+    if (static_cast<size_t>(end - p) < 8 ||
+        static_cast<size_t>(data_len) >
+            static_cast<size_t>(end - p) - 8) {
+      return false;
+    }
 
-    marker += data_len + 8;  // 8 = 4 bytes(y) + 4 bytes(data_len)
+    // The chunk must start on a scanline block boundary inside the data
+    // window and must fit into the table.
+    if (line_no < min_y || line_no > max_y) {
+      return false;
+    }
+    tinyexr::tinyexr_int64 delta =
+        static_cast<tinyexr::tinyexr_int64>(line_no) -
+        static_cast<tinyexr::tinyexr_int64>(min_y);
+    if (delta % static_cast<tinyexr::tinyexr_int64>(num_scanline_blocks) != 0) {
+      return false;
+    }
+    tinyexr::tinyexr_int64 slot =
+        delta / static_cast<tinyexr::tinyexr_int64>(num_scanline_blocks);
+    if (slot < 0 || slot >= static_cast<tinyexr::tinyexr_int64>(n)) {
+      return false;
+    }
+
+    const size_t slot_idx = static_cast<size_t>(slot);
+    if (seen[slot_idx]) {
+      // Duplicate block.  Not a valid chunk stream.
+      return false;
+    }
+    seen[slot_idx] = 1;
+
+    (*offsets)[slot_idx] =
+        static_cast<tinyexr::tinyexr_uint64>(p - head);
+    ++found;
+
+    p += 8 + static_cast<size_t>(data_len);
   }
 
-  return true;
+  return (found == n) && (p == end);
 }
 
 
@@ -7209,210 +7290,374 @@ static int InitTileOffsets(OffsetData& offset_data,
   return num_tile_blocks;
 }
 
-static bool IsAnyOffsetsAreInvalid(const OffsetData& offset_data) {
-  for (unsigned int l = 0; l < offset_data.offsets.size(); ++l)
-    for (unsigned int dy = 0; dy < offset_data.offsets[l].size(); ++dy)
-      for (unsigned int dx = 0; dx < offset_data.offsets[l][dy].size(); ++dx)
-        if (reinterpret_cast<const tinyexr::tinyexr_int64&>(offset_data.offsets[l][dy][dx]) <= 0)
-          return true;
 
-  return false;
-}
 
-static bool isValidTile(const EXRHeader* exr_header,
-                        const OffsetData& offset_data,
-                        int dx, int dy, int lx, int ly) {
-  if (lx < 0 || ly < 0 || dx < 0 || dy < 0) return false;
-  int num_x_levels = offset_data.num_x_levels;
-  int num_y_levels = offset_data.num_y_levels;
-  switch (exr_header->tile_level_mode) {
-  case TINYEXR_TILE_ONE_LEVEL:
-
-    if (lx == 0 &&
-        ly == 0 &&
-        offset_data.offsets.size() > 0 &&
-        offset_data.offsets[0].size() > static_cast<size_t>(dy) &&
-        offset_data.offsets[0][size_t(dy)].size() > static_cast<size_t>(dx)) {
-      return true;
-    }
-
-    break;
-
-  case TINYEXR_TILE_MIPMAP_LEVELS:
-
-    if (lx < num_x_levels &&
-        ly < num_y_levels &&
-        offset_data.offsets.size() > static_cast<size_t>(lx) &&
-        offset_data.offsets[size_t(lx)].size() > static_cast<size_t>(dy) &&
-        offset_data.offsets[size_t(lx)][size_t(dy)].size() > static_cast<size_t>(dx)) {
-      return true;
-    }
-
-    break;
-
-  case TINYEXR_TILE_RIPMAP_LEVELS:
-  {
-    size_t idx = static_cast<size_t>(lx) + static_cast<size_t>(ly)* static_cast<size_t>(num_x_levels);
-    if (lx < num_x_levels &&
-       ly < num_y_levels &&
-       (offset_data.offsets.size() > idx) &&
-       offset_data.offsets[idx].size() > static_cast<size_t>(dy) &&
-       offset_data.offsets[idx][size_t(dy)].size() > static_cast<size_t>(dx)) {
-      return true;
-    }
+// Walk the tiled chunk stream starting at `start` and place every chunk into
+// the level/tile slot named by its own header.  The walk only succeeds when
+// the stream is fully covered (no gaps, no trailing bytes) and every tile of
+// every level is present exactly once.  Chunks may be stored in any physical
+// order.
+static bool WalkTiledChunks(const EXRHeader* exr_header,
+                            OffsetData& offset_data,
+                            const unsigned char* head, const size_t size,
+                            const unsigned char* start,
+                            bool isMultiPartFile, bool isDeep) {
+  if (!head || !start || start < head) {
+    return false;
   }
-
-    break;
-
-  default:
-
+  size_t start_pos = static_cast<size_t>(start - head);
+  if (start_pos > size) {
     return false;
   }
 
-  return false;
-}
-
-static bool ReconstructTileOffsets(OffsetData& offset_data,
-                                   const EXRHeader* exr_header,
-                                   const unsigned char* head, const unsigned char* marker, const size_t size,
-                                   bool isMultiPartFile,
-                                   bool isDeep) {
-  int numXLevels = offset_data.num_x_levels;
-  for (unsigned int l = 0; l < offset_data.offsets.size(); ++l) {
-    for (unsigned int dy = 0; dy < offset_data.offsets[l].size(); ++dy) {
-      for (unsigned int dx = 0; dx < offset_data.offsets[l][dy].size(); ++dx) {
-        tinyexr::tinyexr_uint64 tileOffset = tinyexr::tinyexr_uint64(marker - head);
-
-
-        if (isMultiPartFile) {
-          if ((marker + sizeof(int)) >= (head + size)) {
-            return false;
-          }
-
-          //int partNumber;
-          marker += sizeof(int);
-        }
-
-        if ((marker + 4 * sizeof(int)) >= (head + size)) {
-          return false;
-        }
-
-        int tileX;
-        memcpy(&tileX, marker, sizeof(int));
-        tinyexr::swap4(&tileX);
-        marker += sizeof(int);
-
-        int tileY;
-        memcpy(&tileY, marker, sizeof(int));
-        tinyexr::swap4(&tileY);
-        marker += sizeof(int);
-
-        int levelX;
-        memcpy(&levelX, marker, sizeof(int));
-        tinyexr::swap4(&levelX);
-        marker += sizeof(int);
-
-        int levelY;
-        memcpy(&levelY, marker, sizeof(int));
-        tinyexr::swap4(&levelY);
-        marker += sizeof(int);
-
-        if (isDeep) {
-          if ((marker + 2 * sizeof(tinyexr::tinyexr_int64)) >= (head + size)) {
-            return false;
-          }
-          tinyexr::tinyexr_int64 packed_offset_table_size;
-          memcpy(&packed_offset_table_size, marker, sizeof(tinyexr::tinyexr_int64));
-          tinyexr::swap8(reinterpret_cast<tinyexr::tinyexr_uint64*>(&packed_offset_table_size));
-          marker += sizeof(tinyexr::tinyexr_int64);
-
-          tinyexr::tinyexr_int64 packed_sample_size;
-          memcpy(&packed_sample_size, marker, sizeof(tinyexr::tinyexr_int64));
-          tinyexr::swap8(reinterpret_cast<tinyexr::tinyexr_uint64*>(&packed_sample_size));
-          marker += sizeof(tinyexr::tinyexr_int64);
-
-          // next Int64 is unpacked sample size - skip that too
-          marker += packed_offset_table_size + packed_sample_size + 8;
-
-          if (marker >= (head + size)) {
-            return false;
-          }
-
-        } else {
-
-          if ((marker + sizeof(uint32_t)) >= (head + size)) {
-            return false;
-          }
-
-          uint32_t dataSize;
-          memcpy(&dataSize, marker, sizeof(uint32_t));
-          tinyexr::swap4(&dataSize);
-          marker += sizeof(uint32_t);
-
-          marker += dataSize;
-
-          if (marker >= (head + size)) {
-            return false;
-          }
-        }
-
-        if (!isValidTile(exr_header, offset_data,
-          tileX, tileY, levelX, levelY)) {
-          return false;
-        }
-
-        int level_idx = LevelIndex(levelX, levelY, exr_header->tile_level_mode, numXLevels);
-        if (level_idx < 0) {
-          return false;
-        }
-
-        if (size_t(level_idx) >= offset_data.offsets.size()) {
-          return false;
-        }
-
-        if (size_t(tileY) >= offset_data.offsets[size_t(level_idx)].size()) {
-          return false;
-        }
-
-        if (size_t(tileX) >= offset_data.offsets[size_t(level_idx)][size_t(tileY)].size()) {
-          return false;
-        }
-        
-        offset_data.offsets[size_t(level_idx)][size_t(tileY)][size_t(tileX)] = tileOffset;
-      }
+  std::vector<std::vector<std::vector<unsigned char> > > seen(
+      offset_data.offsets.size());
+  size_t total_tiles = 0;
+  for (size_t l = 0; l < offset_data.offsets.size(); ++l) {
+    seen[l].resize(offset_data.offsets[l].size());
+    for (size_t dy = 0; dy < offset_data.offsets[l].size(); ++dy) {
+      seen[l][dy].assign(offset_data.offsets[l][dy].size(), 0);
+      total_tiles += offset_data.offsets[l][dy].size();
     }
   }
+
+  const unsigned char* p = start;
+  const unsigned char* const end = head + size;
+  size_t found = 0;
+
+  while (p < end) {
+    const unsigned char* chunk_start = p;
+
+    if (isMultiPartFile) {
+      if (static_cast<size_t>(end - p) < sizeof(int)) {
+        return false;
+      }
+      p += sizeof(int);  // part number
+      chunk_start = p;
+    }
+
+    if (static_cast<size_t>(end - p) < 4 * sizeof(int)) {
+      return false;
+    }
+
+    int tile_coordinates[4];
+    memcpy(tile_coordinates, p, sizeof(int) * 4);
+    tinyexr::swap4(&tile_coordinates[0]);
+    tinyexr::swap4(&tile_coordinates[1]);
+    tinyexr::swap4(&tile_coordinates[2]);
+    tinyexr::swap4(&tile_coordinates[3]);
+
+    int tile_x = tile_coordinates[0];
+    int tile_y = tile_coordinates[1];
+    int level_x = tile_coordinates[2];
+    int level_y = tile_coordinates[3];
+
+    if (tile_x < 0 || tile_y < 0) {
+      return false;
+    }
+
+    switch (exr_header->tile_level_mode) {
+    case TINYEXR_TILE_ONE_LEVEL:
+      if (level_x != 0 || level_y != 0) {
+        return false;
+      }
+      break;
+    case TINYEXR_TILE_MIPMAP_LEVELS:
+      // Mipmapped levels always have matching x/y level coordinates.
+      if (level_x != level_y || level_x >= offset_data.num_x_levels ||
+          level_y >= offset_data.num_y_levels) {
+        return false;
+      }
+      break;
+    case TINYEXR_TILE_RIPMAP_LEVELS:
+      if (level_x >= offset_data.num_x_levels ||
+          level_y >= offset_data.num_y_levels) {
+        return false;
+      }
+      break;
+    default:
+      return false;
+    }
+
+    int level_idx = LevelIndex(level_x, level_y,
+                               exr_header->tile_level_mode,
+                               offset_data.num_x_levels);
+    if (level_idx < 0 ||
+        static_cast<size_t>(level_idx) >= offset_data.offsets.size()) {
+      return false;
+    }
+    if (static_cast<size_t>(tile_y) >=
+        offset_data.offsets[size_t(level_idx)].size()) {
+      return false;
+    }
+    if (static_cast<size_t>(tile_x) >=
+        offset_data.offsets[size_t(level_idx)][size_t(tile_y)].size()) {
+      return false;
+    }
+    if (seen[size_t(level_idx)][size_t(tile_y)][size_t(tile_x)]) {
+      // Each tile must be present exactly once.
+      return false;
+    }
+
+    if (isDeep) {
+      if (static_cast<size_t>(end - p) <
+          4 * sizeof(int) + 2 * sizeof(tinyexr::tinyexr_int64)) {
+        return false;
+      }
+      tinyexr::tinyexr_int64 packed_offset_table_size;
+      tinyexr::tinyexr_int64 packed_sample_size;
+      memcpy(&packed_offset_table_size, p + 4 * sizeof(int),
+             sizeof(tinyexr::tinyexr_int64));
+      memcpy(&packed_sample_size, p + 4 * sizeof(int) +
+             sizeof(tinyexr::tinyexr_int64),
+             sizeof(tinyexr::tinyexr_int64));
+      tinyexr::swap8(
+          reinterpret_cast<tinyexr::tinyexr_uint64*>(&packed_offset_table_size));
+      tinyexr::swap8(
+          reinterpret_cast<tinyexr::tinyexr_uint64*>(&packed_sample_size));
+
+      if (packed_offset_table_size < 0 || packed_sample_size < 0) {
+        return false;
+      }
+      // header(4*int) + two sizes + unpacked sample size(8) + payload
+      tinyexr::tinyexr_int64 chunk_len = 4 * sizeof(int) +
+          2 * static_cast<tinyexr::tinyexr_int64>(sizeof(tinyexr::tinyexr_int64)) +
+          8 + packed_offset_table_size + packed_sample_size;
+      if (chunk_len < 0 ||
+          static_cast<tinyexr::tinyexr_uint64>(chunk_len) >
+              static_cast<tinyexr::tinyexr_uint64>(end - p)) {
+        return false;
+      }
+      p += static_cast<size_t>(chunk_len);
+    } else {
+      if (static_cast<size_t>(end - p) < 4 * sizeof(int) + sizeof(int)) {
+        return false;
+      }
+      int data_len;
+      memcpy(&data_len, p + 4 * sizeof(int), sizeof(int));
+      tinyexr::swap4(&data_len);
+      if (data_len < 2 ||
+          static_cast<size_t>(data_len) >
+              static_cast<size_t>(end - p) - (4 * sizeof(int) + sizeof(int))) {
+        return false;
+      }
+      p += 4 * sizeof(int) + sizeof(int) + static_cast<size_t>(data_len);
+    }
+
+    seen[size_t(level_idx)][size_t(tile_y)][size_t(tile_x)] = 1;
+    offset_data.offsets[size_t(level_idx)][size_t(tile_y)][size_t(tile_x)] =
+        static_cast<tinyexr::tinyexr_uint64>(chunk_start - head);
+    ++found;
+  }
+
+  return (found == total_tiles) && (p == end);
+}
+
+static bool isValidTileLevels(const EXRHeader *exr_header,
+                              const OffsetData &offset_data) {
+  if (offset_data.num_x_levels <= 0 || offset_data.num_y_levels <= 0) {
+    return false;
+  }
+  switch (exr_header->tile_level_mode) {
+  case TINYEXR_TILE_ONE_LEVEL:
+  case TINYEXR_TILE_MIPMAP_LEVELS:
+    if (offset_data.num_x_levels != offset_data.num_y_levels) {
+      return false;
+    }
+    return offset_data.offsets.size() ==
+           static_cast<size_t>(offset_data.num_x_levels);
+  case TINYEXR_TILE_RIPMAP_LEVELS:
+    return offset_data.offsets.size() ==
+           static_cast<size_t>(offset_data.num_x_levels) *
+               static_cast<size_t>(offset_data.num_y_levels);
+  default:
+    return false;
+  }
+}
+
+// Validate the chunk layout without decompressing anything.  This catches
+// offset tables / chunk headers that disagree with the header before any
+// pixel data is inflated, so corrupt uploads cannot force the decoder to
+// decompress large amounts of data before the error is reported.
+static bool ValidateScanlineChunks(const EXRHeader *exr_header,
+                                   const OffsetData &offset_data,
+                                   const unsigned char *head,
+                                   const size_t size,
+                                   int num_scanline_blocks) {
+  const std::vector<tinyexr::tinyexr_uint64> &offsets =
+      offset_data.offsets[0][0];
+  const size_t num_blocks = offsets.size();
+
+  for (size_t y = 0; y < num_blocks; y++) {
+    tinyexr::tinyexr_uint64 offset = offsets[y];
+    if (offset == 0 || offset >= size ||
+        static_cast<size_t>(size - offset) < sizeof(int) * 2) {
+      return false;
+    }
+
+    int line_no;
+    int data_len;
+    memcpy(&line_no, head + offset, sizeof(int));
+    memcpy(&data_len, head + offset + 4, sizeof(int));
+    tinyexr::swap4(&line_no);
+    tinyexr::swap4(&data_len);
+
+    if (data_len <= 0 ||
+        static_cast<size_t>(data_len) >
+            static_cast<size_t>(size - offset) - sizeof(int) * 2) {
+      return false;
+    }
+    if (line_no < exr_header->data_window.min_y ||
+        line_no > exr_header->data_window.max_y) {
+      return false;
+    }
+
+    tinyexr_int64 delta =
+        static_cast<tinyexr_int64>(line_no) -
+        static_cast<tinyexr_int64>(exr_header->data_window.min_y);
+    if (delta % static_cast<tinyexr_int64>(num_scanline_blocks) != 0) {
+      return false;
+    }
+    if (delta / static_cast<tinyexr_int64>(num_scanline_blocks) !=
+        static_cast<tinyexr_int64>(y)) {
+      return false;
+    }
+
+  }
+
   return true;
 }
 
-// marker output is also
-static int ReadOffsets(OffsetData& offset_data,
-                       const unsigned char* head,
-                       const unsigned char*& marker,
-                       const size_t size,
-                       const char** err) {
-  for (unsigned int l = 0; l < offset_data.offsets.size(); ++l) {
-    for (unsigned int dy = 0; dy < offset_data.offsets[l].size(); ++dy) {
-      for (unsigned int dx = 0; dx < offset_data.offsets[l][dy].size(); ++dx) {
-        tinyexr::tinyexr_uint64 offset;
-        if ((marker + sizeof(tinyexr_uint64)) >= (head + size)) {
-          tinyexr::SetErrorMessage("Insufficient data size in offset table.", err);
-          return TINYEXR_ERROR_INVALID_DATA;
+static bool ValidateTiledChunks(const EXRHeader *exr_header,
+                                const OffsetData &offset_data,
+                                const unsigned char *head,
+                                const size_t size,
+                                bool isMultiPartFile, bool isDeep) {
+  if (!isValidTileLevels(exr_header, offset_data)) {
+    return false;
+  }
+
+  for (size_t l = 0; l < offset_data.offsets.size(); ++l) {
+    for (size_t dy = 0; dy < offset_data.offsets[l].size(); ++dy) {
+      for (size_t dx = 0; dx < offset_data.offsets[l][dy].size(); ++dx) {
+        tinyexr::tinyexr_uint64 offset = offset_data.offsets[l][dy][dx];
+        if (offset == 0 || offset >= size) {
+          return false;
         }
 
-        memcpy(&offset, marker, sizeof(tinyexr::tinyexr_uint64));
-        tinyexr::swap8(&offset);
-        if (offset >= size) {
-          tinyexr::SetErrorMessage("Invalid offset value in DecodeEXRImage.", err);
-          return TINYEXR_ERROR_INVALID_DATA;
+        size_t header_bytes = isMultiPartFile ? 4 : 0;
+        if (static_cast<size_t>(size - offset) < header_bytes + 4 * sizeof(int)) {
+          return false;
         }
-        marker += sizeof(tinyexr::tinyexr_uint64);  // = 8
-        offset_data.offsets[l][dy][dx] = offset;
+        const unsigned char *p = head + offset + header_bytes;
+
+        int tile_coordinates[4];
+        memcpy(tile_coordinates, p, sizeof(int) * 4);
+        tinyexr::swap4(&tile_coordinates[0]);
+        tinyexr::swap4(&tile_coordinates[1]);
+        tinyexr::swap4(&tile_coordinates[2]);
+        tinyexr::swap4(&tile_coordinates[3]);
+
+        if (tile_coordinates[0] != static_cast<int>(dx) ||
+            tile_coordinates[1] != static_cast<int>(dy)) {
+          return false;
+        }
+
+        switch (exr_header->tile_level_mode) {
+        case TINYEXR_TILE_ONE_LEVEL:
+          if (tile_coordinates[2] != 0 || tile_coordinates[3] != 0) {
+            return false;
+          }
+          break;
+        case TINYEXR_TILE_MIPMAP_LEVELS:
+          if (tile_coordinates[2] != tile_coordinates[3] ||
+              tile_coordinates[2] != static_cast<int>(l)) {
+            return false;
+          }
+          break;
+        case TINYEXR_TILE_RIPMAP_LEVELS: {
+          int lx = tile_coordinates[2];
+          int ly = tile_coordinates[3];
+          if (lx < 0 || ly < 0 ||
+              static_cast<size_t>(lx) >= static_cast<size_t>(offset_data.num_x_levels) ||
+              static_cast<size_t>(ly) >= static_cast<size_t>(offset_data.num_y_levels)) {
+            return false;
+          }
+          if (LevelIndex(lx, ly, exr_header->tile_level_mode,
+                         offset_data.num_x_levels) != static_cast<int>(l)) {
+            return false;
+          }
+          break;
+        }
+        default:
+          return false;
+        }
+
+        size_t chunk_len;
+        if (isDeep) {
+          if (static_cast<size_t>(size - offset) <
+              header_bytes + 4 * sizeof(int) +
+                  2 * sizeof(tinyexr::tinyexr_int64)) {
+            return false;
+          }
+          tinyexr::tinyexr_int64 packed_offset_table_size;
+          tinyexr::tinyexr_int64 packed_sample_size;
+          memcpy(&packed_offset_table_size, p + 4 * sizeof(int),
+                 sizeof(tinyexr::tinyexr_int64));
+          memcpy(&packed_sample_size,
+                 p + 4 * sizeof(int) + sizeof(tinyexr::tinyexr_int64),
+                 sizeof(tinyexr::tinyexr_int64));
+          tinyexr::swap8(reinterpret_cast<tinyexr::tinyexr_uint64 *>(
+              &packed_offset_table_size));
+          tinyexr::swap8(reinterpret_cast<tinyexr::tinyexr_uint64 *>(
+              &packed_sample_size));
+          if (packed_offset_table_size < 0 || packed_sample_size < 0) {
+            return false;
+          }
+          tinyexr::tinyexr_int64 total =
+              header_bytes + 4 * static_cast<tinyexr::tinyexr_int64>(sizeof(int)) +
+              2 * static_cast<tinyexr::tinyexr_int64>(
+                      sizeof(tinyexr::tinyexr_int64)) +
+              8 + packed_offset_table_size + packed_sample_size;
+          if (total < 0 ||
+              static_cast<tinyexr::tinyexr_uint64>(total) >
+                  static_cast<tinyexr::tinyexr_uint64>(size - offset)) {
+            return false;
+          }
+          chunk_len = static_cast<size_t>(total);
+        } else {
+          if (static_cast<size_t>(size - offset) <
+              header_bytes + 4 * sizeof(int) + sizeof(int)) {
+            return false;
+          }
+          int data_len;
+          memcpy(&data_len, p + 4 * sizeof(int), sizeof(int));
+          tinyexr::swap4(&data_len);
+          if (data_len < 2 ||
+              static_cast<size_t>(data_len) >
+                  static_cast<size_t>(size - offset) - header_bytes -
+                      (4 * sizeof(int) + sizeof(int))) {
+            return false;
+          }
+          chunk_len = header_bytes + 4 * sizeof(int) + sizeof(int) +
+                      static_cast<size_t>(data_len);
+        }
+
+        (void)chunk_len;
       }
     }
   }
-  return TINYEXR_SUCCESS;
+
+  return true;
 }
+
+// Heuristic: does `p` look like the start of a scanline chunk header (a
+// plausible scanline number followed by a plausible byte count)?  Used only
+// to decide whether an offset table is physically present; the authoritative
+// check is the full chunk-stream walk that happens afterwards.
+
+// Heuristic counterpart for tiled chunk headers: plausible tile/level
+// coordinates followed by a plausible byte count.
 
 static int DecodeEXRImage(EXRImage *exr_image, const EXRHeader *exr_header,
                           const unsigned char *head,
@@ -7492,91 +7737,168 @@ static int DecodeEXRImage(EXRImage *exr_image, const EXRHeader *exr_header,
   // Read offset tables.
   OffsetData offset_data;
   size_t num_blocks = 0;
+  // Number of scanline blocks implied by the data window and compression mode.
+  size_t expected_scanline_blocks =
+      static_cast<size_t>(data_height) /
+      static_cast<size_t>(num_scanline_blocks);
+  if (expected_scanline_blocks * static_cast<size_t>(num_scanline_blocks) <
+      static_cast<size_t>(data_height)) {
+    expected_scanline_blocks++;
+  }
+
   // For a multi-resolution image, the size of the offset table will be calculated from the other attributes of the header.
   // If chunk_count > 0 then chunk_count must be equal to the calculated tile count.
   if (exr_header->tiled) {
-    {
-      std::vector<int> num_x_tiles, num_y_tiles;
-      if (!PrecalculateTileInfo(num_x_tiles, num_y_tiles, exr_header)) {
-        tinyexr::SetErrorMessage("Failed to precalculate tile info.", err);
-        return TINYEXR_ERROR_INVALID_DATA;
-      }
-      num_blocks = size_t(InitTileOffsets(offset_data, exr_header, num_x_tiles, num_y_tiles));
-      if (exr_header->chunk_count > 0) {
-        if (exr_header->chunk_count != static_cast<int>(num_blocks)) {
-          tinyexr::SetErrorMessage("Invalid offset table size.", err);
-          return TINYEXR_ERROR_INVALID_DATA;
-        }
-      }
+    std::vector<int> num_x_tiles, num_y_tiles;
+    if (!PrecalculateTileInfo(num_x_tiles, num_y_tiles, exr_header)) {
+      tinyexr::SetErrorMessage("Failed to precalculate tile info.", err);
+      return TINYEXR_ERROR_INVALID_DATA;
+    }
+    num_blocks = size_t(InitTileOffsets(offset_data, exr_header, num_x_tiles, num_y_tiles));
+    if (num_blocks == 0 || !isValidTileLevels(exr_header, offset_data)) {
+      tinyexr::SetErrorMessage("Invalid tile info.", err);
+      return TINYEXR_ERROR_INVALID_DATA;
+    }
+    if (exr_header->chunk_count > 0 &&
+        exr_header->chunk_count != static_cast<int>(num_blocks)) {
+      tinyexr::SetErrorMessage("Invalid offset table size.", err);
+      return TINYEXR_ERROR_INVALID_DATA;
     }
 
-    int ret = ReadOffsets(offset_data, head, marker, size, err);
-    if (ret != TINYEXR_SUCCESS) return ret;
-    if (IsAnyOffsetsAreInvalid(offset_data)) {
-      if (!ReconstructTileOffsets(offset_data, exr_header,
-        head, marker, size,
-        exr_header->multipart, exr_header->non_image)) {
+    // Locate the offset table.  It may be present (possibly zero-filled) or
+    // omitted entirely, in which case the chunks start right after the header.
+    const unsigned char *table_start = marker;
+    size_t table_bytes =
+        num_blocks * static_cast<size_t>(sizeof(tinyexr::tinyexr_uint64));
+    size_t table_pos = static_cast<size_t>(table_start - head);
+    bool table_readable =
+        table_bytes <= size && table_pos <= size - table_bytes;
 
-          tinyexr::SetErrorMessage("Invalid Tile Offsets data.", err);
-          return TINYEXR_ERROR_INVALID_DATA;
+    bool has_bad_offset = false;
+    if (table_readable) {
+      size_t entry = 0;
+      for (size_t l = 0; l < offset_data.offsets.size(); ++l) {
+        for (size_t dy = 0; dy < offset_data.offsets[l].size(); ++dy) {
+          for (size_t dx = 0; dx < offset_data.offsets[l][dy].size(); ++dx) {
+            tinyexr::tinyexr_uint64 offset;
+            memcpy(&offset, table_start + sizeof(tinyexr::tinyexr_uint64) * entry,
+                   sizeof(tinyexr::tinyexr_uint64));
+            tinyexr::swap8(&offset);
+            if (offset == 0 || offset >= size) {
+              has_bad_offset = true;
+            }
+            offset_data.offsets[l][dy][dx] = offset;
+            ++entry;
+          }
+        }
+      }
+    } else {
+      has_bad_offset = true;
+    }
+
+    if (has_bad_offset) {
+      // Rebuild the table by walking the chunk stream.  First assume the
+      // table occupies its normal place (zero-filled), then assume it is
+      // missing entirely.
+      bool reconstructed = false;
+      if (table_readable && table_bytes > 0) {
+        reconstructed = WalkTiledChunks(
+            exr_header, offset_data, head, size, table_start + table_bytes,
+            exr_header->multipart, exr_header->non_image);
+      }
+      if (!reconstructed) {
+        reconstructed = WalkTiledChunks(
+            exr_header, offset_data, head, size, table_start,
+            exr_header->multipart, exr_header->non_image);
+      }
+      if (!reconstructed) {
+        tinyexr::SetErrorMessage("Invalid Tile Offsets data.", err);
+        return TINYEXR_ERROR_INVALID_DATA;
       }
     }
   } else if (exr_header->chunk_count > 0) {
-    // Use `chunkCount` attribute.
+    // Use `chunkCount` attribute.  It must agree with the chunk count implied
+    // by the data window, otherwise the offset table would be walked past the
+    // real chunk data (and a single chunk could be inflated many times).
+    if (static_cast<size_t>(exr_header->chunk_count) !=
+        expected_scanline_blocks) {
+      tinyexr::SetErrorMessage("Invalid chunkCount value.", err);
+      return TINYEXR_ERROR_INVALID_DATA;
+    }
     num_blocks = static_cast<size_t>(exr_header->chunk_count);
     InitSingleResolutionOffsets(offset_data, num_blocks);
   } else {
-    num_blocks = static_cast<size_t>(data_height) /
-      static_cast<size_t>(num_scanline_blocks);
-    if (num_blocks * static_cast<size_t>(num_scanline_blocks) <
-      static_cast<size_t>(data_height)) {
-      num_blocks++;
-    }
-
+    num_blocks = expected_scanline_blocks;
     InitSingleResolutionOffsets(offset_data, num_blocks);
   }
 
   if (!exr_header->tiled) {
     std::vector<tinyexr::tinyexr_uint64>& offsets = offset_data.offsets[0][0];
-    for (size_t y = 0; y < num_blocks; y++) {
-      tinyexr::tinyexr_uint64 offset;
-      // Issue #81
-      if ((marker + sizeof(tinyexr_uint64)) >= (head + size)) {
-        tinyexr::SetErrorMessage("Insufficient data size in offset table.", err);
-        return TINYEXR_ERROR_INVALID_DATA;
-      }
+    const unsigned char *table_start = marker;
+    size_t table_bytes =
+        num_blocks * static_cast<size_t>(sizeof(tinyexr::tinyexr_uint64));
+    size_t table_pos = static_cast<size_t>(table_start - head);
+    bool table_readable =
+        table_bytes <= size && table_pos <= size - table_bytes;
 
-      memcpy(&offset, marker, sizeof(tinyexr::tinyexr_uint64));
-      tinyexr::swap8(&offset);
-      if (offset >= size) {
-        tinyexr::SetErrorMessage("Invalid offset value in DecodeEXRImage.", err);
-        return TINYEXR_ERROR_INVALID_DATA;
+    bool has_bad_offset = false;
+    if (table_readable) {
+      for (size_t y = 0; y < num_blocks; y++) {
+        tinyexr::tinyexr_uint64 offset;
+        memcpy(&offset, table_start + sizeof(tinyexr::tinyexr_uint64) * y,
+               sizeof(tinyexr::tinyexr_uint64));
+        tinyexr::swap8(&offset);
+        if (offset == 0 || offset >= size) {
+          has_bad_offset = true;
+        }
+        offsets[y] = offset;
       }
-      marker += sizeof(tinyexr::tinyexr_uint64);  // = 8
-      offsets[y] = offset;
+    } else {
+      has_bad_offset = true;
     }
 
-    // If line offsets are invalid, we try to reconstruct it.
-    // See OpenEXR/IlmImf/ImfScanLineInputFile.cpp::readLineOffsets() for details.
-    for (size_t y = 0; y < num_blocks; y++) {
-      if (offsets[y] <= 0) {
-        // TODO(syoyo) Report as warning?
-        // if (err) {
-        //  stringstream ss;
-        //  ss << "Incomplete lineOffsets." << std::endl;
-        //  (*err) += ss.str();
-        //}
-        bool ret =
-          ReconstructLineOffsets(&offsets, num_blocks, head, marker, size);
-        if (ret) {
-          // OK
-          break;
-        } else {
-          tinyexr::SetErrorMessage(
-            "Cannot reconstruct lineOffset table in DecodeEXRImage.", err);
-          return TINYEXR_ERROR_INVALID_DATA;
-        }
+    if (has_bad_offset) {
+      // Rebuild the table by walking the chunk stream.  Chunks may appear in
+      // any physical order.  First assume the table occupies its normal place
+      // (zero-filled), then assume it is missing entirely.
+      // See OpenEXR/IlmImf/ImfScanLineInputFile.cpp::readLineOffsets().
+      bool reconstructed = false;
+      if (table_readable && table_bytes > 0) {
+        for (size_t y = 0; y < num_blocks; y++) offsets[y] = 0;
+        reconstructed = ReconstructLineOffsets(
+            &offsets, num_blocks, head, table_start + table_bytes, size,
+            exr_header->data_window.min_y, exr_header->data_window.max_y,
+            num_scanline_blocks);
       }
+      if (!reconstructed) {
+        for (size_t y = 0; y < num_blocks; y++) offsets[y] = 0;
+        reconstructed = ReconstructLineOffsets(
+            &offsets, num_blocks, head, table_start, size,
+            exr_header->data_window.min_y, exr_header->data_window.max_y,
+            num_scanline_blocks);
+      }
+      if (!reconstructed) {
+        tinyexr::SetErrorMessage(
+            "Cannot reconstruct lineOffset table in DecodeEXRImage.", err);
+        return TINYEXR_ERROR_INVALID_DATA;
+      }
+    }
+  }
+
+  // Validate the chunk layout before any pixel data is decompressed.  This
+  // guarantees corrupt offset tables / chunk headers are rejected without
+  // inflating image data.
+  if (exr_header->tiled) {
+    if (!ValidateTiledChunks(exr_header, offset_data, head, size,
+                             exr_header->multipart, exr_header->non_image)) {
+      tinyexr::SetErrorMessage("Invalid tile chunk layout.", err);
+      return TINYEXR_ERROR_INVALID_DATA;
+    }
+  } else {
+    if (!ValidateScanlineChunks(exr_header, offset_data, head, size,
+                                num_scanline_blocks)) {
+      tinyexr::SetErrorMessage("Invalid scanline chunk layout.", err);
+      return TINYEXR_ERROR_INVALID_DATA;
     }
   }
 
