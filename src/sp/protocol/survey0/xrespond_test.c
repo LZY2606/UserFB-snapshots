@@ -446,6 +446,51 @@ test_xresp_ttl_drop(void)
 	NUTS_CLOSE(resp);
 }
 
+// Inclusive TTL boundary: a backtrace of exactly MAXTTL words is delivered,
+// one word longer is silently dropped.
+static void
+test_xresp_ttl_boundary(void)
+{
+	nng_socket resp;
+	nng_socket surv;
+	nng_msg   *m;
+
+	NUTS_PASS(nng_respondent0_open_raw(&resp));
+	NUTS_PASS(nng_surveyor0_open_raw(&surv));
+	NUTS_PASS(nng_socket_set_int(resp, NNG_OPT_MAXTTL, 2));
+	NUTS_PASS(nng_socket_set_ms(resp, NNG_OPT_RECVTIMEO, 200));
+	NUTS_PASS(nng_socket_set_ms(surv, NNG_OPT_SENDTIMEO, 1000));
+
+	NUTS_MARRY(surv, resp);
+
+	// Exactly 2 backtrace words: at the limit, must be delivered.
+	NUTS_PASS(nng_msg_alloc(&m, 0));
+	NUTS_PASS(nng_msg_append_u32(m, 1u));
+	NUTS_PASS(nng_msg_append_u32(m, 0x80000001u));
+	NUTS_PASS(nng_msg_append(m, "ATLIMIT", 8));
+	NUTS_PASS(nng_sendmsg(surv, m, 0));
+
+	// 3 backtrace words: over the limit, dropped.
+	NUTS_PASS(nng_msg_alloc(&m, 0));
+	NUTS_PASS(nng_msg_append_u32(m, 1u));
+	NUTS_PASS(nng_msg_append_u32(m, 2u));
+	NUTS_PASS(nng_msg_append_u32(m, 0x80000002u));
+	NUTS_PASS(nng_msg_append(m, "OVERLIMIT", 10));
+	NUTS_PASS(nng_sendmsg(surv, m, 0));
+
+	NUTS_PASS(nng_recvmsg(resp, &m, 0));
+	NUTS_TRUE(nng_msg_header_len(m) == 12);
+	NUTS_MATCH(nng_msg_body(m), "ATLIMIT");
+	nng_msg_free(m);
+
+	NUTS_FAIL(nng_recvmsg(resp, &m, 0), NNG_ETIMEDOUT);
+	NUTS_STAT(resp, "ttl_drop", NNG_UNIT_MESSAGES, 1);
+	NUTS_STAT(resp, "rx_malformed", NNG_UNIT_MESSAGES, 0);
+
+	NUTS_CLOSE(surv);
+	NUTS_CLOSE(resp);
+}
+
 NUTS_TESTS = {
 	{ "xrespond identity", test_xresp_identity },
 	{ "xrespond raw", test_xresp_raw },
@@ -464,5 +509,6 @@ NUTS_TESTS = {
 	{ "xrespond recv garbage", test_xresp_recv_garbage },
 	{ "xrespond ttl option", test_xresp_ttl_option },
 	{ "xrespond ttl drop", test_xresp_ttl_drop },
+	{ "xrespond ttl boundary", test_xresp_ttl_boundary },
 	{ NULL, NULL },
 };

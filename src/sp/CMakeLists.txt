@@ -12,6 +12,10 @@ nng_directory(sp)
 add_subdirectory(protocol)
 add_subdirectory(transport)
 
+if (NNG_TRANSPORT_TCP OR NNG_TRANSPORT_FDC)
+    nng_sources(stream_rx.c)
+endif()
+
 nng_sources(
         protocol.c
         transport.c

@@ -29,6 +29,25 @@
 #define write(fd, buf, len) _write(fd, buf, (unsigned) (len))
 #endif
 
+// Counts pipe-removal events, used to assert that a fault tears a pipe down.
+typedef struct {
+	nng_mtx *mtx;
+	nng_cv  *cv;
+	int      removed;
+} sfd_watch;
+
+static void
+sfd_watch_cb(nng_pipe p, nng_pipe_ev ev, void *arg)
+{
+	sfd_watch *w = arg;
+	if (ev == NNG_PIPE_EV_REM_POST) {
+		nng_mtx_lock(w->mtx);
+		w->removed++;
+		nng_cv_wake(w->cv);
+		nng_mtx_unlock(w->mtx);
+	}
+}
+
 // FDC tests.
 static void
 test_sfd_connect_fail(void)
@@ -597,6 +616,133 @@ test_sfd_fd_dev_zero(void)
 #endif
 }
 
+// A declared frame length over NNG_OPT_RECVMAXSZ must not be delivered and
+// the offending connection must be torn down, while a frame exactly at the
+// limit is still accepted.  The wire length includes the protocol header, so
+// the limits below account for that.  Pipe removal is observed through the
+// public pipe-event callback, independent of receive completion timing.
+static void
+test_sfd_oversize_disconnects(void)
+{
+#ifdef NNG_HAVE_SOCKETPAIR
+	char         atlimit[100];
+	char         over[101];
+	char         buf[128];
+	nng_socket   s0, s1;
+	nng_listener l0, l1;
+	size_t       sz;
+	int          fds[2];
+	sfd_watch    w;
+
+	NUTS_PASS(nng_mtx_alloc(&w.mtx));
+	NUTS_PASS(nng_cv_alloc(&w.cv, w.mtx));
+	w.removed = 0;
+
+	memset(atlimit, 'A', sizeof(atlimit));
+	memset(over, 'B', sizeof(over));
+
+	NUTS_PASS(nng_socket_pair(fds));
+	NUTS_OPEN(s0);
+	NUTS_OPEN(s1);
+	NUTS_PASS(nng_socket_set_ms(s0, NNG_OPT_RECVTIMEO, 300));
+	NUTS_PASS(nng_socket_set_ms(s1, NNG_OPT_SENDTIMEO, 1000));
+	NUTS_PASS(nng_pipe_notify(s0, NNG_PIPE_EV_REM_POST, sfd_watch_cb,
+	    &w));
+	NUTS_PASS(nng_listener_create(&l0, s0, "socket://"));
+	// pair1 adds a 4-byte header, so a 100-byte body has a 104-byte frame.
+	NUTS_PASS(nng_listener_set_size(l0, NNG_OPT_RECVMAXSZ, 104));
+	NUTS_PASS(nng_listener_start(l0, 0));
+	NUTS_PASS(nng_listener_set_int(l0, NNG_OPT_SOCKET_FD, fds[0]));
+	NUTS_PASS(nng_listener_create(&l1, s1, "socket://"));
+	NUTS_PASS(nng_listener_start(l1, 0));
+	NUTS_PASS(nng_listener_set_int(l1, NNG_OPT_SOCKET_FD, fds[1]));
+	NUTS_SLEEP(20);
+
+	// Frame exactly at the limit: delivered.
+	NUTS_PASS(nng_send(s1, atlimit, 100, 0));
+	sz = sizeof(buf);
+	NUTS_PASS(nng_recv(s0, buf, &sz, 0));
+	NUTS_TRUE(sz == 100);
+
+	// One byte over the limit (105-byte frame): refused and disconnects.
+	NUTS_PASS(nng_send(s1, over, 101, 0));
+	nng_mtx_lock(w.mtx);
+	while (!w.removed) {
+		nng_cv_wait(w.cv);
+	}
+	nng_mtx_unlock(w.mtx);
+	NUTS_TRUE(w.removed >= 1);
+
+	NUTS_CLOSE(s0);
+	NUTS_CLOSE(s1);
+	nng_cv_free(w.cv);
+	nng_mtx_free(w.mtx);
+	close(fds[1]);
+#else
+	NUTS_SKIP("no socketpair");
+#endif
+}
+
+// A connection that closes halfway through a frame must never deliver the
+// partial message.  The end-of-stream tears the pipe down (observed via the
+// pipe-removal event) and the pending receive fails rather than returning the
+// truncated payload.
+static void
+test_sfd_partial_frame_on_close(void)
+{
+#ifdef NNG_HAVE_SOCKETPAIR
+	int          fds[2];
+	nng_socket   s0;
+	nng_listener l0;
+	uint8_t      nego[8];
+	uint8_t      peer[8] = { 0, 'S', 'P', 0, 0, NUTS_PROTO(1, 1), 0, 0 };
+	uint8_t      frame[8] = { 0, 0, 0, 0, 0, 0, 0, 40 };
+	char         buf[64];
+	size_t       sz = sizeof(buf);
+	sfd_watch    w;
+
+	NUTS_PASS(nng_mtx_alloc(&w.mtx));
+	NUTS_PASS(nng_cv_alloc(&w.cv, w.mtx));
+	w.removed = 0;
+
+	NUTS_PASS(nng_socket_pair(fds));
+	NUTS_OPEN(s0);
+	NUTS_PASS(nng_pipe_notify(s0, NNG_PIPE_EV_REM_POST, sfd_watch_cb,
+	    &w));
+	NUTS_PASS(nng_socket_set_ms(s0, NNG_OPT_RECVTIMEO, 300));
+	NUTS_PASS(nng_listener_create(&l0, s0, "socket://"));
+	NUTS_PASS(nng_listener_start(l0, 0));
+	NUTS_PASS(nng_listener_set_int(l0, NNG_OPT_SOCKET_FD, fds[0]));
+
+	NUTS_ASSERT(read(fds[1], nego, sizeof(nego)) == (int) sizeof(nego));
+	NUTS_ASSERT(write(fds[1], peer, sizeof(peer)) == (int) sizeof(peer));
+	NUTS_SLEEP(20);
+
+	// Declare 40 bytes but send only 10, then close the write end so the
+	// receiver gets an end-of-stream.
+	NUTS_ASSERT(write(fds[1], frame, sizeof(frame)) == (int) sizeof(frame));
+	NUTS_ASSERT(write(fds[1], buf, 10) == 10);
+	close(fds[1]);
+
+	// The partial frame must not be delivered: the receive fails.
+	NUTS_TRUE(nng_recv(s0, buf, &sz, 0) != 0);
+
+	// And the pipe is torn down because of the truncated connection.
+	nng_mtx_lock(w.mtx);
+	while (!w.removed) {
+		nng_cv_wait(w.cv);
+	}
+	nng_mtx_unlock(w.mtx);
+	NUTS_TRUE(w.removed >= 1);
+
+	NUTS_CLOSE(s0);
+	nng_cv_free(w.cv);
+	nng_mtx_free(w.mtx);
+#else
+	NUTS_SKIP("no socketpair");
+#endif
+}
+
 NUTS_TESTS = {
 	{ "socket connect fail", test_sfd_connect_fail },
 	{ "socket malformed address", test_sfd_malformed_address },
@@ -607,6 +753,10 @@ NUTS_TESTS = {
 	{ "socket exchange late", test_sfd_exchange_late },
 	{ "socket recv max", test_sfd_recv_max },
 	{ "socket reserved length bits", test_sfd_reserved_length_bits },
+	{ "socket oversize disconnects",
+	    test_sfd_oversize_disconnects },
+	{ "socket partial frame on close",
+	    test_sfd_partial_frame_on_close },
 	{ "socket exchange large", test_sfd_large },
 	{ "socket close pending", test_sockfd_close_pending },
 	{ "socket close peer", test_sockfd_close_peer },

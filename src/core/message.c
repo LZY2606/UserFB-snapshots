@@ -640,7 +640,9 @@ nni_msg_header_append_u32(nni_msg *m, uint32_t val)
 // to the end of the header.  The backtrace is a run of 32-bit words, the
 // last of which (the request or survey id) has the high bit set.  At most
 // ttl words are moved.  Returns NNG_EPROTO if the body ends before the
-// backtrace does, or NNG_ENOSPC if the backtrace has too many hops.
+// backtrace does, or NNG_ENOSPC if the backtrace has more than ttl hops.
+// (A backtrace of exactly ttl words, including its terminating id word,
+// is within the limit and is accepted.)
 nng_err
 nni_msg_btrace_take(nni_msg *m, int ttl)
 {
@@ -657,7 +659,7 @@ nni_msg_btrace_take(nni_msg *m, int ttl)
 		if ((body[n - sizeof(uint32_t)] & 0x80u) != 0) {
 			break;
 		}
-		if (++hops >= ttl) {
+		if (++hops > ttl) {
 			return (NNG_ENOSPC);
 		}
 	}

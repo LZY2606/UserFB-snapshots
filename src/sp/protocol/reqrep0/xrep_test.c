@@ -445,6 +445,55 @@ test_xrep_ttl_drop(void)
 	NUTS_CLOSE(rep);
 }
 
+// A backtrace whose word count (including its terminating id) is exactly
+// MAXTTL must be accepted; one word longer must be dropped.  This pins the
+// inclusive boundary that an off-by-one (">=" instead of ">") would break.
+static void
+test_xrep_ttl_boundary(void)
+{
+	nng_socket rep;
+	nng_socket req;
+	nng_msg   *m;
+
+	NUTS_PASS(nng_rep0_open_raw(&rep));
+	NUTS_PASS(nng_req0_open_raw(&req));
+	NUTS_PASS(nng_socket_set_int(rep, NNG_OPT_MAXTTL, 2));
+	NUTS_PASS(nng_socket_set_ms(rep, NNG_OPT_RECVTIMEO, 200));
+	NUTS_PASS(nng_socket_set_ms(req, NNG_OPT_SENDTIMEO, 1000));
+
+	NUTS_MARRY(req, rep);
+
+	// Exactly 2 backtrace words: at the limit, must be delivered.
+	NUTS_PASS(nng_msg_alloc(&m, 0));
+	NUTS_PASS(nng_msg_append_u32(m, 1u));
+	NUTS_PASS(nng_msg_append_u32(m, 0x80000001u));
+	NUTS_PASS(nng_msg_append(m, "ATLIMIT", 8));
+	NUTS_PASS(nng_sendmsg(req, m, 0));
+
+	// 3 backtrace words: one over the limit, must be dropped.
+	NUTS_PASS(nng_msg_alloc(&m, 0));
+	NUTS_PASS(nng_msg_append_u32(m, 1u));
+	NUTS_PASS(nng_msg_append_u32(m, 2u));
+	NUTS_PASS(nng_msg_append_u32(m, 0x80000002u));
+	NUTS_PASS(nng_msg_append(m, "OVERLIMIT", 10));
+	NUTS_PASS(nng_sendmsg(req, m, 0));
+
+	NUTS_PASS(nng_recvmsg(rep, &m, 0));
+	// The receiver prepends its own pipe id word, so the header is the
+	// 2-word backtrace plus one pipe id word.
+	NUTS_TRUE(nng_msg_header_len(m) == 12);
+	NUTS_MATCH(nng_msg_body(m), "ATLIMIT");
+	nng_msg_free(m);
+
+	NUTS_FAIL(nng_recvmsg(rep, &m, 0), NNG_ETIMEDOUT);
+
+	NUTS_STAT(rep, "ttl_drop", NNG_UNIT_MESSAGES, 1);
+	NUTS_STAT(rep, "rx_malformed", NNG_UNIT_MESSAGES, 0);
+
+	NUTS_CLOSE(req);
+	NUTS_CLOSE(rep);
+}
+
 NUTS_TESTS = {
 	{ "xrep identity", test_xrep_identity },
 	{ "xrep raw", test_xrep_raw },
@@ -461,5 +510,6 @@ NUTS_TESTS = {
 	{ "xrep recv garbage", test_xrep_recv_garbage },
 	{ "xrep ttl option", test_xrep_ttl_option },
 	{ "xrep ttl drop", test_xrep_ttl_drop },
+	{ "xrep ttl boundary", test_xrep_ttl_boundary },
 	{ NULL, NULL },
 };

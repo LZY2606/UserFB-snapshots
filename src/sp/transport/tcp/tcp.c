@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "../../../core/nng_impl.h"
+#include "../../stream_rx.h"
 
 // TCP transport.   Platform specific TCP operations must be
 // supplied as well.
@@ -39,10 +40,9 @@ struct tcptran_pipe {
 	nni_list      recvq;
 	nni_list      sendq;
 	nni_aio       txaio;
-	nni_aio       rxaio;
 	nni_aio       negoaio;
-	nni_msg      *rxmsg;
-	nni_mtx       mtx;
+	nni_stream_rx *rx;
+	nni_mtx        mtx;
 };
 
 struct tcptran_ep {
@@ -69,7 +69,6 @@ struct tcptran_ep {
 };
 
 static void tcptran_pipe_send_start(tcptran_pipe *);
-static void tcptran_pipe_recv_start(tcptran_pipe *);
 static void tcptran_pipe_send_cb(void *);
 static void tcptran_pipe_recv_cb(void *);
 static void tcptran_pipe_nego_cb(void *);
@@ -95,9 +94,11 @@ tcptran_pipe_close(void *arg)
 	p->closed = true;
 	nni_mtx_unlock(&p->mtx);
 
-	nni_aio_close(&p->rxaio);
 	nni_aio_close(&p->txaio);
 	nni_aio_close(&p->negoaio);
+	if (p->rx != NULL) {
+		nni_stream_rx_close(p->rx);
+	}
 
 	nng_stream_close(p->conn);
 }
@@ -108,9 +109,11 @@ tcptran_pipe_stop(void *arg)
 	tcptran_pipe *p  = arg;
 	tcptran_ep   *ep = p->ep;
 
-	nni_aio_stop(&p->rxaio);
 	nni_aio_stop(&p->txaio);
 	nni_aio_stop(&p->negoaio);
+	if (p->rx != NULL) {
+		nni_stream_rx_stop(p->rx);
+	}
 	nng_stream_stop(p->conn);
 	nni_mtx_lock(&ep->mtx);
 	nni_list_node_remove(&p->node);
@@ -124,7 +127,6 @@ tcptran_pipe_init(void *arg, nni_pipe *npipe)
 	p->npipe        = npipe;
 	nni_mtx_init(&p->mtx);
 	nni_aio_init(&p->txaio, tcptran_pipe_send_cb, p);
-	nni_aio_init(&p->rxaio, tcptran_pipe_recv_cb, p);
 	nni_aio_init(&p->negoaio, tcptran_pipe_nego_cb, p);
 	nni_aio_list_init(&p->recvq);
 	nni_aio_list_init(&p->sendq);
@@ -139,10 +141,9 @@ tcptran_pipe_fini(void *arg)
 
 	tcptran_pipe_stop(p);
 	nng_stream_free(p->conn);
-	nni_aio_fini(&p->rxaio);
 	nni_aio_fini(&p->txaio);
 	nni_aio_fini(&p->negoaio);
-	nni_msg_free(p->rxmsg);
+	nni_stream_rx_free(p->rx);
 	nni_mtx_fini(&p->mtx);
 }
 
@@ -159,6 +160,9 @@ tcptran_ep_match(tcptran_ep *ep)
 	nni_list_remove(&ep->waitpipes, p);
 	ep->useraio = NULL;
 	p->rcvmax   = ep->rcvmax;
+	if (p->rx != NULL) {
+		nni_stream_rx_set_max_size(p->rx, ep->rcvmax);
+	}
 	nni_aio_set_output(aio, 0, p->npipe);
 	nni_aio_finish(aio, 0, 0);
 }
@@ -217,6 +221,17 @@ tcptran_pipe_nego_cb(void *arg)
 	}
 
 	NNI_GET16(&p->rxlen[4], p->peer);
+
+	// Negotiation succeeded.  Start the persistent framing receiver now;
+	// it cannot be started any earlier, or it would consume the
+	// negotiation bytes themselves.
+	if (p->rx == NULL) {
+		if ((rv = nni_stream_rx_alloc(
+		         &p->rx, p->conn, ep->rcvmax)) != NNG_OK) {
+			goto error;
+		}
+		nni_stream_rx_start(p->rx, tcptran_pipe_recv_cb, p);
+	}
 
 	// We are ready now.  We put this in the wait list, and
 	// then try to run the matcher.
@@ -296,53 +311,41 @@ tcptran_pipe_send_cb(void *arg)
 	nni_aio_finish_sync(aio, 0, n);
 }
 
+// Prepare the next receive completion while the pipe lock is held.  On
+// return *aio is the user aio that must be completed (NULL if none can be
+// completed yet), and either *msg (success) or *rv (error) carries its
+// result.  The caller must finish the aio only after dropping the lock,
+// because a synchronous completion re-enters the pipe via p_recv.
 static void
-tcptran_pipe_recv_cb(void *arg)
+tcptran_pipe_recv_prep(
+    tcptran_pipe *p, nni_aio **aio_p, nni_msg **msg_p, nng_err *rv_p)
 {
-	tcptran_pipe *p = arg;
-	nni_aio      *aio;
-	nng_err       rv;
-	size_t        n;
-	nni_msg      *msg;
-	nni_aio      *rxaio = &p->rxaio;
+	nni_aio *aio;
+	nng_err  rv = NNG_OK;
+	nni_msg *msg = NULL;
 
-	nni_mtx_lock(&p->mtx);
-	aio = nni_list_first(&p->recvq);
+	*aio_p = NULL;
+	*msg_p = NULL;
+	*rv_p  = NNG_OK;
 
-	if ((rv = nni_aio_result(rxaio)) != NNG_OK) {
-		goto recv_error;
-	}
-
-	if (p->closed) {
-		rv = NNG_ECLOSED;
-		goto recv_error;
-	}
-
-	n = nni_aio_count(rxaio);
-	nni_aio_iov_advance(rxaio, n);
-	if (nni_aio_iov_count(rxaio) > 0) {
-		nng_stream_recv(p->conn, rxaio);
-		nni_mtx_unlock(&p->mtx);
+	if (p->closed || (p->rx == NULL)) {
 		return;
 	}
 
-	// If we don't have a message yet, we were reading the TCP message
-	// header, which is just the length.  This tells us the size of the
-	// message to allocate and how much more to expect.
-	if (p->rxmsg == NULL) {
-		uint64_t len;
-		// We should have gotten a message header.
-		NNI_GET64(p->rxlen, len);
+	if ((aio = nni_list_first(&p->recvq)) == NULL) {
+		// No consumer yet; the event stays staged in the receiver.
+		return;
+	}
+	if (!nni_stream_rx_ready(p->rx)) {
+		// Partial frame; the next read completion will revisit.
+		return;
+	}
 
-		if (!nni_msg_size_valid(len)) {
-			rv = NNG_EMSGSIZE;
-			goto recv_error;
-		}
-
-		// Make sure the message payload is not too big.  If it is
-		// the caller will shut down the pipe.
-		if ((len > p->rcvmax) && (p->rcvmax > 0)) {
-			char peername[NNG_MAXADDRSTRLEN];
+	if ((rv = nni_stream_rx_get_err(p->rx)) != NNG_OK) {
+		nni_aio_list_remove(aio);
+		if (rv == NNG_EMSGSIZE) {
+			uint64_t len = nni_stream_rx_get_err_size(p->rx);
+			char     peername[NNG_MAXADDRSTRLEN];
 			(void) nng_str_sockaddr(nng_stream_peer_addr(p->conn),
 			    peername, sizeof(peername));
 			nng_log_warn("NNG-RCVMAX",
@@ -351,52 +354,52 @@ tcptran_pipe_recv_cb(void *arg)
 			    (unsigned long) len, (unsigned long) p->rcvmax,
 			    nni_pipe_sock_id(p->npipe), nni_pipe_id(p->npipe),
 			    peername);
-			rv = NNG_EMSGSIZE;
-			goto recv_error;
 		}
-
-		if ((rv = nni_msg_alloc(&p->rxmsg, (size_t) len)) != 0) {
-			goto recv_error;
-		}
-
-		// Submit the rest of the data for a read -- we want to
-		// read the entire message now.
-		if (len != 0) {
-			nni_iov iov;
-			iov.iov_buf = nni_msg_body(p->rxmsg);
-			iov.iov_len = (size_t) len;
-
-			nni_aio_set_iov(rxaio, 1, &iov);
-			nng_stream_recv(p->conn, rxaio);
-			nni_mtx_unlock(&p->mtx);
-			return;
-		}
+		nni_pipe_bump_error(p->npipe, rv);
+		// Intentionally, we do not queue up another receive.
+		// The protocol should notice this error and close the pipe.
+		*aio_p = aio;
+		*rv_p  = rv;
+		return;
 	}
 
-	// We read a message completely.  Let the user know the good news.
+	// We read a message completely.  Hand it to the user.
+	msg = nni_stream_rx_get_msg(p->rx);
 	nni_aio_list_remove(aio);
-	msg      = p->rxmsg;
-	p->rxmsg = NULL;
-	n        = nni_msg_len(msg);
+	nni_pipe_bump_rx(p->npipe, nni_msg_len(msg));
+	// Consume the event; the receiver keeps its read in flight and may
+	// already have the next message staged.
+	nni_stream_rx_next(p->rx);
 
-	nni_pipe_bump_rx(p->npipe, n);
-	tcptran_pipe_recv_start(p);
+	*aio_p = aio;
+	*msg_p = msg;
+}
+
+static void
+tcptran_pipe_recv_cb(void *arg)
+{
+	tcptran_pipe *p = arg;
+	nni_aio      *aio;
+	nni_msg      *msg;
+	nng_err       rv;
+
+	nni_mtx_lock(&p->mtx);
+
+	// Feed the completed read into the framing receiver.  This either
+	// stages an event (message or error) or keeps another read in flight.
+	nni_stream_rx_io(p->rx);
+	tcptran_pipe_recv_prep(p, &aio, &msg, &rv);
+
 	nni_mtx_unlock(&p->mtx);
 
-	nni_aio_finish_msg_sync(aio, msg);
-	return;
-
-recv_error:
-	nni_aio_list_remove(aio);
-	msg      = p->rxmsg;
-	p->rxmsg = NULL;
-	nni_pipe_bump_error(p->npipe, rv);
-	// Intentionally, we do not queue up another receive.
-	// The protocol should notice this error and close the pipe.
-	nni_mtx_unlock(&p->mtx);
-
-	nni_msg_free(msg);
-	nni_aio_finish_error(aio, rv);
+	if (aio == NULL) {
+		return;
+	}
+	if (msg != NULL) {
+		nni_aio_finish_msg_sync(aio, msg);
+	} else {
+		nni_aio_finish_error(aio, rv);
+	}
 }
 
 static void
@@ -488,6 +491,9 @@ tcptran_pipe_send(void *arg, nni_aio *aio)
 	nni_mtx_unlock(&p->mtx);
 }
 
+// Canceling a queued receive only removes the waiter; the framing receiver
+// keeps its own persistent read in flight, so cancellation of one receive
+// must not tear down the connection or lose already-buffered bytes.
 static void
 tcptran_pipe_recv_cancel(nni_aio *aio, void *arg, nng_err rv)
 {
@@ -498,50 +504,17 @@ tcptran_pipe_recv_cancel(nni_aio *aio, void *arg, nng_err rv)
 		nni_mtx_unlock(&p->mtx);
 		return;
 	}
-	// If receive in progress, then cancel the pending transfer.
-	// The callback on the rxaio will cause the user aio to
-	// be canceled too.
-	if (nni_list_first(&p->recvq) == aio) {
-		nni_aio_abort(&p->rxaio, rv);
-		nni_mtx_unlock(&p->mtx);
-		return;
-	}
 	nni_aio_list_remove(aio);
 	nni_mtx_unlock(&p->mtx);
 	nni_aio_finish_error(aio, rv);
 }
 
 static void
-tcptran_pipe_recv_start(tcptran_pipe *p)
-{
-	nni_aio *rxaio = &p->rxaio;
-	nni_iov  iov;
-	NNI_ASSERT(p->rxmsg == NULL);
-
-	if (p->closed) {
-		nni_aio *aio;
-		while ((aio = nni_list_first(&p->recvq)) != NULL) {
-			nni_list_remove(&p->recvq, aio);
-			nni_aio_finish_error(aio, NNG_ECLOSED);
-		}
-		return;
-	}
-	if (nni_list_empty(&p->recvq)) {
-		return;
-	}
-
-	// Schedule a read of the header.
-	iov.iov_buf = p->rxlen;
-	iov.iov_len = sizeof(p->rxlen);
-	nni_aio_set_iov(rxaio, 1, &iov);
-
-	nng_stream_recv(p->conn, rxaio);
-}
-
-static void
 tcptran_pipe_recv(void *arg, nni_aio *aio)
 {
 	tcptran_pipe *p = arg;
+	nni_msg      *msg;
+	nng_err       rv;
 
 	nni_aio_reset(aio);
 	nni_mtx_lock(&p->mtx);
@@ -551,10 +524,22 @@ tcptran_pipe_recv(void *arg, nni_aio *aio)
 	}
 
 	nni_list_append(&p->recvq, aio);
-	if (nni_list_first(&p->recvq) == aio) {
-		tcptran_pipe_recv_start(p);
-	}
+
+	// A previous read may already have this message or an error staged.
+	// Completions on this (user) thread must be asynchronous: the caller
+	// holds the socket lock, and a synchronous completion would re-enter
+	// the protocol and deadlock on it.
+	tcptran_pipe_recv_prep(p, &aio, &msg, &rv);
 	nni_mtx_unlock(&p->mtx);
+
+	if (aio == NULL) {
+		return;
+	}
+	if (msg != NULL) {
+		nni_aio_finish_msg(aio, msg);
+	} else {
+		nni_aio_finish_error(aio, rv);
+	}
 }
 
 static uint16_t
