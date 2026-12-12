@@ -12,6 +12,7 @@ use std::i32;
 use crc::{Crc8Reader, Crc16Reader};
 use error::{Error, Result, fmt_err};
 use input::{Bitstream, ReadBytes};
+use metadata::StreamInfo;
 use subframe;
 
 #[derive(Clone, Copy)]
@@ -602,6 +603,11 @@ fn verify_block_stereo_samples_iterator() {
 /// no searching for a sync code is performed at the moment.
 pub struct FrameReader<R: ReadBytes> {
     input: R,
+    /// The stream parameters from the streaminfo metadata block, if the
+    /// reader was constructed through `FlacReader`. When present, the
+    /// parameters declared in every frame header are checked against them,
+    /// and values encoded as "take from streaminfo" are inherited.
+    streaminfo: Option<StreamInfo>,
 }
 
 /// Either a `Block` or an `Error`.
@@ -652,6 +658,22 @@ impl<R: ReadBytes> FrameReader<R> {
     pub fn new(input: R) -> FrameReader<R> {
         FrameReader {
             input: input,
+            streaminfo: None,
+        }
+    }
+
+    /// Creates a frame reader that checks frame header parameters against the
+    /// stream parameters from the streaminfo metadata block.
+    ///
+    /// This is used by `FlacReader`, which has already parsed the streaminfo
+    /// block. With the stream info available, a bits-per-sample or sample
+    /// rate field of `0000` in a frame header is interpreted as "use the
+    /// streaminfo value", and explicit values that disagree with streaminfo
+    /// result in a format error.
+    pub fn with_streaminfo(input: R, streaminfo: StreamInfo) -> FrameReader<R> {
+        FrameReader {
+            input: input,
+            streaminfo: Some(streaminfo),
         }
     }
 
@@ -676,6 +698,59 @@ impl<R: ReadBytes> FrameReader<R> {
             Some(h) => h,
         };
 
+        // Resolve the stream parameters for this frame and check that they
+        // agree with the streaminfo block declared at the start of the stream.
+        // Some encoders (especially devices and other exporters) encode the
+        // bits-per-sample and sample-rate fields in the frame header as 0,
+        // which the specification defines as "take the value from streaminfo";
+        // such files are valid and must be decoded rather than rejected.
+        let bps = match self.streaminfo {
+            Some(streaminfo) => {
+                let frame_channels = header.channels() as u32;
+                if frame_channels != streaminfo.channels {
+                    return fmt_err("frame channel count does not match streaminfo");
+                }
+
+                if header.block_size as u32 > streaminfo.max_block_size as u32 {
+                    return fmt_err("frame block size exceeds the maximum declared in streaminfo");
+                }
+
+                if let Some(frame_sample_rate) = header.sample_rate {
+                    if frame_sample_rate != streaminfo.sample_rate {
+                        return fmt_err("frame sample rate does not match streaminfo");
+                    }
+                }
+
+                match header.bits_per_sample {
+                    Some(frame_bps) => {
+                        if frame_bps != streaminfo.bits_per_sample {
+                            return fmt_err("frame bits per sample does not match streaminfo");
+                        }
+                        frame_bps
+                    }
+                    None => streaminfo.bits_per_sample,
+                }
+            }
+            None => {
+                // Without streaminfo (when `FrameReader::new` is used directly),
+                // a missing bits-per-sample field cannot be resolved.
+                match header.bits_per_sample {
+                    Some(x) => x,
+                    None => return Err(Error::Unsupported("header without bits per sample info")),
+                }
+            }
+        };
+
+        // Claxon decodes samples into `i32` and reads at most 32 bits per
+        // sample; the stereo side channel needs one additional bit. The FLAC
+        // subset that this decoder supports tops out at 24 bits per sample.
+        // Reject wider streams with a clean error instead of hitting a shift
+        // or bounds panic in debug builds.
+        if bps > 24 {
+            return Err(Error::Unsupported(
+                "sample widths greater than 24 bits per sample are not supported"));
+        }
+
         // We must allocate enough space for all channels in the block to be
         // decoded.
         let total_samples = header.channels() as usize * header.block_size as usize;
@@ -684,16 +759,9 @@ impl<R: ReadBytes> FrameReader<R> {
         // correctness, we must be careful to overwrite each byte in the buffer.
         buffer = ensure_buffer_len(buffer, total_samples);
 
-        let bps = match header.bits_per_sample {
-            Some(x) => x,
-            // TODO: if the bps is missing from the header, we must get it from
-            // the streaminfo block.
-            None => return Err(Error::Unsupported("header without bits per sample info")),
-        };
-
         // The number of bits per sample must not exceed 32, for we decode into
-        // an i32. TODO: Turn this into an error instead of panic? Or is it
-        // enforced elsewhere?
+        // an i32. The check above bounds the supported width to 24 (or 25 for
+        // a stereo side channel), so this assumption holds.
         debug_assert!(bps as usize <= 32);
 
         // In the next part of the stream, nothing is byte-aligned any more,

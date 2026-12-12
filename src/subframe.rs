@@ -9,7 +9,7 @@
 
 use std::cmp;
 use std::num;
-use error::{Error, Result, fmt_err};
+use error::{Result, fmt_err};
 use input::{Bitstream, ReadBytes};
 
 #[derive(Clone, Copy, Debug)]
@@ -303,6 +303,35 @@ fn decode_residual<R: ReadBytes>(input: &mut Bitstream<R>,
     Ok(())
 }
 
+/// Decodes an escape-coded Rice partition.
+///
+/// When the Rice parameter is the all-ones escape value (`1111` for Rice,
+/// `11111` for Rice2), the partition does not contain Rice-coded residuals.
+/// Instead, a 5-bit field follows that gives the width in bits of every
+/// residual, and the residuals themselves are stored as signed two's
+/// complement integers of that width. A width of zero means that all
+/// residuals in the partition are zero. This is used by some encoders and
+/// recording devices when Rice coding would be inefficient.
+fn decode_escape_partition<R: ReadBytes>(input: &mut Bitstream<R>,
+                                        buffer: &mut [i32])
+                                        -> Result<()> {
+    let escape_bits = try!(input.read_leq_u8(5)) as u32;
+
+    if escape_bits == 0 {
+        for sample in buffer.iter_mut() {
+            *sample = 0;
+        }
+        return Ok(());
+    }
+
+    for sample in buffer.iter_mut() {
+        let raw = try!(input.read_leq_u32(escape_bits));
+        *sample = extend_sign_u32(raw, escape_bits);
+    }
+
+    Ok(())
+}
+
 // Performance note: all Rice partitions in real-world FLAC files are Rice
 // partitions, not Rice2 partitions. Therefore it makes sense to inline this
 // function into decode_residual.
@@ -313,9 +342,9 @@ fn decode_rice_partition<R: ReadBytes>(input: &mut Bitstream<R>,
     // A Rice partition (not Rice2), starts with a 4-bit Rice parameter.
     let rice_param = try!(input.read_leq_u8(4)) as u32;
 
-    // All ones is an escape code that indicates unencoded binary.
+    // All ones is an escape code that indicates unencoded binary residuals.
     if rice_param == 0b1111 {
-        return Err(Error::Unsupported("unencoded binary is not yet implemented"))
+        return decode_escape_partition(input, buffer);
     }
 
     // About the decoding below: the first part of the sample is the quotient,
@@ -332,18 +361,23 @@ fn decode_rice_partition<R: ReadBytes>(input: &mut Bitstream<R>,
     // split into two cases to allow a more efficient reading function to be
     // used when possible. About 45% of the time, rice_param is less than 9
     // (measured from real-world FLAC files).
+    //
+    // The shift is wrapping: for a malformed stream the unary quotient can be
+    // huge, and a plain `q << rice_param` would panic in debug builds. The
+    // decoded value is only used for a stream that passes the frame CRC check,
+    // and corrupt input must yield an error rather than a panic.
 
     if rice_param <= 8 {
         for sample in buffer.iter_mut() {
             let q = try!(input.read_unary());
             let r = try!(input.read_leq_u8(rice_param)) as u32;
-            *sample = rice_to_signed((q << rice_param) | r);
+            *sample = rice_to_signed(q.wrapping_shl(rice_param) | r);
         }
     } else {
         for sample in buffer.iter_mut() {
             let q = try!(input.read_unary());
             let r = try!(input.read_gt_u8_leq_u16(rice_param));
-            *sample = rice_to_signed((q << rice_param) | r);
+            *sample = rice_to_signed(q.wrapping_shl(rice_param) | r);
         }
     }
 
@@ -361,9 +395,9 @@ fn decode_rice2_partition<R: ReadBytes>(input: &mut Bitstream<R>,
     // A Rice2 partition, starts with a 5-bit Rice parameter.
     let rice_param = try!(input.read_leq_u8(5)) as u32;
 
-    // All ones is an escape code that indicates unencoded binary.
+    // All ones is an escape code that indicates unencoded binary residuals.
     if rice_param == 0b11111 {
-        return Err(Error::Unsupported("unencoded binary is not yet implemented"))
+        return decode_escape_partition(input, buffer);
     }
 
     for sample in buffer.iter_mut() {
@@ -373,7 +407,7 @@ fn decode_rice2_partition<R: ReadBytes>(input: &mut Bitstream<R>,
         // Next is the remainder, in rice_param bits. Because at this
         // point rice_param is at most 30, we can safely read into a u32.
         let r = try!(input.read_leq_u32(rice_param));
-        *sample = rice_to_signed((q << rice_param) | r);
+        *sample = rice_to_signed(q.wrapping_shl(rice_param) | r);
     }
 
     Ok(())
@@ -515,6 +549,27 @@ fn decode_fixed<R: ReadBytes>(input: &mut Bitstream<R>,
     Ok(())
 }
 
+/// Applies the quantized LPC coefficient shift to a predictor sum.
+///
+/// The shift is stored as a signed 5-bit value, so it ranges from -16 to 15.
+/// A nonnegative shift is an arithmetic right shift; a negative shift means
+/// the sum is shifted left by the negated amount. Some encoders and recording
+/// devices produce negative shifts, and such streams are valid.
+///
+/// Wrapping shifts are used so that a malformed stream with extreme residual
+/// values cannot panic in debug builds. For a valid stream the intermediate
+/// values stay well within `i64` range and wrapping has no effect.
+#[inline(always)]
+fn apply_qlp_shift(sum: i64, qlp_shift: i16) -> i64 {
+    debug_assert!((-16..=15).contains(&qlp_shift), "qlp shift out of 5-bit range");
+
+    if qlp_shift >= 0 {
+        sum.wrapping_shr(qlp_shift as u32)
+    } else {
+        sum.wrapping_shl((-qlp_shift) as u32)
+    }
+}
+
 /// Apply LPC prediction for subframes with LPC order of at most 12.
 ///
 /// This function takes advantage of the upper bound on the order. Virtually all
@@ -526,8 +581,9 @@ fn predict_lpc_low_order(
     qlp_shift: i16,
     buffer: &mut [i32],
 ) {
-    debug_assert!(qlp_shift >= 0, "Right-shift by negative value is not allowed.");
-    debug_assert!(qlp_shift < 64, "Cannot shift by more than integer width.");
+    // The qlp shift is a signed 5-bit value read from the bitstream; negative
+    // shifts are supported by `apply_qlp_shift`.
+    debug_assert!((-16..=15).contains(&qlp_shift));
     // The decoded residuals are 25 bits at most (assuming subset FLAC of at
     // most 24 bits per sample, but there is the delta encoding for channels).
     // The coefficients are 16 bits at most, so their product is 41 bits. In
@@ -557,12 +613,14 @@ fn predict_lpc_low_order(
     // warm-up samples.
     let left = cmp::min(12, buffer.len()) - order;
     for i in 0..left {
-        let prediction = raw_coefficients.iter()
+        let prediction = apply_qlp_shift(
+            raw_coefficients.iter()
                                          .zip(&buffer[i..order + i])
                                          .map(|(&c, &s)| c as i64 * s as i64)
-                                         .sum::<i64>() >> qlp_shift;
+                                         .sum::<i64>(),
+            qlp_shift);
         let delta = buffer[order + i] as i64;
-        buffer[order + i] = (prediction + delta) as i32;
+        buffer[order + i] = prediction.wrapping_add(delta) as i32;
     }
 
     if buffer.len() <= 12 {
@@ -573,12 +631,14 @@ fn predict_lpc_low_order(
     // buffer we can do inner products of 12 samples. This reduces the amount of
     // conditional code, and improves performance significantly.
     for i in 12..buffer.len() {
-        let prediction = coefficients.iter()
+        let prediction = apply_qlp_shift(
+            coefficients.iter()
                                      .zip(&buffer[i - 12..i])
                                      .map(|(&c, &s)| c * s as i64)
-                                     .sum::<i64>() >> qlp_shift;
+                                     .sum::<i64>(),
+            qlp_shift);
         let delta = buffer[i] as i64;
-        buffer[i] = (prediction + delta) as i32;
+        buffer[i] = prediction.wrapping_add(delta) as i32;
     }
 }
 
@@ -595,8 +655,7 @@ fn predict_lpc_high_order(
 
     let order = coefficients.len();
 
-    debug_assert!(qlp_shift >= 0, "Right-shift by negative value is not allowed.");
-    debug_assert!(qlp_shift < 64, "Cannot shift by more than integer width.");
+    debug_assert!((-16..=15).contains(&qlp_shift), "qlp shift out of 5-bit range");
     debug_assert!(order > 12, "Use the faster predict_lpc_low_order for LPC order <= 12.");
     debug_assert!(buffer.len() >= order, "Buffer must fit at least `order` warm-up samples.");
 
@@ -604,12 +663,14 @@ fn predict_lpc_high_order(
     // samples with the coefficients, followed by a shift. The first `order`
     // samples are stored as-is.
     for i in order..buffer.len() {
-        let prediction = coefficients.iter()
+        let prediction = apply_qlp_shift(
+            coefficients.iter()
                                      .zip(&buffer[i - order..i])
                                      .map(|(&c, &s)| c as i64 * s as i64)
-                                     .sum::<i64>() >> qlp_shift;
+                                     .sum::<i64>(),
+            qlp_shift);
         let delta = buffer[i] as i64;
-        buffer[i] = (prediction + delta) as i32;
+        buffer[i] = prediction.wrapping_add(delta) as i32;
     }
 }
 
@@ -648,6 +709,50 @@ fn verify_predict_lpc() {
     ]);
 }
 
+#[test]
+fn verify_apply_qlp_shift_supports_negative_shift() {
+    // Nonnegative shifts are arithmetic right shifts (also for negative sums).
+    assert_eq!(apply_qlp_shift(100, 3), 12);
+    assert_eq!(apply_qlp_shift(-100, 3), -13);
+    // A negative shift is a left shift by the negated amount.
+    assert_eq!(apply_qlp_shift(5, -2), 20);
+    assert_eq!(apply_qlp_shift(-1, -2), -4);
+    assert_eq!(apply_qlp_shift(1, -16), 1 << 16);
+}
+
+#[test]
+fn verify_rice_escape_partition_decodes_raw_signed_samples() {
+    use std::io;
+    use input::BufferedReader;
+
+    // Bitstream, MSB first:
+    //   Rice parameter 1111 (escape), escape width 01000 (= 8 bits),
+    //   three raw signed 8-bit residuals: 00010000 (16), 11111111 (-1),
+    //   10000000 (-128), followed by padding zeros.
+    let data = vec![0xF4u8, 0x08, 0x7F, 0xC0, 0x00];
+    let mut bits = Bitstream::new(BufferedReader::new(io::Cursor::new(data)));
+    let mut buffer = [0i32; 3];
+    decode_rice_partition(&mut bits, &mut buffer).unwrap();
+    assert_eq!(buffer, [16, -1, -128]);
+
+    // An escape width of 0 means an all-zero partition, and the pre-filled
+    // buffer must be overwritten regardless of its previous contents.
+    let data_zero = vec![0xF0u8, 0x00]; // param 1111, width 00000
+    let mut bits_zero = Bitstream::new(BufferedReader::new(io::Cursor::new(data_zero)));
+    let mut buffer_zero = [7i32; 4];
+    decode_rice_partition(&mut bits_zero, &mut buffer_zero).unwrap();
+    assert_eq!(buffer_zero, [0; 4]);
+
+    // Rice2 escape (5-bit parameter 11111) with a 5-bit escape width of 16
+    // and a single raw sample of 0x8000 (i16 minimum).
+    // Bits: 11111 10000 1000000000000000 (param=31, width=16, sample=-32768)
+    let data_rice2 = vec![0xFC, 0x20, 0x00, 0x00];
+    let mut bits_rice2 = Bitstream::new(BufferedReader::new(io::Cursor::new(data_rice2)));
+    let mut buffer_rice2 = [0i32; 1];
+    decode_rice2_partition(&mut bits_rice2, &mut buffer_rice2).unwrap();
+    assert_eq!(buffer_rice2, [-32768]);
+}
+
 fn decode_lpc<R: ReadBytes>(input: &mut Bitstream<R>,
                             bps: u32,
                             order: u32,
@@ -679,16 +784,8 @@ fn decode_lpc<R: ReadBytes>(input: &mut Bitstream<R>,
     let qlp_shift_unsig = try!(input.read_leq_u16(5));
     let qlp_shift = extend_sign_u16(qlp_shift_unsig, 5);
 
-    // The spec does allow the qlp shift to be negative, but in practice this
-    // does not happen. Fully supporting it would be a performance hit, as an
-    // arithmetic shift by a negative amount is invalid, so this would incur a
-    // branch. If a real-world file ever hits this case, then we should consider
-    // making two LPC predictors, one for positive, and one for negative qlp.
-    if qlp_shift < 0 {
-        let msg = "a negative quantized linear predictor coefficient shift is \
-                   not supported, please file a bug.";
-        return Err(Error::Unsupported(msg))
-    }
+    // A negative shift is valid (it shifts the predictor sum left); the
+    // prediction functions handle both signs with wrapping arithmetic.
 
     // Finally, the coefficients themselves. The order is at most 32, so all
     // coefficients can be kept on the stack. Store them in reverse, because

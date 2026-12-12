@@ -9,6 +9,7 @@
 
 use error::{Error, Result, fmt_err};
 use input::ReadBytes;
+use std::cmp;
 use std::str;
 use std::slice;
 
@@ -17,6 +18,32 @@ struct MetadataBlockHeader {
     is_last: bool,
     block_type: u8,
     length: u32,
+}
+
+/// Reads exactly `len` bytes from the input into a newly allocated vector.
+///
+/// Length fields in metadata blocks are untrusted: a tiny truncated or
+/// malformed file may claim a block or string length of many megabytes.
+/// Allocating the full claimed size up front (and then failing to fill it)
+/// would let such a file force a large heap allocation. Instead, read the
+/// bytes in fixed-size chunks and append them to a vector that grows with the
+/// data actually present. The peak allocation is then proportional to the
+/// bytes that can be read from the stream, while legitimate large blocks are
+/// still read in full. If the stream ends before `len` bytes, the underlying
+/// reader returns an `UnexpectedEof` error, just as with a direct read.
+fn read_length_prefixed_bytes<R: ReadBytes>(input: &mut R, len: u32) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut remaining = len as usize;
+    let mut chunk = [0u8; 4096];
+
+    while remaining > 0 {
+        let count = cmp::min(remaining, chunk.len());
+        try!(input.read_into(&mut chunk[..count]));
+        bytes.extend_from_slice(&chunk[..count]);
+        remaining -= count;
+    }
+
+    Ok(bytes)
 }
 
 /// The streaminfo metadata block, with important information about the stream.
@@ -429,13 +456,11 @@ fn read_vorbis_comment_block<R: ReadBytes>(input: &mut R, length: u32) -> Result
     // 32-bit vendor string length, and comment count.
     let vendor_len = try!(input.read_le_u32());
     if vendor_len > length - 8 { return fmt_err("vendor string too long") }
-    let mut vendor_bytes = Vec::with_capacity(vendor_len as usize);
 
-    // We can safely set the lenght of the vector here; the uninitialized memory
-    // is not exposed. If `read_into` succeeds, it will have overwritten all
-    // bytes. If not, an error is returned and the memory is never exposed.
-    unsafe { vendor_bytes.set_len(vendor_len as usize); }
-    try!(input.read_into(&mut vendor_bytes));
+    // Read the string in chunks rather than allocating `vendor_len` up front:
+    // `vendor_len` comes from the file and a truncated file may claim a huge
+    // length while containing only a handful of bytes.
+    let vendor_bytes = try!(read_length_prefixed_bytes(input, vendor_len));
     let vendor = try!(String::from_utf8(vendor_bytes));
 
     // Next up is the number of comments. Because every comment is at least 4
@@ -446,7 +471,15 @@ fn read_vorbis_comment_block<R: ReadBytes>(input: &mut R, length: u32) -> Result
     if comments_len >= length / 4 {
         return fmt_err("too many entries for Vorbis comment block")
     }
-    let mut comments = Vec::with_capacity(comments_len as usize);
+
+    // Do not reserve `comments_len` entries here. The count is attacker
+    // controlled, and each entry is a `(String, usize)` tuple (32 bytes on
+    // 64-bit targets), so reserving the claimed count could allocate tens of
+    // megabytes for a tiny file that is truncated before any comment data.
+    // The vector grows as comments are actually parsed, and the number of
+    // successfully parsed comments is bounded by the bytes present in the
+    // stream.
+    let mut comments = Vec::new();
 
     let mut bytes_left = length - 8 - vendor_len;
 
@@ -469,10 +502,9 @@ fn read_vorbis_comment_block<R: ReadBytes>(input: &mut R, length: u32) -> Result
             continue;
         }
 
-        // For the same reason as above, setting the length is safe here.
-        let mut comment_bytes = Vec::with_capacity(comment_len as usize);
-        unsafe { comment_bytes.set_len(comment_len as usize); }
-        try!(input.read_into(&mut comment_bytes));
+        // Read the comment bytes in chunks too, so a claimed but not present
+        // length cannot cause a large allocation.
+        let comment_bytes = try!(read_length_prefixed_bytes(input, comment_len));
 
         bytes_left -= comment_len;
 
@@ -537,13 +569,11 @@ fn read_application_block<R: ReadBytes>(input: &mut R, length: u32) -> Result<(u
     let id = try!(input.read_be_u32());
 
     // Four bytes of the block have been used for the ID, the rest is payload.
-    // Create a vector of uninitialized memory, and read the block into it. The
-    // uninitialized memory is never exposed: read_into will either fill the
-    // buffer completely, or return an err, in which case the memory is not
-    // exposed.
-    let mut data = Vec::with_capacity(length as usize - 4);
-    unsafe { data.set_len(length as usize - 4); }
-    try!(input.read_into(&mut data));
+    // Read the payload in chunks so that a length claimed by a small truncated
+    // file cannot trigger a large allocation before the read fails. For a
+    // genuine large application block the vector still grows to hold all of
+    // the data.
+    let data = try!(read_length_prefixed_bytes(input, length - 4));
 
     Ok((id, data))
 }

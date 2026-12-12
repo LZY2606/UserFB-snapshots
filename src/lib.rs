@@ -366,7 +366,8 @@ impl<R: io::Read> FlacReader<R> {
     /// the FLAC format. For a higher-level interface, see `samples()`.
     pub fn blocks<'r>(&'r mut self) -> FrameReader<&'r mut BufferedReader<R>> {
         match self.input {
-            FlacReaderState::Full(ref mut inp) => FrameReader::new(inp),
+            FlacReaderState::Full(ref mut inp) =>
+                FrameReader::with_streaminfo(inp, self.streaminfo),
             FlacReaderState::MetadataOnly(..) =>
                 panic!("FlacReaderOptions::metadata_only must be false \
                        to be able to use FlacReader::blocks()"),
@@ -397,7 +398,7 @@ impl<R: io::Read> FlacReader<R> {
         match self.input {
             FlacReaderState::Full(ref mut inp) => {
                 FlacSamples {
-                    frame_reader: frame::FrameReader::new(inp),
+                    frame_reader: frame::FrameReader::with_streaminfo(inp, self.streaminfo),
                     block: Block::empty(),
                     sample: 0,
                     channel: 0,
@@ -419,7 +420,7 @@ impl<R: io::Read> FlacReader<R> {
             FlacReaderState::Full(inp) => {
                 FlacIntoSamples {
                     inner: FlacSamples {
-                        frame_reader: frame::FrameReader::new(inp),
+                        frame_reader: frame::FrameReader::with_streaminfo(inp, self.streaminfo),
                         block: Block::empty(),
                         sample: 0,
                         channel: 0,
