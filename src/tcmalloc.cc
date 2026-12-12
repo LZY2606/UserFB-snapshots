@@ -1274,19 +1274,37 @@ static ALWAYS_INLINE void* SpanToMallocResult(Span* span) {
   return CheckedMallocResult(reinterpret_cast<void*>(span->start << kPageShift));
 }
 
-static void* DoSampledAllocation(size_t size) {
+// Allocates one object and records it in the sampling profile under the
+// current call stack.
+//
+// "size" must be the size the sampler was charged for this allocation:
+// pprof divides each recorded sample by its size to reconstruct the
+// sampling probability, so the recorded size and the size sampling was
+// based on have to agree. (For aligned allocations the caller pads the
+// request for allocation purposes, but still samples "size".)
+//
+// "alloc_size" is the number of bytes that must be allocated (>= size;
+// equal unless alignment padding is needed). "align" is the required
+// alignment (0 or <= kPageSize means ordinary page alignment).
+//
+// "usable" is what GetAllocatedSize() reports for the resulting chunk.
+// It is normally the size class used (small objects); zero means "page
+// allocation, use the span length".
+static void* DoSampledAllocation(size_t size, size_t alloc_size, size_t align, size_t usable) {
 #ifndef NO_TCMALLOC_SAMPLES
+  // Allocate span
+  const Length num_pages = tcmalloc::pages(alloc_size == 0 ? 1 : alloc_size);
+  Span* span = (align > kPageSize) ? Static::pageheap()->NewAligned(num_pages, tcmalloc::pages(align))
+                                   : Static::pageheap()->New(num_pages);
+  if (PREDICT_FALSE(span == nullptr)) {
+    return nullptr;
+  }
+
   // Grab the stack trace outside the heap lock
   StackTrace tmp;
   tmp.depth = tcmalloc::GrabBacktrace(tmp.stack, tcmalloc::kMaxStackDepth, 1);
   tmp.size = size;
-
-  // Allocate span
-  auto pages = tcmalloc::pages(size == 0 ? 1 : size);
-  Span* span = Static::pageheap()->New(pages);
-  if (PREDICT_FALSE(span == nullptr)) {
-    return nullptr;
-  }
+  tmp.usable_size = usable ? usable : (span->length << kPageShift);
 
   SpinLockHolder h(Static::pageheap_lock());
 
@@ -1299,6 +1317,8 @@ static void* DoSampledAllocation(size_t size) {
     tcmalloc::DLL_Prepend(Static::sampled_objects(), span);
   }
 
+  // Page-aligned spans satisfy any align <= kPageSize; NewAligned handled
+  // the rest.
   return SpanToMallocResult(span);
 #else
   abort();
@@ -1475,7 +1495,7 @@ static void* do_malloc_pages(ThreadCache* heap, size_t size) {
   //
   // See https://github.com/gperftools/gperftools/issues/723
   if (heap->SampleAllocation(size)) {
-    result = DoSampledAllocation(size);
+    result = DoSampledAllocation(size, size, 0, 0);
   } else {
     Span* span = Static::pageheap()->New(num_pages);
     result = (PREDICT_FALSE(span == nullptr) ? nullptr : SpanToMallocResult(span));
@@ -1506,12 +1526,50 @@ ALWAYS_INLINE void* do_malloc(size_t size) {
   }
 
   size_t allocated_size = Static::sizemap()->class_to_size(cl);
-  if (PREDICT_FALSE(cache_ptr->SampleAllocation(allocated_size))) {
-    return DoSampledAllocation(size);
+  // Sampling is driven by (and the sample records) the size the caller
+  // asked for, not the size-class size. pprof divides each sample by the
+  // recorded size to reconstruct the sampling probability, so the two
+  // must agree, or small objects get systematically overcounted.
+  if (PREDICT_FALSE(cache_ptr->SampleAllocation(size))) {
+    return DoSampledAllocation(size, size, 0, allocated_size);
   }
 
   // The common case, and also the simplest.  This just pops the
   // size-appropriate freelist, after replenishing it if it's empty.
+  return CheckedMallocResult(cache_ptr->Allocate(allocated_size, cl, nop_oom_handler));
+}
+
+// Aligned allocation with alignment <= kPageSize. The chunk we hand out
+// may be larger than requested (its size class has to be a multiple of
+// "align"), but the request that counts for sampling and for the profile
+// is the caller's unpadded size. The size class (or page count) that is
+// actually allocated is derived from "padded" = align_size_up(size, align).
+static void* do_malloc_aligned_small(size_t size, size_t align) {
+  const size_t padded = align_size_up(size, align);
+
+  ThreadCachePtr cache_ptr = ThreadCachePtr::Grab();
+  if (PREDICT_FALSE(cache_ptr.IsEmergencyMallocEnabled())) {
+    return tcmalloc::EmergencyMalloc(size);
+  }
+
+  ASSERT(Static::IsInited());
+  ASSERT(cache_ptr.get() != nullptr);
+
+  uint32_t cl;
+  if (PREDICT_FALSE(!Static::sizemap()->GetSizeClass(padded, &cl))) {
+    Length num_pages = tcmalloc::pages(padded);
+    if (cache_ptr->SampleAllocation(size)) {
+      // A page-aligned span satisfies any align <= kPageSize.
+      return DoSampledAllocation(size, padded, 0, 0);
+    }
+    Span* span = Static::pageheap()->New(num_pages);
+    return (PREDICT_FALSE(span == nullptr) ? nullptr : SpanToMallocResult(span));
+  }
+
+  size_t allocated_size = Static::sizemap()->class_to_size(cl);
+  if (PREDICT_FALSE(cache_ptr->SampleAllocation(size))) {
+    return DoSampledAllocation(size, padded, 0, allocated_size);
+  }
   return CheckedMallocResult(cache_ptr->Allocate(allocated_size, cl, nop_oom_handler));
 }
 
@@ -1652,8 +1710,10 @@ inline size_t GetSizeWithCallback(const void* ptr, size_t (*invalid_getsize_fn)(
   }
 
   if (span->sample) {
-    size_t orig_size = reinterpret_cast<StackTrace*>(span->objects)->size;
-    return nallocx_no_overlay(orig_size, 0);
+    // Report the chunk's real capacity (not the size the sample was
+    // recorded under, which is the requested size and may be smaller
+    // when size-class rounding or aligned allocation came into play).
+    return reinterpret_cast<StackTrace*>(span->objects)->usable_size;
   }
 
   return span->length << kPageShift;
@@ -1710,6 +1770,15 @@ static ALWAYS_INLINE void* do_memalign_pages(size_t align, size_t size) {
 
   // Allocate at least one byte to avoid boundary conditions below
   if (size == 0) size = 1;
+
+  // Like plain page allocations, large aligned allocations are subject
+  // to sampling. The sample is recorded against the requested size --
+  // the extra pages NewAligned carves off for alignment belong to
+  // nobody, so they aren't recorded -- while GetAllocatedSize() reports
+  // the pages carrying the object.
+  if (ThreadCachePtr::Grab()->SampleAllocation(size)) {
+    return DoSampledAllocation(size, size, align, 0);
+  }
 
   // We will allocate directly from the page heap
   Span* span = Static::pageheap()->NewAligned(tcmalloc::pages(size), tcmalloc::pages(align));
@@ -1926,9 +1995,23 @@ namespace tcmalloc {
 // can automatically filter it out of growthz/heapz profiles.
 template <OOMKind OOM>
 ATTRIBUTE_NOINLINE void* allocate_full(size_t size) {
+  // do_malloc drives the sampler itself.
   void* p = do_malloc(size);
   if (PREDICT_FALSE(p == nullptr)) {
     p = HandleOOM(OOM, [size] () { return do_malloc(size); });
+  }
+  return CheckedMallocResult(p);
+}
+
+// Slow path for aligned requests with align <= kPageSize. The
+// fast path has already offered the requested size to the sampler,
+// which declined (or there was no thread cache). do_malloc_aligned_small
+// samples the requested size itself, so nothing gets counted twice.
+template <OOMKind OOM>
+ATTRIBUTE_NOINLINE void* allocate_full_aligned(size_t size, size_t align) {
+  void* p = do_malloc_aligned_small(size, align);
+  if (PREDICT_FALSE(p == nullptr)) {
+    p = HandleOOM(OOM, [&] () { return do_malloc_aligned_small(size, align); });
   }
   return CheckedMallocResult(p);
 }
@@ -2049,7 +2132,11 @@ ALWAYS_INLINE void* malloc_fast_path_no_overlay(size_t size) {
 
   size_t allocated_size = Static::sizemap()->ByteSizeForClass(cl);
 
-  if (PREDICT_FALSE(!cache->TryRecordAllocationFast(allocated_size))) {
+  // Charge the sampler for the size the caller asked for (and that the
+  // profile will record), not for the size-class size. Otherwise small
+  // objects consume sampling budget faster than their recorded sizes
+  // imply, and pprof inflates them.
+  if (PREDICT_FALSE(!cache->TryRecordAllocationFast(size))) {
     return tcmalloc::allocate_full<OOM>(size);
   }
 
@@ -2069,10 +2156,30 @@ ALWAYS_INLINE void* memalign_fast_path(size_t align, size_t size) {
     return tcmalloc::memalign_pages(align, size, OOM);
   }
 
-  // Everything with alignment <= kPageSize we can easily delegate to
-  // regular malloc
+  if (PREDICT_FALSE(align <= 1)) {
+    return malloc_fast_path_no_overlay<OOM>(size);
+  }
 
-  return malloc_fast_path_no_overlay<OOM>(align_size_up(size, align));
+  // Everything with alignment <= kPageSize we can easily delegate to
+  // regular malloc, but only after padding the request to the
+  // alignment. The size we sample, and that the profile records, is the
+  // caller's unpadded request; the padding only decides which size
+  // class (or how many pages) gets allocated.
+  ThreadCache* cache = ThreadCachePtr::GetIfPresent();
+  const size_t padded = align_size_up(size, align);
+  uint32_t cl;
+  if (PREDICT_FALSE(cache == nullptr || !Static::sizemap()->GetSizeClass(padded, &cl))) {
+    return tcmalloc::allocate_full_aligned<OOM>(size, align);
+  }
+
+  size_t allocated_size = Static::sizemap()->ByteSizeForClass(cl);
+  if (PREDICT_FALSE(!cache->TryRecordAllocationFast(size))) {
+    return tcmalloc::allocate_full_aligned<OOM>(size, align);
+  }
+
+  return CheckedMallocResult(cache->Allocate(allocated_size, cl, [] (size_t n) -> void* {
+    return HandleOOM(OOM, [n] () { return do_malloc(n); });
+  }));
 }
 
 extern "C" PERFTOOLS_DLL_DECL CACHELINE_ALIGNED_FN void* tc_malloc(size_t size) PERFTOOLS_NOTHROW {

@@ -289,8 +289,10 @@ uint64_t metadata_system_bytes();
 // code below can conveniently cast them back and forth to void*.
 static const int kMaxStackDepth = 31;
 struct StackTrace {
-  uintptr_t size;   // Size of object
-  uintptr_t depth;  // Number of PC values stored in array below
+  uintptr_t size;         // Size of object as recorded in the heap profile
+                          // (i.e. the size sampling probability was based on).
+  uintptr_t usable_size;  // Bytes actually available to the caller.
+  uintptr_t depth;        // Number of PC values stored in array below
   void* stack[kMaxStackDepth];
 };
 

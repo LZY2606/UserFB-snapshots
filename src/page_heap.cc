@@ -139,6 +139,7 @@ void PageHeap::HandleUnlock(LockingContext* context) {
   if (context->grown_by) {
     t = Static::stacktrace_allocator()->New();
     t->size = context->grown_by;
+    t->usable_size = context->grown_by;
   }
 
   lock_.Unlock();
