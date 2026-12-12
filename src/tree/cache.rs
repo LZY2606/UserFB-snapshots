@@ -108,6 +108,16 @@ impl CacheKey {
         self.parent_size & BOTH_SIGN_BITS_MASK
     }
 
+    /// Raw parent width (`parent_size.width`) bits with the packed axis marker removed.
+    fn parent_width_bits(&self) -> u32 {
+        ((self.parent_size & (X_AXIS_VALUE_MASK & NON_SIGN_BITS_MASK)) >> 32) as u32
+    }
+
+    /// Raw parent height (`parent_size.height`) bits with the packed axis marker removed.
+    fn parent_height_bits(&self) -> u32 {
+        (self.parent_size & (u32::MAX as u64 & !SIGN_BIT_2)) as u32
+    }
+
     /// Whether a cached entry with this key contains a valid size for the axis requested by `other`.
     /// Sizes computed for a single axis may contain garbage values in the other axis, so an entry
     /// is only usable if it was computed for the same axis (or for both axes).
@@ -298,6 +308,63 @@ impl Cache {
         }
     }
 
+    /// Try to retrieve a cached result for an incremental relayout.
+    ///
+    /// Unlike [`Cache::get`], which compares every component of the parent size, this matcher only
+    /// compares the axes of `input.parent_size` that the node's own style can actually resolve
+    /// percentages or aspect-ratio transfers against (`deps`). A parent's content-derived size in an
+    /// axis the node does not depend on (for example the ever-growing total height of a column
+    /// message list) must not invalidate the node's cached layout when a single sibling message is
+    /// edited.
+    ///
+    /// For a full-layout request whose parent assigned both dimensions (`known_dimensions` is fully
+    /// specified), the assigned size plus the exact known-dimension definiteness and the cached
+    /// input's other key components identify the layout: a surviving entry means the node's style,
+    /// context and subtree have not changed (all mutations clear the node's cache along the dirty
+    /// path). When a dimension is not assigned the matcher falls back to the exact full key.
+    #[inline]
+    pub(crate) fn get_incremental(&self, input: &LayoutInput, deps: ParentAxisDeps) -> Option<LayoutOutput> {
+        if self.mode != CacheMode::from(input) {
+            return None;
+        }
+        let key = CacheKey::from(input);
+        let parent_matches = |entry_key: &CacheKey| -> bool {
+            (!deps.width || entry_key.parent_width_bits() == key.parent_width_bits())
+                && (!deps.height || entry_key.parent_height_bits() == key.parent_height_bits())
+        };
+        match input.run_mode {
+            RunMode::PerformLayout => self
+                .final_layout_entry
+                .as_ref()
+                .filter(|entry| {
+                    entry.key.kd_available_space == key.kd_available_space
+                        && entry.key.known_dimensions_are_definite == key.known_dimensions_are_definite
+                        && if input.known_dimensions.width.is_some() && input.known_dimensions.height.is_some() {
+                            parent_matches(&entry.key)
+                        } else {
+                            entry.key.parent_size() == key.parent_size()
+                        }
+                })
+                .map(|e| e.content.clone()),
+            RunMode::ComputeSize => {
+                for (index, entry) in self.measure_entries.iter().enumerate() {
+                    let Some(entry) = entry else { continue };
+                    if entry.key.kd_available_space == key.kd_available_space
+                        && entry.key.known_dimensions_are_definite == key.known_dimensions_are_definite
+                        && entry.key.size_is_valid_for(&key)
+                        && parent_matches(&entry.key)
+                    {
+                        let used = self.recently_used_entries.load(Ordering::Relaxed);
+                        self.recently_used_entries.store(used | 1 << index, Ordering::Relaxed);
+                        return Some(LayoutOutput::from_outer_size(entry.content));
+                    }
+                }
+                None
+            }
+            RunMode::PerformHiddenLayout => None,
+        }
+    }
+
     /// Store a computed size in the cache
     pub fn store(&mut self, input: &LayoutInput, layout_output: LayoutOutput) {
         if input.run_mode == RunMode::PerformHiddenLayout {
@@ -375,6 +442,73 @@ impl Cache {
     pub fn is_empty(&self) -> bool {
         self.final_layout_entry.is_none() && !self.measure_entries.iter().any(|entry| entry.is_some())
     }
+}
+
+/// Which axes of a node's `LayoutInput::parent_size` its own layout can depend on.
+///
+/// This is used by [`Cache::get_incremental`] to decide which parent-size bits must match when
+/// reusing an entry across relayouts. A `false` axis means the node's style contains no
+/// percentage / aspect-ratio transfer that resolves against that parent axis, so a change in the
+/// parent's (possibly content-derived) size on that axis cannot change the node's result.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ParentAxisDeps {
+    /// The node resolves percentages against the parent's width (inline axis). This covers
+    /// percentage width/min/max and every percentage padding/border edge (CSS resolves vertical
+    /// padding/border percentages against the inline size as well).
+    pub width: bool,
+    /// The node resolves percentage height/min-height/max-height against the parent's height, or
+    /// has an aspect ratio that can transfer a size between the two axes.
+    pub height: bool,
+}
+
+/// Inspect a node's style for dependencies on the parent size axes.
+///
+/// The check is deliberately conservative: it only ever adds a dependency, never removes one
+/// that could matter.
+pub(crate) fn parent_axis_dependencies(style: &crate::style::Style) -> ParentAxisDeps {
+    use crate::style::CompactLength;
+
+    const PERCENT: usize = CompactLength::PERCENT_TAG;
+    const FIT_CONTENT_PERCENT: usize = CompactLength::FIT_CONTENT_PERCENT_TAG;
+    let is_percent = |len: crate::style::LengthPercentage| len.into_raw().tag() == PERCENT;
+    let is_percent_auto = |len: crate::style::LengthPercentageAuto| len.into_raw().tag() == PERCENT;
+    // A plain percentage and a `fit-content(<percent>)` limit both resolve against a parent axis.
+    let is_percent_dimension = |dim: crate::style::Dimension| {
+        let tag = dim.into_raw().tag();
+        tag == PERCENT || tag == FIT_CONTENT_PERCENT
+    };
+
+    let mut deps = ParentAxisDeps::default();
+
+    // Percentage padding/border (all four edges) resolve against the parent inline size (width).
+    for rect in [&style.padding, &style.border] {
+        if is_percent(rect.left) || is_percent(rect.right) || is_percent(rect.top) || is_percent(rect.bottom) {
+            deps.width = true;
+        }
+    }
+
+    // Percentage size / min / max resolve per axis against the matching parent size axis.
+    if is_percent_dimension(style.size.width)
+        || is_percent_auto(style.min_size.width)
+        || is_percent_auto(style.max_size.width)
+    {
+        deps.width = true;
+    }
+    if is_percent_dimension(style.size.height)
+        || is_percent_auto(style.min_size.height)
+        || is_percent_auto(style.max_size.height)
+    {
+        deps.height = true;
+    }
+
+    // An aspect ratio transfers a resolved size from one axis to the other, so either parent
+    // axis (and the known dimensions that feed the transfer) can influence the result.
+    if style.aspect_ratio.is_some() {
+        deps.width = true;
+        deps.height = true;
+    }
+
+    deps
 }
 
 /// Clear operation outcome. See [`Cache::clear`]
