@@ -8,7 +8,6 @@ import random
 import sys
 import time
 import selectors
-from io import BytesIO
 from time import monotonic
 from collections import deque
 
@@ -41,6 +40,164 @@ from stomp.utils import *
 from stomp import log
 
 
+class _StompFrameReader(object):
+    """
+    Incremental splitter for the STOMP wire protocol.
+
+    A network read can hand back a frame (or several frames, or only part of
+    one) with any byte boundaries.  This reader accepts arbitrary chunks via
+    :meth:`feed` and returns every item that has become complete, as soon as
+    its terminating NUL (or its content-length body) is available -- it never
+    waits for a later chunk before delivering a complete frame.
+
+    Returned items are raw frame byte strings without the trailing NUL (the
+    same bytes the legacy reader passed to :func:`stomp.utils.parse_frame`),
+    plus the marker ``b"\\n"`` once per top-level EOL unit, which the caller
+    turns into a :data:`stomp.utils.HEARTBEAT_FRAME` notification.
+
+    The parser is linear in the number of bytes fed: accumulated bytes live in
+    a single ``bytearray`` with amortized growth and each body byte is scanned
+    for its delimiter at most once, so multi-MiB frames split into small
+    segments do not degenerate into repeated whole-buffer copies/scans.
+    """
+
+    _PREAMBLE_END_RE = re.compile(b"\n\n|\r\n\r\n")
+    _CONTENT_LENGTH_RE = re.compile(b"^content-length[:]\\s*(?P<value>[0-9]+)", re.MULTILINE)
+    _LF = 0x0A
+    _CR = 0x0D
+
+    def __init__(self):
+        self._buf = bytearray()
+        self.reset()
+
+    @property
+    def buffer(self):
+        """The not-yet-consumed bytes (introspection / tests)."""
+        return self._buf
+
+    def reset(self):
+        """Drop any partially received frame (e.g. after the connection closes)."""
+        self._buf.clear()
+        self._preamble_found = False
+        self._body_start = 0
+        self._content_length = None
+        self._nul_scan_from = 0
+
+    def feed(self, chunk):
+        """
+        Append one received chunk and return all newly complete items.
+
+        :param bytes chunk: bytes received from the transport
+        :return: list of raw frame bytes and/or ``b"\\n"`` heartbeat markers
+        :rtype: list(bytes)
+        """
+        if chunk:
+            self._buf.extend(chunk)
+
+        # Fast path while collecting the body of a content-length-less frame:
+        # the body ends at the first NUL, and bytes before the scan hint are
+        # already known to contain none, so only the newly appended bytes need
+        # scanning (keeps large CSV-like bodies linear when split into small
+        # segments).  If a NUL is present, fall through to the full pump which
+        # emits the frame and any following items.
+        if self._preamble_found and self._content_length is None:
+            if self._buf.find(b"\x00", self._nul_scan_from) < 0:
+                self._nul_scan_from = len(self._buf)
+                return []
+
+        return self._pump()
+
+    def _eol_unit_length(self, pos):
+        """
+        Return the length of the EOL unit at ``pos`` (1 for LF, 2 for CRLF).
+        Return 0 when there is no EOL at ``pos`` or a possible CRLF is split
+        across chunks and the second byte has not arrived yet.
+        """
+        buf = self._buf
+        if pos >= len(buf):
+            return 0
+        byte = buf[pos]
+        if byte == self._LF:
+            return 1
+        if byte == self._CR:
+            if pos + 1 < len(buf):
+                return 2 if buf[pos + 1] == self._LF else 1
+            return 0
+        return 0
+
+    def _reset_frame_state(self):
+        self._preamble_found = False
+        self._body_start = 0
+        self._content_length = None
+        self._nul_scan_from = 0
+
+    def _pump(self):
+        items = []
+        buf = self._buf
+
+        while buf:
+            # Top-level EOL bytes between frames are STOMP heartbeats.  Emit
+            # one marker per EOL unit immediately so the listener is notified
+            # before the receive loop goes back to waiting for the next chunk.
+            eol_len = self._eol_unit_length(0)
+            if eol_len:
+                items.append(b"\n")
+                del buf[:eol_len]
+                self._reset_frame_state()
+                continue
+
+            if not self._preamble_found:
+                preamble_end_match = self._PREAMBLE_END_RE.search(buf)
+                if preamble_end_match is None:
+                    # The command/headers/blank-line are not complete yet.
+                    break
+                preamble_end = preamble_end_match.start()
+                self._body_start = preamble_end_match.end()
+
+                content_length_match = self._CONTENT_LENGTH_RE.search(buf[0:preamble_end])
+                if content_length_match:
+                    self._content_length = int(content_length_match.group("value"))
+                self._preamble_found = True
+
+            if self._content_length is not None:
+                # Frames with a content-length have an exact body size; the
+                # first NUL inside the body must not be treated as the end.
+                frame_end = self._body_start + self._content_length
+                if len(buf) < frame_end + 1:
+                    # Body and/or its terminating NUL have not all arrived.
+                    break
+                frame = bytes(buf[:frame_end])
+                consumed = frame_end + 1  # frame bytes plus terminating NUL
+            else:
+                # Without content-length the body runs up to the first NUL.
+                # Only scan bytes added since the previous unsuccessful search
+                # so a large text body split into small chunks stays linear.
+                nul_pos = buf.find(b"\x00", self._nul_scan_from)
+                if nul_pos < 0:
+                    self._nul_scan_from = len(buf)
+                    break
+                frame = bytes(buf[:nul_pos])
+                consumed = nul_pos + 1  # frame bytes plus terminating NUL
+
+            items.append(frame)
+
+            # Tolerate the optional EOLs that some brokers append right after
+            # the frame's NUL (historical "ignore optional EOLs at end of
+            # frame" behaviour).  Only EOL bytes already buffered with the
+            # frame are absorbed; EOLs arriving in a later read are handled
+            # as heartbeats by the top-of-loop branch above.
+            while consumed < len(buf):
+                trailing_eol = self._eol_unit_length(consumed)
+                if not trailing_eol:
+                    break
+                consumed += trailing_eol
+
+            del buf[:consumed]
+            self._reset_frame_state()
+
+        return items
+
+
 class BaseTransport(stomp.listener.Publisher):
     """
     Base class for transport classes providing support for listeners, threading overrides,
@@ -59,7 +216,10 @@ class BaseTransport(stomp.listener.Publisher):
     __content_length_re = re.compile(b"^content-length[:]\\s*(?P<value>[0-9]+)", re.MULTILINE)
 
     def __init__(self, auto_decode=True, encoding="utf-8", is_eol_fc=is_eol_default):
-        self.__recvbuf = b""
+        self._frame_reader = _StompFrameReader()
+        # Retained as the live receive buffer for introspection; the framer
+        # owns and consumes it.
+        self.__recvbuf = self._frame_reader.buffer
         self.listeners = {}
         self.running = False
         self.blocking = True # Flips to False for TLS connections
@@ -388,7 +548,7 @@ class BaseTransport(stomp.listener.Publisher):
                         #
                         # Clear out any half-received messages after losing connection
                         #
-                        self.__recvbuf = b""
+                        self._frame_reader.reset()
                         self.running = False
                         notify_disconnected = True
                     break
@@ -428,17 +588,25 @@ class BaseTransport(stomp.listener.Publisher):
 
     def __read(self):
         """
-        Read the next frame(s) from the socket.
+        Read chunks from the transport and frame them incrementally until at
+        least one complete STOMP item is available.
 
-        :return: list of frames read
+        The transport extension point only has to implement :meth:`receive`
+        returning one chunk of bytes; the framing layer handles arbitrary
+        segmentation.  A frame (or a heartbeat EOL unit) is returned to
+        :meth:`__read_frames` as soon as its last byte has been processed, so
+        a complete frame is never held back waiting for later data.
+
+        :return: list of frames read (raw frame bytes or heartbeat markers)
         :rtype: list(bytes)
         """
-        fastbuf = BytesIO()
+        items = []
         while self.running:
             try:
                 try:
                     c = self.receive()
                 except ssl.SSLWantReadError:
+                    # The TLS socket has no decrypted application data right now.
                     break
                 except ssl.SSLWantWriteError:
                     break
@@ -448,6 +616,7 @@ class BaseTransport(stomp.listener.Publisher):
             except Exception:
                 log.debug("socket read error", exc_info=log.verbose)
                 c = b""
+
             if c is None or len(c) == 0:
                 if not self.blocking:
                     # recv() for TLS sockets can return None while the
@@ -455,67 +624,14 @@ class BaseTransport(stomp.listener.Publisher):
                     break
                 log.debug("nothing received, raising ConnectionClosedException")
                 raise exception.ConnectionClosedException()
-            if self.__is_eol(c) and not self.__recvbuf and not fastbuf.tell():
-                #
-                # EOL to an empty receive buffer: treat as heartbeat.
-                # Note that this may misdetect an optional EOL at end of frame as heartbeat in case the
-                # previous receive() got a complete frame whose NUL at end of frame happened to be the
-                # last byte of that read. But that should be harmless in practice.
-                #
-                fastbuf.close()
-                return [c]
-            fastbuf.write(c)
-            if b"\x00" in c:
-                #
-                # Possible end of frame
-                #
-                break
-        self.__recvbuf += fastbuf.getvalue()
-        fastbuf.close()
-        result = []
 
-        if self.__recvbuf and self.running:
-            while True:
-                pos = self.__recvbuf.find(b"\x00")
+            items.extend(self._frame_reader.feed(c))
+            if items:
+                # Something complete (a frame or a heartbeat) is ready; hand it
+                # to __read_frames immediately rather than reading ahead.
+                return items
 
-                if pos >= 0:
-                    frame = self.__recvbuf[0:pos]
-                    preamble_end_match = PREAMBLE_END_RE.search(frame)
-                    if preamble_end_match:
-                        preamble_end = preamble_end_match.start()
-                        content_length_match = BaseTransport.__content_length_re.search(frame[0:preamble_end])
-                        if content_length_match:
-                            content_length = int(content_length_match.group("value"))
-                            content_offset = preamble_end_match.end()
-                            frame_size = content_offset + content_length
-                            if frame_size > len(frame):
-                                #
-                                # Frame contains NUL bytes, need to read more
-                                #
-                                if frame_size < len(self.__recvbuf):
-                                    pos = frame_size
-                                    frame = self.__recvbuf[0:pos]
-                                else:
-                                    #
-                                    # Haven't read enough data yet, exit loop and wait for more to arrive
-                                    #
-                                    break
-                    result.append(frame)
-                    pos += 1
-                    #
-                    # Ignore optional EOLs at end of frame
-                    #
-                    while 1:
-                        if self.__is_eol(self.__recvbuf[pos:pos + 1]):
-                            pos += 1
-                        elif self.__is_eol(self.__recvbuf[pos:pos + 2]):
-                            pos += 2
-                        else:
-                            break
-                    self.__recvbuf = self.__recvbuf[pos:]
-                else:
-                    break
-        return result
+        return items
 
 
 class Transport(BaseTransport):
