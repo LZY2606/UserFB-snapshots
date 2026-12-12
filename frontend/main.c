@@ -193,6 +193,48 @@ static void lookforheader(aac_buffer *b)
 
 static int adts_sample_rates[] = {96000,88200,64000,48000,44100,32000,24000,22050,16000,12000,11025,8000,7350,0,0,0};
 
+/* Strict check of the ADTS header at b->buffer[0].  Returns the frame
+   length when the header is plausible and the whole frame is buffered,
+   0 otherwise.  Damaged length fields and syncword lookalikes inside
+   garbage are rejected so the info scan never gets stuck on them. */
+static unsigned int adts_scan_header(aac_buffer *b)
+{
+    unsigned int frame_length;
+    unsigned int header_size;
+    unsigned int sf_index, channel_config, layer;
+
+    if (b->bytes_into_buffer < 7)
+        return 0;
+    if (b->buffer[0] != 0xFF || (b->buffer[1] & 0xF6) != 0xF0)
+        return 0;
+
+    layer = (b->buffer[1] >> 1) & 0x3;
+    if (layer != 0)
+        return 0;
+
+    sf_index = (b->buffer[2] >> 2) & 0xF;
+    if (sf_index >= 12)
+        return 0;
+
+    channel_config = ((b->buffer[2] & 0x1) << 2) | (b->buffer[3] >> 6);
+    if (channel_config == 0 || channel_config > 6)
+        return 0;
+
+    frame_length = (((unsigned int)b->buffer[3] & 0x3) << 11)
+        | (((unsigned int)b->buffer[4]) << 3) | (b->buffer[5] >> 5);
+
+    header_size = 7;
+    if ((b->buffer[1] & 0x1) == 0)
+        header_size += 2; /* CRC */
+
+    if (frame_length < header_size + 1 || frame_length > 8192)
+        return 0;
+    if (frame_length > b->bytes_into_buffer)
+        return 0;
+
+    return frame_length;
+}
+
 static int adts_parse(aac_buffer *b, int *bitrate, float *length)
 {
     size_t frames;
@@ -201,29 +243,29 @@ static int adts_parse(aac_buffer *b, int *bitrate, float *length)
     int samplerate = 0;
     float frames_per_sec, bytes_per_frame;
 
-    /* Read all frames to ensure correct time and bitrate */
-    for (frames = 0; /* */; frames++)
+    /* Read all frames to ensure correct time and bitrate.  Damaged
+       frames and garbage between frames are skipped byte by byte instead
+       of aborting the whole scan or trusting a corrupt length field. */
+    for (frames = 0; /* */; )
     {
         fill_buffer(b);
 
         if (b->bytes_into_buffer > 7)
         {
-            /* check syncword */
-            if (!((b->buffer[0] == 0xFF)&&((b->buffer[1] & 0xF6) == 0xF0)))
-                break;
+            frame_length = adts_scan_header(b);
+            if (frame_length == 0)
+            {
+                /* unusable header or garbage: skip one byte and keep
+                   scanning instead of aborting the whole file */
+                advance_buffer(b, 1);
+                continue;
+            }
 
             if (frames == 0)
                 samplerate = adts_sample_rates[(b->buffer[2]&0x3c)>>2];
 
-            frame_length = ((((unsigned int)b->buffer[3] & 0x3)) << 11)
-                | (((unsigned int)b->buffer[4]) << 3) | (b->buffer[5] >> 5);
-            if (frame_length == 0)
-                break;
-
             t_framelength += frame_length;
-
-            if (frame_length > b->bytes_into_buffer)
-                break;
+            frames++;
 
             advance_buffer(b, frame_length);
         } else {

@@ -338,6 +338,28 @@ typedef struct
     uint8_t object_type;
     uint8_t channelConfiguration;
     uint8_t postSeekResetFlag;
+
+    /* ADTS framing state, used to resync after damaged frames and to
+       decode ADTS frames that contain several raw data blocks */
+    uint8_t adts_config_locked;     /* the three values below are valid */
+    uint8_t adts_locked_sf_index;   /* sf_index seen at NeAACDecInit */
+    uint8_t adts_locked_profile;    /* profile seen at NeAACDecInit */
+    uint8_t adts_locked_channel;    /* channel_config seen at NeAACDecInit */
+    uint8_t adts_old_format;        /* cached config.useOldADTSFormat */
+    uint8_t adts_frame_in_progress; /* a multi-block frame is being decoded */
+    uint8_t adts_block_decode;      /* currently inside one block decode */
+    uint8_t adts_provisional;       /* header accepted without chain proof */
+    uint8_t adts_resync_pending;    /* skip bytes until the next syncword */
+    uint8_t adts_num_blocks;        /* raw data blocks in the current frame */
+    uint8_t adts_block_index;       /* block currently being decoded */
+    uint32_t adts_frame_length;     /* aac_frame_length of the current frame */
+    uint32_t adts_header_size;      /* 7, 8 (old format) or 9 (CRC) bytes */
+    uint32_t adts_bytes_remaining;  /* payload bytes left in the current frame */
+    /* frame size statistics of confirmed frames, used to reject
+       implausible provisional headers while resyncing */
+    uint32_t adts_len_min;
+    uint32_t adts_len_max;
+    uint32_t adts_len_samples;
 #ifdef ERROR_RESILIENCE
     uint8_t aacSectionDataResilienceFlag;
     uint8_t aacScalefactorDataResilienceFlag;

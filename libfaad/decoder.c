@@ -66,6 +66,13 @@ static void* aac_frame_decode(NeAACDecStruct *hDecoder,
                               unsigned long sample_buffer_size);
 static void create_channel_config(NeAACDecStruct *hDecoder,
                                   NeAACDecFrameInfo *hInfo);
+static uint8_t adts_header_valid(NeAACDecStruct *hDecoder,
+                                 const unsigned char *buffer,
+                                 unsigned long buffer_size,
+                                 uint8_t strict,
+                                 uint32_t *frame_length,
+                                 uint8_t *num_blocks,
+                                 uint32_t *header_size);
 
 
 int NeAACDecGetVersion(char **faad_id_string,
@@ -340,6 +347,135 @@ long NeAACDecInit(NeAACDecHandle hpDecoder,
             *samplerate = get_sample_rate(hDecoder->sf_index);
             *channels = (adts.channel_configuration > 6) ?
                 2 : adts.channel_configuration;
+
+            /* remember the stream configuration so frame validation while
+               decoding can reject damaged lookalike headers */
+            hDecoder->adts_old_format = hDecoder->config.useOldADTSFormat;
+            hDecoder->adts_locked_sf_index = adts.sf_index;
+            hDecoder->adts_locked_profile = adts.profile;
+            hDecoder->adts_locked_channel = adts.channel_configuration;
+            hDecoder->adts_config_locked = 1;
+            hDecoder->adts_frame_in_progress = 0;
+            hDecoder->adts_provisional = 0;
+            hDecoder->adts_resync_pending = 0;
+            hDecoder->adts_block_index = 0;
+            hDecoder->adts_num_blocks = 0;
+            hDecoder->adts_frame_length = 0;
+            hDecoder->adts_bytes_remaining = 0;
+        }
+
+        /* leading garbage: adts_frame() only searches a bounded window
+           and can lock onto a syncword inside garbage.  Scan the whole
+           buffer for chain-confirmed headers and pick the configuration
+           that occurs most often: genuine frames share one configuration
+           across the whole stream, while lookalikes inside garbage are
+           rare and disagree with each other.  This also validates the
+           result of the plain adts_frame() call above. */
+        if (!hDecoder->adif_header_present)
+        {
+            /* sf index 0..15, profile 0..3, channel config 0..7 */
+            uint16_t tally[16 * 4 * 8];
+            uint32_t first_off[16 * 4 * 8];
+            uint32_t off, vfl, vhs;
+            uint8_t vnb;
+            int best = -1, best_count = 0, idx;
+
+            hDecoder->adts_old_format = hDecoder->config.useOldADTSFormat;
+            /* count every plausible header, not only ones matching a
+               configuration that may itself have been picked from junk */
+            {
+                uint8_t saved_lock = hDecoder->adts_config_locked;
+                hDecoder->adts_config_locked = 0;
+                memset(tally, 0, sizeof(tally));
+                for (idx = 0; idx < 16 * 4 * 8; idx++)
+                    first_off[idx] = 0xFFFFFFFFu;
+
+                {
+                    const unsigned char *sp = buffer;
+                    const unsigned char *send = buffer +
+                        (buffer_size > 7 ? buffer_size - 7 : 0);
+
+                    while (sp <= send)
+                    {
+                        const unsigned char *sq;
+                        uint8_t sf_i, prof_i, chan_i;
+
+                        sq = memchr(sp, 0xFF, (size_t)(send - sp) + 1);
+                        if (sq == NULL)
+                            break;
+                        sp = sq;
+                        off = (uint32_t)(sp - buffer);
+
+                        if (adts_header_valid(hDecoder, sp,
+                                              (unsigned long)(buffer + buffer_size - sp),
+                                              1, &vfl, &vnb, &vhs))
+                        {
+                            sf_i = (sp[2] >> 2) & 0xF;
+                            prof_i = (sp[2] >> 6) & 0x3;
+                            chan_i = ((sp[2] & 0x1) << 2) | (sp[3] >> 6);
+                            idx = (sf_i * 4 + prof_i) * 8 + chan_i;
+                            tally[idx]++;
+                            if (first_off[idx] == 0xFFFFFFFFu)
+                                first_off[idx] = off;
+                        }
+                        sp++;
+                    }
+                }
+                hDecoder->adts_config_locked = saved_lock;
+            }
+
+            for (idx = 0; idx < 16 * 4 * 8; idx++)
+            {
+                if (tally[idx] > best_count)
+                {
+                    best_count = tally[idx];
+                    best = idx;
+                }
+            }
+
+            /* the winning configuration has to be clearly dominant to
+               override a header that adts_frame() already accepted */
+            if (best >= 0 && best_count >= 2 &&
+                (!hDecoder->adts_header_present ||
+                 best_count > tally[((hDecoder->adts_locked_sf_index * 4
+                                      + hDecoder->adts_locked_profile) * 8)
+                                    + hDecoder->adts_locked_channel]))
+            {
+                off = first_off[best];
+                /* the tally already proved this header's configuration;
+                   do not let the possibly-wrong current lock reject it */
+                hDecoder->adts_config_locked = 0;
+                if (adts_header_valid(hDecoder, buffer + off,
+                                      buffer_size - off, 1,
+                                      &vfl, &vnb, &vhs))
+                {
+                    faad_initbits(&ld, buffer + off, buffer_size - off);
+                    if (adts_frame(&adts, &ld) == 0 && !ld.error)
+                    {
+                        hDecoder->adts_header_present = 1;
+                        hDecoder->sf_index = adts.sf_index;
+                        hDecoder->object_type = adts.profile + 1;
+
+                        *samplerate = get_sample_rate(hDecoder->sf_index);
+                        *channels = (adts.channel_configuration > 6) ?
+                            2 : adts.channel_configuration;
+
+                        hDecoder->adts_locked_sf_index = adts.sf_index;
+                        hDecoder->adts_locked_profile = adts.profile;
+                        hDecoder->adts_locked_channel =
+                            adts.channel_configuration;
+                        hDecoder->adts_config_locked = 1;
+                        hDecoder->adts_frame_in_progress = 0;
+                        hDecoder->adts_provisional = 0;
+                        hDecoder->adts_resync_pending = 0;
+                        hDecoder->adts_block_index = 0;
+                        hDecoder->adts_num_blocks = 0;
+                        hDecoder->adts_frame_length = 0;
+                        hDecoder->adts_bytes_remaining = 0;
+                        bits = off;
+                    }
+                }
+            }
         }
 
         if (ld.error)
@@ -581,6 +717,16 @@ void NeAACDecPostSeekReset(NeAACDecHandle hpDecoder, long frame)
 
         if (frame != -1)
             hDecoder->frame = frame;
+
+        /* abandon any partially decoded ADTS frame and start looking for
+           a fresh frame header after the seek */
+        hDecoder->adts_frame_in_progress = 0;
+        hDecoder->adts_provisional = 0;
+        hDecoder->adts_resync_pending = 0;
+        hDecoder->adts_block_decode = 0;
+        hDecoder->adts_block_index = 0;
+        hDecoder->adts_num_blocks = 0;
+        hDecoder->adts_bytes_remaining = 0;
     }
 }
 
@@ -841,6 +987,339 @@ void* NeAACDecDecode2(NeAACDecHandle hpDecoder,
         sample_buffer, sample_buffer_size);
 }
 
+/* Largest value that fits the 13 bit aac_frame_length field. */
+#define ADTS_MAX_FRAME_LENGTH 8192
+
+/* Validate the ADTS header at buffer[0].  When it returns 1, frame_length,
+   num_blocks and header_size are filled in.
+   The basic checks reject impossible headers and syncword lookalikes that
+   disagree with the stream configuration.  When strict is set, the frame
+   must additionally be followed by another valid syncword that is fully
+   present in the buffer; this is used while scanning damaged data, where
+   a random lookalike would otherwise be decoded as a phantom frame. */
+static uint8_t adts_header_valid(NeAACDecStruct *hDecoder,
+                                 const unsigned char *buffer,
+                                 unsigned long buffer_size,
+                                 uint8_t strict,
+                                 uint32_t *frame_length,
+                                 uint8_t *num_blocks,
+                                 uint32_t *header_size)
+{
+    uint32_t fl, hs;
+    uint8_t sf_index, profile, channel_config, layer, blocks;
+
+    if (buffer_size < 7)
+        return 0;
+    if (buffer[0] != 0xFF || (buffer[1] & 0xF6) != 0xF0)
+        return 0;
+
+    layer = (uint8_t)((buffer[1] >> 1) & 0x3);
+    if (layer != 0)
+        return 0;
+
+    profile = (uint8_t)((buffer[2] >> 6) & 0x3);
+    sf_index = (uint8_t)((buffer[2] >> 2) & 0xF);
+    channel_config = (uint8_t)(((buffer[2] & 0x1) << 2) | (buffer[3] >> 6));
+
+    fl = ((uint32_t)(buffer[3] & 0x3) << 11)
+       | ((uint32_t)buffer[4] << 3)
+       | ((uint32_t)(buffer[5] >> 5));
+
+    hs = hDecoder->adts_old_format ? 8u : 7u;
+    if ((buffer[1] & 0x1) == 0)
+        hs += 2; /* protection_absent == 0: 16 bit CRC follows the header */
+
+    /* reserved sampling frequency indexes are not decodable */
+    if (sf_index >= 12 || get_sample_rate(sf_index) == 0)
+        return 0;
+    if (channel_config == 0 || channel_config > 6)
+        return 0;
+    /* A frame holds at least the header plus the ID_END byte. */
+    if (fl < hs + 1 || fl > ADTS_MAX_FRAME_LENGTH)
+        return 0;
+    /* The whole frame has to be present in the buffer. */
+    if ((unsigned long)fl > buffer_size)
+        return 0;
+
+    /* Frames belonging to one stream keep the same codec configuration. */
+    if (hDecoder->adts_config_locked &&
+        (sf_index != hDecoder->adts_locked_sf_index ||
+         profile != hDecoder->adts_locked_profile ||
+         channel_config != hDecoder->adts_locked_channel))
+    {
+        return 0;
+    }
+
+    if (strict)
+    {
+        uint32_t n2_fl, n2_hs;
+        uint8_t n2_nb;
+
+        /* require a fully visible, basic-valid frame header right after
+           this one; anything ending at the buffer boundary is left for
+           the next refill, when the check can actually be performed */
+        if ((unsigned long)fl + 7 > buffer_size)
+            return 0;
+        if (!adts_header_valid(hDecoder, buffer + fl, buffer_size - fl, 0,
+                               &n2_fl, &n2_nb, &n2_hs))
+            return 0;
+        /* and that neighbour must itself be followed by another visible
+           syncword, so two coincidental lookalikes cannot chain */
+        if ((unsigned long)fl + n2_fl + 1 >= buffer_size)
+            return 0;
+        if (buffer[fl + n2_fl] != 0xFF ||
+            (buffer[fl + n2_fl + 1] & 0xF6) != 0xF0)
+            return 0;
+    }
+
+    /* num_raw_data_blocks_in_frame is the last two bits of the variable
+       header: byte 6 of the MPEG-4 header (byte 7 in the old MPEG-2
+       layout).  A CRC, when present, follows it and does not move it. */
+    blocks = (uint8_t)(buffer[hDecoder->adts_old_format ? 7 : 6] & 0x3);
+
+    *frame_length = fl;
+    *num_blocks = (uint8_t)(blocks + 1);
+    *header_size = hs;
+    return 1;
+}
+
+/* Return the byte offset of the first plausible ADTS frame header at or
+   after buffer[0], or buffer_size when none was found.  The scan is a
+   linear byte walk with cheap header validation only, no decoding; the
+   memchr prefilter keeps the per-byte cost negligible over long garbage
+   stretches. */
+static uint32_t adts_find_sync(NeAACDecStruct *hDecoder,
+                               const unsigned char *buffer,
+                               unsigned long buffer_size)
+{
+    const unsigned char *p = buffer;
+    const unsigned char *end = buffer + (buffer_size > 7 ? buffer_size - 7 : 0);
+
+    if (buffer_size < 7)
+        return (uint32_t)buffer_size;
+
+    while (p <= end)
+    {
+        uint32_t fl, hs;
+        uint8_t nb;
+        const unsigned char *q = memchr(p, 0xFF, (size_t)(end - p) + 1);
+
+        if (q == NULL)
+            break;
+        p = q;
+        if (adts_header_valid(hDecoder, p, (unsigned long)(buffer + buffer_size - p),
+                              1, &fl, &nb, &hs))
+        {
+            return (uint32_t)(p - buffer);
+        }
+        p++;
+    }
+    return (uint32_t)buffer_size;
+}
+
+/* Offset of the next possible syncword prefix (0xFF followed by the
+   four fixed header bits) strictly after offset 0, or buffer_size when
+   there is none.  Used to advance over garbage without ever discarding
+   bytes that could themselves start a (split) frame header. */
+static uint32_t adts_next_prefix(const unsigned char *buffer,
+                                 unsigned long buffer_size)
+{
+    uint32_t i;
+
+    for (i = 1; (unsigned long)(i + 1) < buffer_size; i++)
+    {
+        if (buffer[i] == 0xFF && (buffer[i + 1] & 0xF6) == 0xF0)
+            return i;
+    }
+    return (uint32_t)buffer_size;
+}
+
+/* Find the first frame header inside [buffer[from], buffer[from+span])
+   whose declared length lands on another syncword prefix.  Such a header
+   is almost certainly a real frame rather than a coincidental lookalike,
+   so it marks a trustworthy boundary even when a full chain cannot be
+   confirmed inside the current buffer.  The landing syncword only has to
+   be visible in the buffer, not inside span: a corrupt length field may
+   make span shorter than the real inner frame. */
+static uint32_t adts_inner_frame_offset(NeAACDecStruct *hDecoder,
+                                        const unsigned char *buffer,
+                                        unsigned long buffer_size,
+                                        unsigned long from,
+                                        unsigned long span)
+{
+    const unsigned char *p = buffer + from;
+    const unsigned char *end = buffer + from + (span > 7 ? span - 7 : 0);
+
+    if (span < 7)
+        return (uint32_t)span;
+
+    while (p <= end)
+    {
+        uint32_t fl2, hs2;
+        uint8_t nb2;
+        const unsigned char *q = memchr(p, 0xFF, (size_t)(end - p) + 1);
+
+        if (q == NULL)
+            break;
+        p = q;
+        if (!adts_header_valid(hDecoder, p,
+                               (unsigned long)(buffer + buffer_size - p), 0,
+                               &fl2, &nb2, &hs2))
+        {
+            p++;
+            continue;
+        }
+        if ((unsigned long)(p - buffer) + fl2 + 1 >= buffer_size)
+        {
+            p++;
+            continue;
+        }
+        if (p[fl2] == 0xFF && (p[fl2 + 1] & 0xF6) == 0xF0)
+        {
+            return (uint32_t)(p - (buffer + from));
+        }
+        p++;
+    }
+    return (uint32_t)span;
+}
+
+/* Detect an inflated aac_frame_length: a corrupted length field can make
+   one frame span several real frames.  When a structurally valid header
+   appears inside the frame window and its own length lands on another
+   header, that inner header marks the true frame boundary; return the
+   shortened length.  Random lookalikes inside genuine padding almost
+   never satisfy the second condition, so valid padding is left alone. */
+static uint32_t adts_clamp_frame_length(NeAACDecStruct *hDecoder,
+                                        const unsigned char *buffer,
+                                        unsigned long buffer_size,
+                                        uint32_t frame_length,
+                                        uint32_t header_size)
+{
+    uint32_t n2_fl, n2_hs;
+    uint8_t n2_nb;
+
+    /* fast path: the declared end already lands on a valid next frame
+       header, so the length field is consistent and needs no interior
+       scan (this is the common case for healthy streams) */
+    if ((unsigned long)frame_length + 7 <= buffer_size &&
+        adts_header_valid(hDecoder, buffer + frame_length,
+                          buffer_size - frame_length, 0,
+                          &n2_fl, &n2_nb, &n2_hs))
+    {
+        return frame_length;
+    }
+
+    {
+        uint32_t off = adts_inner_frame_offset(hDecoder, buffer, buffer_size,
+                                               header_size,
+                                               frame_length - header_size);
+        if (header_size + off < frame_length)
+            return header_size + off;
+    }
+    return frame_length;
+}
+
+/* Single-pass resync scan.  Fills strict_off with the first header that is
+   confirmed by two following syncwords (or buffer_size when none exists)
+   and, separately, the best scoring candidate for provisional acceptance.
+   Combining both in one memchr-driven walk keeps long garbage stretches
+   cheap. */
+static void adts_scan(NeAACDecStruct *hDecoder,
+                      const unsigned char *buffer,
+                      unsigned long buffer_size,
+                      uint32_t *strict_off,
+                      uint32_t *prov_off,
+                      uint8_t *prov_found)
+{
+    const unsigned char *p = buffer;
+    const unsigned char *end = buffer + (buffer_size > 7 ? buffer_size - 7 : 0);
+    int best_score = -1;
+
+    *strict_off = (uint32_t)buffer_size;
+    *prov_found = 0;
+    if (buffer_size < 7)
+        return;
+
+    while (p <= end)
+    {
+        uint32_t i, fl, hs;
+        uint8_t nb;
+        int score = 0;
+        const unsigned char *q = memchr(p, 0xFF, (size_t)(end - p) + 1);
+
+        if (q == NULL)
+            break;
+        p = q;
+        i = (uint32_t)(p - buffer);
+
+        if (!adts_header_valid(hDecoder, p, buffer_size - i, 0,
+                               &fl, &nb, &hs))
+        {
+            p++;
+            continue;
+        }
+
+        /* sizes far outside the confirmed band cannot be real single-
+           block frames; multi-block frames are legitimately larger */
+        if (nb == 1 && hDecoder->adts_len_samples >= 4)
+        {
+            uint32_t lo = hDecoder->adts_len_min / 2;
+            uint32_t hi = hDecoder->adts_len_max * 2;
+
+            if (lo == 0)
+                lo = 1;
+            if (fl < lo || fl > hi)
+            {
+                p++;
+                continue;
+            }
+        }
+
+        *prov_found = 1;
+
+        if ((unsigned long)i + fl + 1 < buffer_size &&
+            buffer[i + fl] == 0xFF &&
+            (buffer[i + fl + 1] & 0xF6) == 0xF0)
+        {
+            uint32_t n2_fl, n2_hs;
+            uint8_t n2_nb;
+
+            score = 1;
+            if (adts_header_valid(hDecoder, buffer + i + fl,
+                                  buffer_size - i - fl, 0,
+                                  &n2_fl, &n2_nb, &n2_hs) &&
+                (unsigned long)i + fl + n2_fl + 1 < buffer_size &&
+                buffer[i + fl + n2_fl] == 0xFF &&
+                (buffer[i + fl + n2_fl + 1] & 0xF6) == 0xF0)
+            {
+                score = 2;
+            }
+        }
+
+        if (score == 2)
+        {
+            *strict_off = i;
+            *prov_off = i;
+            return;
+        }
+
+        if (score > best_score)
+        {
+            best_score = score;
+            *prov_off = i;
+        }
+        p++;
+    }
+
+    /* an unconfirmed (score 0) header is only acceptable when it is the
+       sole candidate and reaches the end of the buffer (end of stream) */
+    if (*prov_found && best_score <= 0 &&
+        *prov_off + 7 < buffer_size - 7)
+    {
+        *prov_found = 0;
+    }
+}
+
 static void* aac_frame_decode(NeAACDecStruct *hDecoder,
                               NeAACDecFrameInfo *hInfo,
                               unsigned char *buffer,
@@ -906,6 +1385,358 @@ static void* aac_frame_decode(NeAACDecStruct *hDecoder,
         }
     }
 
+    /* ADTS framing: keep the byte stream aligned to frame boundaries,
+       skip damaged data without handing it to the decoder and feed raw
+       data blocks one at a time (an ADTS frame may contain several). */
+    if (hDecoder->adts_header_present && !hDecoder->adts_block_decode)
+    {
+        uint32_t frame_length = 0, header_size = 0;
+        uint8_t num_blocks = 0;
+        uint32_t skip;
+
+        if (hDecoder->adts_frame_in_progress)
+        {
+            /* continuation of a multi-block frame: the next raw data
+               block starts at the current buffer position */
+            if (hDecoder->adts_bytes_remaining == 0 ||
+                buffer_size < hDecoder->adts_bytes_remaining)
+            {
+                /* frame payload truncated: abandon it and resync rather
+                   than stalling or decoding past the frame boundary */
+                hDecoder->adts_frame_in_progress = 0;
+                hDecoder->adts_resync_pending = 1;
+                hInfo->error = 14;
+                hInfo->bytesconsumed = 0;
+                return NULL;
+            }
+        }
+
+        if (!hDecoder->adts_frame_in_progress)
+        {
+            /* The single-pass scan is only needed while recovering from
+               damaged data; on a healthy stream the head is always a
+               valid frame, so skipping it keeps clean decoding at the
+               original cost. */
+            uint32_t strict_off = (uint32_t)buffer_size, cand = 0;
+            uint8_t cand_found = 0;
+
+            if (hDecoder->adts_resync_pending)
+            {
+                adts_scan(hDecoder, buffer, buffer_size, &strict_off, &cand,
+                          &cand_found);
+            }
+
+            if (hDecoder->adts_resync_pending &&
+                strict_off > 0 && strict_off < buffer_size)
+            {
+                /* jump straight to the confirmed frame; advancing the
+                   whole span in one call keeps the number of scans
+                   proportional to the input size.  The target header was
+                   chain-confirmed, so the next call may trust its head. */
+                hDecoder->adts_resync_pending = 0;
+                hInfo->error = 5;
+                hInfo->bytesconsumed = strict_off;
+                return NULL;
+            }
+            if (hDecoder->adts_resync_pending && strict_off == 0)
+                hDecoder->adts_resync_pending = 0;
+
+            if (!hDecoder->adts_resync_pending &&
+                adts_header_valid(hDecoder, buffer, buffer_size, 0,
+                                  &frame_length, &num_blocks, &header_size))
+            {
+                uint8_t implausible_size = 0;
+
+                /* a single-block frame far outside the size band of
+                   confirmed frames cannot be a real frame; multi-block
+                   frames are legitimately larger and exempt.  Fall
+                   through to resync instead of decoding a phantom. */
+                if (num_blocks == 1 && hDecoder->adts_len_samples >= 4)
+                {
+                    uint32_t lo = hDecoder->adts_len_min / 2;
+                    uint32_t hi = hDecoder->adts_len_max * 2;
+
+                    if (lo == 0)
+                        lo = 1;
+                    if (frame_length < lo || frame_length > hi)
+                        implausible_size = 1;
+                }
+
+                if (!implausible_size)
+                {
+                    /* an inflated length field can swallow following
+                       frames; re-frame at the first header inside the
+                       window whose own length lands on another header */
+                    frame_length = adts_clamp_frame_length(
+                        hDecoder, buffer, buffer_size, frame_length,
+                        header_size);
+                    hDecoder->adts_frame_length = frame_length;
+                    hDecoder->adts_header_size = header_size;
+                    hDecoder->adts_num_blocks = num_blocks;
+                    hDecoder->adts_block_index = 0;
+                    hDecoder->adts_bytes_remaining =
+                        frame_length - header_size;
+                    hDecoder->adts_frame_in_progress = 1;
+                    hDecoder->adts_provisional = 0;
+                }
+            }
+
+            if (!hDecoder->adts_frame_in_progress)
+            {
+                /* head header unusable: lazily run the full scan (the
+                   common healthy path never reaches here) */
+                if (!cand_found)
+                    adts_scan(hDecoder, buffer, buffer_size, &strict_off,
+                              &cand, &cand_found);
+
+                /* no header that the stream head may trust */
+                if (!cand_found)
+                {
+                    /* step to the next syncword prefix, never discarding
+                       bytes that could start a (split) header */
+                    skip = adts_next_prefix(buffer, buffer_size);
+                    if (skip < buffer_size)
+                    {
+                        hDecoder->adts_resync_pending = 1;
+                        hInfo->error = 5;
+                        hInfo->bytesconsumed = skip;
+                        return NULL;
+                    }
+                    /* no candidate at all: keep the final byte for the
+                       next refill instead of stalling */
+                    hDecoder->adts_resync_pending = 1;
+                    hInfo->error = 5;
+                    hInfo->bytesconsumed = (buffer_size > 1)
+                        ? buffer_size - 1 : 0;
+                    return NULL;
+                }
+
+                if (cand > 0)
+                {
+                    /* better candidate later in the buffer: skip ahead */
+                    hDecoder->adts_resync_pending = 1;
+                    hInfo->error = 5;
+                    hInfo->bytesconsumed = cand;
+                    return NULL;
+                }
+
+                if (!adts_header_valid(hDecoder, buffer, buffer_size, 0,
+                                       &frame_length, &num_blocks,
+                                       &header_size))
+                {
+                    hDecoder->adts_resync_pending = 1;
+                    hInfo->error = 5;
+                    hInfo->bytesconsumed = 1;
+                    return NULL;
+                }
+
+                hDecoder->adts_frame_length = frame_length;
+                hDecoder->adts_header_size = header_size;
+                hDecoder->adts_num_blocks = num_blocks;
+                hDecoder->adts_block_index = 0;
+                hDecoder->adts_bytes_remaining = frame_length - header_size;
+                hDecoder->adts_frame_in_progress = 1;
+                hDecoder->adts_provisional = 1;
+            }
+        }
+
+        /* decode exactly one raw data block: point the bitstream at the
+           block payload and never past the frame boundary */
+        {
+            void *ret;
+            unsigned long block_buffer_size;
+            unsigned long block_consumed;
+
+            if (hDecoder->adts_block_index == 0)
+                block_buffer_size = hDecoder->adts_header_size
+                                  + hDecoder->adts_bytes_remaining;
+            else
+                block_buffer_size = hDecoder->adts_bytes_remaining;
+            if (block_buffer_size > buffer_size)
+                block_buffer_size = buffer_size;
+
+            hDecoder->adts_block_decode = 1;
+            ret = aac_frame_decode(hDecoder, hInfo, buffer,
+                block_buffer_size, sample_buffer2, sample_buffer_size);
+            hDecoder->adts_block_decode = 0;
+
+            if (hInfo->error > 0)
+            {
+                /* the block itself is bad.  A header that passed the
+                   structural scan still may be a syncword lookalike, so
+                   do not commit to it: drop this candidate and keep
+                   scanning from the next byte.  The filterbank reset
+                   already happened in the recursive call. */
+                hDecoder->adts_frame_in_progress = 0;
+                hDecoder->adts_provisional = 0;
+                hDecoder->adts_resync_pending = 1;
+                skip = adts_find_sync(hDecoder, buffer + 1,
+                                      buffer_size > 0 ? buffer_size - 1 : 0);
+                if (skip + 1 < buffer_size)
+                    hInfo->bytesconsumed = skip + 1;
+                else
+                    hInfo->bytesconsumed = 1;
+                return NULL;
+            }
+
+            if (hDecoder->adts_provisional &&
+                hDecoder->adts_block_index == 0)
+            {
+                /* a provisional header that decoded fine is still only
+                   accepted when (a) its declared length lands on another
+                   frame header and (b) its size is within the band
+                   observed for confirmed frames.  Random payloads can
+                   decode by chance, but real frames are tightly followed
+                   by a syncword and share a narrow size range.  A
+                   boundary past the buffer (end of stream) is trusted
+                   only when the size is plausible. */
+                uint32_t fl = hDecoder->adts_frame_length;
+                uint8_t size_ok = 1;
+
+                /* the size band only constrains single-block frames;
+                   multi-block frames are legitimately larger */
+                if (hDecoder->adts_num_blocks == 1 &&
+                    hDecoder->adts_len_samples >= 4)
+                {
+                    uint32_t lo = hDecoder->adts_len_min / 2;
+                    uint32_t hi = hDecoder->adts_len_max * 2;
+
+                    if (lo == 0)
+                        lo = 1;
+                    if (fl < lo || fl > hi)
+                        size_ok = 0;
+                }
+
+                if (!size_ok ||
+                    ((unsigned long)fl + 1 < buffer_size &&
+                     (buffer[fl] != 0xFF ||
+                      (buffer[fl + 1] & 0xF6) != 0xF0)))
+                {
+                    hDecoder->adts_frame_in_progress = 0;
+                    hDecoder->adts_provisional = 0;
+                    hDecoder->adts_resync_pending = 1;
+                    skip = adts_find_sync(hDecoder, buffer + 1,
+                                          buffer_size - 1);
+                    if (skip + 1 < buffer_size)
+                        hInfo->bytesconsumed = skip + 1;
+                    else
+                        hInfo->bytesconsumed = 1;
+                    return NULL;
+                }
+            }
+
+            /* provisional header survived the decode: it was real */
+            hDecoder->adts_provisional = 0;
+            hDecoder->adts_resync_pending = 0;
+
+            /* payload bytes the block parser ate; the first block also
+               skips the frame header */
+            block_consumed = hInfo->bytesconsumed;
+            if (hDecoder->adts_block_index == 0)
+            {
+                if (block_consumed < hDecoder->adts_header_size)
+                    block_consumed = hDecoder->adts_header_size;
+                block_consumed -= hDecoder->adts_header_size;
+            }
+            if (block_consumed > hDecoder->adts_bytes_remaining)
+                block_consumed = hDecoder->adts_bytes_remaining;
+            hDecoder->adts_bytes_remaining -= block_consumed;
+            {
+                uint8_t was_first_block = (hDecoder->adts_block_index == 0);
+                hDecoder->adts_block_index++;
+
+                if (hDecoder->adts_block_index >= hDecoder->adts_num_blocks)
+                {
+                    unsigned long window_start = block_consumed;
+                    unsigned long window_size;
+                    uint32_t inside;
+
+                    if (was_first_block)
+                        window_start += hDecoder->adts_header_size;
+                    window_size = window_start
+                                + hDecoder->adts_bytes_remaining;
+                    if (window_size > buffer_size)
+                        window_size = buffer_size;
+
+                    if (hDecoder->adts_bytes_remaining == 0)
+                    {
+                        /* no padding and no swallowed bytes: the block
+                           ended exactly at the frame boundary */
+                        hInfo->bytesconsumed = window_size;
+                        hDecoder->adts_resync_pending = 0;
+                    } else {
+                        /* The bytes advertised by the length field but
+                           not used by the block are normally fill/padding;
+                           when the length field was corrupted they can
+                           contain real frames.  Scan that window for a
+                           chain-confirmed header instead of dropping it. */
+                        inside = adts_find_sync(hDecoder, buffer + window_start,
+                                                window_size - window_start);
+                        if (inside >= window_size - window_start)
+                        {
+                            /* no full chain visible (e.g. the inner frame
+                               reaches the buffer end): still accept a
+                               header whose own length lands on another
+                               syncword */
+                            inside = adts_inner_frame_offset(
+                                hDecoder, buffer, buffer_size, window_start,
+                                window_size - window_start);
+                        }
+                        if (inside < window_size - window_start)
+                        {
+                            /* another frame starts inside the declared
+                               frame: the length field was wrong */
+                            hInfo->bytesconsumed = window_start + inside;
+                            hDecoder->adts_resync_pending = 1;
+                        } else {
+                            /* no trustworthy header: try a plain syncword
+                               prefix before giving up on the window */
+                            inside = adts_next_prefix(buffer + window_start,
+                                                      window_size - window_start);
+                            if (inside < window_size - window_start)
+                            {
+                                hInfo->bytesconsumed = window_start + inside;
+                                hDecoder->adts_resync_pending = 1;
+                            } else {
+                                /* genuine padding: consume the whole frame */
+                                hInfo->bytesconsumed = window_size;
+                                hDecoder->adts_resync_pending = 0;
+                            }
+                        }
+                    }
+                    hDecoder->adts_frame_in_progress = 0;
+                    hDecoder->adts_provisional = 0;
+
+                    /* record the confirmed single-block frame size for the
+                       provisional acceptance band; multi-block frames are
+                       excluded since they are legitimately larger */
+                    if (hDecoder->adts_num_blocks == 1)
+                    {
+                        if (hDecoder->adts_len_samples == 0)
+                        {
+                            hDecoder->adts_len_min = hDecoder->adts_frame_length;
+                            hDecoder->adts_len_max = hDecoder->adts_frame_length;
+                        } else {
+                            if (hDecoder->adts_frame_length < hDecoder->adts_len_min)
+                                hDecoder->adts_len_min = hDecoder->adts_frame_length;
+                            if (hDecoder->adts_frame_length > hDecoder->adts_len_max)
+                                hDecoder->adts_len_max = hDecoder->adts_frame_length;
+                        }
+                        hDecoder->adts_len_samples++;
+                    }
+                } else if (was_first_block) {
+                    /* leave the header and the first block behind */
+                    hInfo->bytesconsumed = hDecoder->adts_header_size
+                                         + block_consumed;
+                } else {
+                    /* leave the decoded block behind, the next block
+                       starts at the current position */
+                    hInfo->bytesconsumed = block_consumed;
+                }
+            }
+            return ret;
+        }
+    }
 
     /* initialize the bitstream */
     faad_initbits(&ld, buffer, buffer_size);
@@ -958,7 +1789,8 @@ static void* aac_frame_decode(NeAACDecStruct *hDecoder,
     }
 #endif
 
-    if (hDecoder->adts_header_present)
+    if (hDecoder->adts_header_present &&
+        !(hDecoder->adts_block_decode && hDecoder->adts_block_index > 0))
     {
         adts_header adts;
 
