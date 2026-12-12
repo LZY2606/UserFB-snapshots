@@ -1156,6 +1156,20 @@ XXH_PUBLIC_API XXH_PUREF XXH128_hash_t XXH3_128bits_digest (XXH_NOESCAPE const X
 #if defined(XXH_STATIC_LINKING_ONLY) && !defined(XXHASH_H_STATIC_13879238742)
 #define XXHASH_H_STATIC_13879238742
 
+/*
+ * Size of the staging buffer inside the XXH32/XXH64 streaming states.
+ *
+ * The historical 16/32-byte buffers forced a block accumulation on every
+ * handful of tiny fragments, which made the fragmented append path expensive
+ * for short records.  A larger staging area keeps a whole short log record
+ * (tens to a few hundred bytes) in one contiguous buffer; the digest drains
+ * the complete blocks still staged there with the same accumulator loop used
+ * by the one-shot interface, so outputs remain bit-identical.  Both sizes are
+ * multiples of the respective block width (16 / 32 bytes).
+ */
+#define XXH32_INTERNALBUFFER_SIZE 256
+#define XXH64_INTERNALBUFFER_SIZE 256
+
 #ifndef XXH_NO_XXH32
 
 /*!
@@ -1174,7 +1188,7 @@ struct XXH32_state_s {
    XXH32_hash_t total_len_32; /*!< Total length hashed, modulo 2^32 */
    XXH32_hash_t large_len;    /*!< Whether the hash is >= 16 (handles @ref total_len_32 overflow) */
    XXH32_hash_t acc[4];       /*!< Accumulator lanes */
-   unsigned char buffer[16];  /*!< Internal buffer for partial reads. */
+   unsigned char buffer[XXH32_INTERNALBUFFER_SIZE];  /*!< Internal staging buffer. */
    XXH32_hash_t bufferedSize; /*!< Amount of data in @ref buffer */
    XXH32_hash_t reserved;     /*!< Reserved field. Do not read nor write to it. */
 };
@@ -1198,7 +1212,7 @@ struct XXH32_state_s {
 struct XXH64_state_s {
    XXH64_hash_t total_len;    /*!< Total length hashed. This is always 64-bit. */
    XXH64_hash_t acc[4];       /*!< Accumulator lanes */
-   unsigned char buffer[32];  /*!< Internal buffer for partial reads.. */
+   unsigned char buffer[XXH64_INTERNALBUFFER_SIZE];  /*!< Internal staging buffer. */
    XXH32_hash_t bufferedSize; /*!< Amount of data in @ref buffer */
    XXH32_hash_t reserved32;   /*!< Reserved field, needed for padding anyways*/
    XXH64_hash_t reserved64;   /*!< Reserved field. Do not read or write to it. */
@@ -1729,6 +1743,60 @@ static void XXH_free(void* p) { free(p); }
 #endif
 typedef XXH32_hash_t xxh_u32;
 
+#if defined(__GNUC__) || defined(__clang__)
+#  define XXH_COLD_NOINLINE static __attribute__((__noinline__))
+#elif defined(_MSC_VER)
+#  define XXH_COLD_NOINLINE static __declspec(noinline)
+#else
+#  define XXH_COLD_NOINLINE static
+#endif
+
+/*
+ * Copy a fragment that fits into a state's staging buffer.
+ *
+ * The streaming update entry point is invoked once per network fragment; in
+ * the log-ingestion workload each fragment is only a few to a few dozen bytes
+ * and its length varies from call to call (1..16 bytes in the reference
+ * benchmark).  A generic runtime-length memcpy() goes through a library call
+ * and a length dispatch, while a chain of length-dependent byte/word branches
+ * suffers branch mispredictions on random fragment sizes.
+ *
+ * The implementation below moves the common case (n <= 16) into two
+ * constant-width word copies covering the head and the tail of the fragment
+ * (their ranges overlap for 8 < n < 16, which is harmless), so the hot path
+ * has at most one data-dependent branch.  Longer copies fall back to a simple
+ * loop.  The source and destination are always accessed within their valid
+ * ranges; semantics are identical to XXH_memcpy().
+ *
+ * The caller guarantees @p n is within the staging capacity.
+ */
+XXH_FORCE_INLINE void
+XXH_copyAppend(void* XXH_RESTRICT dst, const void* XXH_RESTRICT src, size_t n)
+{
+    xxh_u8* d = (xxh_u8*)dst;
+    const xxh_u8* s = (const xxh_u8*)src;
+
+    if (n >= 8) {
+        uint64_t headWord;
+        uint64_t tailWord;
+        XXH_memcpy(&headWord, s, 8);
+        XXH_memcpy(&tailWord, s + n - 8, 8);
+        XXH_memcpy(d, &headWord, 8);
+        XXH_memcpy(d + n - 8, &tailWord, 8);
+        if (n > 16) {
+            size_t i;
+            for (i = 0; i < n - 16; i++) {
+                d[8 + i] = s[8 + i];
+            }
+        }
+    } else {
+        size_t i;
+        for (i = 0; i < n; i++) {
+            d[i] = s[i];
+        }
+    }
+}
+
 #ifdef XXH_OLD_NAMES
 #  warning "XXH_OLD_NAMES is planned to be removed starting v0.9. If the program depends on it, consider moving away from it by employing newer type names directly"
 #  define BYTE xxh_u8
@@ -2123,24 +2191,9 @@ XXH_PUBLIC_API XXH_errorcode XXH32_reset(XXH32_state_t* statePtr, XXH32_hash_t s
     return XXH_OK;
 }
 
-XXH_PUBLIC_API XXH_errorcode
-XXH32_update(XXH32_state_t* state, const void* input, size_t len)
+XXH_COLD_NOINLINE XXH_errorcode
+XXH32_update_overflow(XXH32_state_t* state, const void* input, size_t len)
 {
-    if (input==NULL) {
-        XXH_ASSERT(len == 0);
-        return XXH_OK;
-    }
-
-    state->total_len_32 += (XXH32_hash_t)len;
-    state->large_len |= (XXH32_hash_t)((len>=16) | (state->total_len_32>=16));
-
-    XXH_ASSERT(state->bufferedSize < sizeof(state->buffer));
-    if (len < sizeof(state->buffer) - state->bufferedSize)  {
-        XXH_memcpy(state->buffer + state->bufferedSize, input, len);
-        state->bufferedSize += (XXH32_hash_t)len;
-        return XXH_OK;
-    }
-
     {   const xxh_u8* xinput = (const xxh_u8*)input;
         const xxh_u8* const bEnd = xinput + len;
 
@@ -2165,19 +2218,59 @@ XXH32_update(XXH32_state_t* state, const void* input, size_t len)
     return XXH_OK;
 }
 
+XXH_PUBLIC_API XXH_errorcode
+XXH32_update(XXH32_state_t* state, const void* input, size_t len)
+{
+    if (input==NULL) {
+        XXH_ASSERT(len == 0);
+        return XXH_OK;
+    }
+
+    state->total_len_32 += (XXH32_hash_t)len;
+    state->large_len |= (XXH32_hash_t)((len>=16) | (state->total_len_32>=16));
+
+    XXH_ASSERT(state->bufferedSize < sizeof(state->buffer));
+    if (len < sizeof(state->buffer) - state->bufferedSize)  {
+        XXH_copyAppend(state->buffer + state->bufferedSize, input, len);
+        state->bufferedSize += (XXH32_hash_t)len;
+        return XXH_OK;
+    }
+
+    return XXH32_update_overflow(state, input, len);
+}
+
 XXH_PUBLIC_API XXH32_hash_t XXH32_digest(const XXH32_state_t* state)
 {
+    xxh_u32 acc[4];
     xxh_u32 h32;
+    xxh_u32 const bufferedSize = state->bufferedSize;
+    unsigned const tailLen = (unsigned)(state->total_len_32 & 15u);
+    const xxh_u8* tailPtr = state->buffer + bufferedSize - tailLen;
+
+    /*
+     * The enlarged staging buffer may still hold complete 16-byte blocks that
+     * were only appended (never accumulated) when the record is short and the
+     * fragments arrived in tiny pieces.  Drain them into a *local* copy of
+     * the accumulators so that digest() stays non-destructive: callers may
+     * take a digest mid-stream and keep appending afterwards.  This is the
+     * exact same block loop as the one-shot interface.
+     */
+    XXH_memcpy(acc, state->acc, sizeof(acc));
+    if (bufferedSize >= 16) {
+        size_t const fullSize = (size_t)bufferedSize - tailLen;
+        XXH_ASSERT((fullSize & 15u) == 0);
+        (void)XXH32_consumeLong(acc, state->buffer, fullSize, XXH_aligned);
+    }
 
     if (state->large_len) {
-        h32 = XXH32_mergeAccs(state->acc);
+        h32 = XXH32_mergeAccs(acc);
     } else {
-        h32 = state->acc[2]  + XXH_PRIME32_5;
+        h32 = acc[2]  + XXH_PRIME32_5;
     }
 
     h32 += state->total_len_32;
 
-    return XXH32_finalize(h32, state->buffer, state->bufferedSize, XXH_aligned);
+    return XXH32_finalize(h32, tailPtr, tailLen, XXH_aligned);
 }
 
 #if XXH_SIZE_OPT >= 2
@@ -2523,23 +2616,9 @@ XXH_PUBLIC_API XXH_errorcode XXH64_reset(XXH_NOESCAPE XXH64_state_t* statePtr, X
     return XXH_OK;
 }
 
-XXH_PUBLIC_API XXH_errorcode
-XXH64_update (XXH_NOESCAPE XXH64_state_t* state, XXH_NOESCAPE const void* input, size_t len)
+XXH_COLD_NOINLINE XXH_errorcode
+XXH64_update_overflow(XXH64_state_t* state, const void* input, size_t len)
 {
-    if (input==NULL) {
-        XXH_ASSERT(len == 0);
-        return XXH_OK;
-    }
-
-    state->total_len += len;
-
-    XXH_ASSERT(state->bufferedSize <= sizeof(state->buffer));
-    if (len < sizeof(state->buffer) - state->bufferedSize)  {
-        XXH_memcpy(state->buffer + state->bufferedSize, input, len);
-        state->bufferedSize += (XXH32_hash_t)len;
-        return XXH_OK;
-    }
-
     {   const xxh_u8* xinput = (const xxh_u8*)input;
         const xxh_u8* const bEnd = xinput + len;
 
@@ -2564,19 +2643,56 @@ XXH64_update (XXH_NOESCAPE XXH64_state_t* state, XXH_NOESCAPE const void* input,
     return XXH_OK;
 }
 
+XXH_PUBLIC_API XXH_errorcode
+XXH64_update (XXH_NOESCAPE XXH64_state_t* state, XXH_NOESCAPE const void* input, size_t len)
+{
+    if (input==NULL) {
+        XXH_ASSERT(len == 0);
+        return XXH_OK;
+    }
+
+    state->total_len += len;
+
+    XXH_ASSERT(state->bufferedSize <= sizeof(state->buffer));
+    if (len < sizeof(state->buffer) - state->bufferedSize)  {
+        XXH_copyAppend(state->buffer + state->bufferedSize, input, len);
+        state->bufferedSize += (XXH32_hash_t)len;
+        return XXH_OK;
+    }
+
+    return XXH64_update_overflow(state, input, len);
+}
+
 XXH_PUBLIC_API XXH64_hash_t XXH64_digest(XXH_NOESCAPE const XXH64_state_t* state)
 {
+    xxh_u64 acc[4];
     xxh_u64 h64;
+    xxh_u32 const bufferedSize = state->bufferedSize;
+    unsigned const tailLen = (unsigned)((size_t)state->total_len & 31u);
+    const xxh_u8* tailPtr = state->buffer + bufferedSize - tailLen;
+
+    /*
+     * Drain complete 32-byte blocks still staged in the enlarged buffer into
+     * a local copy of the accumulators, mirroring the one-shot block loop.
+     * The state itself is left untouched so a digest can be taken mid-stream
+     * and appending can continue afterwards.
+     */
+    XXH_memcpy(acc, state->acc, sizeof(acc));
+    if (bufferedSize >= 32) {
+        size_t const fullSize = (size_t)bufferedSize - tailLen;
+        XXH_ASSERT((fullSize & 31u) == 0);
+        (void)XXH64_consumeLong(acc, state->buffer, fullSize, XXH_aligned);
+    }
 
     if (state->total_len >= 32) {
-        h64 = XXH64_mergeAccs(state->acc);
+        h64 = XXH64_mergeAccs(acc);
     } else {
-        h64  = state->acc[2]  + XXH_PRIME64_5;
+        h64  = acc[2]  + XXH_PRIME64_5;
     }
 
     h64 += (xxh_u64) state->total_len;
 
-    return XXH64_finalize(h64, state->buffer, (size_t)state->total_len, XXH_aligned);
+    return XXH64_finalize(h64, tailPtr, tailLen, XXH_aligned);
 }
 
 #if XXH_SIZE_OPT >= 2
@@ -4959,6 +5075,9 @@ XXH3_reset_internal(XXH3_state_t* statePtr,
     statePtr->extSecret = (const unsigned char*)secret;
     statePtr->secretLimit = secretSize - XXH_STRIPE_LEN;
     statePtr->nbStripesPerBlock = statePtr->secretLimit / XXH_SECRET_CONSUME_RATE;
+    /* reserved64 doubles as the token of the lazily-generated seed secret:
+       0 means customSecret does not yet correspond to the current seed. */
+    statePtr->reserved64 = 0;
 }
 
 XXH_PUBLIC_API XXH_errorcode
@@ -4984,8 +5103,14 @@ XXH3_64bits_reset_withSeed(XXH_NOESCAPE XXH3_state_t* statePtr, XXH64_hash_t see
 {
     if (statePtr == NULL) return XXH_ERROR;
     if (seed==0) return XXH3_64bits_reset(statePtr);
-    if ((seed != statePtr->seed) || (statePtr->extSecret != NULL))
-        XXH3_initCustomSecret(statePtr->customSecret, seed);
+    /*
+     * The seed-derived custom secret is generated lazily by
+     * XXH3_getStreamingSecret() only when the long streaming path actually
+     * consumes stripes.  Short records (<= XXH3_MIDSIZE_MAX) are finalized
+     * through the seed-folding short/midsize routines with the default
+     * secret and never read customSecret, so eager generation was pure
+     * per-record overhead in the fragmented-log workload.
+     */
     XXH3_reset_internal(statePtr, seed, NULL, XXH_SECRET_DEFAULT_SIZE);
     return XXH_OK;
 }
@@ -5010,7 +5135,7 @@ XXH3_consumeStripes(xxh_u64* XXH_RESTRICT acc,
                     XXH3_f_scrambleAcc f_scramble)
 {
     const xxh_u8* initialSecret = secret + *nbStripesSoFarPtr * XXH_SECRET_CONSUME_RATE;
-    if (nbStripes > (nbStripesPerBlock - *nbStripesSoFarPtr)) {
+    if (nbStripes >= (nbStripesPerBlock - *nbStripesSoFarPtr)) {
         size_t nbStripesThisIter = nbStripesPerBlock - *nbStripesSoFarPtr;
 
         do {
@@ -5032,10 +5157,30 @@ XXH3_consumeStripes(xxh_u64* XXH_RESTRICT acc,
 }
 
 #ifndef XXH3_STREAM_USE_STACK
-# if XXH_SIZE_OPT <= 0
+# if XXH_SIZE_OPT <= 0 && !defined(__clang__)
 #   define XXH3_STREAM_USE_STACK 1
 # endif
 #endif
+
+/*
+ * Return the secret to use while consuming streaming stripes: the user-provided
+ * external secret when present, otherwise the seed-derived custom secret,
+ * which is generated on first need and cached in the state (the reserved64
+ * field records the seed it was generated for).
+ */
+XXH_FORCE_INLINE const unsigned char*
+XXH3_getStreamingSecret(XXH3_state_t* state)
+{
+    if (state->extSecret != NULL) {
+        return state->extSecret;
+    }
+    if (state->reserved64 != state->seed) {
+        XXH3_initCustomSecret(state->customSecret, state->seed);
+        state->reserved64 = state->seed;
+    }
+    return state->customSecret;
+}
+
 XXH_FORCE_INLINE XXH_errorcode
 XXH3_update(XXH3_state_t* XXH_RESTRICT const state,
             const xxh_u8* XXH_RESTRICT input, size_t len,
@@ -5048,53 +5193,54 @@ XXH3_update(XXH3_state_t* XXH_RESTRICT const state,
     }
 
     XXH_ASSERT(state != NULL);
-    {   const unsigned char* const secret = (state->extSecret == NULL) ? state->customSecret : state->extSecret;
+    state->totalLen += len;
+
+    XXH_ASSERT(state->bufferedSize <= XXH3_INTERNALBUFFER_SIZE);
+    if (len <= XXH3_INTERNALBUFFER_SIZE - state->bufferedSize) {
+        XXH_memcpy(state->buffer + state->bufferedSize, input, len);
+        state->bufferedSize += (XXH32_hash_t)len;
+        return XXH_OK;
+    }
+
+    {   const xxh_u8* const bEnd = input + len;
+        const unsigned char* const secret = XXH3_getStreamingSecret(state);
 #if defined(XXH3_STREAM_USE_STACK) && XXH3_STREAM_USE_STACK >= 1
         XXH_ALIGN(XXH_ACC_ALIGN) xxh_u64 acc[8];
         XXH_memcpy(acc, state->acc, sizeof(acc));
 #else
         xxh_u64* XXH_RESTRICT const acc = state->acc;
 #endif
-        state->totalLen += len;
 
-        XXH_ASSERT(state->bufferedSize <= XXH3_INTERNALBUFFER_SIZE);
-        if (len <= XXH3_INTERNALBUFFER_SIZE - state->bufferedSize) {
-            XXH_memcpy(state->buffer + state->bufferedSize, input, len);
-            state->bufferedSize += (XXH32_hash_t)len;
-        } else {
-            const xxh_u8* const bEnd = input + len;
+        #define XXH3_INTERNALBUFFER_STRIPES (XXH3_INTERNALBUFFER_SIZE / XXH_STRIPE_LEN)
+        XXH_STATIC_ASSERT(XXH3_INTERNALBUFFER_SIZE % XXH_STRIPE_LEN == 0);
 
-            #define XXH3_INTERNALBUFFER_STRIPES (XXH3_INTERNALBUFFER_SIZE / XXH_STRIPE_LEN)
-            XXH_STATIC_ASSERT(XXH3_INTERNALBUFFER_SIZE % XXH_STRIPE_LEN == 0);
-
-            if (state->bufferedSize) {
-                size_t const loadSize = XXH3_INTERNALBUFFER_SIZE - state->bufferedSize;
-                XXH_memcpy(state->buffer + state->bufferedSize, input, loadSize);
-                input += loadSize;
-                XXH3_consumeStripes(acc,
-                                   &state->nbStripesSoFar, state->nbStripesPerBlock,
-                                    state->buffer, XXH3_INTERNALBUFFER_STRIPES,
-                                    secret, state->secretLimit,
-                                    f_acc, f_scramble);
-                state->bufferedSize = 0;
-            }
-            XXH_ASSERT(input < bEnd);
-            if (bEnd - input > XXH3_INTERNALBUFFER_SIZE) {
-                size_t nbStripes = (size_t)(bEnd - input) / XXH_STRIPE_LEN;
-                input = XXH3_consumeStripes(acc,
-                                           &state->nbStripesSoFar, state->nbStripesPerBlock,
-                                           input, nbStripes,
-                                           secret, state->secretLimit,
-                                           f_acc, f_scramble);
-                XXH_memcpy(state->buffer + sizeof(state->buffer) - XXH_STRIPE_LEN, input - XXH_STRIPE_LEN, XXH_STRIPE_LEN);
-
-            }
-            XXH_ASSERT(input < bEnd);
-            XXH_ASSERT(bEnd - input <= XXH3_INTERNALBUFFER_SIZE);
-            XXH_ASSERT(state->bufferedSize == 0);
-            XXH_memcpy(state->buffer, input, (size_t)(bEnd-input));
-            state->bufferedSize = (XXH32_hash_t)(bEnd-input);
+        if (state->bufferedSize) {
+            size_t const loadSize = XXH3_INTERNALBUFFER_SIZE - state->bufferedSize;
+            XXH_memcpy(state->buffer + state->bufferedSize, input, loadSize);
+            input += loadSize;
+            XXH3_consumeStripes(acc,
+                               &state->nbStripesSoFar, state->nbStripesPerBlock,
+                                state->buffer, XXH3_INTERNALBUFFER_STRIPES,
+                                secret, state->secretLimit,
+                                f_acc, f_scramble);
+            state->bufferedSize = 0;
         }
+        XXH_ASSERT(input < bEnd);
+        if (bEnd - input > XXH3_INTERNALBUFFER_SIZE) {
+            size_t nbStripes = (size_t)(bEnd - 1 - input) / XXH_STRIPE_LEN;
+            input = XXH3_consumeStripes(acc,
+                                       &state->nbStripesSoFar, state->nbStripesPerBlock,
+                                       input, nbStripes,
+                                       secret, state->secretLimit,
+                                       f_acc, f_scramble);
+            XXH_memcpy(state->buffer + sizeof(state->buffer) - XXH_STRIPE_LEN, input - XXH_STRIPE_LEN, XXH_STRIPE_LEN);
+
+        }
+        XXH_ASSERT(input < bEnd);
+        XXH_ASSERT(bEnd - input <= XXH3_INTERNALBUFFER_SIZE);
+        XXH_ASSERT(state->bufferedSize == 0);
+        XXH_memcpy(state->buffer, input, (size_t)(bEnd-input));
+        state->bufferedSize = (XXH32_hash_t)(bEnd-input);
 #if defined(XXH3_STREAM_USE_STACK) && XXH3_STREAM_USE_STACK >= 1
         XXH_memcpy(state->acc, acc, sizeof(acc));
 #endif
@@ -5110,10 +5256,33 @@ XXH3_update_regular(XXH_NOESCAPE XXH3_state_t* state, XXH_NOESCAPE const void* i
                        XXH3_accumulate, XXH3_scrambleAcc);
 }
 
+/*
+ * Hot entry for the fragmented-append workload.  Fragments that fit in the
+ * 256-byte staging buffer are appended with an inlined bounded copy; the
+ * heavier stripe-accumulation path is only entered when the buffer actually
+ * overflows (cold).  The fast path is byte-for-byte equivalent to the
+ * buffering branch of XXH3_update().
+ */
+XXH_FORCE_INLINE XXH_errorcode
+XXH3_update_fast(XXH_NOESCAPE XXH3_state_t* state, XXH_NOESCAPE const void* input, size_t len)
+{
+    if (input == NULL) {
+        XXH_ASSERT(len == 0);
+        return XXH_OK;
+    }
+    if (XXH_likely(len <= XXH3_INTERNALBUFFER_SIZE - (size_t)state->bufferedSize)) {
+        XXH_copyAppend(state->buffer + state->bufferedSize, input, len);
+        state->bufferedSize += (XXH32_hash_t)len;
+        state->totalLen += len;
+        return XXH_OK;
+    }
+    return XXH3_update_regular(state, input, len);
+}
+
 XXH_PUBLIC_API XXH_errorcode
 XXH3_64bits_update(XXH_NOESCAPE XXH3_state_t* state, XXH_NOESCAPE const void* input, size_t len)
 {
-    return XXH3_update_regular(state, input, len);
+    return XXH3_update_fast(state, input, len);
 }
 
 XXH_FORCE_INLINE void
@@ -5146,18 +5315,40 @@ XXH3_digest_long (XXH64_hash_t* acc,
                         secret + state->secretLimit - XXH_SECRET_LASTACC_START);
 }
 
+/*
+ * Resolve the long-path secret from a const digest without mutating the state:
+ * an external secret wins; a cached seed-derived custom secret is reused when
+ * present; otherwise the seed secret is generated into @p localSecret (a
+ * XXH3_SECRET_DEFAULT_SIZE buffer) and returned.
+ */
+XXH_FORCE_INLINE const unsigned char*
+XXH3_digestSecret(const XXH3_state_t* state, unsigned char* localSecret)
+{
+    if (state->extSecret != NULL) {
+        return state->extSecret;
+    }
+    if (state->reserved64 == state->seed) {
+        return state->customSecret;
+    }
+    XXH3_initCustomSecret(localSecret, state->seed);
+    return localSecret;
+}
+
 XXH_PUBLIC_API XXH64_hash_t XXH3_64bits_digest (XXH_NOESCAPE const XXH3_state_t* state)
 {
-    const unsigned char* const secret = (state->extSecret == NULL) ? state->customSecret : state->extSecret;
     if (state->totalLen > XXH3_MIDSIZE_MAX) {
         XXH_ALIGN(XXH_ACC_ALIGN) XXH64_hash_t acc[XXH_ACC_NB];
+        XXH_ALIGN(XXH_SEC_ALIGN) unsigned char localSecret[XXH_SECRET_DEFAULT_SIZE];
+        const unsigned char* const secret = XXH3_digestSecret(state, localSecret);
         XXH3_digest_long(acc, state, secret);
         return XXH3_finalizeLong_64b(acc, secret, (xxh_u64)state->totalLen);
     }
     if (state->useSeed)
         return XXH3_64bits_withSeed(state->buffer, (size_t)state->totalLen, state->seed);
-    return XXH3_64bits_withSecret(state->buffer, (size_t)(state->totalLen),
-                                  secret, state->secretLimit + XXH_STRIPE_LEN);
+    {   const unsigned char* const secret = state->extSecret;
+        return XXH3_64bits_withSecret(state->buffer, (size_t)(state->totalLen),
+                                      secret, state->secretLimit + XXH_STRIPE_LEN);
+    }
 }
 
 XXH_PUBLIC_API XXH_errorcode
@@ -5187,22 +5378,25 @@ XXH3_128bits_reset_withSecretandSeed(XXH_NOESCAPE XXH3_state_t* statePtr, XXH_NO
 XXH_PUBLIC_API XXH_errorcode
 XXH3_128bits_update(XXH_NOESCAPE XXH3_state_t* state, XXH_NOESCAPE const void* input, size_t len)
 {
-    return XXH3_update_regular(state, input, len);
+    return XXH3_update_fast(state, input, len);
 }
 
 XXH_PUBLIC_API XXH128_hash_t XXH3_128bits_digest (XXH_NOESCAPE const XXH3_state_t* state)
 {
-    const unsigned char* const secret = (state->extSecret == NULL) ? state->customSecret : state->extSecret;
     if (state->totalLen > XXH3_MIDSIZE_MAX) {
         XXH_ALIGN(XXH_ACC_ALIGN) XXH64_hash_t acc[XXH_ACC_NB];
+        XXH_ALIGN(XXH_SEC_ALIGN) unsigned char localSecret[XXH_SECRET_DEFAULT_SIZE];
+        const unsigned char* const secret = XXH3_digestSecret(state, localSecret);
         XXH3_digest_long(acc, state, secret);
         XXH_ASSERT(state->secretLimit + XXH_STRIPE_LEN >= sizeof(acc) + XXH_SECRET_MERGEACCS_START);
         return XXH3_finalizeLong_128b(acc, secret, state->secretLimit + XXH_STRIPE_LEN,  (xxh_u64)state->totalLen);
     }
     if (state->useSeed)
         return XXH3_128bits_withSeed(state->buffer, (size_t)state->totalLen, state->seed);
-    return XXH3_128bits_withSecret(state->buffer, (size_t)(state->totalLen),
-                                   secret, state->secretLimit + XXH_STRIPE_LEN);
+    {   const unsigned char* const secret = state->extSecret;
+        return XXH3_128bits_withSecret(state->buffer, (size_t)(state->totalLen),
+                                       secret, state->secretLimit + XXH_STRIPE_LEN);
+    }
 }
 
 #endif
