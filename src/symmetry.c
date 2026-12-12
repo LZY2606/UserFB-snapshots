@@ -33,8 +33,18 @@ static int relative_axes[][3] = {
 static int identity[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
 
 static int get_index_with_least_atoms(Cell const *cell);
+static int search_translation_part_with_checker(
+    OverlapChecker *checker, int atoms_found[], Cell const *cell,
+    int const rot[3][3], int const min_atom_index, double const origin[3],
+    double const symprec, int const is_identity);
 static VecDBL *get_translation(int const rot[3][3], Cell const *cell,
                                double const symprec, int const is_identity);
+/* Same as get_translation but reuses a caller-owned OverlapChecker, so a */
+/* whole set of lattice rotations pays the checker (and hash grid) build */
+/* cost only once. */
+static VecDBL *get_translation_with_checker(
+    OverlapChecker *checker, int const rot[3][3], Cell const *cell,
+    double const symprec, int const is_identity, int min_atom_index);
 static Symmetry *get_operations(Cell const *primitive, double const symprec,
                                 double const angle_symprec);
 static Symmetry *reduce_operation(Cell const *primitive,
@@ -42,11 +52,6 @@ static Symmetry *reduce_operation(Cell const *primitive,
                                   double const symprec,
                                   double const angle_symprec,
                                   int const is_pure_trans);
-static int search_translation_part(int atoms_found[], Cell const *cell,
-                                   int const rot[3][3],
-                                   int const min_atom_index,
-                                   double const origin[3], double const symprec,
-                                   int const is_identity);
 static int search_pure_translations(int atoms_found[], Cell const *cell,
                                     double const trans[3],
                                     double const symprec);
@@ -397,9 +402,10 @@ static Symmetry *reduce_operation(Cell const *primitive,
 /* Look for the translations which satisfy the input symmetry operation. */
 /* This function is heaviest in this code. */
 /* Return NULL if failed */
-static VecDBL *get_translation(int const rot[3][3], Cell const *cell,
-                               double const symprec, int const is_identity) {
-    int i, j, k, min_atom_index, num_trans;
+static VecDBL *get_translation_with_checker(
+    OverlapChecker *checker, int const rot[3][3], Cell const *cell,
+    double const symprec, int const is_identity, int min_atom_index) {
+    int i, j, k, num_trans;
     int *is_found;
     double origin[3];
     VecDBL *trans;
@@ -419,8 +425,12 @@ static VecDBL *get_translation(int const rot[3][3], Cell const *cell,
         is_found[i] = 0;
     }
 
-    /* Look for the atom index with least number of atoms within same type */
-    min_atom_index = get_index_with_least_atoms(cell);
+    /* Look for the atom index with least number of atoms within same type. */
+    /* The shared-loop caller computes it once for all rotations; a negative */
+    /* value asks for it to be computed here. */
+    if (min_atom_index < 0) {
+        min_atom_index = get_index_with_least_atoms(cell);
+    }
     if (min_atom_index == -1) {
         debug_print("spglib: get_index_with_least_atoms failed.\n");
         goto ret;
@@ -430,8 +440,9 @@ static VecDBL *get_translation(int const rot[3][3], Cell const *cell,
      */
     mat_multiply_matrix_vector_id3(origin, rot, cell->position[min_atom_index]);
 
-    num_trans = search_translation_part(is_found, cell, rot, min_atom_index,
-                                        origin, symprec, is_identity);
+    num_trans = search_translation_part_with_checker(
+        checker, is_found, cell, rot, min_atom_index, origin, symprec,
+        is_identity);
     if (num_trans == -1 || num_trans == 0) {
         goto ret;
     }
@@ -458,21 +469,30 @@ ret:
     return trans;
 }
 
-/* Returns -1 on failure. */
-static int search_translation_part(int atoms_found[], Cell const *cell,
-                                   int const rot[3][3],
-                                   int const min_atom_index,
-                                   double const origin[3], double const symprec,
-                                   int const is_identity) {
-    int i, j, num_trans, is_overlap;
-    double trans[3];
+/* Return NULL if failed */
+static VecDBL *get_translation(int const rot[3][3], Cell const *cell,
+                               double const symprec, int const is_identity) {
+    VecDBL *trans;
     OverlapChecker *checker;
 
-    checker = NULL;
-
-    if ((checker = ovl_overlap_checker_init(cell)) == NULL) {
-        return -1;
+    checker = ovl_overlap_checker_init(cell);
+    if (checker == NULL) {
+        return NULL;
     }
+    trans = get_translation_with_checker(checker, rot, cell, symprec,
+                                         is_identity, -1);
+    ovl_overlap_checker_free(checker);
+    return trans;
+}
+
+/* Loop body shared by the per-call and the reused-checker paths. */
+/* Returns -1 on failure. */
+static int search_translation_part_with_checker(
+    OverlapChecker *checker, int atoms_found[], Cell const *cell,
+    int const rot[3][3], int const min_atom_index, double const origin[3],
+    double const symprec, int const is_identity) {
+    int i, j, num_trans, is_overlap;
+    double trans[3];
 
     num_trans = 0;
 
@@ -492,7 +512,7 @@ static int search_translation_part(int atoms_found[], Cell const *cell,
         is_overlap =
             ovl_check_total_overlap(checker, trans, rot, symprec, is_identity);
         if (is_overlap == -1) {
-            goto err;
+            return -1;
         } else if (is_overlap) {
             atoms_found[i] = 1;
             num_trans++;
@@ -503,14 +523,7 @@ static int search_translation_part(int atoms_found[], Cell const *cell,
         }
     }
 
-    ovl_overlap_checker_free(checker);
-    checker = NULL;
     return num_trans;
-
-err:
-    ovl_overlap_checker_free(checker);
-    checker = NULL;
-    return -1;
 }
 
 static int search_pure_translations(int atoms_found[], Cell const *cell,
@@ -594,40 +607,67 @@ static int is_overlap_all_atoms(double const trans[3], int const rot[3][3],
 }
 
 static int get_index_with_least_atoms(Cell const *cell) {
-    int i, j, min, min_index;
-    int *mapping;
+    int i, k, num_types, min, min_index;
+    int *first_index;
+    int *type_count;
+    int *type_id;
 
-    mapping = NULL;
+    first_index = NULL;
+    type_count = NULL;
+    type_id = NULL;
 
-    if ((mapping = (int *)malloc(sizeof(int) * cell->size)) == NULL) {
-        warning_memory("mapping");
+    /* At most one distinct type per atom. Each distinct type is stored once */
+    /* with its first occurrence index and its population; the original */
+    /* O(n^2) loop produced mapping[j] = population of the type whose first */
+    /* occurrence is j (and 0 otherwise), then returned the first index with */
+    /* the smallest positive population. */
+    if ((first_index = (int *)malloc(sizeof(int) * cell->size)) == NULL) {
+        warning_memory("first_index");
+        return -1;
+    }
+    if ((type_count = (int *)malloc(sizeof(int) * cell->size)) == NULL) {
+        warning_memory("type_count");
+        free(first_index);
+        return -1;
+    }
+    if ((type_id = (int *)malloc(sizeof(int) * cell->size)) == NULL) {
+        warning_memory("type_id");
+        free(first_index);
+        free(type_count);
         return -1;
     }
 
+    num_types = 0;
     for (i = 0; i < cell->size; i++) {
-        mapping[i] = 0;
-    }
-
-    for (i = 0; i < cell->size; i++) {
-        for (j = 0; j < cell->size; j++) {
-            if (cell->types[i] == cell->types[j]) {
-                mapping[j]++;
+        for (k = 0; k < num_types; k++) {
+            if (type_id[k] == cell->types[i]) {
+                type_count[k]++;
                 break;
             }
         }
-    }
-
-    min = mapping[0];
-    min_index = 0;
-    for (i = 0; i < cell->size; i++) {
-        if (min > mapping[i] && mapping[i] > 0) {
-            min = mapping[i];
-            min_index = i;
+        if (k == num_types) {
+            type_id[num_types] = cell->types[i];
+            first_index[num_types] = i;
+            type_count[num_types] = 1;
+            num_types++;
         }
     }
 
-    free(mapping);
-    mapping = NULL;
+    /* Distinct types were discovered in ascending first-index order, so a */
+    /* strict smaller-than scan keeps the lowest index on ties, matching */
+    /* the original routine. */
+    min = type_count[0];
+    min_index = first_index[0];
+    for (k = 0; k < num_types; k++) {
+        if (min > type_count[k]) {
+            min = type_count[k];
+            min_index = first_index[k];
+        }
+    }
+
+    free(first_index);
+    free(type_count);
+    free(type_id);
 
     return min_index;
 }
@@ -834,14 +874,40 @@ static Symmetry *get_space_group_operations(PointSymmetry const *lattice_sym,
     total_num_sym = 0;
 
     if (primitive->aperiodic_axis == -1) {
-        for (i = 0; i < lattice_sym->size; i++) {
-            if ((trans[i] = get_translation(lattice_sym->rot[i], primitive,
-                                            symprec, 0)) != NULL) {
-                debug_print("  match translation %d/%d; tolerance = %f\n",
-                            i + 1, lattice_sym->size, symprec);
+        /* Build the overlap checker (and its hash grid) once and reuse it */
+        /* across every lattice rotation, instead of rebuilding it per */
+        /* rotation. The checker only holds cell-derived read-only data and */
+        /* scratch space, so the results are identical. */
+        OverlapChecker *shared_checker = ovl_overlap_checker_init(primitive);
+        if (shared_checker == NULL) {
+            /* Allocation failure: keep the original per-call behaviour. */
+            for (i = 0; i < lattice_sym->size; i++) {
+                if ((trans[i] = get_translation(lattice_sym->rot[i], primitive,
+                                                symprec, 0)) != NULL) {
+                    debug_print(
+                        "  match translation %d/%d; tolerance = %f\n",
+                        i + 1, lattice_sym->size, symprec);
 
-                total_num_sym += trans[i]->size;
+                    total_num_sym += trans[i]->size;
+                }
             }
+        } else {
+            /* The least-populated atom type only depends on the atom types, */
+            /* so it is identical for every rotation; compute it once. */
+            int shared_min_atom_index = get_index_with_least_atoms(primitive);
+            for (i = 0; i < lattice_sym->size; i++) {
+                if ((trans[i] = get_translation_with_checker(
+                         shared_checker, lattice_sym->rot[i], primitive,
+                         symprec, 0, shared_min_atom_index)) != NULL) {
+                    debug_print(
+                        "  match translation %d/%d; tolerance = %f\n",
+                        i + 1, lattice_sym->size, symprec);
+
+                    total_num_sym += trans[i]->size;
+                }
+            }
+            ovl_overlap_checker_free(shared_checker);
+            shared_checker = NULL;
         }
     } else {
         for (i = 0; i < lattice_sym->size; i++) {
