@@ -42,6 +42,10 @@ func (a *Attribute) marshal(b []byte) (int, error) {
 }
 
 // unmarshal unmarshals the contents of a byte slice into an Attribute.
+//
+// The Data field is a subslice of b so that decoding does not allocate. Callers
+// that need to retain or modify attribute data must copy it (for example by
+// using AttributeDecoder.Bytes or AttributeDecoder.String).
 func (a *Attribute) unmarshal(b []byte) error {
 	if len(b) < nlaHeaderLen {
 		return errInvalidAttribute
@@ -50,22 +54,31 @@ func (a *Attribute) unmarshal(b []byte) error {
 	a.Length = binary.NativeEndian.Uint16(b[0:])
 	a.Type = binary.NativeEndian.Uint16(b[2:])
 
+	if a.Length == 0 {
+		// A zero-length attribute with no type is netlink padding and carries
+		// no data. A zero-length attribute with a type set is malformed: the
+		// header claims an attribute which cannot hold a header's worth of
+		// bytes, so reject it rather than accepting it as valid data.
+		if a.Type != 0 {
+			return errInvalidAttribute
+		}
+
+		a.Data = b[nlaHeaderLen:nlaHeaderLen]
+		return nil
+	}
+
 	if int(a.Length) > len(b) {
 		return errInvalidAttribute
 	}
 
-	switch {
-	// No length, no data
-	case a.Length == 0:
-		a.Data = make([]byte, 0)
-	// Not enough length for any data
-	case int(a.Length) < nlaHeaderLen:
+	// Not enough length for any data.
+	if int(a.Length) < nlaHeaderLen {
 		return errInvalidAttribute
-	// Data present
-	case int(a.Length) >= nlaHeaderLen:
-		a.Data = make([]byte, len(b[nlaHeaderLen:a.Length]))
-		copy(a.Data, b[nlaHeaderLen:a.Length])
 	}
+
+	// Data present. Alias the input rather than copying it; see the comment on
+	// unmarshal above.
+	a.Data = b[nlaHeaderLen:a.Length]
 
 	return nil
 }
@@ -118,12 +131,35 @@ func UnmarshalAttributes(b []byte) ([]Attribute, error) {
 		return nil, nil
 	}
 
+	// AttributeDecoder aliases its input for efficient decoding, but
+	// UnmarshalAttributes returns attributes which must remain valid and
+	// independent after the input buffer is reused, so copy the attribute
+	// payloads into a single allocation. This keeps one allocation for the
+	// payloads in addition to the attribute slice itself.
+	var total int
+	for ad.Next() {
+		total += len(ad.a.Data)
+	}
+	if err := ad.Err(); err != nil {
+		return nil, err
+	}
+
+	// Reset to iterate over the attributes again.
+	if err := ad.init(ad.b); err != nil {
+		return nil, err
+	}
+
 	attrs := make([]Attribute, 0, ad.Len())
+	data := make([]byte, total)
+	var off int
 
 	for ad.Next() {
-		if ad.a.Length != 0 {
-			attrs = append(attrs, ad.a)
-		}
+		a := ad.a
+		n := copy(data[off:], a.Data)
+		a.Data = data[off : off+n : off+n]
+		off += n
+
+		attrs = append(attrs, a)
 	}
 
 	if err := ad.Err(); err != nil {
@@ -160,53 +196,119 @@ type AttributeDecoder struct {
 
 	// Any error encountered while decoding attributes.
 	err error
+
+	// pool holds decoders which may be reused by Nested calls, preventing a
+	// heap allocation per nested attribute. It is shared by all decoders
+	// descended from the same top-level NewAttributeDecoder call and is nil for
+	// decoders which were not created by that path.
+	pool *decoderPool
+}
+
+// maxNestedDecoders is the number of simultaneously active nested
+// AttributeDecoders which can be served from a decoderPool without allocating.
+// Deeper nesting falls back to allocating a decoder, preserving correctness at
+// any depth. A handful of levels comfortably covers real netlink families,
+// which typically nest only two or three levels deep.
+const maxNestedDecoders = 4
+
+// A decoderPool is a small stack of AttributeDecoders used by Nested. Decoders
+// are handed out in LIFO order and returned once the nested callback completes.
+type decoderPool struct {
+	decoders [maxNestedDecoders]AttributeDecoder
+	used     int
+}
+
+// decoderRoot bundles the top-level decoder with the pool it hands out, so that
+// creating a decoder and its pool is a single allocation.
+type decoderRoot struct {
+	ad   AttributeDecoder
+	pool decoderPool
 }
 
 // NewAttributeDecoder creates an AttributeDecoder that unpacks Attributes
 // from b and prepares the decoder for iteration.
 func NewAttributeDecoder(b []byte) (*AttributeDecoder, error) {
-	ad := &AttributeDecoder{
-		// By default, use native byte order.
-		ByteOrder: binary.NativeEndian,
+	root := &decoderRoot{}
+	ad := &root.ad
+	ad.pool = &root.pool
 
-		b: b,
-	}
+	return ad, ad.init(b)
+}
+
+// init prepares ad to decode attributes from b.
+func (ad *AttributeDecoder) init(b []byte) error {
+	// By default, use native byte order.
+	ad.ByteOrder = binary.NativeEndian
+	ad.b = b
+	ad.a = Attribute{}
+	ad.i = 0
+	ad.length = 0
+	ad.err = nil
 
 	var err error
 	ad.length, err = ad.available()
-	if err != nil {
-		return nil, err
+	return err
+}
+
+// acquire returns a decoder from the pool, if one is available. The returned
+// decoder must be released with release after init is called on it.
+func (ad *AttributeDecoder) acquire() (*AttributeDecoder, bool) {
+	pool := ad.pool
+	if pool == nil || pool.used >= len(pool.decoders) {
+		return nil, false
 	}
 
-	return ad, nil
+	d := &pool.decoders[pool.used]
+	pool.used++
+	return d, true
+}
+
+// release returns the most recently acquired decoder to the pool. It must be
+// called on the same decoder that acquire was called on.
+func (ad *AttributeDecoder) release() {
+	pool := ad.pool
+	pool.used--
+
+	// Clear the decoder so a pooled decoder does not keep the message buffer
+	// alive after decoding completes.
+	pool.decoders[pool.used] = AttributeDecoder{}
 }
 
 // Next advances the decoder to the next netlink attribute.  It returns false
 // when no more attributes are present, or an error was encountered.
 func (ad *AttributeDecoder) Next() bool {
-	if ad.err != nil {
-		// Hit an error, stop iteration.
-		return false
-	}
+	for {
+		if ad.err != nil {
+			// Hit an error, stop iteration.
+			return false
+		}
 
-	// Exit if array pointer is at or beyond the end of the slice.
-	if ad.i >= len(ad.b) {
-		return false
-	}
+		// Exit if array pointer is at or beyond the end of the slice.
+		if ad.i >= len(ad.b) {
+			return false
+		}
 
-	if err := ad.a.unmarshal(ad.b[ad.i:]); err != nil {
-		ad.err = err
-		return false
-	}
+		if err := ad.a.unmarshal(ad.b[ad.i:]); err != nil {
+			ad.err = err
+			return false
+		}
 
-	// Advance the pointer by at least one header's length.
-	if int(ad.a.Length) < nlaHeaderLen {
-		ad.i += nlaHeaderLen
-	} else {
-		ad.i += nlaAlign(int(ad.a.Length))
-	}
+		// Zero-length attributes with no type are padding used by some
+		// subsystems. Skip them rather than exposing them as real attributes.
+		if ad.a.Length == 0 {
+			ad.i += nlaHeaderLen
+			continue
+		}
 
-	return true
+		// Advance the pointer by at least one header's length.
+		if int(ad.a.Length) < nlaHeaderLen {
+			ad.i += nlaHeaderLen
+		} else {
+			ad.i += nlaAlign(int(ad.a.Length))
+		}
+
+		return true
+	}
 }
 
 // Type returns the Attribute.Type field of the current netlink attribute
@@ -231,8 +333,9 @@ func (ad *AttributeDecoder) TypeFlags() uint16 {
 // Len returns the number of netlink attributes pointed to by the decoder.
 func (ad *AttributeDecoder) Len() int { return ad.length }
 
-// count scans the input slice to count the number of netlink attributes
-// that could be decoded by Next().
+// available scans the input slice to count the number of netlink attributes
+// that could be decoded by Next(). It returns errInvalidAttribute as soon as
+// the input is malformed, so callers can distinguish valid input from garbage.
 func (ad *AttributeDecoder) available() (int, error) {
 	var count int
 	for i := 0; i < len(ad.b); {
@@ -245,16 +348,26 @@ func (ad *AttributeDecoder) available() (int, error) {
 		// Extract the length of the attribute.
 		l := int(binary.NativeEndian.Uint16(ad.b[i:]))
 
-		// Ignore zero-length attributes.
-		if l != 0 {
-			count++
+		switch {
+		// Zero-length attributes with no type are padding used by some
+		// subsystems. They are skipped rather than being reported as
+		// attributes. A zero-length attribute with a type set is malformed and
+		// is rejected below.
+		case l == 0 && binary.NativeEndian.Uint16(ad.b[i+2:]) == 0:
+			i += nlaHeaderLen
+			continue
+		// A length below the header length cannot describe an attribute. Treat
+		// it as malformed instead of silently skipping over it, so that bad
+		// attributes are not accepted as valid data.
+		case l < nlaHeaderLen:
+			return 0, errInvalidAttribute
+		// A length which extends beyond the buffer cannot describe an
+		// attribute in this message.
+		case l > len(ad.b)-i:
+			return 0, errInvalidAttribute
 		}
 
-		// Advance by at least a header's worth of bytes.
-		if l < nlaHeaderLen {
-			l = nlaHeaderLen
-		}
-
+		count++
 		i += nlaAlign(l)
 	}
 
@@ -447,24 +560,34 @@ func (ad *AttributeDecoder) Do(fn func(b []byte) error) {
 // The nested AttributeDecoder nad inherits the same ByteOrder setting as the
 // top-level AttributeDecoder ad.
 func (ad *AttributeDecoder) Nested(fn func(nad *AttributeDecoder) error) {
-	if ad.err != nil {
-		return
-	}
+	// Because we are wrapping Do, there is no need to check ad.err immediately.
+	// Do passes the current attribute's data, which is already bounded by the
+	// attribute length, so truncated or zero-length attributes cannot cause an
+	// out-of-bounds slice here.
+	ad.Do(func(b []byte) error {
+		nad, ok := ad.acquire()
+		if ok {
+			defer ad.release()
 
-	start := ad.i - nlaAlign(int(ad.a.Length))
-	nad, err := NewAttributeDecoder(ad.b[start+nlaHeaderLen : ad.i])
-	if err != nil {
-		ad.err = err
-		return
-	}
-	nad.ByteOrder = ad.ByteOrder
+			if err := nad.init(b); err != nil {
+				return err
+			}
+			nad.pool = ad.pool
+		} else {
+			var err error
+			nad, err = NewAttributeDecoder(b)
+			if err != nil {
+				return err
+			}
+		}
+		nad.ByteOrder = ad.ByteOrder
 
-	if err := fn(nad); err != nil {
-		ad.err = err
-		return
-	}
+		if err := fn(nad); err != nil {
+			return err
+		}
 
-	ad.err = nad.Err()
+		return nad.Err()
+	})
 }
 
 // An AttributeEncoder provides a safe way to encode attributes.

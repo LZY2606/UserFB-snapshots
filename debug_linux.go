@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -124,11 +123,16 @@ func nlmsgFprintf(fd io.Writer, m Message, colorize bool) {
 			// immediately follow the header.
 			off = endErrno + nlmsgHeaderLen
 		} else {
-			// The TLVs should be at the offset indicated by the
-			// nlmsghdr.length, plus the offset where the header began. But
-			// make sure the calculated offset is still in-bounds.
-			h := *(*Header)(unsafe.Pointer(&m.Data[endErrno : endErrno+nlmsgHeaderLen][0]))
-			off = endErrno + int(h.Length)
+			// The TLVs follow the echoed request. The kernel appends the
+			// request's payload padded to NLMSG_ALIGN, so align its declared
+			// length before computing the offset, and make sure it is
+			// in-bounds.
+			h := binary.NativeEndian.Uint32(m.Data[endErrno:])
+			if uint64(h) > uint64(len(m.Data)-endErrno) {
+				return
+			}
+
+			off = endErrno + nlmsgAlign(int(h))
 			if len(m.Data) < off {
 				return
 			}
@@ -166,6 +170,11 @@ func nlmsgFprintf(fd io.Writer, m Message, colorize bool) {
 		}
 
 		nextAttr := i + nlaAlign(l)
+		if nextAttr > len(data) {
+			// Ignore an attribute whose padded length extends past the end of
+			// the message, which happens with truncated captures.
+			break
+		}
 		i += nlaHeaderLen
 
 		// Ignore zero-length attributes.
@@ -177,7 +186,7 @@ func nlmsgFprintf(fd io.Writer, m Message, colorize bool) {
 			continue
 		}
 		// Print the remaining attributes bytes
-		for ; i < nextAttr; i += 4 {
+		for ; i+4 <= nextAttr && i+4 <= len(data); i += 4 {
 			fmt.Fprintf(fd, "| %.2x %.2x %.2x %.2x  |\t",
 				0xff&data[i], 0xff&data[i+1],
 				0xff&data[i+2], 0xff&data[i+3])

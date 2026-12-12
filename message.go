@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"iter"
-	"unsafe"
 )
 
 // Flags which may apply to netlink attribute types when communicating with
@@ -258,7 +257,7 @@ func (m *Message) UnmarshalBinary(b []byte) error {
 
 	// Don't allow misleading length
 	m.Header.Length = binary.NativeEndian.Uint32(b[0:])
-	if int(m.Header.Length) < nlmsgHeaderLen || int(m.Header.Length) > len(b) {
+	if m.Header.Length < uint32(nlmsgHeaderLen) || uint64(m.Header.Length) > uint64(len(b)) {
 		return errShortMessage
 	}
 
@@ -343,11 +342,21 @@ func checkMessage(m Message) error {
 			// the header.
 			off = endErrno + nlmsgHeaderLen
 		} else {
-			// The TLVs should be at the offset indicated by the
-			// nlmsghdr.length, plus the offset where the header began. But
-			// make sure the calculated offset is still in-bounds.
-			h := *(*Header)(unsafe.Pointer(&m.Data[endErrno : endErrno+nlmsgHeaderLen][0]))
-			off = endErrno + int(h.Length)
+			// The TLVs follow the echoed request. The kernel appends the
+			// request's payload padded to NLMSG_ALIGN, so the offset is the
+			// echoed header's length aligned to the netlink message boundary,
+			// plus the offset where the header began. Using the raw header
+			// length would be wrong whenever the request length is not
+			// aligned, since padding bytes precede the TLVs.
+			h := binary.NativeEndian.Uint32(m.Data[endErrno:])
+
+			// The echoed request must fit within the message data, which also
+			// keeps the conversion to int from overflowing on 32-bit systems.
+			if uint64(h) > uint64(len(m.Data)-endErrno) {
+				return newOpError("receive", errShortErrorMessage)
+			}
+
+			off = endErrno + nlmsgAlign(int(h))
 
 			if len(m.Data) < off {
 				return newOpError("receive", errShortErrorMessage)
@@ -356,6 +365,10 @@ func checkMessage(m Message) error {
 	} else {
 		// There is no nlmsghdr preceding the TLVs, parse them directly.
 		off = endErrno
+	}
+
+	if off > len(m.Data) {
+		return newOpError("receive", errShortErrorMessage)
 	}
 
 	ad, err := NewAttributeDecoder(m.Data[off:])
@@ -389,8 +402,15 @@ func parseMessagesIter(b []byte) iter.Seq2[Message, error] {
 	return func(yield func(Message, error) bool) {
 		for len(b) >= nlmsgHeaderLen {
 			length := binary.NativeEndian.Uint32(b[0:])
-			if int(length) < nlmsgHeaderLen {
+			if length < uint32(nlmsgHeaderLen) {
 				yield(Message{}, errIncorrectMessageLength)
+				return
+			}
+
+			// Compare in uint64 so that a length which does not fit in an int
+			// on 32-bit systems is rejected instead of wrapping around.
+			if uint64(length) > uint64(len(b)) {
+				yield(Message{}, errShortMessage)
 				return
 			}
 

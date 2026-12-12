@@ -3,6 +3,7 @@
 package netlink
 
 import (
+	"encoding/binary"
 	"syscall"
 	"testing"
 	"unsafe"
@@ -175,6 +176,49 @@ func Test_checkMessageExtendedAcknowledgementTLVs(t *testing.T) {
 				Sequence: 3258842681,
 			},
 		},
+		{
+			name: "error unaligned request length",
+			m: Message{
+				Header: Header{
+					Type: Error,
+					// Indicate the use of extended acknowledgement.
+					Flags:    AcknowledgeTLVs,
+					Sequence: 3258842681,
+				},
+				// The echoed request header advertises a length which is not
+				// aligned to NLMSG_ALIGNTO, as the kernel leaves it when the
+				// request payload itself is unaligned. The payload the kernel
+				// appends is padded, so the TLVs do not start immediately after
+				// the raw length.
+				Data: packUnalignedExtACK(
+					-1,
+					&Message{
+						Header: Header{
+							Length:   19,
+							Sequence: 3258842681,
+						},
+						Data: []byte{0x30, 0x30, 0x30},
+					},
+					[]Attribute{
+						{
+							Type: 1,
+							Data: nlenc.Bytes("bad request"),
+						},
+						{
+							Type: 2,
+							Data: nlenc.Uint32Bytes(2),
+						},
+					},
+				),
+			},
+			err: &OpError{
+				Op:       "receive",
+				Err:      unix.Errno(1),
+				Message:  "bad request",
+				Offset:   2,
+				Sequence: 3258842681,
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -184,6 +228,32 @@ func Test_checkMessageExtendedAcknowledgementTLVs(t *testing.T) {
 			}
 		})
 	}
+}
+
+// packUnalignedExtACK is like packExtACK, but it preserves the echoed request
+// header's declared length rather than aligning it, and pads the appended
+// payload to NLMSG_ALIGN as the kernel does.
+func packUnalignedExtACK(errno int32, m *Message, tlvs []Attribute) []byte {
+	b := nlenc.Int32Bytes(errno)
+
+	payload := nlmsgAlign(len(m.Data))
+	mb := make([]byte, nlmsgHeaderLen+payload)
+
+	binary.NativeEndian.PutUint32(mb[0:], m.Header.Length)
+	binary.NativeEndian.PutUint16(mb[4:], uint16(m.Header.Type))
+	binary.NativeEndian.PutUint16(mb[6:], uint16(m.Header.Flags))
+	binary.NativeEndian.PutUint32(mb[8:], m.Header.Sequence)
+	binary.NativeEndian.PutUint32(mb[12:], m.Header.PID)
+	copy(mb[nlmsgHeaderLen:], m.Data)
+
+	b = append(b, mb...)
+
+	ab, err := MarshalAttributes(tlvs)
+	if err != nil {
+		panicf("failed to marshal attributes: %v", err)
+	}
+
+	return append(b, ab...)
 }
 
 // packExtACK packs an extended acknowledgement response. If capped is set, only
